@@ -30,6 +30,9 @@ const (
 	// soonest and latest are how long it takes until something that failed is tried again. It is
 	// twice as long after each time.
 	soonest, latest = 15 * time.Second, 10 * time.Minute
+	// rare is that for a name which SharePoint does not know. Looking for it takes a request for every
+	// site, thousands in a large company.
+	rare = 6 * time.Hour
 	// ask is how often the server is asked whether the sign-in still holds.
 	ask = 10 * time.Minute
 )
@@ -189,9 +192,10 @@ func (t *attempt) due(of string, now time.Time) bool {
 	return !now.Before(t.next)
 }
 
-// failed notes a failure, and returns whether it is another one than before.
-func (t *attempt) failed(why string, now time.Time) bool {
-	t.wait = min(max(2*t.wait, soonest), latest)
+// failed notes a failure, and returns whether it is another one than before. It is tried again after
+// most at the latest.
+func (t *attempt) failed(why string, now time.Time, most time.Duration) bool {
+	t.wait = min(max(2*t.wait, soonest), most)
 	t.next = now.Add(t.wait)
 	news := why != t.said
 	t.said = why
@@ -257,7 +261,7 @@ func (k *keeper) enter() {
 	}
 	text, err := read(k.file)
 	if err != nil {
-		if k.signIn.due("", k.now()) && k.signIn.failed(err.Error(), k.now()) {
+		if k.signIn.due("", k.now()) && k.signIn.failed(err.Error(), k.now(), latest) {
 			k.log.Say("No sign-in: %v", err)
 		}
 		return
@@ -296,7 +300,7 @@ func (k *keeper) enter() {
 		return
 	}
 	if err != nil {
-		if k.signIn.failed(err.Error(), k.now()) {
+		if k.signIn.failed(err.Error(), k.now(), latest) {
 			k.log.Say("No sign-in: %v", err)
 		}
 		return
@@ -384,7 +388,12 @@ func (k *keeper) show() {
 		k.libraries = attempt{}
 		return
 	}
-	if text := strings.Join(slices.Compact(why), ". "); k.libraries.failed(text, k.now()) {
+	most := latest
+	if k.now().Sub(config.LoadFound(k.places).At) < time.Minute {
+		// All of them were just looked at, and it is not among them.
+		most = rare
+	}
+	if text := strings.Join(slices.Compact(why), ". "); k.libraries.failed(text, k.now(), most) {
 		k.log.Say("Not on yet: %s", text)
 	}
 }

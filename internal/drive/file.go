@@ -126,10 +126,11 @@ func (b *blocks) early() int {
 	return n
 }
 
-// expect starts a request for a block that somebody will ask for, unless there are many already.
-func (b *blocks) expect(k blockKey) *block {
+// expect starts a request for a block that somebody will ask for, unless there are as many as most
+// already.
+func (b *blocks) expect(k blockKey, most int) *block {
 	b.mu.Lock()
-	full := b.byKey[k] == nil && b.early() >= b.room
+	full := b.byKey[k] == nil && b.early() >= most
 	b.mu.Unlock()
 	if full {
 		return nil
@@ -331,6 +332,6 @@ func (f *File) readAhead(index int64) {
 		return
 	}
 	for i := index + 1; i <= index+ahead && i*blockSize < f.entry.Size; i++ {
-		f.drive.blocks.expect(f.key(i))
+		f.drive.blocks.expect(f.key(i), f.drive.blocks.room)
 	}
 }

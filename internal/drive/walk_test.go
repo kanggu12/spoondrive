@@ -62,6 +62,31 @@ func TestFilesGoWhileSomebodyWalks(t *testing.T) {
 	<-stopped
 }
 
+// TestALargeFileAfterAWalk reads one after a program that went through small ones and stopped.
+func TestALargeFileAfterAWalk(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := &many{}
+		m.n.Store(100)
+		d := New(m, 32<<20, nil, "x")
+		for i := range 20 {
+			f, err := d.Open(t.Context(), fmt.Sprintf("%06d.jpg", i))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.ReadAt(t.Context(), make([]byte, 100), 0); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		synctest.Wait()
+		d.blocks.mu.Lock()
+		defer d.blocks.mu.Unlock()
+		if n := d.blocks.early(); n == 0 || d.blocks.room-n < ahead+1 {
+			t.Errorf("%d of %d places are taken by what nobody read yet", n, d.blocks.room)
+		}
+	})
+}
+
 // TestTheWalkLetsGo looks that what was fetched ahead leaves the memory when nobody comes for it.
 func TestTheWalkLetsGo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

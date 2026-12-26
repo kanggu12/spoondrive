@@ -163,7 +163,8 @@ Keeps the drive up until Ctrl-C or SIGTERM, and prints what happens. It is what 
 system without systemd. The other commands work beside it.
 
 With names, these libraries are on and no others. A name that cannot be found keeps nothing else from working: the drive says so
-and tries again, after 15 seconds at first and every 10 minutes at last. Until then, a library that was on before and that the name
+and tries again, after 15 seconds at first, and later every 10 minutes when SharePoint did not answer or every 6 hours when it knows no
+such library. A restart or a new sign-in tries at once. Until then, a library that was on before and that the name
 could mean stays on. Without names it stays with what `on` and `off` say.
 
 | Option | What it does |

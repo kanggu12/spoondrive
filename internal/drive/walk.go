@@ -248,7 +248,8 @@ func (d *Drive) fetchFiles(p string, isFolder bool, order int) {
 			return false
 		}
 		if !e.Folder && e.Size > 0 && e.Size <= blockSize && w.kinds[path.Ext(q)] && w.blocks[q] == nil {
-			b := d.blocks.expect(keyOf(q, e, 0))
+			// Half of the room stays for programs that read a large file meanwhile or next.
+			b := d.blocks.expect(keyOf(q, e, 0), d.blocks.room/2)
 			if b == nil {
 				return false
 			}

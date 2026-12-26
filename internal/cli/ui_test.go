@@ -143,15 +143,15 @@ func TestNearest(t *testing.T) {
 func TestAttempts(t *testing.T) {
 	var a attempt
 	now := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
-	if !a.due("one", now) || !a.failed("no", now) || a.due("one", now.Add(14*time.Second)) || !a.due("one", now.Add(15*time.Second)) {
+	if !a.due("one", now) || !a.failed("no", now, latest) || a.due("one", now.Add(14*time.Second)) || !a.due("one", now.Add(15*time.Second)) {
 		t.Errorf("the first: %+v", a)
 	}
 	// The same failure is said once.
-	if a.failed("no", now) || !a.failed("another", now) {
+	if a.failed("no", now, latest) || !a.failed("another", now, latest) {
 		t.Errorf("said: %+v", a)
 	}
 	for range 10 {
-		a.failed("no", now)
+		a.failed("no", now, latest)
 	}
 	if a.due("one", now.Add(9*time.Minute)) || !a.due("one", now.Add(10*time.Minute)) {
 		t.Errorf("the last: %+v", a)

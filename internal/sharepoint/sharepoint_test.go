@@ -618,6 +618,7 @@ func TestCookieFrom(t *testing.T) {
 	for name, text := range map[string]string{
 		"a header":             "Cookie: a=b; rtFa=xy+z/w==; FedAuth=77u/PD94bWw+ab/c%3D==; c=d",
 		"Chrome, bash":         "curl 'https://contoso.sharepoint.com/sites/a?x=1' \\\n  -H 'accept: text/html' \\\n  -b 'a=b; rtFa=xy+z/w==; FedAuth=77u/PD94bWw+ab/c%3D==; c=d' \\\n  -H 'referer: https://elsewhere.example/'",
+		"Chrome 161":           "curl --url 'https://contoso.sharepoint.com/' \\\n  -H 'Accept: text/html,*/*;q=0.8' \\\n  -b $'a=b\\u0021c; rtFa=xy+z/w==; FedAuth=77u/PD94bWw+ab/c%3D==' \\\n  -H 'sec-ch-ua: \"Chromium\";v=\"161\"'",
 		"Chrome, bash, signs":  "curl --location $'https://contoso.sharepoint.com/' \\\n  -b $'a=b\\u0021; rtFa=xy+z/w==; FedAuth=77u/PD94bWw+ab/c%3D=='",
 		"Chrome, cmd":          "curl ^\"https://contoso.sharepoint.com/^\" ^\r\n  -b ^\"a=^\\^\"b^\\^\"; rtFa=xy+z/w==; FedAuth=77u/PD94bWw+ab/c^%^3D==^\" ^\r\n",
 		"Chrome, PowerShell":   "$session = New-Object Microsoft.PowerShell.Commands.WebRequestSession\n$session.Cookies.Add((New-Object System.Net.Cookie(\"rtFa\", \"xy+z/w==\", \"/\", \".sharepoint.com\")))\n$session.Cookies.Add((New-Object System.Net.Cookie(\"FedAuth\", \"77u/PD94bWw+ab/c%3D==\", \"/\", \"contoso.sharepoint.com\")))\nInvoke-WebRequest -UseBasicParsing -Uri \"https://contoso.sharepoint.com/\"",
