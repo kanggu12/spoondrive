@@ -91,6 +91,7 @@ type Server struct {
 type finding struct {
 	cookie, web string
 	in          bool
+	err         error
 	at          time.Time
 }
 
@@ -531,11 +532,13 @@ func (c *Server) stillIn(ctx context.Context, web string) (bool, error) {
 		return false, nil
 	}
 	if a := c.answer; a.cookie == cookie && a.web == web && a.at.After(since) {
-		return a.in, nil
+		return a.in, a.err
 	}
 	in, err := c.signedIn(ctx, web)
-	if err == nil {
-		c.answer = finding{cookie, web, in, time.Now()}
+	// A failure counts for the others too. Each would find out the same, one after the other, and wait as
+	// long for it. That this program is gone is no answer for them.
+	if ctx.Err() == nil {
+		c.answer = finding{cookie, web, in, err, time.Now()}
 	}
 	return in, err
 }

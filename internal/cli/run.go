@@ -128,15 +128,28 @@ func mayMean(name string, l config.Library) bool {
 // drive goes on meanwhile, and what does not fit any more is in the log only.
 type lines struct {
 	waiting chan string
+	last    chan struct{}
 	written chan struct{}
 }
 
 func newLines(to io.Writer) *lines {
-	l := &lines{waiting: make(chan string, 256), written: make(chan struct{})}
+	l := &lines{waiting: make(chan string, 256), last: make(chan struct{}), written: make(chan struct{})}
 	go func() {
 		defer close(l.written)
-		for text := range l.waiting {
-			_, _ = io.WriteString(to, text)
+		for {
+			select {
+			case text := <-l.waiting:
+				_, _ = io.WriteString(to, text)
+				continue
+			default:
+			}
+			// Nothing waits now. A read that ends late may still have something to say after the end.
+			select {
+			case text := <-l.waiting:
+				_, _ = io.WriteString(to, text)
+			case <-l.last:
+				return
+			}
 		}
 	}()
 	return l
@@ -152,7 +165,7 @@ func (l *lines) Write(p []byte) (int, error) {
 
 // end waits for the last lines, unless nobody takes them.
 func (l *lines) end() {
-	close(l.waiting)
+	close(l.last)
 	select {
 	case <-l.written:
 	case <-time.After(time.Second):

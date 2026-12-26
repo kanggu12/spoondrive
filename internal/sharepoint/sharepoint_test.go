@@ -669,3 +669,30 @@ func TestManyRefusals(t *testing.T) {
 		t.Errorf("%d requests at once, and %d questions about the sign-in", most.Load(), asked.Load())
 	}
 }
+
+// TestManyRefusalsAndNoAnswer has files refused while the question about the sign-in gets nothing.
+func TestManyRefusalsAndNoAnswer(t *testing.T) {
+	hurry(t, time.Second)
+	c := own(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/_api/") {
+			<-r.Context().Done()
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	})
+	c.silence = 500 * time.Millisecond
+	began := time.Now()
+	var wait sync.WaitGroup
+	for i := range 20 {
+		wait.Go(func() {
+			if _, _, err := c.Files(docs, "/sites/finance").Read(t.Context(), fmt.Sprint(i), 0, 10); !errors.Is(err, drive.ErrOffline) {
+				t.Error(err)
+			}
+		})
+	}
+	wait.Wait()
+	// One after the other it would be 10 seconds and more.
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("20 reads waited for %s", took)
+	}
+}

@@ -210,3 +210,18 @@ func TestJSONHasNoCommandsForTheTerminal(t *testing.T) {
 		t.Errorf("%q, %v", back, err)
 	}
 }
+
+// TestLinesAfterTheEnd writes to the output of a drive that has ended.
+func TestLinesAfterTheEnd(t *testing.T) {
+	var out strings.Builder
+	l := newLines(&out)
+	for _, text := range []string{"one ", "two "} {
+		if _, err := l.Write([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.end()
+	if _, err := l.Write([]byte("three")); err != nil || out.String() != "one two " {
+		t.Errorf("%q, %v", out.String(), err)
+	}
+}
