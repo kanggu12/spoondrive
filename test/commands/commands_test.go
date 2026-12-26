@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -58,7 +59,13 @@ func newPerson(t *testing.T) *person {
 	// Each has a home of its own, and most of the time is spent waiting.
 	t.Parallel()
 	fake := fakepoint.New().Sample().Abroad()
-	p := &person{T: t, home: t.TempDir(), fake: fake, web: httptest.NewServer(fake)}
+	// The folder of a test has its name in it, and a socket has room for 107 letters.
+	home, err := os.MkdirTemp("", "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	p := &person{T: t, home: home, fake: fake, web: httptest.NewServer(fake)}
 	p.host = p.web.URL
 	t.Cleanup(func() {
 		p.run("down", "--now")
@@ -751,4 +758,329 @@ func TestInTheForeground(t *testing.T) {
 	os.WriteFile(secret, []byte("FedAuth="+p.fake.SignIn()), 0o600)
 	p.soon("it is ready again", is(0, "status", "--ready"))
 	end(c, out)
+}
+
+// begin starts the drive in the foreground, as a container does.
+func (p *person) begin(cookie string, more ...string) (r *exec.Cmd, said *lockedText, ends func(time.Duration) bool) {
+	p.Helper()
+	if len(more) == 0 {
+		more = []string{"finance/doc"}
+	}
+	r, said = p.command(append([]string{"run", "--server", p.host, "--cookie", cookie}, more...)...), &lockedText{}
+	r.Stdout, r.Stderr = said, said
+	if err := r.Start(); err != nil {
+		p.Fatal(err)
+	}
+	return r, said, ending(r)
+}
+
+// ending says whether a program ends within a time.
+func ending(c *exec.Cmd) func(time.Duration) bool {
+	done := make(chan struct{})
+	go func() { _ = c.Wait(); close(done) }()
+	return func(in time.Duration) bool {
+		select {
+		case <-done:
+			return true
+		case <-time.After(in):
+			return false
+		}
+	}
+}
+
+// lockedText takes what a program writes while a test reads it.
+type lockedText struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *lockedText) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(b)
+}
+
+func (l *lockedText) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+func (p *person) mounted() bool {
+	all, _ := os.ReadFile("/proc/self/mountinfo")
+	return strings.Contains(string(all), " "+p.file("")+" ")
+}
+
+func (p *person) ready() bool { _, code := p.run("status", "--ready"); return code == 0 }
+
+// secret writes a file with a sign-in.
+func (p *person) secret() string {
+	p.Helper()
+	name := filepath.Join(p.home, "cookie")
+	if err := os.WriteFile(name, []byte("FedAuth="+p.fake.SignIn()), 0o600); err != nil {
+		p.Fatal(err)
+	}
+	return name
+}
+
+func TestTheForegroundEndsInOrder(t *testing.T) {
+	t.Run("a pipe in place of the file", func(t *testing.T) {
+		p := newPerson(t)
+		pipe := filepath.Join(p.home, "pipe")
+		if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r, said, ends := p.begin(pipe)
+		p.soon("it says what is wrong", func() bool { return strings.Contains(said.String(), "is not a file") })
+		_ = r.Process.Signal(syscall.SIGTERM)
+		if !ends(10 * time.Second) {
+			t.Errorf("it goes on: %s", said)
+		}
+	})
+	t.Run("the terminal is closed", func(t *testing.T) {
+		p := newPerson(t)
+		r, said, ends := p.begin(p.secret())
+		p.soon("ready", p.ready)
+		_ = r.Process.Signal(syscall.SIGHUP)
+		if !ends(10*time.Second) || p.mounted() {
+			t.Errorf("the folder is there: %v. %s", p.mounted(), said)
+		}
+	})
+	t.Run("nobody takes the output", func(t *testing.T) {
+		p := newPerson(t)
+		c := p.command("run", "--server", p.host, "--cookie", p.secret(), "finance/doc")
+		in, out, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Stdout, c.Stderr = out, out
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		out.Close()
+		ends := ending(c)
+		p.soon("ready", p.ready)
+		in.Close()
+		p.want(0, "is off", "off", "finance/doc")
+		p.want(0, "", "status", "--up")
+		_ = c.Process.Signal(syscall.SIGTERM)
+		if !ends(10*time.Second) || p.mounted() {
+			t.Errorf("the folder is there: %v", p.mounted())
+		}
+	})
+	t.Run("Ctrl-S", func(t *testing.T) {
+		p := newPerson(t)
+		c := exec.Command("script", "-qec", "echo $$ > "+p.home+"/pid; exec "+program+" run --server "+p.host+" --cookie "+p.secret()+" finance/doc", "/dev/null")
+		c.Env = p.command().Env
+		in, err := c.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		p.soon("ready", p.ready)
+		if _, err := in.Write([]byte("\x13")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(300 * time.Millisecond)
+		p.want(0, "is off", "off", "finance/doc")
+		p.want(0, "is on", "on", "finance/doc")
+		text, err := os.ReadFile(p.home + "/pid")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(text)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+		p.soon("the folder is off", func() bool { return !p.mounted() })
+		_, _ = in.Write([]byte("\x11"))
+		in.Close()
+		if !ending(c)(10 * time.Second) {
+			t.Error("it goes on")
+			_ = c.Process.Kill()
+		}
+	})
+}
+
+func TestTheFileWithTheSignIn(t *testing.T) {
+	t.Run("a sign-in that is over is never ready", func(t *testing.T) {
+		p := newPerson(t)
+		file := p.secret()
+		r, _, ends := p.begin(file)
+		p.soon("ready", p.ready)
+		_ = r.Process.Signal(syscall.SIGTERM)
+		ends(10 * time.Second)
+		p.fake.SignOut()
+		p.fake.Break(fakepoint.Faults{Slow: time.Second})
+		r, said, ends := p.begin(file)
+		for end := time.Now().Add(6 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if p.ready() {
+				t.Fatalf("ready: %s", said)
+			}
+		}
+		_ = r.Process.Signal(syscall.SIGTERM)
+		ends(10 * time.Second)
+	})
+	t.Run("a logout stays until there is another", func(t *testing.T) {
+		p := newPerson(t)
+		file := p.secret()
+		r, _, ends := p.begin(file)
+		p.soon("ready", p.ready)
+		p.want(0, "", "logout")
+		time.Sleep(7 * time.Second)
+		p.want(3, "", "ls")
+		p.secret()
+		p.soon("the new one is taken", p.ready)
+		_ = r.Process.Signal(syscall.SIGTERM)
+		ends(10 * time.Second)
+	})
+	t.Run("what was kept is damaged or gone", func(t *testing.T) {
+		p := newPerson(t)
+		r, _, ends := p.begin(p.secret())
+		p.soon("ready", p.ready)
+		if err := os.WriteFile(p.home+"/.local/state/spoondrive/sessions.json", []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p.soon("not ready", func() bool { return !p.ready() })
+		p.soon("ready again", p.ready)
+		_ = r.Process.Signal(syscall.SIGTERM)
+		ends(10 * time.Second)
+	})
+	t.Run("another server", func(t *testing.T) {
+		p := newPerson(t)
+		file := filepath.Join(p.home, "other")
+		if err := os.WriteFile(file, []byte("https://fabrikam.sharepoint.com FedAuth="+p.fake.SignIn()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r, said, ends := p.begin(file)
+		p.soon("it says so", func() bool { return strings.Contains(said.String(), "is for fabrikam.sharepoint.com, and not for") })
+		_ = r.Process.Signal(syscall.SIGTERM)
+		ends(10 * time.Second)
+	})
+}
+
+// TestWithoutAScreen signs in on a computer that cannot show a window, with nothing but "login".
+func TestWithoutAScreen(t *testing.T) {
+	p := newPerson(t)
+	p.want(1, "no screen", "login", p.host)
+	c := exec.Command("script", "-qec", program+" login", "/dev/null")
+	c.Env = p.command().Env
+	in, err := c.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := &lockedText{}
+	c.Stdout = said
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ends := ending(c)
+	enter := func(text string) {
+		if _, err := in.Write([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.soon("it says how", func() bool { return strings.Contains(said.String(), "Copy as cURL") })
+	enter("something else\n")
+	p.soon("it asks again", func() bool { return strings.Contains(said.String(), "Paste it again") })
+	enter("curl '" + p.host + "/sites/finance' \\\n  -H 'accept: text/html' \\\n")
+	// A slow connection brings the rest later.
+	time.Sleep(time.Second)
+	enter("  -b 'WSS=" + strings.Repeat("x", 6000) + "; FedAuth=" + p.fake.SignIn() + "; other=1' \\\n  --compressed\n")
+	if !ends(20 * time.Second) {
+		_ = c.Process.Kill()
+		t.Fatalf("it still waits: %s", said)
+	}
+	if out := said.String(); !strings.Contains(out, fakepoint.Email) || strings.Contains(out, "FedAuth") {
+		t.Errorf("%s", out)
+	}
+	p.want(0, "is on", "on", "finance/doc")
+}
+
+// TestHandOver brings a sign-in from one computer to another.
+func TestHandOver(t *testing.T) {
+	p := newPerson(t)
+	c := p.command("login", p.host, "--stdin", "--print")
+	c.Stdin = strings.NewReader("FedAuth=" + p.fake.SignIn())
+	line, err := c.Output()
+	if err != nil || strings.Count(string(line), "\n") != 1 {
+		t.Fatalf("%v: %q", err, line)
+	}
+	p.want(0, "Nobody is signed in.", "logout")
+	c = p.command("login", "--stdin")
+	c.Stdin = bytes.NewReader(line)
+	if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), fakepoint.Email) {
+		t.Errorf("%v: %s", err, out)
+	}
+	c = exec.Command("script", "-qec", program+" login --print", "/dev/null")
+	c.Env = p.command().Env
+	if out, err := c.CombinedOutput(); err == nil || !strings.Contains(string(out), "it would show here") {
+		t.Errorf("at a terminal: %v: %s", err, out)
+	}
+}
+
+// on returns what the drive has on.
+func (p *person) on() string {
+	p.Helper()
+	var names []string
+	for _, l := range p.status().Libraries {
+		names = append(names, l.Name)
+	}
+	return strings.Join(names, " ")
+}
+
+// TestAnotherListForTheForeground starts the drive again and again with other libraries.
+func TestAnotherListForTheForeground(t *testing.T) {
+	p := newPerson(t)
+	file := p.secret()
+	during := func(what string, more ...string) {
+		t.Helper()
+		r, said, ends := p.begin(file, more...)
+		p.soon("up", func() bool { _, code := p.run("status", "--up"); return code == 0 })
+		p.soon(what, func() bool { return p.on() == what })
+		_ = r.Process.Signal(syscall.SIGTERM)
+		if !ends(10 * time.Second) {
+			t.Fatalf("it goes on: %s", said)
+		}
+	}
+	during("Design/Assets Finance/Documents", "finance/doc", "design/assets")
+	during("Finance/Documents", "finance/doc", "no-such-library")
+	during("", "--none")
+	during("Finance/Documents", "finance/doc")
+
+	// One that runs is not changed by another that cannot start.
+	r, _, ends := p.begin(file)
+	p.soon("ready", p.ready)
+	limit := p.status().Copies.Limit
+	p.want(4, "up already", "run", "--none", "--cache", "20M")
+	if st := p.status(); st.Copies.Limit != limit || p.on() != "Finance/Documents" {
+		t.Errorf("%d and %q", st.Copies.Limit, p.on())
+	}
+	_ = r.Process.Signal(syscall.SIGTERM)
+	ends(10 * time.Second)
+
+	// Another server takes the place of this one, with its account and its libraries.
+	other := newServer(t)
+	if err := os.WriteFile(file, []byte("FedAuth="+other.fake.SignIn()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.host = other.host
+	r, said, ends := p.begin(file)
+	p.soon("ready", p.ready)
+	if st := p.status(); len(st.Accounts) != 1 || st.Accounts[0].Host != other.host || len(st.Libraries) != 1 || st.Libraries[0].Host != other.host {
+		t.Errorf("%+v: %s", st, said)
+	}
+	_ = r.Process.Signal(syscall.SIGTERM)
+	ends(10 * time.Second)
+}
+
+// newServer is another SharePoint.
+func newServer(t *testing.T) *person {
+	fake := fakepoint.New().Sample().Abroad()
+	web := httptest.NewServer(fake)
+	t.Cleanup(web.Close)
+	return &person{T: t, fake: fake, web: web, host: web.URL}
 }

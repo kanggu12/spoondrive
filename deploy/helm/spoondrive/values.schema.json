@@ -40,7 +40,7 @@
     },
     "cache": {
       "type": "string",
-      "pattern": "^[0-9.]+ ?[KMGTkmgt]i?[Bb]?$"
+      "pattern": "^([1-9][0-9]*(\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*) ?[KMGTkmgt]i?[Bb]?$"
     },
     "claims": {
       "type": "array",
@@ -137,6 +137,10 @@
     },
     "global": {
       "type": "object"
+    },
+    "enabled": {
+      "description": "For a chart that has this one as a part and a condition on it.",
+      "type": "boolean"
     }
   }
 }

@@ -11,6 +11,9 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -447,11 +450,13 @@ func TestSilentServer(t *testing.T) {
 func TestLooksDoNotWaitForReaders(t *testing.T) {
 	fake, c, _ := start(t)
 	files := c.Files(docs, "/sites/finance")
+	var readers sync.WaitGroup
+	defer readers.Wait()
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	fake.Break(fakepoint.Faults{Mute: 10})
 	for range 10 {
-		go files.Read(ctx, "2026 budget.xlsx", 0, 2<<20)
+		readers.Go(func() { _, _, _ = files.Read(ctx, "2026 budget.xlsx", 0, 2<<20) })
 	}
 	time.Sleep(200 * time.Millisecond)
 	fake.Break(fakepoint.Faults{})
@@ -517,5 +522,149 @@ func TestPauseUntilATime(t *testing.T) {
 	c.beQuiet(time.Now().Add(20*time.Second).UTC().Format(http.TimeFormat), 0)
 	if d := c.Resting(); d < 15*time.Second || d > 21*time.Second {
 		t.Errorf("a pause of %s", d)
+	}
+}
+
+// own starts a server that answers as a test wants, with somebody signed in.
+func own(t *testing.T, h http.HandlerFunc) *Server {
+	t.Helper()
+	web := httptest.NewServer(h)
+	t.Cleanup(web.Close)
+	s := &Sessions{Path: filepath.Join(t.TempDir(), "sessions.json")}
+	if err := s.Save(web.URL, "FedAuth=x"); err != nil {
+		t.Fatal(err)
+	}
+	return NewServer(web.URL, s, "test")
+}
+
+func TestAPauseForTheQuestionWhoIsIn(t *testing.T) {
+	var asked atomic.Int64
+	c := own(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/_api/") {
+			asked.Add(1)
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	})
+	hurry(t, 3*time.Second)
+	if _, _, err := c.Files(docs, "/sites/finance").Read(t.Context(), "a", 0, 10); !errors.Is(err, drive.ErrOffline) {
+		t.Error(err)
+	}
+	if n := asked.Load(); n != 1 || c.Resting() < 50*time.Second {
+		t.Errorf("asked %d times in a pause, and it rests for %s", n, c.Resting())
+	}
+}
+
+func TestAPauseThatGetsLonger(t *testing.T) {
+	c := own(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
+	c.beQuiet("1", 0)
+	start := time.Now()
+	time.AfterFunc(500*time.Millisecond, func() { c.beQuiet("2", 0) })
+	if err := c.waitForQuiet(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took < 2400*time.Millisecond {
+		t.Errorf("it waited for %s, and the server wanted 2.5 s", took)
+	}
+}
+
+func TestAShorterFileWithoutRanges(t *testing.T) {
+	fake, c, _ := start(t)
+	fake.Break(fakepoint.Faults{WholeFile: true})
+	fake.Put(docs+"/2026 budget.xlsx", fakepoint.File{Size: 1 << 20})
+	if _, _, err := c.Files(docs, "/sites/finance").Read(t.Context(), "2026 budget.xlsx", 2<<20, 2<<20); !errors.Is(err, drive.ErrChanged) {
+		t.Error(err)
+	}
+}
+
+func TestTroubleLongAgoDoesNotCount(t *testing.T) {
+	hurry(t, 2*time.Second)
+	fake, c, _ := start(t)
+	files := c.Files(docs, "/sites/finance")
+	fake.Break(fakepoint.Faults{Busy: tries, RetryAfter: "0"})
+	if _, err := files.List(t.Context(), ""); !errors.Is(err, drive.ErrOffline) {
+		t.Fatal(err)
+	}
+	time.Sleep(2500 * time.Millisecond)
+	fake.Break(fakepoint.Faults{Busy: 1, RetryAfter: "1"})
+	if _, _, err := files.Read(t.Context(), "Notes.txt", 0, 28); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestANewSignInUnderARequest(t *testing.T) {
+	fake, c, s := start(t)
+	fake.SignOut()
+	fake.Break(fakepoint.Faults{Slow: 500 * time.Millisecond})
+	done := make(chan error)
+	go func() {
+		_, _, err := c.Files(docs, "/sites/finance").Read(context.Background(), "Notes.txt", 0, 28)
+		done <- err
+	}()
+	time.Sleep(200 * time.Millisecond)
+	if err := s.Save(c.Host, "FedAuth="+fake.SignIn()); err != nil {
+		t.Fatal(err)
+	}
+	c.SignedIn()
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+}
+
+func TestCookieFrom(t *testing.T) {
+	const at, want = "https://contoso.sharepoint.com", "FedAuth=77u/PD94bWw+ab/c%3D==; rtFa=xy+z/w=="
+	for name, text := range map[string]string{
+		"a header":             "Cookie: a=b; rtFa=xy+z/w==; FedAuth=77u/PD94bWw+ab/c%3D==; c=d",
+		"Chrome, bash":         "curl 'https://contoso.sharepoint.com/sites/a?x=1' \\\n  -H 'accept: text/html' \\\n  -b 'a=b; rtFa=xy+z/w==; FedAuth=77u/PD94bWw+ab/c%3D==; c=d' \\\n  -H 'referer: https://elsewhere.example/'",
+		"Chrome, bash, signs":  "curl --location $'https://contoso.sharepoint.com/' \\\n  -b $'a=b\\u0021; rtFa=xy+z/w==; FedAuth=77u/PD94bWw+ab/c%3D=='",
+		"Chrome, cmd":          "curl ^\"https://contoso.sharepoint.com/^\" ^\r\n  -b ^\"a=^\\^\"b^\\^\"; rtFa=xy+z/w==; FedAuth=77u/PD94bWw+ab/c^%^3D==^\" ^\r\n",
+		"Chrome, PowerShell":   "$session = New-Object Microsoft.PowerShell.Commands.WebRequestSession\n$session.Cookies.Add((New-Object System.Net.Cookie(\"rtFa\", \"xy+z/w==\", \"/\", \".sharepoint.com\")))\n$session.Cookies.Add((New-Object System.Net.Cookie(\"FedAuth\", \"77u/PD94bWw+ab/c%3D==\", \"/\", \"contoso.sharepoint.com\")))\nInvoke-WebRequest -UseBasicParsing -Uri \"https://contoso.sharepoint.com/\"",
+		"Firefox":              "curl 'https://contoso.sharepoint.com/' --compressed -H 'User-Agent: Mozilla/5.0' -H 'Cookie: rtFa=xy+z/w==; FedAuth=77u/PD94bWw+ab/c%3D==' -H 'Origin: https://elsewhere.example'",
+		"spoondrive elsewhere": Written(at, want),
+	} {
+		cookie, host, err := CookieFrom(text)
+		if err != nil || cookie != want {
+			t.Errorf("%s: %q, %v", name, cookie, err)
+		}
+		if name != "a header" && host != at || name == "a header" && host != "" {
+			t.Errorf("%s: the server is %q", name, host)
+		}
+	}
+	for _, text := range []string{"", "curl 'https://contoso.sharepoint.com/' -H 'accept: text/html'", "FedAuth", "77u/short"} {
+		if _, _, err := CookieFrom(text); !errors.Is(err, ErrNotInIt) {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+}
+
+// TestManyRefusals reads many closed files at the same time.
+func TestManyRefusals(t *testing.T) {
+	var now, most, asked atomic.Int64
+	c := own(t, func(w http.ResponseWriter, r *http.Request) {
+		n := now.Add(1)
+		defer now.Add(-1)
+		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+		}
+		time.Sleep(10 * time.Millisecond)
+		if strings.Contains(r.URL.Path, "/_api/") {
+			asked.Add(1)
+			_, _ = io.WriteString(w, "{}")
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	})
+	var wait sync.WaitGroup
+	for i := range 60 {
+		wait.Go(func() {
+			if _, _, err := c.Files(docs, "/sites/finance").Read(t.Context(), fmt.Sprint(i), 0, 10); !errors.Is(err, drive.ErrDenied) {
+				t.Error(err)
+			}
+		})
+	}
+	wait.Wait()
+	if most.Load() > atOnce || asked.Load() > 30 {
+		t.Errorf("%d requests at once, and %d questions about the sign-in", most.Load(), asked.Load())
 	}
 }

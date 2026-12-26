@@ -6,13 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"strings"
-	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
@@ -73,7 +69,11 @@ type app struct {
 	places place.Places
 	client *service.Client
 	stdin  *os.File
-	flags  map[string]string
+	// typed is what comes from the terminal, once somebody has to paste something.
+	typed <-chan string
+	// alone is whether nobody is there who could sign in.
+	alone bool
+	flags map[string]string
 }
 
 // has says whether an option was given.
@@ -86,9 +86,10 @@ func init() {
 	asJSON := flag{"json", "", "print JSON, for programs"}
 	commands = []command{
 		{"Account", "login", "[ADDRESS]", "sign in, in a browser window",
-			"Without an address, the sign-in leads to the SharePoint of your company. For another one, give it: contoso.sharepoint.com, or contoso for short.\n\nOn a computer without a screen, sign in to SharePoint on another one, and copy the Cookie header of a request out of the browser (F12, Network). Then run this here and paste it:\n\n  spoondrive login contoso.sharepoint.com --stdin",
+			"Without an address, the sign-in leads to the SharePoint of your company. For another one, give it: contoso.sharepoint.com, or contoso for short.\n\nOn a computer without a screen, it says how to bring the sign-in from the browser of another one. When that one has spoondrive too, this does it from there:\n\n  spoondrive login --print | ssh SERVER spoondrive login --stdin",
 			[]flag{{"browser", "PATH", "use this browser: Chrome, Edge, Chromium, Brave or Vivaldi"},
-				{"stdin", "", "read a Cookie header from the terminal or a pipe"}}, (*app).login},
+				{"stdin", "", "sign in without a window, with what is pasted or piped in"},
+				{"print", "", "hand the sign-in to a pipe or a file, and keep nothing here"}}, (*app).login},
 		{"Account", "logout", "[ADDRESS]", "sign out on this computer",
 			"Deletes the sign-ins, the browser profile that was made for them, and the copies on this disk. With an address, only that server is signed out.", nil, (*app).logout},
 		{"Libraries", "ls", "[WORDS]", "list the libraries you can open",
@@ -101,14 +102,14 @@ func init() {
 		{"Libraries", "open", "[NAME]", "open the folder in the file manager", "", nil, (*app).open},
 		{"Drive", "status", "", "show what is on and what is being read",
 			"PARTS shows a file from its start to its end, filled where it was read.", []flag{asJSON,
-				{"up", "", "print nothing, and end with 1 unless the drive is up"}, {"ready", "", "the same, unless every library can be read"}}, (*app).status},
+				{"up", "", "print nothing, and end with 1 unless the drive is up"}, {"ready", "", "the same, unless everybody is signed in and no library is missing"}}, (*app).status},
 		{"Drive", "up", "", "start the drive", "It also comes up by itself when you sign in to this computer, until it is taken down.", nil, (*app).up},
 		{"Drive", "down", "", "stop the drive", "Libraries that are on come back at the next start.",
 			[]flag{{"now", "", "stop even while programs use the folder"}}, (*app).down},
 		{"Drive", "run", "[NAME...]", "keep the drive up here, until Ctrl-C",
-			"For a container, or a system without systemd. The other commands work beside it.\n\nWith names, these libraries are on and no others. With a file, it signs in by itself, and again when there is something new in the file.",
-			[]flag{{"server", "ADDRESS", "the server that the file is for"}, {"cookie", "FILE", "a file with the Cookie header of a sign-in"},
-				{"cache", "SIZE", "how much the copies may take, as with cache size"}, {"others", "", "let everybody on this computer read the folder"}}, (*app).foreground},
+			"For a container, or a system without systemd. The other commands work beside it.\n\nWith names, these libraries are on and no others. Without any, what was on before stays on. With a file, it signs in by itself, and again when there is something new in the file.",
+			[]flag{{"server", "ADDRESS", "the server that the file is for"}, {"cookie", "FILE", "a file with a sign-in, such as login --print writes"},
+				{"cache", "SIZE", "how much the copies may take, as with cache size"}, {"none", "", "begin with no library on"}, {"others", "", "let everybody on this computer read the folder"}}, (*app).foreground},
 		{"Drive", "folder", "[PATH]", "show or change where the libraries appear", "", nil, (*app).folder},
 		{"Drive", "cache", "[clear | size SIZE]", "show, limit or delete the copies on this disk",
 			"What was read once opens again without SharePoint. When the limit is reached, the least recently used copies are deleted first.\n\n  spoondrive cache size 10G\n  spoondrive cache clear", nil, (*app).cache},
@@ -379,56 +380,4 @@ func (a *app) serve([]string) error {
 		return &problem{code: service.RunningCode, text: err.Error()}
 	}
 	return err
-}
-
-// paste reads a sign-in from the standard input: all that was piped in, or what somebody pastes.
-func (a *app) paste(host string) (string, error) {
-	fd := int(a.stdin.Fd())
-	was, err := unix.IoctlGetTermios(fd, unix.TCGETS)
-	if err != nil {
-		// No terminal. A cookie is a few kilobytes, and more is a mistake.
-		data, err := io.ReadAll(io.LimitReader(a.stdin, 1<<20))
-		return string(data), err
-	}
-	// It is as good as a password, so it does not show. And a terminal that puts lines together
-	// drops what is longer than 4,095 characters, which such a header can be.
-	quiet := *was
-	quiet.Lflag &^= unix.ECHO | unix.ICANON
-	quiet.Cc[unix.VMIN], quiet.Cc[unix.VTIME] = 1, 0
-	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &quiet); err != nil {
-		return "", err
-	}
-	defer unix.IoctlSetTermios(fd, unix.TCSETS, was)
-	fmt.Fprintf(a.err, "Paste the Cookie header of %s and press Enter. It is not shown.\n", bare(host))
-	pieces := make(chan string)
-	go func() {
-		defer close(pieces)
-		for buf := make([]byte, 4096); ; {
-			n, err := a.stdin.Read(buf)
-			if err != nil {
-				return
-			}
-			pieces <- string(buf[:n])
-		}
-	}()
-	text := ""
-	for {
-		// A paste can have several lines. It is over when nothing follows after the end of one.
-		var over <-chan time.Time
-		if strings.HasSuffix(text, "\n") && strings.TrimSpace(text) != "" {
-			over = time.After(300 * time.Millisecond)
-		}
-		select {
-		case piece, more := <-pieces:
-			before, _, ended := strings.Cut(piece, "\x04")
-			text += before
-			if !more || ended || len(text) > 1<<20 {
-				return text, nil
-			}
-		case <-over:
-			return text, nil
-		case <-a.ctx.Done():
-			return "", a.ctx.Err()
-		}
-	}
 }

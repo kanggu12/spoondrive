@@ -142,15 +142,23 @@ func (s *Sessions) renew(host, sent string, fresh map[string]string) error {
 }
 
 var (
-	// named finds the two sign-in cookies in a header or a copied request.
-	named = regexp.MustCompile(`\b(FedAuth|rtFa)=([A-Za-z0-9+/=%_.\-]+)`)
+	// named finds the two sign-in cookies in a header or a copied request. The second form is that of
+	// a request copied for PowerShell.
+	named = regexp.MustCompile(`\b(FedAuth|rtFa)(?:=|"\s*,\s*")([A-Za-z0-9+/=%_.\-]+)`)
+	// to finds the server that a copied request went to. Further addresses follow in its headers.
+	to = regexp.MustCompile(`(?s)^\s*(?:curl\s[^:]*?|.*?-Uri\s+)?['"]?(https?://[^\s'"/?#]+)`)
 	// bare is the value of FedAuth copied on its own. It is Base64 of a text that starts with a
 	// byte order mark, hence the same four letters each time.
 	bare = regexp.MustCompile(`^77u/[A-Za-z0-9+/=%]{100,}$`)
 )
 
-// CookieFrom finds the sign-in cookies in a text: a Cookie header, or the value of FedAuth alone.
-func CookieFrom(text string) (string, error) {
+// CookieFrom finds the sign-in cookies in a text, and the server that they are for when the text says
+// so. It is a request that was copied out of a browser, a Cookie header, the value of FedAuth alone,
+// or what Written made.
+func CookieFrom(text string) (cookie, host string, err error) {
+	// A request copied for the command line of Windows has these in front of every sign, and none of
+	// what is looked for here has one of its own.
+	text = strings.ReplaceAll(text, "^", "")
 	found := map[string]string{}
 	for _, m := range named.FindAllStringSubmatch(text, -1) {
 		found[m[1]] = m[2]
@@ -161,11 +169,21 @@ func CookieFrom(text string) (string, error) {
 		found["FedAuth"] = value
 	}
 	if found["FedAuth"] == "" {
-		return "", errors.New("the text has no FedAuth in it. Copy the whole value of Cookie, from a request to SharePoint")
+		return "", "", ErrNotInIt
 	}
-	cookie := "FedAuth=" + found["FedAuth"]
+	if m := to.FindStringSubmatch(text); m != nil {
+		// What is no server is no reason to refuse the cookies.
+		host, _ = ParseHost(m[1])
+	}
+	cookie = "FedAuth=" + found["FedAuth"]
 	if found["rtFa"] != "" {
 		cookie += "; rtFa=" + found["rtFa"]
 	}
-	return cookie, nil
+	return cookie, host, nil
 }
+
+// ErrNotInIt means that a text has no sign-in.
+var ErrNotInIt = errors.New("there is no sign-in to SharePoint in this text")
+
+// Written puts a sign-in into one line for CookieFrom on another computer.
+func Written(host, cookie string) string { return host + " " + cookie + "\n" }

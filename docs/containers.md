@@ -8,27 +8,37 @@ shell.
 
 ```sh
 docker run -d --name spoondrive --restart unless-stopped \
-  --device /dev/fuse --cap-drop ALL --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
+  --device /dev/fuse --cap-drop ALL --cap-add SYS_ADMIN --cap-add DAC_OVERRIDE --security-opt apparmor=unconfined \
   -v spoondrive:/data -v /srv/spoondrive:/mnt:rshared \
   ghcr.io/kanggu12/spoondrive
 
-docker exec -it spoondrive spoondrive login contoso.sharepoint.com --stdin
+docker exec -it spoondrive spoondrive login
 docker exec spoondrive spoondrive on finance/documents
 
 ls /srv/spoondrive/SharePoint/Finance/Documents
 ```
 
-`login` asks for the Cookie header of a browser that is signed in: [how to copy it](install.md#a-server-without-a-screen). All
-other [commands](commands.md) work the same way, after `docker exec spoondrive`.
+`login` says how to bring the sign-in from the browser of any computer, and waits for it. From a computer with spoondrive one line does
+it, also for a container on a server:
+
+```sh
+spoondrive login --print | docker exec -i spoondrive spoondrive login --stdin
+spoondrive login --print | ssh server docker exec -i spoondrive spoondrive login --stdin
+```
+
+All other [commands](commands.md) work after `docker exec spoondrive` too. A newer release is a `docker pull`, `docker rm -f spoondrive` and
+the first command again: the sign-in and what is on are in the volume.
 
 | Part | What it is for |
 |:---|:---|
 | `--device /dev/fuse`, `--cap-add SYS_ADMIN` | mounting |
+| `--cap-add DAC_OVERRIDE` | a folder of the host that belongs to somebody else than root |
 | `--security-opt apparmor=unconfined` | Debian and Ubuntu, where AppArmor forbids it to every container |
 | `-v spoondrive:/data` | the settings, the sign-in and the copies |
 | `-v /srv/spoondrive:/mnt:rshared` | the folder of the host. `rshared` lets it show what the container mounts |
 
-The host has to be Linux. Docker Desktop runs containers in a machine of its own, and what they mount does not get out of it.
+The host has to be Linux. Docker Desktop runs containers in a machine of its own, and what they mount does not get out of it. On a
+system without systemd Docker can say that the folder "is not a shared mount", and `sudo mount --make-rshared /` before it helps.
 
 ## Compose
 
@@ -38,7 +48,7 @@ The host has to be Linux. Docker Desktop runs containers in a machine of its own
 curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.1.0/compose.yaml
 docker compose up -d
 
-docker compose exec spoondrive spoondrive login contoso.sharepoint.com --stdin
+docker compose exec spoondrive spoondrive login
 docker compose exec spoondrive spoondrive on finance/documents
 ```
 
@@ -56,14 +66,20 @@ The command can bring the sign-in and the libraries with it, and then nobody has
 
 ```sh
 docker run -d --name spoondrive --restart unless-stopped \
-  --device /dev/fuse --cap-drop ALL --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
+  --device /dev/fuse --cap-drop ALL --cap-add SYS_ADMIN --cap-add DAC_OVERRIDE --security-opt apparmor=unconfined \
   -v spoondrive:/data -v /srv/spoondrive:/mnt:rshared -v /etc/spoondrive:/etc/spoondrive:ro \
   ghcr.io/kanggu12/spoondrive \
   run --others --server contoso.sharepoint.com --cookie /etc/spoondrive/cookie finance/documents design/assets
 ```
 
-`/etc/spoondrive/cookie` has the Cookie header in it. When the sign-in runs out, put a new one into the file, and the drive takes
-it within seconds. [`spoondrive run`](commands.md#spoondrive-run) has all options. In `compose.yaml` two lines with `#` in front do the
+`/etc/spoondrive/cookie` has the sign-in in it. This makes the file on a computer with a browser:
+
+```sh
+spoondrive login --print > cookie
+```
+
+Without spoondrive there, it is the request that [the browser copies](install.md#a-server-without-a-screen). When the sign-in runs out, put
+a new one into the file, and the drive takes it within seconds. [`spoondrive run`](commands.md#spoondrive-run) has all options. In `compose.yaml` two lines with `#` in front do the
 same: take the `#` away, put in your server and libraries, and the file goes to `sign-in/cookie` beside it.
 
 ## Other containers
@@ -88,23 +104,25 @@ services:
 
 ## How it stands
 
-Docker shows the container as healthy when it is signed in and every library can be read. `docker logs spoondrive` says what
+Docker shows the container as healthy when it is signed in and none of its libraries is missing. `docker logs spoondrive` says what
 happened, and `docker exec spoondrive spoondrive status` what is being read.
 
 ## Kubernetes
 
-The Helm chart runs the drive on every node, for Kubernetes 1.25 or newer with Helm 3.14 or newer or Helm 4. Pods read the
+The Helm chart runs the drive on every Linux node that takes any pod, for Kubernetes 1.25 or newer with Helm 3.14 or newer or Helm 4. Pods read the
 libraries through a volume claim.
 
-1. Put the Cookie header of a browser that is signed in ([how to copy it](install.md#a-server-without-a-screen)) into a file named
-   `cookie`, and the file into a Secret:
+1. Sign in, and put the sign-in into a Secret:
 
 ```sh
 kubectl create namespace spoondrive
-kubectl create secret generic sharepoint --namespace spoondrive --from-file=cookie
+spoondrive login --print | kubectl create secret generic sharepoint --namespace spoondrive --from-file=cookie=/dev/stdin
 ```
 
-2. Say what to show, and to which namespaces, in `values.yaml`:
+   Without spoondrive on that computer, save the request that [the browser copies](install.md#a-server-without-a-screen) as `cookie`, and
+   end the second line with `--from-file=cookie`.
+
+2. Say what to show, and to which namespaces, in `values.yaml`. These namespaces have to be there:
 
 ```yaml
 server: contoso.sharepoint.com
@@ -144,16 +162,26 @@ spec:
 ```
 
 `HostToContainer` gives a pod that is running the libraries back when the drive was updated or restarted. A file that was open
-meanwhile has to be opened again.
+meanwhile has to be opened again. Kubernetes lets a pod with root that leaves out `readOnly` write into the folder on the node, and a
+file there keeps the drive from its next start.
 
 ### A new sign-in
 
-When the sign-in runs out, the pods of the drive are not ready any more, and their log says so. Put a new header into the
-Secret. The nodes take it within two minutes, and nothing restarts:
+When the sign-in runs out, the pods of the drive are not ready any more, and their log says so. Put a new one into the Secret.
+The nodes take it within two minutes, and nothing restarts:
 
 ```sh
-kubectl create secret generic sharepoint --namespace spoondrive --from-file=cookie --dry-run=client -o yaml | kubectl apply -f -
+spoondrive login --print | kubectl create secret generic sharepoint --namespace spoondrive --from-file=cookie=/dev/stdin \
+  --dry-run=client -o yaml | kubectl apply -f -
 ```
+
+### A new release
+
+```sh
+helm upgrade spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version X.Y.Z --namespace spoondrive -f values.yaml
+```
+
+The nodes change one after the other. Programs that read get an error for a moment, and the libraries are back within seconds.
 
 ### What it may do
 

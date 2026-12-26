@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/config"
@@ -36,6 +38,9 @@ const (
 // is what a container runs, and all other commands work beside it.
 func (a *app) foreground(words []string) error {
 	k := &keeper{names: words, file: a.flags["cookie"]}
+	if a.has("none") && len(words) > 0 {
+		return &problem{code: misused, text: "--none and names do not go together", try: "spoondrive help run"}
+	}
 	if len(words) > 0 {
 		if err := filled("run", words); err != nil {
 			return err
@@ -51,24 +56,46 @@ func (a *app) foreground(words []string) error {
 	if a.has("server") != a.has("cookie") {
 		return &problem{code: misused, text: "--server and --cookie go together", try: "spoondrive help run"}
 	}
+	size := int64(0)
 	if a.has("cache") {
-		size, err := parseSize(a.flags["cache"])
-		if err != nil {
+		var err error
+		if size, err = parseSize(a.flags["cache"]); err != nil {
 			return &problem{code: misused, text: err.Error(), try: "spoondrive help run"}
 		}
-		if _, err := config.Change(a.places, func(c *config.Config) error { c.Copies = size; return nil }); err != nil {
-			return err
+	}
+	// This waits until no other drive runs, which would go by it.
+	settings := func(c *config.Config) error {
+		if size > 0 {
+			c.Copies = size
 		}
+		if a.has("none") || len(words) > 0 {
+			// What was taken out of the list goes at once, also while others in it cannot be looked up.
+			c.On = slices.DeleteFunc(c.On, func(l config.Library) bool {
+				return !slices.ContainsFunc(words, func(name string) bool { return mayMean(name, l) })
+			})
+		}
+		return nil
 	}
 	if err := a.possible(); err != nil {
 		return err
 	}
 	k.log = service.OpenLog(a.places.Log())
-	k.log.Out = a.out
+	out := newLines(a.out)
+	defer out.end()
+	k.log.Out = out
+	// The terminal is closed, or whoever read the output is gone. The folder comes off in order all the
+	// same. nohup has the first of the two ignored already.
+	signal.Ignore(syscall.SIGPIPE)
+	if !signal.Ignored(syscall.SIGHUP) {
+		var release func()
+		a.ctx, release = signal.NotifyContext(a.ctx, syscall.SIGHUP)
+		defer release()
+	}
 	// What the commands say to a person has nobody to read it here.
 	quiet := *a
 	quiet.ui = &ui{out: io.Discard, err: io.Discard, now: time.Now}
 	quiet.flags = map[string]string{}
+	quiet.alone = true
 	ctx, stop := context.WithCancel(a.ctx)
 	quiet.ctx = ctx
 	k.app = &quiet
@@ -76,13 +103,57 @@ func (a *app) foreground(words []string) error {
 
 	var done sync.WaitGroup
 	done.Go(k.keep)
-	err := service.Run(ctx, a.places, service.Options{Log: k.log, Others: a.has("others"), Missing: k.stillMissing, Ask: ask})
+	err := service.Run(ctx, a.places, service.Options{Log: k.log, Others: a.has("others"), Missing: k.stillMissing, Settings: settings, Ask: ask})
 	stop()
 	done.Wait()
 	if errors.Is(err, service.ErrRunning) {
 		return &problem{code: service.RunningCode, text: err.Error(), try: "spoondrive down"}
 	}
 	return err
+}
+
+// mayMean says whether a name can be that of a library, as far as that is known without looking it up.
+func mayMean(name string, l config.Library) bool {
+	if !sharepoint.IsAddress(name) {
+		return len(config.Match([]config.Known{{Library: l}}, name)) > 0
+	}
+	host, err := sharepoint.ParseHost(sharepoint.Full(name))
+	return err == nil && host == l.Host
+}
+
+// lines writes to an output that may stop to take anything, as a terminal does after Ctrl-S. The
+// drive goes on meanwhile, and what does not fit any more is in the log only.
+type lines struct {
+	waiting chan string
+	written chan struct{}
+}
+
+func newLines(to io.Writer) *lines {
+	l := &lines{waiting: make(chan string, 256), written: make(chan struct{})}
+	go func() {
+		defer close(l.written)
+		for text := range l.waiting {
+			_, _ = io.WriteString(to, text)
+		}
+	}()
+	return l
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	select {
+	case l.waiting <- string(p):
+	default:
+	}
+	return len(p), nil
+}
+
+// end waits for the last lines, unless nobody takes them.
+func (l *lines) end() {
+	close(l.waiting)
+	select {
+	case <-l.written:
+	case <-time.After(time.Second):
+	}
 }
 
 // keeper signs in with a file and switches libraries on, for as long as the drive runs.
@@ -159,7 +230,25 @@ func (k *keeper) keep() {
 
 // given is the file that says which sign-in was taken from outside. SharePoint renews a sign-in
 // that is in use, and after a new start the renewed one goes on, not the one that was given.
-func (k *keeper) given() string { return filepath.Join(k.places.State, "given") }
+//
+// It has a sum of what was taken in one line, and the server in the next. After a logout there is
+// "left" in front.
+func (a *app) given() string { return filepath.Join(a.places.State, "given") }
+
+const left = "left "
+
+// leftOnPurpose keeps a file that was taken from being taken again. Only something new in it signs in
+// after a logout.
+func (a *app) leftOnPurpose() error {
+	was, err := os.ReadFile(a.given())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || strings.HasPrefix(string(was), left) {
+		return err
+	}
+	return place.Write(a.given(), []byte(left+string(was)))
+}
 
 // enter signs in with the file, whenever there is something new in it.
 func (k *keeper) enter() {
@@ -173,10 +262,26 @@ func (k *keeper) enter() {
 		}
 		return
 	}
-	sum := sha256.Sum256([]byte(k.host + "\n" + text))
-	name := hex.EncodeToString(sum[:])
-	if was, err := os.ReadFile(k.given()); err == nil && string(was) == name {
-		if _, err := k.sessions().Cookie(k.host); !errors.Is(err, sharepoint.ErrNoSession) {
+	sum := sha256.Sum256([]byte(text))
+	name := hex.EncodeToString(sum[:]) + "\n" + k.host
+	was, err := os.ReadFile(k.given())
+	if _, before, _ := strings.Cut(string(was), "\n"); before != "" && before != k.host {
+		// It was started for another server until now, and what came from that one goes.
+		if err := errors.Join(k.leave(before), os.Remove(k.given())); err != nil {
+			k.log.Say("Not signed out of %s: %v", bare(before), err)
+			return
+		}
+		k.log.Say("Signed out of %s", bare(before))
+	}
+	if err == nil && string(was) == left+name {
+		return
+	}
+	if err == nil && string(was) == name {
+		// It was taken, and what became of it since is newer. When that is gone or damaged, the file
+		// is good for it once more.
+		_, err := k.sessions().Cookie(k.host)
+		c, cerr := config.Load(k.places)
+		if err == nil && cerr == nil && slices.ContainsFunc(c.Accounts, func(one config.Account) bool { return one.Host == k.host }) {
 			return
 		}
 	}
@@ -202,9 +307,12 @@ func (k *keeper) enter() {
 
 // take signs in with a Cookie header.
 func (k *keeper) take(text string) (sharepoint.Person, error) {
-	cookie, err := sharepoint.CookieFrom(text)
+	cookie, host, err := sharepoint.CookieFrom(text)
 	if err != nil {
 		return sharepoint.Person{}, fmt.Errorf("%s: %w", k.file, err)
+	}
+	if host != "" && host != k.host {
+		return sharepoint.Person{}, fmt.Errorf("the sign-in in %s is for %s, and not for %s", k.file, bare(host), bare(k.host))
 	}
 	who, err := sharepoint.Try(k.ctx, k.host, cookie, version.Version)
 	if errors.Is(err, drive.ErrSignedOut) {
@@ -218,11 +326,15 @@ func (k *keeper) take(text string) (sharepoint.Person, error) {
 
 // read returns a small file. A cookie is a few kilobytes, and more is a mistake.
 func read(name string) (string, error) {
-	f, err := os.Open(name)
+	// A pipe would keep whoever opens it waiting for its other end.
+	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
+	if i, err := f.Stat(); err != nil || !i.Mode().IsRegular() {
+		return "", errors.Join(fmt.Errorf("%s is not a file", name), err)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, 1<<20))
 	return string(data), err
 }

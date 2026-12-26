@@ -39,7 +39,7 @@ func (a *app) home() error {
 
 // colours of the states.
 var colours = map[string]string{service.Good: plain, service.On: green, service.Reading: green, service.SignedOut: red,
-	service.Offline: yellow, service.Resting: yellow, service.Down: dim}
+	service.Offline: yellow, service.Resting: yellow, service.Checking: yellow, service.Down: dim}
 
 // check says whether the drive is up, and with ready also whether everything can be read. It is what
 // Docker and Kubernetes ask.
@@ -58,7 +58,7 @@ func (a *app) check(ready bool) error {
 		return &problem{code: failed, text: "nobody is signed in"}
 	}
 	for _, one := range st.Accounts {
-		if one.State == service.SignedOut || one.State == service.Offline {
+		if one.State != service.Good && one.State != service.Resting {
 			return &problem{code: failed, text: bare(one.Host) + ": " + one.State}
 		}
 	}
@@ -102,6 +102,8 @@ func (a *app) status([]string) error {
 			}
 		case service.Offline:
 			a.line("Account", plain, who+a.paint(yellow, "  not responding. Files already on this disk still open"))
+		case service.Checking:
+			a.line("Account", plain, who+a.paint(yellow, "  asking whether the sign-in still works"))
 		case service.Resting:
 			a.line("Account", plain, who+a.paint(yellow, fmt.Sprintf("  asked for a pause. Reading continues in %d s", one.Wait)))
 		default:

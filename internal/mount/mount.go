@@ -128,7 +128,9 @@ func (m *Mount) Wait() { m.server.Wait() }
 // Prepare makes sure that the folder is there and can be used. Only the one service that runs may
 // call it.
 func Prepare(folder string) error {
-	if _, err := Clean(folder); err != nil {
+	if _, err := Clean(folder); errors.Is(err, ErrTaken) {
+		return err
+	} else if err != nil {
 		return fmt.Errorf("the folder of the last run is still there: %w", err)
 	}
 	if err := Usable(folder); err != nil {
@@ -138,12 +140,32 @@ func Prepare(folder string) error {
 	return os.MkdirAll(real(folder), 0o755)
 }
 
+// ErrTaken means that a drive that works is on the folder, and that it is not ours.
+var ErrTaken = errors.New("another drive of spoondrive is on this folder")
+
+// alive says whether somebody answers for the folder. The question is one that the kernel hands on
+// each time, where it would answer others by itself for a while.
+func alive(folder string) bool {
+	answer := make(chan error, 1)
+	go func() { var s syscall.Statfs_t; answer <- syscall.Statfs(real(folder), &s) }()
+	select {
+	case err := <-answer:
+		return err == nil
+	case <-time.After(2 * time.Second):
+		// Somebody is there, and hangs.
+		return true
+	}
+}
+
 // Clean takes off what a service left that died. It answers no more, and hides the folder. The
 // result says whether there was anything.
 func Clean(folder string) (bool, error) {
 	found := false
 	// Each service that died may have left its own on top of the one before.
 	for On(folder) == kind {
+		if alive(folder) {
+			return found, ErrTaken
+		}
 		if err := detach(folder); err != nil {
 			return found, err
 		}

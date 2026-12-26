@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -155,11 +156,25 @@ func (a *app) list(all []config.Known, c config.Config) {
 }
 
 func (a *app) json(v any) error {
-	e := json.NewEncoder(a.out)
+	var text strings.Builder
+	e := json.NewEncoder(&text)
 	e.SetIndent("", "  ")
 	// Names have '&' in them, and this is not for a web page.
 	e.SetEscapeHTML(false)
-	return e.Encode(v)
+	if err := e.Encode(v); err != nil {
+		return err
+	}
+	// JSON allows these as they are, and a terminal can take them for commands.
+	safe := strings.Builder{}
+	for _, r := range text.String() {
+		if r >= 0x7f && r < 0xa0 {
+			fmt.Fprintf(&safe, "\\u%04x", r)
+		} else {
+			safe.WriteRune(r)
+		}
+	}
+	_, err := io.WriteString(a.out, safe.String())
+	return err
 }
 
 // filled makes sure that every name has something in it. An empty one is mostly a variable that
@@ -362,6 +377,9 @@ func (a *app) address(raw string) (config.Library, error) {
 	}
 	s := a.server(host)
 	if s.SignedOut() {
+		if a.alone {
+			return none, &problem{code: needLogin, text: "nobody is signed in to " + bare(host), try: "spoondrive login"}
+		}
 		if _, err := a.signIn(host); err != nil {
 			return none, err
 		}

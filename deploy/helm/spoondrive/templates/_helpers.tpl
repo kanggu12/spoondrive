@@ -13,8 +13,8 @@
 {{- end -}}
 
 {{- define "spoondrive.selectorLabels" -}}
-app.kubernetes.io/name: {{ default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
-app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/name: {{ default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" | quote }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end -}}
 
 {{- define "spoondrive.labels" -}}
@@ -38,4 +38,14 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- else -}}
 {{- default "default" .Values.serviceAccount.name -}}
 {{- end -}}
+{{- end -}}
+
+{{/* The name of the volume for a namespace, from a list of the full name and the namespace. A name
+that is cut ends with a sum of all of it, so that no two are the same. */}}
+{{- define "spoondrive.volume" -}}
+{{- $all := join "-" . -}}
+{{- if gt (len $all) 63 -}}
+{{- $all = printf "%s-%s" ($all | trunc 54 | trimSuffix "-") (sha256sum $all | trunc 8) -}}
+{{- end -}}
+{{- $all | quote -}}
 {{- end -}}

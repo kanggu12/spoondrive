@@ -71,7 +71,8 @@ func Find(given string) (Browser, error) {
 		}
 		return b, nil
 	}
-	if OnWSL() {
+	// Whoever came over the network does not see the screen of Windows.
+	if OnWSL() && os.Getenv("SSH_CONNECTION") == "" {
 		// The browsers of Windows know the account that Windows itself is signed in with, and
 		// their windows look like all others there. The default one comes first.
 		if b, ok := windowsDefault(); ok {

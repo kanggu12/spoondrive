@@ -5,7 +5,7 @@
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: {{ printf "%s-%s" $name . | trunc 63 | trimSuffix "-" }}
+  name: {{ include "spoondrive.volume" (list $name .) }}
   labels:
     {{- include "spoondrive.labels" $ | nindent 4 }}
 spec:
@@ -16,22 +16,22 @@ spec:
   persistentVolumeReclaimPolicy: Retain
   storageClassName: ""
   claimRef:
-    namespace: {{ . }}
-    name: {{ $name }}
+    namespace: {{ . | quote }}
+    name: {{ $name | quote }}
   hostPath:
-    path: {{ $.Values.folder }}
+    path: {{ $.Values.folder | quote }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ $name }}
-  namespace: {{ . }}
+  name: {{ $name | quote }}
+  namespace: {{ . | quote }}
   labels:
     {{- include "spoondrive.labels" $ | nindent 4 }}
 spec:
   accessModes: [ReadOnlyMany]
   storageClassName: ""
-  volumeName: {{ printf "%s-%s" $name . | trunc 63 | trimSuffix "-" }}
+  volumeName: {{ include "spoondrive.volume" (list $name .) }}
   resources:
     requests:
       storage: 1Ti

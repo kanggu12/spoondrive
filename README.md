@@ -87,9 +87,9 @@ $ spoondrive
   Design/Assets      reading  15.6 MB/s
   Finance/Documents  reading     8 MB/s
 
-  FILE                        PARTS                     READ  BY
-  Assets/film.mp4             █████▒░░░░░░░░░░  78 of 240 MB  mpv
-  Documents/2026 budget.xlsx  ░░░▒██████▒░░░░▒   40 of 88 MB  soffice.bin
+  FILE                                PARTS                     READ  BY
+  Design/Assets/film.mp4              █████▒░░░░░░░░░░  78 of 240 MB  mpv
+  Finance/Documents/2026 budget.xlsx  ░░░▒██████▒░░░░▒   40 of 88 MB  soffice.bin
 ```
 
 PARTS is the file from its start to its end, filled where it was read.
@@ -119,8 +119,9 @@ As of December 2026.
 
 ## What it runs on
 
-Linux with FUSE 3 on x64 or arm64, as an ordinary user. The sign-in needs Chrome, Edge, Chromium, Brave or Vivaldi; a server without a
-screen can [take it from another computer](docs/install.md#a-server-without-a-screen). It is for SharePoint Online, and works
+Linux with FUSE 3 on x64 or arm64, as an ordinary user. The sign-in window needs Chrome, Edge, Chromium, Brave or Vivaldi. A server without a
+screen needs none of them: there `spoondrive login` [takes the sign-in from the browser of another
+computer](docs/install.md#a-server-without-a-screen). It is for SharePoint Online, and works
 where the company lets you open SharePoint in the browser of the computer you use.
 
 ## Documentation

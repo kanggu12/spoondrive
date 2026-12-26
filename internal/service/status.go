@@ -14,6 +14,7 @@ const (
 	SignedOut = "signed out"
 	Offline   = "offline"
 	Resting   = "waiting"
+	Checking  = "checking"
 	On        = "on"
 	Reading   = "reading"
 	Down      = "down"
@@ -30,6 +31,8 @@ type Status struct {
 	Accounts  []Account `json:"accounts"`
 	Libraries []Library `json:"libraries"`
 	Copies    Copies    `json:"copies"`
+	// Foreground is whether it runs under whatever started it, as in a container.
+	Foreground bool `json:"foreground,omitempty"`
 	// Missing are the names that the service was started with and that are not on yet.
 	Missing []string `json:"missing,omitempty"`
 }

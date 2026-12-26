@@ -44,6 +44,21 @@ one() {
       refused "folder" $least --set folder=/
       # shellcheck disable=SC2086
       refused "cache" $least --set cache=10
+      # shellcheck disable=SC2086
+      refused "cache" $least --set cache=0G
+      # As a part of another chart, with a condition on it.
+      # shellcheck disable=SC2086
+      helm template spoondrive "$chart" $least --set enabled=true >/dev/null
+      # Names that are cut stay different.
+      # shellcheck disable=SC2086
+      two=$(helm template customer-documents-production-europe-west "$chart" $least --set "claims={customer-reports-staging-1,customer-reports-staging-2}" | grep -c "^  volumeName: ")
+      # shellcheck disable=SC2086
+      names=$(helm template customer-documents-production-europe-west "$chart" $least --set "claims={customer-reports-staging-1,customer-reports-staging-2}" | grep "^  volumeName: " | sort -u | wc -l)
+      if [ "$two $names" != "2 2" ]; then echo "two namespaces share a volume" >&2; exit 1; fi
+      # Everything that can be a number stays a text. kubeconform looks at the outcome below.
+      # shellcheck disable=SC2086
+      helm template 42 "$chart" --namespace 2026 --set-string "server=contoso.sharepoint.com,cookie.existingSecret=0123,cookie.key=123,folder=/srv/my files #1" \
+        --set-string "claims={123},priorityClassName=1" >/out/numbers.yaml
       helm package "$chart" --version 9.8.7 --app-version 9.8.7 --destination /tmp >/dev/null
       # shellcheck disable=SC2086
       helm template spoondrive /tmp/spoondrive-9.8.7.tgz $least | grep -q "image: \"ghcr.io/kanggu12/spoondrive:9.8.7\""

@@ -10,7 +10,7 @@ spoondrive {{ .Values.image.tag | default .Chart.AppVersion }} is installed as {
      kubectl logs -n {{ .Release.Namespace }} daemonset/{{ $name }}
 {{- if not .Values.libraries }}
 
-   libraries is empty, so none is on. These are there:
+   libraries is empty, so none is on. The names of all that are there:
 
      kubectl exec -n {{ .Release.Namespace }} daemonset/{{ $name }} -- spoondrive ls
 {{- end }}

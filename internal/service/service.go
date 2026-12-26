@@ -76,6 +76,8 @@ type Options struct {
 	Others bool
 	// Missing returns the names that should be on and are not.
 	Missing func() []string
+	// Settings changes the settings before anything starts, once it is sure that no other service runs.
+	Settings func(*config.Config) error
 	// Ask is how often a server is asked whether the sign-in still holds, or 0 for not at all. A
 	// person finds out by reading, and what looks after a container cannot.
 	Ask time.Duration
@@ -106,6 +108,11 @@ func Run(ctx context.Context, p place.Places, o Options) error {
 	// where the socket is, and means nothing once the service is gone.
 	if err := errors.Join(lock.Truncate(0), writeAt(lock, p.Socket)); err != nil {
 		return err
+	}
+	if o.Settings != nil {
+		if _, err := config.Change(p, o.Settings); err != nil {
+			return err
+		}
 	}
 	if err := run(ctx, p, log, o); err != nil {
 		log.Say("The drive did not start: %v", err)
@@ -171,6 +178,7 @@ func run(ctx context.Context, p place.Places, log *Log, o Options) error {
 
 	gone := make(chan struct{})
 	go func() { s.folder.Wait(); close(gone) }()
+	s.watch(ctx)
 	watch := time.NewTicker(2 * time.Second)
 	defer watch.Stop()
 	for {
@@ -289,6 +297,8 @@ func (s *service) state(host string) (string, time.Duration) {
 		return Resting, c.Resting()
 	case c.Offline():
 		return Offline, 0
+	case s.ask > 0 && !c.Asked():
+		return Checking, 0
 	}
 	return Good, 0
 }
@@ -302,13 +312,14 @@ func (s *service) watch(ctx context.Context) {
 	}
 	for host, c := range s.servers {
 		state, wait := s.state(host)
-		// Nobody may be reading, and then nothing else would find out that it is back.
-		if ago := time.Since(s.probed[host]); state == Offline && ago > 15*time.Second || state == Good && s.ask > 0 && ago > s.ask {
+		// Nobody may be reading, and then nothing else would find out that it is back, or that a sign-in
+		// was refused for a moment only.
+		if ago := time.Since(s.probed[host]); state == Offline && ago > 15*time.Second || s.ask > 0 && ago > s.ask {
 			s.probed[host] = time.Now()
 			go c.Me(ctx, "")
 		}
 		was, known := s.states[host]
-		if was == state || !known && state == Good {
+		if was == state || state == Checking || !known && state == Good {
 			continue
 		}
 		s.states[host] = state
@@ -336,7 +347,7 @@ func (s *service) status() Status {
 	st := Status{Version: version.Version, Commit: version.Commit, Running: true, Since: s.since, Folder: s.config.Folder,
 		Copies: Copies{Folder: s.places.Copies, Bytes: has, Limit: limit}, Accounts: []Account{}, Libraries: []Library{}}
 	if s.missing != nil {
-		st.Missing = s.missing()
+		st.Foreground, st.Missing = true, s.missing()
 	}
 	states := map[string]string{}
 	for _, a := range s.config.Accounts {
@@ -454,7 +465,8 @@ func (c *Client) ask(method, path string, into any) error {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
+		// The last is a path that is too long for the system, and no service can be there.
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EINVAL) {
 			return ErrDown
 		}
 		var slow net.Error
@@ -556,6 +568,11 @@ func (c *Client) process() (int, error) {
 	}
 	if asked != nil {
 		return 0, asked
+	}
+	// 0 is a process that cannot be seen from here, such as one in a container. As a number for a
+	// signal it would mean the caller and all beside it.
+	if who.Pid <= 0 {
+		return 0, errors.New("the drive runs in another container and does not answer")
 	}
 	return int(who.Pid), nil
 }

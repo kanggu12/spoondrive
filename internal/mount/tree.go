@@ -125,7 +125,11 @@ func (s *shelf) Readdir(context.Context) (fs.DirStream, syscall.Errno) {
 	for _, name := range s.tree.names(s.site) {
 		ino := drive.Number("site", name)
 		if s.site != "" {
-			l, _ := s.tree.library(s.site, name)
+			l, found := s.tree.library(s.site, name)
+			if !found {
+				// Switched off since the line above.
+				continue
+			}
 			ino = l.Drive.Number("", drive.Entry{Folder: true})
 		}
 		all = append(all, fuse.DirEntry{Name: name, Mode: syscall.S_IFDIR, Ino: ino})

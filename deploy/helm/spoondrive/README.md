@@ -6,28 +6,28 @@ it on every node of a cluster, and pods read the libraries through a volume clai
 
 ```sh
 kubectl create namespace spoondrive
-kubectl create secret generic sharepoint --namespace spoondrive --from-file=cookie
+spoondrive login --print | kubectl create secret generic sharepoint --namespace spoondrive --from-file=cookie=/dev/stdin
 helm install spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version X.Y.Z --namespace spoondrive \
   --set server=contoso.sharepoint.com,cookie.existingSecret=sharepoint \
   --set 'libraries={finance/documents}' --set 'claims={apps}'
 ```
 
-The file `cookie` has the Cookie header of a browser that is signed in.
-[Containers and Kubernetes](https://github.com/kanggu12/spoondrive/blob/main/docs/containers.md#kubernetes) says how to copy it, how a
-pod uses the claim, and what to do when the sign-in runs out.
+The second line opens a browser window for the sign-in.
+[Containers and Kubernetes](https://github.com/kanggu12/spoondrive/blob/main/docs/containers.md#kubernetes) says how to do without
+spoondrive on your own computer, how a pod uses the claim, and what to do when the sign-in runs out.
 
 ## Values
 
 | Value | Default | What it sets |
 |:---|:---|:---|
 | `server` | | The address of SharePoint, such as `contoso.sharepoint.com`. Needed. |
-| `cookie.existingSecret` | | A Secret with the Cookie header. This or `cookie.value` is needed. |
+| `cookie.existingSecret` | | A Secret with the sign-in. This or `cookie.value` is needed. |
 | `cookie.key` | `cookie` | The key in that Secret. |
-| `cookie.value` | | The header itself, for which the chart makes a Secret. |
-| `libraries` | `[]` | What is on: names, parts of names that only one library has, or addresses. |
-| `claims` | `[]` | Namespaces that get a volume claim with the libraries, named as the release is. |
-| `folder` | `/srv/spoondrive` | The folder on every node in which the folder `SharePoint` appears. |
-| `state` | `/var/lib/spoondrive` | The folder on every node for the renewed sign-in and the copies. |
+| `cookie.value` | | The sign-in itself, for which the chart makes a Secret. |
+| `libraries` | `[]` | What is on, and nothing else: names, parts of names that only one library has, or addresses. |
+| `claims` | `[]` | Namespaces that get a volume claim with the libraries, named as the release is. They have to be there. |
+| `folder` | `/var/lib/spoondrive/mnt` | The folder on every node in which the folder `SharePoint` appears. |
+| `state` | `/var/lib/spoondrive/state` | The folder on every node for the renewed sign-in and the copies. |
 | `cache` | `5G` | How much of a node's disk the copies may take. |
 | `image.repository` | `ghcr.io/kanggu12/spoondrive` | The image. |
 | `image.tag` | | The release; empty is the one the chart came with. |
@@ -37,13 +37,17 @@ pod uses the claim, and what to do when the sign-in runs out.
 | `nameOverride` | | In place of `spoondrive` in the names and labels. |
 | `fullnameOverride` | | The whole name of everything the chart makes. |
 | `resources` | 20m CPU, 64 to 512 MiB | What the pod asks for and may use. Each library that is read keeps up to 32 MiB in memory. |
-| `nodeSelector`, `tolerations`, `affinity` | | On which nodes it runs. |
+| `nodeSelector` | `kubernetes.io/os: linux` | On which nodes it runs. |
+| `tolerations`, `affinity` | | The same. A node with a taint needs a toleration. |
 | `priorityClassName` | | The priority of the pods. |
 | `updateStrategy` | one node at a time | How the nodes get a new version. |
 | `podAnnotations`, `podLabels` | `{}` | More of these on the pods. |
 | `extraEnv` | `[]` | More variables, such as `HTTPS_PROXY`. |
 | `serviceAccount.create` | `true` | Make an account for the pods. They get no token for Kubernetes. |
 | `serviceAccount.name`, `serviceAccount.annotations` | | Its name and annotations. |
+
+A second release in the same cluster needs a `folder` and a `state` of its own. Kubernetes keeps the path of a volume as it was made, so
+a change of `folder` together with `claims` is a `helm uninstall` and an install.
 
 ## Removal
 

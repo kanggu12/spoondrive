@@ -128,6 +128,10 @@ release:
     owner: kanggu12
     name: spoondrive
   mode: replace
+  # A tag with a suffix is not what the install script takes.
+  prerelease: auto
+  # The job can run again after it failed halfway.
+  replace_existing_artifacts: true
   extra_files:
     - glob: build/installers/linux-installer.sh
       name_template: "{{ .ProjectName }}-{{ .Version }}-linux-installer.sh"

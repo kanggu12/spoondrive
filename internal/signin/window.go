@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -44,6 +45,12 @@ type reply struct {
 
 // ErrNoStart means that a browser ended or said nothing.
 var ErrNoStart = errors.New("the browser did not start")
+
+// NotStarted is ErrNoStart with the last line that the browser wrote, or "".
+type NotStarted struct{ Said string }
+
+func (e *NotStarted) Error() string { return ErrNoStart.Error() }
+func (e *NotStarted) Unwrap() error { return ErrNoStart }
 
 // ErrClosed means that the window was closed before the sign-in was done.
 var ErrClosed = errors.New("the window was closed before the sign-in was done")
@@ -114,7 +121,7 @@ func run(c *exec.Cmd, to io.WriteCloser, from io.Reader, said *tail) (*Window, e
 		if said.has("Missing X server") || said.has("cannot open display") {
 			return nil, ErrNoScreen
 		}
-		return nil, ErrNoStart
+		return nil, &NotStarted{said.last()}
 	}
 	return w, nil
 }
@@ -329,6 +336,21 @@ func (t *tail) Write(p []byte) (int, error) {
 		t.text = t.text[extra:]
 	}
 	return len(p), nil
+}
+
+// source is what Chromium writes in front: the process, the time and the line of its source.
+var source = regexp.MustCompile(`^\[[0-9:/.]+:[A-Z]+:[^\]]*\] *`)
+
+// last returns the last line, without what only its makers can read.
+func (t *tail) last() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	lines := strings.Split(strings.TrimSpace(string(t.text)), "\n")
+	last := source.ReplaceAllString(strings.TrimSpace(lines[len(lines)-1]), "")
+	if r := []rune(last); len(r) > 300 {
+		last = string(r[:300]) + "..."
+	}
+	return last
 }
 
 // has says whether a text is in it.

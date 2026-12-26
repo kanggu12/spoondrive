@@ -73,12 +73,14 @@ func (a *app) doctor([]string) error {
 	} else {
 		add("Folder", true, a.places.Short(c.Folder), "")
 	}
-	if service.Systemd() {
+	st, up := a.client.Status()
+	if up == nil && st.Foreground {
+		add("Start", true, "the drive is up for as long as spoondrive run is", "")
+	} else if service.Systemd() {
 		add("Start", true, "systemd keeps the drive up", "")
 	} else {
 		add("Start", true, "no systemd here. Run spoondrive up after each restart", "")
 	}
-	// Without a browser the sign-in comes from another computer, and the help says how.
 	again := "spoondrive login"
 	in := slices.ContainsFunc(c.Accounts, func(one config.Account) bool { return !a.server(one.Host).SignedOut() })
 	switch b, err := signin.Find(""); {
@@ -89,8 +91,9 @@ func (a *app) doctor([]string) error {
 	case errors.Is(err, signin.ErrNoBrowser):
 		again = installBrowser()
 		add("Browser", false, oneLine(err), again)
+	case errors.Is(err, signin.ErrNoScreen):
+		add("Browser", true, "none, and none is needed: without a screen the sign-in comes from another computer", "")
 	default:
-		again = "spoondrive help login"
 		add("Browser", false, oneLine(err), again)
 	}
 	free, err := space(a.places.Copies)
@@ -104,16 +107,15 @@ func (a *app) doctor([]string) error {
 	}
 
 	// What the drive itself says, and the servers.
-	st, err := a.client.Status()
 	switch {
-	case errors.Is(err, service.ErrDown):
+	case errors.Is(up, service.ErrDown):
 		if len(c.On) > 0 {
 			add("Drive", false, "down", "spoondrive up")
 		} else {
 			add("Drive", true, "down, and nothing is on", "")
 		}
-	case err != nil:
-		add("Drive", false, err.Error(), "spoondrive down --now")
+	case up != nil:
+		add("Drive", false, up.Error(), "spoondrive down --now")
 	case st.Older():
 		add("Drive", false, "another version still runs ("+st.Version+")", "spoondrive up")
 	default:

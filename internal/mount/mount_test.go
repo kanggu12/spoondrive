@@ -406,3 +406,38 @@ func TestAWaitDoesNotKeepTheFolder(t *testing.T) {
 	}
 	fake.Break(fakepoint.Faults{})
 }
+
+func TestASiteWhileItsLibraryGoes(t *testing.T) {
+	folder, m, _, all := setup(t)
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				m.Set(nil)
+				m.Set(all)
+			}
+		}
+	}()
+	for end := time.Now().Add(4 * time.Second); time.Now().Before(end); {
+		// It may be gone for a moment, and nothing else may come out of it.
+		if _, err := os.ReadDir(folder + "/Finance"); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	close(stop)
+	<-stopped
+}
+
+func TestTheDriveOfSomebodyElseStays(t *testing.T) {
+	folder, _, _, _ := setup(t)
+	if _, err := New(folder, false, nil); !errors.Is(err, ErrTaken) {
+		t.Errorf("a second drive on the folder: %v", err)
+	}
+	if _, err := os.ReadDir(folder + "/Finance"); err != nil {
+		t.Errorf("the first one: %v", err)
+	}
+}

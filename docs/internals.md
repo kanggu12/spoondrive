@@ -101,9 +101,12 @@ leaves there would otherwise be in the way of Docker and Kubernetes, which look 
 | `~/.config/spoondrive/config.json` | the settings: the folder, the limit of the copies, the accounts, what is on |
 | `~/.config/systemd/user/spoondrive.service` | how systemd starts it, while the drive is up |
 | `~/.local/state/spoondrive/sessions.json` | the cookies |
-| `~/.local/state/spoondrive/browser` | the browser profile. On WSL it is `%LOCALAPPDATA%\spoondrive\browser` on Windows |
+| `~/.local/state/spoondrive/browser` | the browser profile. On WSL it is `%LOCALAPPDATA%\spoondrive\browser` on Windows, and for the Chromium of Ubuntu `~/snap/chromium/common/spoondrive` |
 | `~/.local/state/spoondrive/libraries.json` | the libraries that were found last |
+| `~/.local/state/spoondrive/given` | a sum of what `run --cookie` took last, and the server it was for |
 | `~/.local/state/spoondrive/log` | the log, 2 MB of it at the most |
+| `~/.local/state/spoondrive/*lock` | keep two commands from writing at once, and two services from running |
+| `$XDG_RUNTIME_DIR/spoondrive/` | the socket on which the service listens. Without that folder it is beside the log |
 | `~/.cache/spoondrive/copies` | the copies |
 
 `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` move them, and `SPOONDRIVE_FOLDER` names another folder for a drive that

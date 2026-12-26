@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -190,5 +191,22 @@ func TestEveryCommandIsExplained(t *testing.T) {
 				t.Errorf("help %s: %q", c.name, line)
 			}
 		}
+	}
+}
+
+// TestJSONHasNoCommandsForTheTerminal writes a name with what some terminals take for one.
+func TestJSONHasNoCommandsForTheTerminal(t *testing.T) {
+	var out strings.Builder
+	a := &app{ui: &ui{out: &out}}
+	const name = "a\u009b31mb\u007f & ü"
+	if err := a.json(name); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(out.String()), `"a\u009b31mb\u007f & ü"`; got != want {
+		t.Errorf("%s, want %s", got, want)
+	}
+	var back string
+	if err := json.Unmarshal([]byte(out.String()), &back); err != nil || back != name {
+		t.Errorf("%q, %v", back, err)
 	}
 }

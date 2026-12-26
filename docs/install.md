@@ -72,21 +72,35 @@ systemd=true
 
 ## A server without a screen
 
-The sign-in needs a browser, and a server has none. Take it from a computer that has one:
+`spoondrive login` needs neither a window nor a browser there. It says what to do in the browser of any other computer, also one with
+Windows or macOS, and waits for the sign-in:
 
-1. Open your SharePoint in the browser, press F12 and choose the tab Network.
-2. Load the page again and click the first line, which has the address of the page.
-3. Under Request Headers, copy the value of `Cookie`.
-4. On the server, run this, paste it and press Enter:
+```
+$ spoondrive login
+  Window     none, because this computer has no screen
 
-```sh
-spoondrive login contoso.sharepoint.com --stdin
+Sign in with the browser of any computer:
+
+  1. Open your SharePoint there, press F12 and choose Network.
+  2. Load the page again, and right-click the first line of the list.
+  3. Choose Copy, and then Copy as cURL.
+
+Paste it here and press Enter. It does not show.
+
+  Sign-in    Minji Kim, minji@contoso.com, contoso.sharepoint.com
+  Libraries  14 in 6 sites
 ```
 
-The value is as good as your password until it runs out. spoondrive takes the two cookies out of it that it needs, and keeps them
-in a file that only you can read.
+Where the browser offers it for cmd and for bash, either will do. What is copied is as good as your password until it runs out.
+spoondrive takes the two cookies out of it that it needs, and keeps them in a file that only you can read.
 
-Without systemd, `spoondrive run` keeps the drive up under whatever starts services there, and takes the value from a file:
+When the other computer has spoondrive too, one line there does all of it. Its window opens, and the sign-in goes to the server:
+
+```sh
+spoondrive login --print | ssh server spoondrive login --stdin
+```
+
+Without systemd, `spoondrive run` keeps the drive up under whatever starts services there, and takes the sign-in from a file:
 [`spoondrive run`](commands.md#spoondrive-run).
 
 ## Update
@@ -109,4 +123,5 @@ rm ~/.local/bin/spoondrive ~/.local/share/man/man1/spoondrive.1.gz \
   ~/.local/share/bash-completion/completions/spoondrive ~/.local/share/fish/vendor_completions.d/spoondrive.fish
 ```
 
-What stays are the settings in `~/.config/spoondrive`, the log in `~/.local/state/spoondrive`, and the empty folder `~/SharePoint`.
+What stays are the settings in `~/.config/spoondrive`, the log and a few files without anything of yours in
+`~/.local/state/spoondrive`, and the empty folder `~/SharePoint`.

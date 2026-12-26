@@ -128,13 +128,18 @@ func LoadFound(p place.Places) Found {
 	return f
 }
 
-// SaveFound keeps what a search brought.
-func SaveFound(p place.Places, f Found) error {
-	data, err := json.Marshal(f)
-	if err != nil {
-		return err
-	}
-	return place.Write(p.Libraries(), data)
+// ChangeFound lets f change what the last search brought. Two searches at the same time wait for each
+// other, so that neither undoes the other.
+func ChangeFound(p place.Places, f func(*Found)) error {
+	return place.Locked(filepath.Join(p.State, "libraries.lock"), func() error {
+		found := LoadFound(p)
+		f(&found)
+		data, err := json.Marshal(found)
+		if err != nil {
+			return err
+		}
+		return place.Write(p.Libraries(), data)
+	})
 }
 
 // Named gives the libraries of one server the names that they have in the folder. Two of the same

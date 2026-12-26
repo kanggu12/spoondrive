@@ -7,8 +7,8 @@
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: {{ include "spoondrive.fullname" . }}
-  namespace: {{ .Release.Namespace }}
+  name: {{ include "spoondrive.fullname" . | quote }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "spoondrive.labels" . | nindent 4 }}
 spec:
@@ -29,7 +29,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     spec:
-      serviceAccountName: {{ include "spoondrive.serviceAccountName" . }}
+      serviceAccountName: {{ include "spoondrive.serviceAccountName" . | quote }}
       # Nothing here asks Kubernetes for anything.
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -38,7 +38,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- with .Values.priorityClassName }}
-      priorityClassName: {{ . }}
+      priorityClassName: {{ . | quote }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
@@ -62,6 +62,9 @@ spec:
             - {{ printf "--server=%s" .Values.server | quote }}
             - --cookie=/run/secrets/spoondrive/cookie
             - {{ printf "--cache=%s" .Values.cache | quote }}
+            {{- if not .Values.libraries }}
+            - --none
+            {{- end }}
             - --
             {{- range .Values.libraries }}
             - {{ . | quote }}
@@ -111,16 +114,16 @@ spec:
       volumes:
         - name: folder
           hostPath:
-            path: {{ .Values.folder }}
+            path: {{ .Values.folder | quote }}
             type: DirectoryOrCreate
         - name: state
           hostPath:
-            path: {{ .Values.state }}
+            path: {{ .Values.state | quote }}
             type: DirectoryOrCreate
         - name: cookie
           secret:
-            secretName: {{ .Values.cookie.existingSecret | default (include "spoondrive.fullname" .) }}
+            secretName: {{ .Values.cookie.existingSecret | default (include "spoondrive.fullname" .) | quote }}
             defaultMode: 0400
             items:
-              - key: {{ .Values.cookie.key }}
+              - key: {{ .Values.cookie.key | quote }}
                 path: cookie

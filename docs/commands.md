@@ -65,7 +65,8 @@ the middle of a file read on.
 | Option | What it does |
 |:---|:---|
 | `--browser PATH` | use this browser. It has to be Chrome, Edge, Chromium, Brave, Vivaldi or another one built on Chromium |
-| `--stdin` | read a Cookie header from the terminal or a pipe, for [a server without a screen](install.md#a-server-without-a-screen) |
+| `--stdin` | sign in without a window, with what is pasted or piped in. Where no window can be shown, `login` does so by itself: [a server without a screen](install.md#a-server-without-a-screen) |
+| `--print` | write the sign-in to a pipe or a file, for another computer or a container, and keep it out of this drive |
 
 Ctrl-C closes the window and leaves everything as it was.
 
@@ -118,8 +119,8 @@ $ spoondrive status
   Design/Assets      reading  15.6 MB/s
   Finance/Documents  on
 
-  FILE             PARTS                     READ  BY
-  Assets/film.mp4  █████▒░░░░░░░░░░  78 of 240 MB  mpv
+  FILE                    PARTS                     READ  BY
+  Design/Assets/film.mp4  █████▒░░░░░░░░░░  78 of 240 MB  mpv
 ```
 
 | State | What it means |
@@ -162,11 +163,13 @@ Keeps the drive up until Ctrl-C or SIGTERM, and prints what happens. It is what 
 system without systemd. The other commands work beside it.
 
 With names, these libraries are on and no others. A name that cannot be found keeps nothing else from working: the drive says so
-and tries again, after 15 seconds at first and every 10 minutes at last. Without names it stays with what `on` and `off` say.
+and tries again, after 15 seconds at first and every 10 minutes at last. Until then, a library that was on before and that the name
+could mean stays on. Without names it stays with what `on` and `off` say.
 
 | Option | What it does |
 |:---|:---|
-| `--server ADDRESS`, `--cookie FILE` | sign in to this server with the Cookie header in the file. A new one in the file is taken within seconds. SharePoint renews a sign-in that is used, and after a restart the renewed one goes on |
+| `--server ADDRESS`, `--cookie FILE` | sign in to this server with what is in the file: the output of `spoondrive login --print`, a request copied as cURL, or a Cookie header. A new one in the file is taken within seconds. SharePoint renews a sign-in that is used, and after a restart the renewed one goes on. After `spoondrive logout` it takes only a new one |
+| `--none` | begin with no library on |
 | `--cache SIZE` | how much the copies may take, as with `spoondrive cache size` |
 | `--others` | let everybody on this computer read the folder, and not only who runs it. Without root, `/etc/fuse.conf` needs the line `user_allow_other` |
 

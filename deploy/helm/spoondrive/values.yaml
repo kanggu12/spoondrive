@@ -4,7 +4,8 @@
 server: ""
 
 # The sign-in: the Cookie header of a request to that server, copied out of a browser that is signed
-# in. A new one in the Secret is taken within a minute or two, without a restart.
+# in, or what "spoondrive login --print" writes. A new one in the Secret is taken within a minute or
+# two, without a restart.
 cookie:
   # A Secret that is there already.
   existingSecret: ""
@@ -19,11 +20,12 @@ libraries: []
 #  - finance/documents
 #  - https://contoso.sharepoint.com/sites/design/Assets
 
-# The folder on every node in which the folder SharePoint appears.
-folder: /srv/spoondrive
+# The folder on every node in which the folder SharePoint appears. Some systems for nodes let nothing
+# be written outside of /var. Each release needs a folder and a state of its own.
+folder: /var/lib/spoondrive/mnt
 
 # The folder on every node for the renewed sign-in and for the copies of what was read.
-state: /var/lib/spoondrive
+state: /var/lib/spoondrive/state
 
 # How much of a node's disk the copies may take.
 cache: 5G
@@ -53,8 +55,9 @@ resources:
   limits:
     memory: 512Mi
 
-# On which nodes. Without any of these it is on all that take pods.
-nodeSelector: {}
+# On which nodes. It is on all that run Linux and take any pod; tolerations add those with a taint.
+nodeSelector:
+  kubernetes.io/os: linux
 tolerations: []
 affinity: {}
 # Pods that wait for the libraries wait for this one.
