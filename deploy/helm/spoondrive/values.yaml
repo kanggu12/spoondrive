@@ -1,0 +1,77 @@
+# The values of the chart, with what each is when nothing is set.
+
+# The address of SharePoint, such as contoso.sharepoint.com.
+server: ""
+
+# The sign-in: the Cookie header of a request to that server, copied out of a browser that is signed
+# in. A new one in the Secret is taken within a minute or two, without a restart.
+cookie:
+  # A Secret that is there already.
+  existingSecret: ""
+  # The key in that Secret, or in the one the chart makes of `value`.
+  key: cookie
+  # The header itself. It is then in the values of the release too, so a Secret of your own is better
+  # where others may read those.
+  value: ""
+
+# The libraries that are on: names, parts of names that only one library has, or addresses.
+libraries: []
+#  - finance/documents
+#  - https://contoso.sharepoint.com/sites/design/Assets
+
+# The folder on every node in which the folder SharePoint appears.
+folder: /srv/spoondrive
+
+# The folder on every node for the renewed sign-in and for the copies of what was read.
+state: /var/lib/spoondrive
+
+# How much of a node's disk the copies may take.
+cache: 5G
+
+# Namespaces that get a volume claim with the libraries, named as the release is. Pods can read them
+# without one through a hostPath of `folder`, where the rules of the cluster allow that.
+claims: []
+#  - apps
+
+image:
+  repository: ghcr.io/kanggu12/spoondrive
+  # The release; empty is the one the chart came with.
+  tag: ""
+  # sha256:..., to pin the image itself. It wins over the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  # Each library keeps up to 32 MiB of what was read last in memory.
+  limits:
+    memory: 512Mi
+
+# On which nodes. Without any of these it is on all that take pods.
+nodeSelector: {}
+tolerations: []
+affinity: {}
+# Pods that wait for the libraries wait for this one.
+priorityClassName: ""
+
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 1
+
+podAnnotations: {}
+podLabels: {}
+
+# More variables, such as HTTPS_PROXY.
+extraEnv: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}

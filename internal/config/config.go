@@ -67,6 +67,10 @@ type Found struct {
 // Load reads the settings. Without a file they are what a new installation has.
 func Load(p place.Places) (Config, error) {
 	c := Config{Folder: filepath.Join(p.Home, "SharePoint"), Copies: 5 << 30}
+	// The image of the container has another place. As a setting it holds until somebody changes it.
+	if f := os.Getenv("SPOONDRIVE_FOLDER"); filepath.IsAbs(f) {
+		c.Folder = filepath.Clean(f)
+	}
 	data, err := os.ReadFile(p.Config)
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, nil

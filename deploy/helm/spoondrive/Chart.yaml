@@ -1,0 +1,16 @@
+apiVersion: v2
+name: spoondrive
+description: SharePoint as a folder on every node, for the pods of the cluster to read.
+type: application
+# The chart and spoondrive are released together, with the same number. The release workflow sets both
+# from the tag when it packs the chart; these are for an install from this folder.
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.25.0-0"
+home: https://github.com/kanggu12/spoondrive
+icon: https://raw.githubusercontent.com/kanggu12/spoondrive/main/docs/assets/icon.svg
+sources:
+  - https://github.com/kanggu12/spoondrive
+keywords: [sharepoint, fuse, storage, documents]
+annotations:
+  artifacthub.io/license: MIT

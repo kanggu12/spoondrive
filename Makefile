@@ -4,11 +4,23 @@ STATICCHECK := honnef.co/go/tools/cmd/staticcheck@v0.8.2
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
 GORELEASER := build/tools/goreleaser
 
-.PHONY: build check fmt tidy vet lint test window vuln notices snapshot clean
+.PHONY: build image chart packages check fmt tidy vet lint test window vuln notices snapshot clean
 
 ## build: the program, in dist/
 build:
 	CGO_ENABLED=0 go build -trimpath -o dist/spoondrive ./cmd/spoondrive
+
+## image: the container image, as spoondrive:dev
+image:
+	docker build -t spoondrive:dev .
+
+## chart: the Helm chart, linted and held against the schemas of Kubernetes
+chart:
+	sh scripts/chart.sh
+
+## packages: what `make snapshot` made, installed on the systems that they are for
+packages:
+	sh scripts/packages.sh dist
 
 ## check: everything but the sign-in window
 check: fmt tidy vet lint test

@@ -81,7 +81,7 @@ func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 // explain says what a person can do about a mount that failed.
 func explain(err error, others bool) error {
 	if _, missing := os.Stat("/dev/fuse"); missing != nil {
-		return errors.New("this system has no /dev/fuse, which every drive like this one needs")
+		return errors.New("there is no /dev/fuse here, which every drive like this one needs. A container gets it with --device /dev/fuse")
 	}
 	if _, missing := exec.LookPath("fusermount3"); missing != nil && os.Geteuid() != 0 {
 		if _, missing := exec.LookPath("fusermount"); missing != nil {

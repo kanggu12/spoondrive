@@ -1,0 +1,33 @@
+# spoondrive with Docker Compose. This file is all it needs:
+#
+#   docker compose up -d
+#   docker compose exec spoondrive spoondrive login contoso.sharepoint.com --stdin
+#   docker compose exec spoondrive spoondrive on finance/documents
+#   ls /srv/spoondrive/SharePoint
+#
+# docs/containers.md has the rest, also how to sign in with a file.
+
+name: spoondrive
+
+services:
+  spoondrive:
+    image: ghcr.io/kanggu12/spoondrive:${SPOONDRIVE_VERSION:-latest}
+    # Mounting takes this device and this right, and AppArmor on Debian and Ubuntu forbids it to all
+    # containers that do not ask.
+    devices: [/dev/fuse]
+    cap_drop: [ALL]
+    cap_add: [SYS_ADMIN]
+    security_opt: ["apparmor=unconfined", "no-new-privileges:true"]
+    read_only: true
+    volumes:
+      - data:/data
+      # The folder on this machine. rshared lets what is mounted in the container show here too.
+      - ${SPOONDRIVE_FOLDER:-/srv/spoondrive}:/mnt:rshared
+    restart: unless-stopped
+    # Docker's own default keeps all of the log for ever.
+    logging:
+      driver: local
+
+volumes:
+  # The settings, the sign-in and the copies of what was read.
+  data:

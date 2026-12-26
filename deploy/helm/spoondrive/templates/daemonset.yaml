@@ -1,0 +1,124 @@
+{{- if not .Values.server -}}
+{{- fail "server is needed: the address of SharePoint, such as contoso.sharepoint.com" -}}
+{{- end -}}
+{{- if not (or .Values.cookie.existingSecret .Values.cookie.value) -}}
+{{- fail "cookie.existingSecret is needed: a Secret with the sign-in. The README of the chart says how to make it" -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "spoondrive.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "spoondrive.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "spoondrive.selectorLabels" . | nindent 6 }}
+  updateStrategy:
+    {{- toYaml .Values.updateStrategy | nindent 4 }}
+  template:
+    metadata:
+      labels:
+        {{- include "spoondrive.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "spoondrive.serviceAccountName" . }}
+      # Nothing here asks Kubernetes for anything.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: spoondrive
+          image: {{ include "spoondrive.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - run
+            - --others
+            - {{ printf "--server=%s" .Values.server | quote }}
+            - --cookie=/run/secrets/spoondrive/cookie
+            - {{ printf "--cache=%s" .Values.cache | quote }}
+            - --
+            {{- range .Values.libraries }}
+            - {{ . | quote }}
+            {{- end }}
+          {{- with .Values.extraEnv }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            # Kubernetes lets only a privileged container show the rest of the node what it mounts.
+            privileged: true
+            readOnlyRootFilesystem: true
+          startupProbe:
+            exec:
+              command: [spoondrive, status, --up]
+            periodSeconds: 2
+            timeoutSeconds: 12
+            failureThreshold: 30
+          # A drive that hangs answers this no more, and starts anew.
+          livenessProbe:
+            exec:
+              command: [spoondrive, status, --up]
+            periodSeconds: 30
+            timeoutSeconds: 12
+            failureThreshold: 3
+          # Signed in, and every library on.
+          readinessProbe:
+            exec:
+              command: [spoondrive, status, --ready]
+            periodSeconds: 10
+            timeoutSeconds: 12
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: folder
+              mountPath: /mnt
+              mountPropagation: Bidirectional
+            - name: state
+              mountPath: /data
+            - name: cookie
+              mountPath: /run/secrets/spoondrive
+              readOnly: true
+      volumes:
+        - name: folder
+          hostPath:
+            path: {{ .Values.folder }}
+            type: DirectoryOrCreate
+        - name: state
+          hostPath:
+            path: {{ .Values.state }}
+            type: DirectoryOrCreate
+        - name: cookie
+          secret:
+            secretName: {{ .Values.cookie.existingSecret | default (include "spoondrive.fullname" .) }}
+            defaultMode: 0400
+            items:
+              - key: {{ .Values.cookie.key }}
+                path: cookie

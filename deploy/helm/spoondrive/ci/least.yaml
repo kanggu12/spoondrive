@@ -1,0 +1,3 @@
+server: contoso.sharepoint.com
+cookie:
+  existingSecret: sharepoint

@@ -1,0 +1,11 @@
+# What the Dockerfile builds from, and nothing else.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!LICENSE
+!docs/THIRD_PARTY_NOTICES.md
+
+# Tests are not in the program, so a change of one builds nothing again.
+**/*_test.go

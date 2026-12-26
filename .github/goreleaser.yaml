@@ -1,4 +1,4 @@
-# Release build: static binaries for Linux, their archives, packages and checksums.
+# Release build: static binaries for Linux, their archives, packages and checksums, and the image.
 version: 2
 
 project_name: spoondrive
@@ -51,7 +51,7 @@ archives:
         strip_parent: true
 
 nfpms:
-  - formats: [deb, rpm]
+  - formats: [deb, rpm, apk, archlinux]
     file_name_template: >-
       {{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ if eq .Arch "amd64" }}x64{{ else }}{{ .Arch }}{{ end }}
     maintainer: J.-G. Kang <kanggu12@users.noreply.github.com>
@@ -78,10 +78,41 @@ nfpms:
       - src: build/extras/_spoondrive
         dst: /usr/share/zsh/site-functions/_spoondrive
         packager: rpm
+      - src: build/extras/_spoondrive
+        dst: /usr/share/zsh/site-functions/_spoondrive
+        packager: apk
+      - src: build/extras/_spoondrive
+        dst: /usr/share/zsh/site-functions/_spoondrive
+        packager: archlinux
       - src: LICENSE
         dst: /usr/share/doc/spoondrive/copyright
       - src: docs/THIRD_PARTY_NOTICES.md
         dst: /usr/share/doc/spoondrive/THIRD_PARTY_NOTICES.md
+
+# For x64 and arm64 in one go, pushed with a manifest for both.
+dockers_v2:
+  - dockerfile: .github/Dockerfile
+    # The licenses, which have to go along with the program.
+    extra_files:
+      - LICENSE
+      - docs/THIRD_PARTY_NOTICES.md
+    images:
+      - ghcr.io/kanggu12/spoondrive
+    tags:
+      - "{{ .Version }}"
+      # A tag with a suffix does not become what people get without naming a version.
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    labels:
+      org.opencontainers.image.title: spoondrive
+      org.opencontainers.image.description: SharePoint as a folder, with the sign-in of your browser
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .CommitDate }}"
+      org.opencontainers.image.source: https://github.com/kanggu12/spoondrive
+      org.opencontainers.image.licenses: MIT
 
 checksum:
   name_template: "{{ .ProjectName }}-{{ .Version }}-checksums.txt"

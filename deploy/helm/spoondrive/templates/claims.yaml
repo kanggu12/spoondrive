@@ -1,0 +1,38 @@
+{{- $name := include "spoondrive.fullname" . -}}
+{{- range .Values.claims }}
+---
+# Every node has the libraries at the same place, so a pod finds them wherever it runs.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ printf "%s-%s" $name . | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "spoondrive.labels" $ | nindent 4 }}
+spec:
+  # Kubernetes asks for a number, and nothing is measured by it.
+  capacity:
+    storage: 1Ti
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: {{ . }}
+    name: {{ $name }}
+  hostPath:
+    path: {{ $.Values.folder }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  namespace: {{ . }}
+  labels:
+    {{- include "spoondrive.labels" $ | nindent 4 }}
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: {{ printf "%s-%s" $name . | trunc 63 | trimSuffix "-" }}
+  resources:
+    requests:
+      storage: 1Ti
+{{- end }}

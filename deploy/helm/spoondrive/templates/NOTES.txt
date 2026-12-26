@@ -1,0 +1,34 @@
+{{- $name := include "spoondrive.fullname" . -}}
+spoondrive {{ .Values.image.tag | default .Chart.AppVersion }} is installed as {{ $name }} in the namespace {{ .Release.Namespace }}.
+
+1. Wait until every node is signed in and has the libraries:
+
+     kubectl rollout status -n {{ .Release.Namespace }} daemonset/{{ $name }}
+
+   What it says meanwhile:
+
+     kubectl logs -n {{ .Release.Namespace }} daemonset/{{ $name }}
+{{- if not .Values.libraries }}
+
+   libraries is empty, so none is on. These are there:
+
+     kubectl exec -n {{ .Release.Namespace }} daemonset/{{ $name }} -- spoondrive ls
+{{- end }}
+
+2. Pods read them in the folder SharePoint of this volume:
+
+     volumes:
+       - name: sharepoint
+{{- if .Values.claims }}
+         persistentVolumeClaim:
+           claimName: {{ $name }}
+           readOnly: true
+{{- else }}
+         hostPath:
+           path: {{ .Values.folder }}
+{{- end }}
+     volumeMounts:
+       - name: sharepoint
+         mountPath: /mnt
+         readOnly: true
+         mountPropagation: HostToContainer

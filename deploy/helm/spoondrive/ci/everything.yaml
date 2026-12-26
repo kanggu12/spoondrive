@@ -1,0 +1,37 @@
+server: contoso.sharepoint.com
+cookie:
+  value: "FedAuth=abc; rtFa=def"
+libraries:
+  - People & Culture/Documents
+  - https://contoso.sharepoint.com/sites/design/Assets
+claims: [apps, reports]
+cache: 20G
+folder: /mnt/shared
+state: /opt/spoondrive
+image:
+  digest: sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
+imagePullSecrets:
+  - name: registry
+nodeSelector:
+  kubernetes.io/os: linux
+tolerations:
+  - operator: Exists
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: DoesNotExist
+priorityClassName: system-node-critical
+podAnnotations:
+  example.com/owner: minji
+podLabels:
+  team: finance
+extraEnv:
+  - name: HTTPS_PROXY
+    value: http://proxy.example.com:3128
+serviceAccount:
+  name: reader
+  annotations:
+    example.com/owner: minji

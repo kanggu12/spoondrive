@@ -1,0 +1,76 @@
+#!/bin/sh
+# Check the Helm chart (deploy/helm/spoondrive): lint it, render it with each file of values in its ci
+# folder, hold what comes out against the schemas of Kubernetes, and look that the values it must
+# refuse are refused. Helm and kubeconform run in throwaway containers; no cluster is asked for
+# anything.
+#
+#   scripts/chart.sh
+#
+# The oldest Helm the chart is for, and the newest of each major version. The oldest Kubernetes it
+# is for, and a new one.
+set -eu
+cd "$(dirname "$0")/.."
+helms="3.14.4 3.22.2 4.3.3"
+kubernetes="1.25.0 1.34.0"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+one() {
+  mkdir "$work/$1"
+  git ls-files -co --exclude-standard deploy | tar -c -T - | docker run --rm -i --network none \
+    --security-opt no-new-privileges --entrypoint sh "alpine/helm:$1" -c '
+      set -eu
+      mkdir /src /out && cd /src && tar -x
+      chart=deploy/helm/spoondrive
+      for values in "$chart"/ci/*.yaml; do
+        helm lint --strict "$chart" --values "$values" >/tmp/lint 2>&1 || { cat /tmp/lint >&2; exit 1; }
+        helm template spoondrive "$chart" --namespace storage --values "$values" >"/out/$(basename "$values")"
+      done
+      # refused WORDS OPTIONS...: the chart does not render with the options, and says WORDS.
+      refused() {
+        words=$1
+        shift
+        if helm template spoondrive "$chart" "$@" >/dev/null 2>/tmp/err; then echo "taken, and should not be: $*" >&2; exit 1; fi
+        grep -q "$words" /tmp/err || { echo "refused in other words: $*" >&2; cat /tmp/err >&2; exit 1; }
+      }
+      least="--values $chart/ci/least.yaml"
+      refused "server is needed"
+      refused "cookie.existingSecret is needed" --set server=contoso.sharepoint.com
+      # shellcheck disable=SC2086
+      refused "library" $least --set library=finance
+      # shellcheck disable=SC2086
+      refused "libraries" $least --set "libraries[0]="
+      # shellcheck disable=SC2086
+      refused "folder" $least --set folder=/
+      # shellcheck disable=SC2086
+      refused "cache" $least --set cache=10
+      helm package "$chart" --version 9.8.7 --app-version 9.8.7 --destination /tmp >/dev/null
+      # shellcheck disable=SC2086
+      helm template spoondrive /tmp/spoondrive-9.8.7.tgz $least | grep -q "image: \"ghcr.io/kanggu12/spoondrive:9.8.7\""
+      if tar -tzf /tmp/spoondrive-9.8.7.tgz | grep -q /ci/; then echo "the checks are in the packed chart" >&2; exit 1; fi
+      tar -c -C /out .
+    ' | tar -x -C "$work/$1"
+}
+pids=
+for helm in $helms; do
+  one "$helm" &
+  pids="$pids $!"
+done
+for pid in $pids; do wait "$pid"; done
+# All of them make the same of it, but for the empty lines between the parts.
+for helm in $helms; do diff -rB "$work/${helms%% *}" "$work/$helm"; done
+
+for version in $kubernetes; do
+  for f in "$work/${helms%% *}"/*.yaml; do
+    # The schemas are fetched each time. One that does not come is asked for again.
+    for left in 3 2 1 0; do
+      docker run --rm -i --security-opt no-new-privileges ghcr.io/yannh/kubeconform:v0.8.0 \
+        -strict -summary -kubernetes-version "$version" <"$f" >"$work/said" 2>&1 && break
+      cat "$work/said" >&2
+      if [ "$left" = 0 ] || ! grep -q "failed downloading schema" "$work/said"; then exit 1; fi
+      sleep 5
+    done
+    echo "Kubernetes $version, $(basename "$f"): $(cat "$work/said")"
+  done
+done
+echo "chart: passed"
