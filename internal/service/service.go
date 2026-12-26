@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -127,7 +129,21 @@ func writeAt(f *os.File, text string) error {
 	return err
 }
 
+// keepWithin tells Go how much memory a container has, so that it collects before the system ends the
+// service. By itself Go looks at the processors of a container only.
+func keepWithin() {
+	data, err := os.ReadFile("/sys/fs/cgroup/memory.max")
+	if err != nil || os.Getenv("GOMEMLIMIT") != "" {
+		return
+	}
+	// Without a limit there is a word in the file.
+	if most, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64); err == nil {
+		debug.SetMemoryLimit(most / 4 * 3)
+	}
+}
+
 func run(ctx context.Context, p place.Places, log *Log, o Options) error {
+	keepWithin()
 	c, err := config.Load(p)
 	if err != nil {
 		return err
@@ -216,7 +232,8 @@ func run(ctx context.Context, p place.Places, log *Log, o Options) error {
 
 // trouble writes a read that failed into the log.
 func (s *service) trouble(library, file string, err error) {
-	if file == "" {
+	// Then no file can be read. A line for each would push out what the log says about the reason.
+	if file == "" || errors.Is(err, drive.ErrSignedOut) || errors.Is(err, drive.ErrOffline) {
 		s.log.Again("%s: %v", library, err)
 		return
 	}
@@ -346,7 +363,12 @@ func (s *service) status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	has, limit := s.copies.Size()
-	st := Status{Version: version.Version, Commit: version.Commit, Running: true, Since: s.since, Folder: s.config.Folder,
+	// Where it is, also when the settings name another one since.
+	folder := s.config.Folder
+	if s.folder != nil {
+		folder = s.folder.Folder()
+	}
+	st := Status{Version: version.Version, Commit: version.Commit, Running: true, Since: s.since, Folder: folder,
 		Copies: Copies{Folder: s.places.Copies, Bytes: has, Limit: limit}, Accounts: []Account{}, Libraries: []Library{}}
 	if s.missing != nil {
 		st.Foreground, st.Missing = true, s.missing()
@@ -359,7 +381,7 @@ func (s *service) status() Status {
 	}
 	for _, l := range s.config.On {
 		// Programs that read this want a list of files, also an empty one.
-		one := Library{Name: l.Name, Folder: filepath.Join(s.config.Folder, l.Name), Host: l.Host, State: states[l.Host], Files: []drive.Reading{}}
+		one := Library{Name: l.Name, Folder: filepath.Join(folder, l.Name), Host: l.Host, State: states[l.Host], Files: []drive.Reading{}}
 		if d := s.drives[l.ID()]; d != nil {
 			one.Pace, one.Files = d.Pace(), append(one.Files, d.Readings()...)
 		}
@@ -427,8 +449,8 @@ type Client struct {
 }
 
 // answers is how long the service has for an answer. All of them come out of memory, apart from
-// deleting copies, and that takes a second or two.
-const answers = 10 * time.Second
+// deleting the copies: a slow disk with 100,000 of them takes a while.
+const answers, deletes = 10 * time.Second, 5 * time.Minute
 
 // Dial makes the way to the service of a person.
 func Dial(p place.Places) *Client {
@@ -517,8 +539,14 @@ func (c *Client) SignedIn() (Status, error) {
 
 // ClearCopies deletes the copies and returns how many bytes they had.
 func (c *Client) ClearCopies() (int64, error) {
+	// Only a service that answers gets so much time.
+	if _, err := c.Status(); err != nil {
+		return 0, err
+	}
+	patient := &Client{places: c.places, http: &http.Client{Timeout: deletes, Transport: c.http.Transport}}
 	var had struct{ Bytes int64 }
-	return had.Bytes, c.ask(http.MethodDelete, "/api/copies", &had)
+	err := patient.ask(http.MethodDelete, "/api/copies", &had)
+	return had.Bytes, err
 }
 
 // Stop takes the folder off the system and ends the service.

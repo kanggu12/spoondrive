@@ -7,12 +7,12 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -65,40 +65,55 @@ func OpenCopies(dir string, limit int64) (*Copies, error) {
 		copied
 		used time.Time
 	}
-	var have []old
-	err = filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
-		if err != nil || e.IsDir() {
-			return err
-		}
-		// What was being written when a service was killed. One from just now may still be written.
-		if strings.HasPrefix(e.Name(), unfinished) {
-			if i, err := e.Info(); err == nil && time.Since(i.ModTime()) > time.Hour {
-				os.Remove(p)
-			}
-			return nil
-		}
-		// Only what looks like ours counts, and only ours is ever deleted.
-		if len(e.Name()) != 2*sha256.Size {
-			return nil
-		}
-		// A file that left since the folder was read is no longer a copy.
-		if i, err := e.Info(); err == nil {
-			have = append(have, old{copied{e.Name(), i.Size()}, i.ModTime()})
-		}
-		return nil
-	})
+	parts, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
+	// Each file is a question to the disk, and there can be 100,000 of them. A home folder on a server
+	// takes a while for each, and answers many at once as fast as one.
+	var (
+		mu    sync.Mutex
+		have  []old
+		wait  sync.WaitGroup
+		turns = make(chan struct{}, 32)
+	)
+	for _, part := range parts {
+		wait.Go(func() {
+			turns <- struct{}{}
+			defer func() { <-turns }()
+			// What is no folder has nothing in it.
+			entries, _ := os.ReadDir(filepath.Join(dir, part.Name()))
+			var some []old
+			for _, e := range entries {
+				// Only what looks like ours counts, and only ours is ever deleted.
+				fresh := strings.HasPrefix(e.Name(), unfinished)
+				if !fresh && len(e.Name()) != 2*sha256.Size {
+					continue
+				}
+				i, err := e.Info()
+				switch {
+				case err != nil:
+					// A file that left since the folder was read is no longer a copy.
+				case !fresh:
+					some = append(some, old{copied{e.Name(), i.Size()}, i.ModTime()})
+				case time.Since(i.ModTime()) > time.Hour:
+					// What was being written when a service was killed. One from just now may still be written.
+					os.Remove(filepath.Join(dir, part.Name(), e.Name()))
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			have = append(have, some...)
+		})
+	}
+	wait.Wait()
 	// The time of a file says when it was used last, see Get.
 	slices.SortFunc(have, func(a, b old) int { return b.used.Compare(a.used) })
 	for _, o := range have {
 		c.byID[o.id] = c.order.PushBack(&o.copied)
 		c.size += o.size
 	}
-	c.mu.Lock()
-	c.makeRoom()
-	c.mu.Unlock()
+	c.shrink(limit)
 	return c, nil
 }
 
@@ -112,12 +127,15 @@ func (c *Copies) Size() (has, limit int64) {
 	return c.size, c.limit
 }
 
-// Limit changes how many bytes the copies may have.
+// Limit changes how many bytes the copies may have. Deleting what is over it can take a while, and
+// nobody waits for that.
 func (c *Copies) Limit(limit int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.limit = limit
-	c.makeRoom()
+	if c.size > limit {
+		go c.shrink(limit)
+	}
 }
 
 // Clear deletes all copies and returns how many bytes they had.
@@ -216,22 +234,22 @@ func (c *Copies) Put(name, etag string, data []byte, wanted func() bool) {
 	check.Write(data)
 	check.Write(end)
 	if err := c.write(id, data, check.Sum(end)); err != nil {
-		// Most likely the disk is full. Half of the copies leave, so that they are never what
-		// keeps other programs from saving.
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		for half := c.size / 2; c.size > half && c.order.Len() > 0; {
-			c.drop(c.order.Back())
+		// On a full disk half of the copies leave, so that they are never what keeps other programs from
+		// saving. Anything else is no reason to lose them.
+		if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+			has, _ := c.Size()
+			c.shrink(has / 2)
 		}
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.byID[id] == nil {
 		c.byID[id] = c.order.PushFront(&copied{id, size})
 		c.size += size
 	}
-	c.makeRoom()
+	limit := c.limit
+	c.mu.Unlock()
+	c.shrink(limit)
 }
 
 // write makes the file in one step, so that nobody finds half of one.
@@ -257,10 +275,15 @@ func (c *Copies) write(id string, data, end []byte) error {
 	return err
 }
 
-// makeRoom deletes what was used longest ago until the rest fits. mu is held.
-func (c *Copies) makeRoom() {
-	for c.size > c.limit && c.order.Len() > 0 {
+// shrink deletes what was used longest ago until no more than most bytes are left. There can be very
+// many, and whoever reads meanwhile waits for one of them at the most.
+func (c *Copies) shrink(most int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for c.size > most && c.order.Len() > 0 {
 		c.drop(c.order.Back())
+		c.mu.Unlock()
+		c.mu.Lock()
 	}
 }
 

@@ -290,8 +290,15 @@ func TestCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Limit(blockSize + 1000)
-	if has, limit := c.Size(); has > limit {
-		t.Errorf("%d bytes with a limit of %d", has, limit)
+	// Nobody waits for the deleting, and so this has to.
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		has, limit := c.Size()
+		if has <= limit {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("%d bytes with a limit of %d", has, limit)
+		}
 	}
 	// Some of the parts above may still be on their way to the disk. None may turn up later.
 	d.Close()
@@ -516,4 +523,30 @@ func TestManyReadersFetchNothingTwice(t *testing.T) {
 			t.Errorf("%d requests for %d parts", f.reads, readers*parts)
 		}
 	})
+}
+
+// TestListingsHaveALimit looks into folders with many files. What is remembered of them stays below a limit,
+// and the last one is always there.
+func TestListingsHaveALimit(t *testing.T) {
+	folders := map[string][]Entry{}
+	for i := range 30 {
+		for j := range 10_000 {
+			folders[fmt.Sprint(i)] = append(folders[fmt.Sprint(i)], Entry{Name: fmt.Sprintf("%d.txt", j), ETag: "1"})
+		}
+	}
+	d := New(&forest{folders: folders}, NewMemory(1<<20), nil, "x")
+	for i := range 30 {
+		if _, err := d.List(t.Context(), fmt.Sprint(i)); err != nil {
+			t.Fatal(err)
+		}
+		d.mu.Lock()
+		n, last := 0, d.folders[fmt.Sprint(i)]
+		for _, f := range d.folders {
+			n += len(f.entries)
+		}
+		d.mu.Unlock()
+		if n > manyEntries+10_000 || last == nil {
+			t.Fatalf("%d entries after folder %d, which is there: %t", n, i, last != nil)
+		}
+	}
 }

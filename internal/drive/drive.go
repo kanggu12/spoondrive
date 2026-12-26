@@ -5,6 +5,7 @@ package drive
 import (
 	"context"
 	"errors"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -58,8 +59,10 @@ const (
 	enough = 2 * time.Second
 	// again is how long nothing newer is asked for after the server gave no answer.
 	again = 15 * time.Second
-	// manyFolders is how many listings are kept before the old ones are thrown out.
+	// manyFolders is how many listings are kept before the old ones are thrown out, and manyEntries how
+	// many files and folders all of them may have together. An entry takes about half a kilobyte.
 	manyFolders = 2000
+	manyEntries = 100_000
 )
 
 // Drive is a library with the listings and the parts of files that were read last.
@@ -279,19 +282,21 @@ func (d *Drive) fetch(p string, f *folder) {
 
 // makeRoom throws out the older half of the listings when there are many. mu is held.
 func (d *Drive) makeRoom() {
-	if len(d.folders) < manyFolders {
+	entries := 0
+	for _, f := range d.folders {
+		entries += len(f.entries)
+	}
+	if len(d.folders) < manyFolders && entries < manyEntries {
 		return
 	}
-	ages := make([]time.Time, 0, len(d.folders))
-	for _, f := range d.folders {
-		ages = append(ages, f.at)
-	}
-	slices.SortFunc(ages, time.Time.Compare)
-	middle := ages[len(ages)/2]
-	for p, f := range d.folders {
-		if !f.at.After(middle) {
-			delete(d.folders, p)
+	old := slices.SortedFunc(maps.Keys(d.folders), func(a, b string) int { return d.folders[a].at.Compare(d.folders[b].at) })
+	// The newest one stays, however long it is: somebody looks at it now.
+	for _, p := range old[:len(old)-1] {
+		if len(d.folders) <= manyFolders/2 && entries <= manyEntries/2 {
+			return
 		}
+		entries -= len(d.folders[p].entries)
+		delete(d.folders, p)
 	}
 }
 
