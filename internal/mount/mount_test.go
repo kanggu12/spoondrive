@@ -72,7 +72,7 @@ func setup(t *testing.T) (string, *Mount, *fakepoint.Server, []Library) {
 		"Finance/Reports":   {"/sites/finance/Reports", "/sites/finance"},
 		"서울 사무소/문서":         {"/sites/seoul/Shared Documents", "/sites/seoul"},
 	} {
-		all = append(all, Library{Name: name, Drive: drive.New(server.Files(at[0], at[1]), 8<<20, nil, at[0])})
+		all = append(all, Library{Name: name, Drive: drive.New(server.Files(at[0], at[1]), drive.NewMemory(8<<20), nil, at[0])})
 	}
 	m.Set(all)
 	return folder, m, fake, all

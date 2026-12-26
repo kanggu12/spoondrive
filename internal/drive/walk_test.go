@@ -28,7 +28,7 @@ func (m *many) Read(_ context.Context, _ string, _, n int64) ([]byte, Version, e
 func TestFilesGoWhileSomebodyWalks(t *testing.T) {
 	m := &many{}
 	m.n.Store(200)
-	d := New(m, 1<<20, nil, "x")
+	d := New(m, NewMemory(1<<20), nil, "x")
 	if _, err := d.List(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestALargeFileAfterAWalk(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := &many{}
 		m.n.Store(100)
-		d := New(m, 32<<20, nil, "x")
+		d := New(m, NewMemory(32<<20), nil, "x")
 		for i := range 20 {
 			f, err := d.Open(t.Context(), fmt.Sprintf("%06d.jpg", i))
 			if err != nil {
@@ -92,7 +92,7 @@ func TestTheWalkLetsGo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := &many{}
 		m.n.Store(100)
-		d := New(m, 32<<20, nil, "x")
+		d := New(m, NewMemory(32<<20), nil, "x")
 		for i := range 20 {
 			f, err := d.Open(t.Context(), fmt.Sprintf("%06d.jpg", i))
 			if err != nil {
@@ -109,6 +109,7 @@ func TestTheWalkLetsGo(t *testing.T) {
 		}
 		time.Sleep(time.Hour)
 		d.Rest()
+		d.blocks.Rest()
 		if n := len(d.walk.blocks); n != 0 {
 			t.Errorf("%d blocks are still held", n)
 		}

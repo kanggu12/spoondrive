@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,11 +27,13 @@ const (
 // blockKey names a part of one version of a file. A changed file has other keys, so old parts are
 // never handed out for it.
 type blockKey struct {
-	path  string
-	etag  string
-	size  int64
-	mtime int64
-	index int64
+	// library is the one that the path is in.
+	library string
+	path    string
+	etag    string
+	size    int64
+	mtime   int64
+	index   int64
 }
 
 // block is a part of a file, or the request for it that is under way.
@@ -47,18 +50,12 @@ type block struct {
 	wanted bool
 }
 
-// blocks keeps the parts that were used last.
-type blocks struct {
-	remote   Remote
-	copies   *Copies
-	activity *Activity
-	// id is in front of every path in the copies.
-	id string
+// Memory keeps the parts that were used last, of all libraries together. If each had its own, a program
+// that goes through many of them would fill it once for each.
+type Memory struct {
 	// room is how many blocks are kept that were used, and how many may be here or on their way that
 	// nobody asked for yet.
 	room int
-	// closed is set when no more copies are wanted.
-	closed atomic.Bool
 
 	// mu guards the two below. The front of order is what was used last.
 	mu    sync.Mutex
@@ -66,10 +63,27 @@ type blocks struct {
 	order *list.List
 }
 
-func newBlocks(r Remote, memory int64, copies *Copies, id string, a *Activity) *blocks {
+// NewMemory makes room for so many bytes of what was used last.
+func NewMemory(limit int64) *Memory {
 	// With fewer, one program would find no room for what is read ahead for it.
-	room := max(int(memory/blockSize), 2*(ahead+1))
-	return &blocks{remote: r, copies: copies, id: id, activity: a, room: room, byKey: map[blockKey]*list.Element{}, order: list.New()}
+	room := max(int(limit/blockSize), 2*(ahead+1))
+	return &Memory{room: room, byKey: map[blockKey]*list.Element{}, order: list.New()}
+}
+
+// blocks are the parts of one library.
+type blocks struct {
+	*Memory
+	remote   Remote
+	copies   *Copies
+	activity *Activity
+	// id is in front of every path in the copies.
+	id string
+	// closed is set when no more copies are wanted.
+	closed atomic.Bool
+}
+
+func newBlocks(r Remote, memory *Memory, copies *Copies, id string, a *Activity) *blocks {
+	return &blocks{Memory: memory, remote: r, copies: copies, id: id, activity: a}
 }
 
 // get returns a block and starts the request for it when nobody has. It does not wait. wanted says
@@ -102,7 +116,7 @@ func (b *blocks) arrived(n *block) {
 }
 
 // makeRoom drops what was used longest ago. mu is held.
-func (b *blocks) makeRoom() {
+func (b *Memory) makeRoom() {
 	used := b.order.Len() - b.early()
 	for e := b.order.Back(); e != nil && used > b.room; {
 		n := e.Value.(*block)
@@ -116,7 +130,7 @@ func (b *blocks) makeRoom() {
 
 // early counts what is on its way or came before it was asked for. If it went from here, it would
 // be fetched a second time. mu is held.
-func (b *blocks) early() int {
+func (b *Memory) early() int {
 	n := 0
 	for e := b.order.Front(); e != nil; e = e.Next() {
 		if one := e.Value.(*block); !one.wanted || !ended(one.done) {
@@ -138,14 +152,24 @@ func (b *blocks) expect(k blockKey, most int) *block {
 	return b.get(k, false)
 }
 
-// rest lets go of what nobody asked for lately. The copies on the disk have it still.
-func (b *blocks) rest() {
+// Rest gives back the memory of parts that nobody reads any more. It is called now and then.
+func (b *Memory) Rest() {
+	if b.rest() {
+		// By itself Go keeps it for minutes, and nobody reads now who would have to wait.
+		debug.FreeOSMemory()
+	}
+}
+
+// rest lets go of what nobody asked for lately, and says whether that was the last there was. The
+// copies on the disk have it still.
+func (b *Memory) rest() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	had := b.order.Len()
 	for e := b.order.Back(); e != nil; {
 		n := e.Value.(*block)
 		if time.Since(n.used) < idle {
-			return
+			return false
 		}
 		// drop takes it out of the order, and with it the way to the next one.
 		e = e.Prev()
@@ -154,18 +178,24 @@ func (b *blocks) rest() {
 			b.drop(n)
 		}
 	}
+	return had > 0 && b.order.Len() == 0
 }
 
-// forget lets go of everything.
+// forget lets go of all of this library.
 func (b *blocks) forget() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	clear(b.byKey)
-	b.order.Init()
+	for e := b.order.Back(); e != nil; {
+		n := e.Value.(*block)
+		e = e.Prev()
+		if n.key.library == b.id {
+			b.drop(n)
+		}
+	}
 }
 
 // drop takes a block out. mu is held.
-func (b *blocks) drop(n *block) {
+func (b *Memory) drop(n *block) {
 	// A newer block may have taken the key, and that one stays.
 	if e := b.byKey[n.key]; e != nil && e.Value.(*block) == n {
 		b.order.Remove(e)
@@ -300,10 +330,10 @@ func (f *File) ReadAt(ctx context.Context, buf []byte, off int64) (int, error) {
 	return n, nil
 }
 
-func (f *File) key(index int64) blockKey { return keyOf(f.path, f.entry, index) }
+func (f *File) key(index int64) blockKey { return f.drive.blocks.key(f.path, f.entry, index) }
 
-func keyOf(p string, e Entry, index int64) blockKey {
-	return blockKey{p, e.ETag, e.Size, e.Modified.UnixNano(), index}
+func (b *blocks) key(p string, e Entry, index int64) blockKey {
+	return blockKey{b.id, p, e.ETag, e.Size, e.Modified.UnixNano(), index}
 }
 
 // check makes sure that a block belongs to the version that was read before. Two versions in one

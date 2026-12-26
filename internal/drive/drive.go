@@ -103,22 +103,21 @@ func (f *folder) age() time.Duration {
 	return recent
 }
 
-// New makes a drive that keeps up to memory bytes of what was read. The copies keep the rest on
-// the disk; nil keeps none. id tells this library from the others in the same copies.
-func New(r Remote, memory int64, copies *Copies, id string) *Drive {
+// New makes a drive that keeps what was read last in memory. The copies keep the rest on the disk; nil
+// keeps none. id tells this library from the others in the same memory and copies.
+func New(r Remote, memory *Memory, copies *Copies, id string) *Drive {
 	a := newActivity()
 	return &Drive{remote: r, blocks: newBlocks(r, memory, copies, id, a), Activity: a, folders: map[string]*folder{}, coming: map[string]*folder{}}
 }
 
-// Rest gives back the memory of parts that nobody reads any more. It is called now and then.
+// Rest lets go of what was fetched ahead for a program that is gone. It is called now and then.
 func (d *Drive) Rest() {
 	d.walk.mu.Lock()
+	defer d.walk.mu.Unlock()
 	// What was fetched ahead for a program that went on elsewhere. The walk would hold on to it.
 	if d.walk.last != nil && time.Since(d.walk.at) > apart {
 		d.walk.begin()
 	}
-	d.walk.mu.Unlock()
-	d.blocks.rest()
 }
 
 // Close forgets what is known of this library, and keeps no more copies. Files that are open can
@@ -189,7 +188,7 @@ func (d *Drive) folder(ctx context.Context, p string, shown time.Duration) (*fol
 	have := d.folders[p]
 	var age time.Duration
 	if have != nil {
-		// While the server is away there is no use in asking for each file anew.
+		// While the server is away there is no use in asking for each file again.
 		if age = have.age(); age < fresh || time.Since(have.missed) < again {
 			d.mu.Unlock()
 			return have, nil

@@ -94,7 +94,7 @@ func read(t *testing.T, d *Drive, off, n int) ([]byte, error) {
 
 func TestReadsAcrossBlocks(t *testing.T) {
 	s := &shelf{data: content(3*blockSize+100, 0)}
-	d := New(s, 1<<20, nil, "x")
+	d := New(s, NewMemory(1<<20), nil, "x")
 	for _, at := range [][2]int{{0, 10}, {blockSize - 5, 10}, {blockSize - 5, 2*blockSize + 10}, {3 * blockSize, 100}} {
 		got, err := read(t, d, at[0], at[1])
 		if err != nil || !bytes.Equal(got, s.data[at[0]:at[0]+at[1]]) {
@@ -108,7 +108,7 @@ func TestReadsAcrossBlocks(t *testing.T) {
 
 func TestTwoVersionsNeverMix(t *testing.T) {
 	s := &shelf{data: content(2*blockSize, 1)}
-	d := New(s, 1<<20, nil, "x")
+	d := New(s, NewMemory(1<<20), nil, "x")
 	f, err := d.Open(context.Background(), "a")
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestTwoVersionsNeverMix(t *testing.T) {
 func TestMemoryIsGivenBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &shelf{data: content(5*blockSize, 1)}
-		d := New(s, 64<<20, nil, "x")
+		d := New(s, NewMemory(64<<20), nil, "x")
 		f, err := d.Open(t.Context(), "a")
 		if err != nil {
 			t.Fatal(err)
@@ -148,11 +148,13 @@ func TestMemoryIsGivenBack(t *testing.T) {
 		time.Sleep(idle - time.Second)
 		read(2)
 		d.Rest()
+		d.blocks.Rest()
 		if n := len(d.blocks.byKey); n != 2 {
 			t.Errorf("%d blocks before the time is over", n)
 		}
 		time.Sleep(2 * time.Second)
 		d.Rest()
+		d.blocks.Rest()
 		if n := len(d.blocks.byKey); n != 1 || d.blocks.order.Len() != 1 {
 			t.Errorf("%d blocks, and one was used just now", n)
 		}
@@ -167,7 +169,7 @@ func TestMemoryIsGivenBack(t *testing.T) {
 
 func TestOldListingWhileTheServerIsAway(t *testing.T) {
 	s := &shelf{data: content(10, 0)}
-	d := New(s, 1<<20, nil, "x")
+	d := New(s, NewMemory(1<<20), nil, "x")
 	if _, err := d.List(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +190,7 @@ func TestOldListingWhileTheServerIsAway(t *testing.T) {
 
 func TestManyLooksAreOneRequest(t *testing.T) {
 	s := &shelf{data: content(10, 0), wait: 50 * time.Millisecond}
-	d := New(s, 1<<20, nil, "x")
+	d := New(s, NewMemory(1<<20), nil, "x")
 	var wait sync.WaitGroup
 	for range 50 {
 		wait.Go(func() {
@@ -217,7 +219,7 @@ func TestCopies(t *testing.T) {
 		return c
 	}
 	s := &shelf{data: content(3*blockSize, 0)}
-	d := New(s, 1<<20, open(1<<30), "x")
+	d := New(s, NewMemory(1<<20), open(1<<30), "x")
 	if _, err := read(t, d, 0, 3*blockSize); err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +238,7 @@ func TestCopies(t *testing.T) {
 
 	// After a new start nothing is fetched again.
 	before := s.reads
-	d = New(s, 1<<20, open(1<<30), "x")
+	d = New(s, NewMemory(1<<20), open(1<<30), "x")
 	if got, err := read(t, d, 0, 3*blockSize); err != nil || !bytes.Equal(got, s.data) {
 		t.Fatalf("from the copies: %v", err)
 	}
@@ -245,7 +247,7 @@ func TestCopies(t *testing.T) {
 	}
 
 	// Another library with the same path has other files.
-	if _, err := read(t, New(s, 1<<20, open(1<<30), "y"), 0, 10); err != nil || s.reads == before {
+	if _, err := read(t, New(s, NewMemory(1<<20), open(1<<30), "y"), 0, 10); err != nil || s.reads == before {
 		t.Errorf("a copy of another library was used: %v", err)
 	}
 
@@ -258,7 +260,7 @@ func TestCopies(t *testing.T) {
 		}
 	}
 	c := open(1 << 30)
-	d = New(s, 1<<20, c, "x")
+	d = New(s, NewMemory(1<<20), c, "x")
 	if got, err := read(t, d, 0, 3*blockSize); err != nil || !bytes.Equal(got, s.data) {
 		t.Errorf("with broken copies: %v", err)
 	}
@@ -305,7 +307,7 @@ func TestCopies(t *testing.T) {
 
 func TestActivity(t *testing.T) {
 	s := &shelf{data: content(10*blockSize+5, 0)}
-	d := New(s, 1<<20, nil, "x")
+	d := New(s, NewMemory(1<<20), nil, "x")
 	closed := d.Opened("a", int64(len(s.data)), "soffice")
 	if _, err := read(t, d, 5*blockSize, 10); err != nil {
 		t.Fatal(err)
@@ -412,7 +414,7 @@ func TestWalks(t *testing.T) {
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			f := &forest{folders: folders}
-			d := New(f, 32<<20, nil, "x")
+			d := New(f, NewMemory(32<<20), nil, "x")
 			visited, read := 0, 0
 			var walk func(p string)
 			walk = func(p string) {
@@ -465,7 +467,7 @@ func TestNoWalk(t *testing.T) {
 		folders := map[string][]Entry{}
 		grow("", 0, folders)
 		f := &forest{folders: folders}
-		d := New(f, 32<<20, nil, "x")
+		d := New(f, NewMemory(32<<20), nil, "x")
 		for _, i := range []int{5, 2, 9, 0, 7, 1} {
 			file, err := d.Open(t.Context(), folders[""][i].Name)
 			if err != nil {
@@ -491,7 +493,7 @@ func TestManyReadersFetchNothingTwice(t *testing.T) {
 		for i := range readers {
 			f.folders[""] = append(f.folders[""], Entry{Name: fmt.Sprintf("%d.bin", i), Size: parts * blockSize, ETag: fmt.Sprint(i)})
 		}
-		d := New(f, 32<<20, nil, "x")
+		d := New(f, NewMemory(32<<20), nil, "x")
 		var wait sync.WaitGroup
 		for _, e := range f.folders[""] {
 			wait.Go(func() {

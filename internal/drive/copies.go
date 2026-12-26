@@ -25,6 +25,8 @@ type Copies struct {
 	// writing is held by all who write a copy, and by the one who deletes them all, so that none
 	// turns up after that.
 	writing sync.RWMutex
+	// turns has room for all who may write or wait for it at the same time.
+	turns chan struct{}
 
 	// mu guards the fields below. The front of order is what was used last.
 	mu    sync.Mutex
@@ -33,6 +35,10 @@ type Copies struct {
 	byID  map[string]*list.Element
 	order *list.List
 }
+
+// atOnce is how many copies may be on their way to the disk. Each holds its data in memory, and a disk
+// that is slower than the network, such as a home folder on a server, would never catch up.
+const atOnce = 8
 
 // unfinished starts the name of a copy that is being written.
 const unfinished = ".new-"
@@ -54,7 +60,7 @@ func OpenCopies(dir string, limit int64) (*Copies, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Copies{dir: dir, limit: limit, byID: map[string]*list.Element{}, order: list.New()}
+	c := &Copies{dir: dir, limit: limit, turns: make(chan struct{}, atOnce), byID: map[string]*list.Element{}, order: list.New()}
 	type old struct {
 		copied
 		used time.Time
@@ -179,10 +185,16 @@ func (c *Copies) Get(name string) (data []byte, etag string, found bool) {
 	return nil, "", false
 }
 
-// Put keeps a part, if it is still wanted when its turn comes. It says nothing when it cannot: the
-// part is fetched again then.
+// Put keeps a part, if it is still wanted when its turn comes and the disk keeps up. It says nothing
+// when it cannot: the part is fetched again then.
 func (c *Copies) Put(name, etag string, data []byte, wanted func() bool) {
 	if c == nil || name == "" {
+		return
+	}
+	select {
+	case c.turns <- struct{}{}:
+		defer func() { <-c.turns }()
+	default:
 		return
 	}
 	c.writing.RLock()
@@ -199,13 +211,11 @@ func (c *Copies) Put(name, etag string, data []byte, wanted func() bool) {
 	if skip {
 		return
 	}
-	body := make([]byte, 0, size)
-	body = append(body, data...)
-	body = append(body, etag...)
-	body = binary.LittleEndian.AppendUint32(body, uint32(len(etag)))
-	check := sha256.Sum256(body)
-	body = append(body, check[:]...)
-	if err := c.write(id, body); err != nil {
+	end := binary.LittleEndian.AppendUint32([]byte(etag), uint32(len(etag)))
+	check := sha256.New()
+	check.Write(data)
+	check.Write(end)
+	if err := c.write(id, data, check.Sum(end)); err != nil {
 		// Most likely the disk is full. Half of the copies leave, so that they are never what
 		// keeps other programs from saving.
 		c.mu.Lock()
@@ -225,7 +235,7 @@ func (c *Copies) Put(name, etag string, data []byte, wanted func() bool) {
 }
 
 // write makes the file in one step, so that nobody finds half of one.
-func (c *Copies) write(id string, body []byte) error {
+func (c *Copies) write(id string, data, end []byte) error {
 	dir := filepath.Dir(c.file(id))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -234,7 +244,10 @@ func (c *Copies) write(id string, body []byte) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(body)
+	_, err = f.Write(data)
+	if err == nil {
+		_, err = f.Write(end)
+	}
 	if err = errors.Join(err, f.Close()); err == nil {
 		err = os.Rename(f.Name(), c.file(id))
 	}

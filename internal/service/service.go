@@ -29,8 +29,8 @@ import (
 	"github.com/kanggu12/spoondrive/internal/version"
 )
 
-// memory is how much of what was read last each library keeps at hand. The rest is on the disk.
-const memory = 32 << 20
+// memory is how much of what was read last is kept at hand. The rest is on the disk.
+const memory = 64 << 20
 
 // ErrRunning means that another service of the same person runs.
 var ErrRunning = errors.New("the drive is up already")
@@ -45,6 +45,7 @@ type service struct {
 	since    time.Time
 	sessions *sharepoint.Sessions
 	copies   *drive.Copies
+	memory   *drive.Memory
 	folder   *mount.Mount
 	missing  func() []string
 	ask      time.Duration
@@ -139,7 +140,7 @@ func run(ctx context.Context, p place.Places, log *Log, o Options) error {
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	s := &service{places: p, log: log, missing: o.Missing, ask: o.Ask, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, stop: stop,
+	s := &service{places: p, log: log, missing: o.Missing, ask: o.Ask, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, memory: drive.NewMemory(memory), stop: stop,
 		servers: map[string]*sharepoint.Server{}, drives: map[string]*drive.Drive{}, states: map[string]string{}, probed: map[string]time.Time{}}
 	s.folder, err = mount.New(c.Folder, o.Others, s.trouble)
 	if err != nil {
@@ -256,7 +257,7 @@ func (s *service) apply(c config.Config) {
 		if d := s.drives[id]; d != nil {
 			d.Reopen()
 		} else {
-			s.drives[id] = drive.New(s.server(l.Host).Files(l.Root, l.Web), memory, s.copies, id)
+			s.drives[id] = drive.New(s.server(l.Host).Files(l.Root, l.Web), s.memory, s.copies, id)
 		}
 		all = append(all, mount.Library{Name: l.Name, Drive: s.drives[id]})
 		// At the start all of them are new, and one line for the drive is enough.
@@ -310,6 +311,7 @@ func (s *service) watch(ctx context.Context) {
 	for _, d := range s.drives {
 		d.Rest()
 	}
+	s.memory.Rest()
 	for host, c := range s.servers {
 		state, wait := s.state(host)
 		// Nobody may be reading, and then nothing else would find out that it is back, or that a sign-in

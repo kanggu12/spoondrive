@@ -141,13 +141,25 @@ func (a *Activity) Opened(p string, size int64, program string) (closed func()) 
 	})
 }
 
-// makeRoom forgets the files that nobody has open and that were read longest ago. mu is held.
+// makeRoom forgets the older half of the files that nobody has open, when there are many. A program
+// that goes through a library opens more of them in a minute than anybody looks at. mu is held.
 func (a *Activity) makeRoom() {
-	for p, r := range a.files {
-		if len(a.files) < manyFiles {
-			return
+	if len(a.files) < manyFiles {
+		return
+	}
+	var closed []time.Time
+	for _, r := range a.files {
+		if len(r.programs) == 0 {
+			closed = append(closed, r.last)
 		}
-		if len(r.programs) == 0 && time.Since(r.last) > shown {
+	}
+	if len(closed) == 0 {
+		return
+	}
+	slices.SortFunc(closed, time.Time.Compare)
+	middle := closed[len(closed)/2]
+	for p, r := range a.files {
+		if len(r.programs) == 0 && !r.last.After(middle) {
 			delete(a.files, p)
 		}
 	}

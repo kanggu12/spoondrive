@@ -396,10 +396,12 @@ func (c *Server) once(ctx context.Context, method, target string, header map[str
 			}
 		}
 	}
-	all, err := io.ReadAll(io.LimitReader(data, most+1))
-	if err != nil {
+	// Room for all of it at once. Growing on the way takes twice the memory, and keeps more than it needs.
+	room := bytes.NewBuffer(make([]byte, 0, max(0, min(resp.ContentLength, most))+bytes.MinRead))
+	if _, err := room.ReadFrom(io.LimitReader(data, most+1)); err != nil {
 		return nil, err
 	}
+	all := room.Bytes()
 	if int64(len(all)) > most {
 		if want == nil {
 			return nil, errTooLong
