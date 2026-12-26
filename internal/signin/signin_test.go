@@ -3,6 +3,7 @@ package signin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -50,6 +51,32 @@ func TestWhatWindowsSaysAboutItsBrowser(t *testing.T) {
 	}
 	if got := program(value("ERROR: The system was unable to find the specified registry key or value.\r\n")); got != "" {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestTheBrowserBehindAnEntry(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"microsoft-edge-stable", "brave-browser-stable", "chromium", "firefox", "flatpak"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The lines are those of the packages.
+	for i, one := range []struct{ run, want string }{
+		{dir + "/microsoft-edge-stable %U", "Microsoft Edge"},
+		{dir + "/brave-browser-stable %U", "Brave"},
+		{"env BAMF_DESKTOP_FILE_HINT=/var/lib/snapd/desktop/applications/chromium_chromium.desktop " + dir + "/chromium %U", "Chromium"},
+		{dir + "/firefox %u", ""},
+		{dir + "/flatpak run --branch=stable com.google.Chrome @@u %U @@", ""},
+		{dir + "/vivaldi-stable %U", ""},
+	} {
+		entry := fmt.Sprintf("com.example.Browser%d.desktop", i)
+		if err := os.WriteFile(filepath.Join(dir, entry), []byte("[Desktop Entry]\nName=Browser\nExec="+one.run+"\n\n[Desktop Action new]\nExec=other\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if b, ok := behind(entry, []string{dir + "/none", dir}); b.Name != one.want || ok != (one.want != "") {
+			t.Errorf("%s: %+v %v", one.run, b, ok)
+		}
 	}
 }
 

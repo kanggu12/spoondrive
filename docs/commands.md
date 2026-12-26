@@ -55,13 +55,14 @@ $ spoondrive login
 ```
 
 Opens a window of your default browser, waits until you are signed in and closes it. When the default browser is not built on
-Chromium, such as Firefox, it takes Chrome, Edge, Chromium or Brave instead. Up to 20 libraries are listed at once. Without an address the sign-in leads to the
-SharePoint of your company. For another one give its address: `spoondrive login contoso.sharepoint.com`, or `contoso` for
-short. When a sign-in ran out, the same command renews it, and programs that wait in the middle of a file read on.
+Chromium, such as Firefox, it takes Chrome, Edge, Chromium, Brave or Vivaldi instead. Up to 20 libraries are listed at once.
+Without an address the sign-in leads to the SharePoint of your company. For another one give its address: `spoondrive login
+contoso.sharepoint.com`, or `contoso` for short. When a sign-in ran out, the same command renews it, and programs that wait in
+the middle of a file read on.
 
 | Option | What it does |
 |:---|:---|
-| `--browser PATH` | use this browser. It has to be Chrome, Edge, Chromium, Brave or another one built on Chromium |
+| `--browser PATH` | use this browser. It has to be Chrome, Edge, Chromium, Brave, Vivaldi or another one built on Chromium |
 | `--stdin` | read a Cookie header from the standard input, for [a server without a screen](install.md#a-server-without-a-screen) |
 
 Ctrl-C closes the window and leaves everything as it was.

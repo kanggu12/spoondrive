@@ -262,7 +262,7 @@ func (s *service) status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	has, limit := s.copies.Size()
-	st := Status{Version: version.Version, Running: true, Since: s.since, Folder: s.config.Folder,
+	st := Status{Version: version.Version, Commit: version.Commit, Running: true, Since: s.since, Folder: s.config.Folder,
 		Copies: Copies{Folder: s.places.Copies, Bytes: has, Limit: limit}, Accounts: []Account{}, Libraries: []Library{}}
 	states := map[string]string{}
 	for _, a := range s.config.Accounts {

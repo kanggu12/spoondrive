@@ -1,6 +1,6 @@
 # Install
 
-spoondrive needs Linux on x64 or arm64, with FUSE 3. For the sign-in it uses Chrome, Edge, Chromium or Brave.
+spoondrive needs Linux on x64 or arm64, with FUSE 3. For the sign-in it uses Chrome, Edge, Chromium, Brave or Vivaldi.
 
 ## The script
 

@@ -18,7 +18,7 @@ type Browser struct {
 }
 
 // ErrNoBrowser means that there is none that can be used.
-var ErrNoBrowser = errors.New("there is no Chrome, Edge, Chromium or Brave on this computer")
+var ErrNoBrowser = errors.New("there is no Chrome, Edge, Chromium, Brave or Vivaldi on this computer")
 
 // ErrNoScreen means that no window can be shown.
 var ErrNoScreen = errors.New("this computer has no screen for a browser window")
@@ -32,8 +32,11 @@ var commands = []struct{ name, command string }{
 	{"Microsoft Edge", "microsoft-edge"},
 	{"Chromium", "chromium"},
 	{"Chromium", "chromium-browser"},
+	{"Brave", "brave-browser-stable"},
 	{"Brave", "brave-browser"},
 	{"Brave", "brave"},
+	{"Vivaldi", "vivaldi-stable"},
+	{"Vivaldi", "vivaldi"},
 }
 
 // OnWSL says whether this Linux is a part of Windows, with programs of Windows at hand.
@@ -81,25 +84,65 @@ func Find(given string) (Browser, error) {
 	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return Browser{}, ErrNoScreen
 	}
-	var all []Browser
-	for _, c := range commands {
-		if p, err := exec.LookPath(c.command); err == nil {
-			all = append(all, Browser{Name: c.name, Path: p})
-		}
-	}
-	if len(all) == 0 {
-		return Browser{}, ErrNoBrowser
-	}
 	// The one that a person uses every day comes first, if it is one of these.
 	if out, err := exec.Command("xdg-settings", "get", "default-web-browser").Output(); err == nil {
-		mine := strings.TrimSuffix(strings.TrimSpace(string(out)), ".desktop")
-		// A snap puts its own name in front: chromium_chromium.
-		mine = mine[strings.LastIndexByte(mine, '_')+1:]
-		if i := slices.IndexFunc(all, func(b Browser) bool { return filepath.Base(b.Path) == mine }); i > 0 {
-			return all[i], nil
+		if b, ok := behind(strings.TrimSpace(string(out)), applications()); ok {
+			return b, nil
 		}
 	}
-	return all[0], nil
+	for _, c := range commands {
+		if p, err := exec.LookPath(c.command); err == nil {
+			return Browser{Name: c.name, Path: p}, nil
+		}
+	}
+	return Browser{}, ErrNoBrowser
+}
+
+// applications returns the folders that say which programs there are, the person's own first.
+func applications() (all []string) {
+	mine := os.Getenv("XDG_DATA_HOME")
+	if mine == "" {
+		mine = filepath.Join(os.Getenv("HOME"), ".local/share")
+	}
+	shared := os.Getenv("XDG_DATA_DIRS")
+	if shared == "" {
+		shared = "/usr/local/share:/usr/share"
+	}
+	for _, dir := range append([]string{mine}, filepath.SplitList(shared)...) {
+		all = append(all, filepath.Join(dir, "applications"))
+	}
+	return append(all, "/var/lib/snapd/desktop/applications")
+}
+
+// behind returns the browser that an entry of the desktop starts. One browser has several entries,
+// such as microsoft-edge.desktop and com.microsoft.Edge.desktop, so the name says too little.
+func behind(entry string, folders []string) (Browser, bool) {
+	for _, dir := range folders {
+		data, err := os.ReadFile(filepath.Join(dir, filepath.Base(entry)))
+		if err != nil {
+			continue
+		}
+		for line := range strings.Lines(string(data)) {
+			run, is := strings.CutPrefix(line, "Exec=")
+			if !is {
+				continue
+			}
+			for _, word := range strings.Fields(run) {
+				word = strings.Trim(word, `"`)
+				// A snap has "env NAME=value" in front of the program.
+				if word == "env" || strings.Contains(word, "=") {
+					continue
+				}
+				i := slices.IndexFunc(commands, func(c struct{ name, command string }) bool { return c.command == filepath.Base(word) })
+				p, err := exec.LookPath(word)
+				if i < 0 || err != nil {
+					return Browser{}, false
+				}
+				return Browser{Name: commands[i].name, Path: p}, true
+			}
+		}
+	}
+	return Browser{}, false
 }
 
 // onWindows are the browsers by the names of their programs on Windows.

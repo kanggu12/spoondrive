@@ -50,9 +50,9 @@ There are packages for Debian, Ubuntu, Fedora and their relatives as well: [Inst
 
 ## What it does
 
-- **Signs in like you do.** The window is your default browser when that is Chrome, Edge, Chromium or Brave, and otherwise one
-  of these, with a profile of its own. Passwords, second factors and company sign-in pages work as always, and spoondrive never
-  sees what you type. On WSL it is the browser of Windows.
+- **Signs in like you do.** The window is your default browser when that is Chrome, Edge, Chromium, Brave or Vivaldi, and
+  otherwise one of these, with a profile of its own. Passwords, second factors and company sign-in pages work as always, and
+  spoondrive never sees what you type. On WSL it is the browser of Windows.
 - **Finds your libraries.** `spoondrive ls` lists every library of every site you can open, with the number of files and the
   last change. Links for sharing and addresses out of the browser work as names.
 - **One folder for all.** Everything is in `~/SharePoint/Site/Library`. `on` and `off` make a library appear and disappear
@@ -107,7 +107,7 @@ As of December 2026.
 
 ## What it runs on
 
-Linux with FUSE 3 on x64 or arm64, as an ordinary user. The sign-in needs Chrome, Edge, Chromium or Brave; a server without a
+Linux with FUSE 3 on x64 or arm64, as an ordinary user. The sign-in needs Chrome, Edge, Chromium, Brave or Vivaldi; a server without a
 screen can [take it from another computer](docs/install.md#a-server-without-a-screen). It is for SharePoint Online, and works
 where the company lets you open SharePoint in the browser of the computer you use.
 

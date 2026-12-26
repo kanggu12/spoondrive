@@ -89,8 +89,12 @@ func (a *app) status([]string) error {
 		}
 	}
 	a.line("Copies", plain, of(st.Copies.Bytes, st.Copies.Limit))
-	if st.Version != version.Version {
-		a.line("Version", yellow, fmt.Sprintf("%s runs, and %s is installed", st.Version, version.Version))
+	if st.Older() {
+		runs := st.Version
+		if runs == version.Version {
+			runs = "another build of " + runs
+		}
+		a.line("Version", yellow, fmt.Sprintf("%s runs, and %s is installed", runs, version.Version))
 		if next == "" {
 			next = "spoondrive up"
 		}
@@ -117,7 +121,7 @@ func (a *app) resting() (service.Status, error) {
 	if err != nil {
 		return service.Status{}, err
 	}
-	st := service.Status{Version: version.Version, Folder: c.Folder, Accounts: []service.Account{}, Libraries: []service.Library{},
+	st := service.Status{Version: version.Version, Commit: version.Commit, Folder: c.Folder, Accounts: []service.Account{}, Libraries: []service.Library{},
 		Copies: service.Copies{Folder: a.places.Copies, Limit: c.Copies}}
 	if copies, err := drive.OpenCopies(a.places.Copies, c.Copies); err == nil {
 		st.Copies.Bytes, _ = copies.Size()
@@ -177,8 +181,8 @@ func (a *app) showFiles(st service.Status) {
 func (a *app) up([]string) error {
 	st, err := a.client.Status()
 	was := err == nil
-	if was && st.Version != version.Version {
-		// A new version was installed, and the old one still runs.
+	if was && st.Older() {
+		// Another version was installed, and the one before it still runs.
 		if err := a.takeDown(false); err != nil {
 			return err
 		}

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/version"
 )
 
 // States of an account and of a library. A library has the state of its account, unless that is
@@ -20,7 +21,9 @@ const (
 
 // Status is everything there is to say about the drive.
 type Status struct {
-	Version string    `json:"version"`
+	Version string `json:"version"`
+	// Commit tells two builds of one version apart.
+	Commit  string    `json:"commit,omitempty"`
 	Running bool      `json:"running"`
 	Since   time.Time `json:"since,omitzero"`
 	Folder  string    `json:"folder"`
@@ -29,6 +32,11 @@ type Status struct {
 	Accounts  []Account `json:"accounts"`
 	Libraries []Library `json:"libraries"`
 	Copies    Copies    `json:"copies"`
+}
+
+// Older says whether the service runs another build than this program is.
+func (st Status) Older() bool {
+	return st.Version != version.Version || st.Commit != version.Commit
 }
 
 // Account is a server and who is signed in to it.

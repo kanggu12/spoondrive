@@ -82,7 +82,7 @@ func init() {
 	commands = []command{
 		{"Account", "login", "[ADDRESS]", "sign in, in a window of your browser",
 			"Without an address the sign-in leads to the SharePoint of your company. For another one, give it:\ncontoso.sharepoint.com, or contoso for short.\n\nOn a computer without a screen, sign in on another one. Copy the Cookie header of a request to\nSharePoint out of its browser (F12, Network), and pipe it in here with --stdin.",
-			[]flag{{"browser", "PATH", "use this browser: Chrome, Edge, Chromium or Brave"},
+			[]flag{{"browser", "PATH", "use this browser: Chrome, Edge, Chromium, Brave or Vivaldi"},
 				{"stdin", "", "read a Cookie header from the standard input"}}, (*app).login},
 		{"Account", "logout", "", "sign out on this computer",
 			"Deletes the sign-ins, the browser profile that was made for them, and the copies on this disk.", nil, (*app).logout},
