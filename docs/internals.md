@@ -60,7 +60,7 @@ spoondrive.
 ## Versions
 
 A file that changes on SharePoint gets another inode number, as if it had been replaced here. A program that has the old one open
-keeps its size, and gets "Stale file handle" for parts that it had not read yet. The parts of two versions never meet: each is
+keeps its size, and gets an error for parts that it had not read yet. The parts of two versions never meet: each is
 kept under the file's ETag, size and time, and each answer has to carry the ETag of the one before, whichever program asked.
 
 A folder is listed again when a file in it is opened and the listing is older than 30 seconds, so what opens is never older than
@@ -83,6 +83,7 @@ What programs show when something cannot be read:
 | Stale file handle | the file changed while it was read; open it again |
 | Read-only file system | something tried to change a file |
 | Transport endpoint is not connected | the drive crashed, and nothing restarts it here: `spoondrive up` |
+| Input/output error | anything else. From Linux 6.19 on also the first four, when a file was open already. `spoondrive log` says which |
 
 ## The service
 

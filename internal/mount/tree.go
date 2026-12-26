@@ -376,7 +376,8 @@ func errno(err error) syscall.Errno {
 	case errors.Is(err, drive.ErrNotFile):
 		return syscall.EISDIR
 	// These two are what a person can do something about, and programs show their text: "Key has
-	// expired" and "Connection timed out" say more than "Input/output error".
+	// expired" and "Connection timed out" say more than "Input/output error". Linux 6.19 and later
+	// keep them for folders and for opening a file, and say the last for reading in one.
 	case errors.Is(err, drive.ErrSignedOut):
 		return syscall.EKEYEXPIRED
 	case errors.Is(err, drive.ErrOffline):

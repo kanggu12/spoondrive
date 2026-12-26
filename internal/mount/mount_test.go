@@ -177,7 +177,8 @@ func TestOpenFileKeepsItsVersion(t *testing.T) {
 	// an early end would look like the whole file.
 	fake.Put(docs+"/"+name, fakepoint.File{Size: 1 << 20, Modified: time.Now()})
 	_, err = io.ReadAll(f)
-	if !errors.Is(err, syscall.ESTALE) {
+	// Linux 6.19 and later tell a program EIO, whatever was wrong.
+	if !errors.Is(err, syscall.ESTALE) && !errors.Is(err, syscall.EIO) {
 		t.Errorf("reading on: %v", err)
 	}
 	if now, _ := f.Stat(); now.Size() != was.Size() {

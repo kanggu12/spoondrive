@@ -34,8 +34,12 @@ git ls-files -co --exclude-standard | while IFS= read -r f; do [ ! -e "$f" ] || 
 # The only step with a network. It fetches what go.mod names and runs nothing of this repository.
 tar -c go.mod go.sum | docker run --rm -i --user minji -v spoondrive-go-mod:$home/go/pkg/mod -e GOPATH=$home/go "$image" \
   sh -c 'mkdir /tmp/m && cd /tmp/m && tar -x && go mod download'
+# Ubuntu 25.04 and later have a rule for fusermount3 that reaches into containers. It lets the program into
+# folders of other people by one right only, and Docker does not give that one by itself.
+more=
+[ ! -e /etc/apparmor.d/fusermount3 ] || more=--cap-add=DAC_READ_SEARCH
 tar -c -T "$files" | docker run --rm -i --user "$user" --network none --memory 6g --pids-limit 4096 \
-  --cap-add SYS_ADMIN --device /dev/fuse --security-opt apparmor=unconfined \
+  --cap-add SYS_ADMIN $more --device /dev/fuse --security-opt apparmor=unconfined \
   -v spoondrive-go-mod:$home/go/pkg/mod -v spoondrive-go-cache-$user:$home/.cache \
   -e GOPATH=$home/go -e GOCACHE=$home/.cache/go-build -e GOFLAGS=-buildvcs=false -e SPOONDRIVE_THROWAWAY=1 "$image" \
   sh -c 'mkdir /tmp/src && cd /tmp/src && tar -x && exec "$@"' sh "$@"
