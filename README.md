@@ -16,7 +16,7 @@
 
 spoondrive shows the document libraries of SharePoint Online as folders of a Linux computer. You sign in once, in a
 window of your own browser, and see exactly what that account sees on the web. Files arrive a spoonful at a time: a
-program that reads the middle of a large file gets the middle, and nothing else is downloaded.
+program that reads the middle of a large file gets the middle, and little more than that is downloaded.
 
 This version reads. Nothing on SharePoint can be changed through it.
 
@@ -46,21 +46,32 @@ Or copy the address of a library out of the browser, and do all of it in one ste
 spoondrive on 'https://contoso.sharepoint.com/sites/finance/Shared%20Documents/Forms/AllItems.aspx'
 ```
 
-There are packages for Debian, Ubuntu, Fedora and their relatives as well: [Install](docs/install.md).
+There are packages for Debian, Ubuntu, Fedora, openSUSE, Alpine and Arch as well: [Install](docs/install.md).
+
+For a server or a cluster there is an image and a Helm chart: [Containers and Kubernetes](docs/containers.md).
+
+```sh
+docker run -d --name spoondrive --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
+  -v spoondrive:/data -v /srv/spoondrive:/mnt:rshared ghcr.io/kanggu12/spoondrive
+
+helm install spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version 0.1.0 -f values.yaml
+```
 
 ## What it does
 
 - **Signs in like you do.** The window is your default browser when that is Chrome, Edge, Chromium, Brave or Vivaldi, and
   otherwise one of these, with a profile of its own. Passwords, second factors and company sign-in pages work as always, and
   spoondrive never sees what you type. On WSL it is the browser of Windows.
-- **Finds your libraries.** `spoondrive ls` lists every library of every site you can open, with the number of files and the
-  last change. Links for sharing and addresses out of the browser work as names.
+- **Finds your libraries.** `spoondrive ls` lists the libraries of your sites, with the number of items and the last change.
+  Links for sharing and addresses out of the browser work as names.
 - **One folder for all.** Everything is in `~/SharePoint/Site/Library`. `on` and `off` make a library appear and disappear
   while programs go on with the others.
 - **Reads only what is needed.** What was read once stays on this disk, 5 GB of it unless you say otherwise, and opens again
   without the network. When a file changes on SharePoint, its old copy is not used again.
+- **Keeps up with programs that go through everything.** `grep -r`, `find` and `cp -r` ask for one small file after the other.
+  spoondrive sees the order they go in and has the next ones ready.
 - **Goes on after trouble.** When the network drops or the sign-in runs out, the folder stays. A program in the middle of a
-  file waits, and reads on once the network is back or you signed in again.
+  file waits, and reads on once the network is back or you signed in again. A drive that crashes or hangs starts anew by itself.
 - **Never mixes versions.** A file that someone saves while you read it does not turn into half old and half new. The open one
   ends with an error, and opening it again shows the new one.
 - **Says how it stands.**
@@ -116,6 +127,7 @@ where the company lets you open SharePoint in the browser of the computer you us
 | Guide | What it covers |
 |:---|:---|
 | [Install](docs/install.md) | each way to install, update and remove it, WSL, a server without a screen |
+| [Containers and Kubernetes](docs/containers.md) | the image, Compose and the Helm chart |
 | [Commands](docs/commands.md) | every command and option, names and addresses, JSON, exit codes |
 | [Internals](docs/internals.md) | sign-in, reading, copies, versions, errors, where everything is kept, the tests |
 

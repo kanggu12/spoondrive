@@ -3,19 +3,20 @@
 | Command | What it does |
 |:---|:---|
 | [`spoondrive`](#spoondrive-status) | the first steps for somebody new, and how everything stands for all others |
-| [`spoondrive login`](#spoondrive-login) | sign in, in a window of your browser |
+| [`spoondrive login`](#spoondrive-login) | sign in, in a browser window |
 | [`spoondrive logout`](#spoondrive-logout) | sign out on this computer |
-| [`spoondrive ls`](#spoondrive-ls) | the libraries that you can open |
-| [`spoondrive on`, `off`](#spoondrive-on-and-off) | show libraries in your folder, and take them out |
+| [`spoondrive ls`](#spoondrive-ls) | list the libraries you can open |
+| [`spoondrive on`, `off`](#spoondrive-on-and-off) | show libraries in your folder, or remove them from it |
 | [`spoondrive open`](#spoondrive-open) | open the folder in the file manager |
-| [`spoondrive status`](#spoondrive-status) | what is on, and what is being read |
+| [`spoondrive status`](#spoondrive-status) | show what is on and what is being read |
 | [`spoondrive up`, `down`](#spoondrive-up-and-down) | start and stop the drive |
-| [`spoondrive folder`](#spoondrive-folder) | where the libraries show up |
-| [`spoondrive cache`](#spoondrive-cache) | the copies of what was read, on this disk |
-| [`spoondrive log`](#spoondrive-log) | what happened |
-| [`spoondrive doctor`](#spoondrive-doctor) | check that everything is in place |
-| `spoondrive completion bash`, `zsh`, `fish` | the script that completes commands and names |
-| `spoondrive version` | the version |
+| [`spoondrive run`](#spoondrive-run) | keep the drive up in the foreground, for containers |
+| [`spoondrive folder`](#spoondrive-folder) | show or change where the libraries appear |
+| [`spoondrive cache`](#spoondrive-cache) | show, limit or delete the copies on this disk |
+| [`spoondrive log`](#spoondrive-log) | show recent events |
+| [`spoondrive doctor`](#spoondrive-doctor) | check this computer for problems |
+| `spoondrive completion bash`, `zsh`, `fish` | print the [completion script](install.md#completion) for a shell |
+| `spoondrive version` | print the version |
 
 `spoondrive help COMMAND` says more about one of them. A command that fails says why in one line, and under it what to type:
 
@@ -31,15 +32,16 @@ Try: spoondrive on Design/Documents
 ## Names
 
 A library is called `Site/Library`, as the web shows both, and that is also its path in the folder. A part is enough where it
-fits only one: `finance/doc`, `reports` or `culture`. Capital letters do not matter. A name that fits several changes nothing and
-lists them. An empty name is refused, so a script with an empty variable never turns on or off everything.
+fits only one: `finance/doc`, `reports` or `culture`. Capital letters do not matter, and a name with spaces works without quotes:
+`spoondrive on human resources`. A name that fits several changes nothing and lists them. An empty name is refused, so a script with
+an empty variable never turns on or off everything.
 
-An address works in place of a name for `on`:
+An address works in place of a name:
 
 | Address | What it turns on |
 |:---|:---|
 | of a library, as the browser shows it | that library |
-| of a folder in a library | that folder, as `Site/Folder` |
+| of a folder in a library | that folder, as `Site/Folder`. It is in `spoondrive status`, and not in `ls`, which has whole libraries |
 | a link made with Share or Copy link | the library or folder that it opens |
 | of a site or a page in it | its library, or the list to pick from when it has several |
 
@@ -63,29 +65,31 @@ the middle of a file read on.
 | Option | What it does |
 |:---|:---|
 | `--browser PATH` | use this browser. It has to be Chrome, Edge, Chromium, Brave, Vivaldi or another one built on Chromium |
-| `--stdin` | read a Cookie header from the standard input, for [a server without a screen](install.md#a-server-without-a-screen) |
+| `--stdin` | read a Cookie header from the terminal or a pipe, for [a server without a screen](install.md#a-server-without-a-screen) |
 
 Ctrl-C closes the window and leaves everything as it was.
 
 ## spoondrive logout
 
 Deletes the sign-ins, the browser profile that was made for them, the list of libraries and the copies on this disk. The
-libraries leave the folder.
-Which ones were on stays noted, and the next sign-in brings them back.
+libraries leave the folder. Which ones were on stays noted, and the next sign-in brings them back.
+
+Who is signed in to several servers can sign out of one: `spoondrive logout contoso`. Its libraries leave the folder for good, and
+the browser profile stays, because the others need it.
 
 ## spoondrive ls
 
 ```
 $ spoondrive ls finance
-  LIBRARY            FILES  CHANGED      STATE
+  LIBRARY            ITEMS  CHANGED      STATE
   Finance/Documents  1,204  today 14:02  on
   Finance/Reports       88  Dec 19
 ```
 
-With words, only libraries with all of them in their names. The list is up to 10 minutes old; `--refresh` asks SharePoint now.
-`--json` prints it for programs. A large company has hundreds of sites, and asking all of them takes some seconds. Libraries that
-sites and Teams keep for themselves are left out. One that the search of SharePoint does not know is missing here too, and `on`
-takes its address.
+With words, only libraries with all of them in their names. ITEMS counts files and folders, as SharePoint does. The list is up to
+10 minutes old; `--refresh` asks SharePoint now. `--json` prints it for programs. A large company has hundreds of sites, and asking
+all of them takes some seconds. Libraries that sites and Teams keep for themselves are left out. One that the search of SharePoint
+does not know is missing here too, and `on` takes its address.
 
 ## spoondrive on and off
 
@@ -133,11 +137,38 @@ for each 2 MB.
 
 In a narrow terminal long names lose their middle, and then the columns leave that matter least.
 
+Two options are for programs that look after the drive. They print nothing when all is well:
+
+| Option | It ends with 1 unless |
+|:---|:---|
+| `--up` | the drive is up and answers |
+| `--ready` | it is up, somebody is signed in, SharePoint answers, and everything that `run` was given is on |
+
 ## spoondrive up and down
 
 `up` starts the drive. With systemd it then also comes up each time you sign in to the computer, and again after a crash.
 `down` stops it and undoes that. While programs use the folder, `down` names them and changes nothing; `down --now` stops it
-under them.
+under them. That is mostly the terminal itself, when it stands in the folder.
+
+A drive that hangs is started anew by systemd after a minute. `up` does so at once, also without systemd.
+
+## spoondrive run
+
+```sh
+spoondrive run --others --server contoso.sharepoint.com --cookie /etc/spoondrive/cookie finance/documents design/assets
+```
+
+Keeps the drive up until Ctrl-C or SIGTERM, and prints what happens. It is what [containers](containers.md) run, and also for a
+system without systemd. The other commands work beside it.
+
+With names, these libraries are on and no others. A name that cannot be found keeps nothing else from working: the drive says so
+and tries again, after 15 seconds at first and every 10 minutes at last. Without names it stays with what `on` and `off` say.
+
+| Option | What it does |
+|:---|:---|
+| `--server ADDRESS`, `--cookie FILE` | sign in to this server with the Cookie header in the file. A new one in the file is taken within seconds. SharePoint renews a sign-in that is used, and after a restart the renewed one goes on |
+| `--cache SIZE` | how much the copies may take, as with `spoondrive cache size` |
+| `--others` | let everybody on this computer read the folder, and not only who runs it. Without root, `/etc/fuse.conf` needs the line `user_allow_other` |
 
 ## spoondrive folder
 
@@ -151,8 +182,8 @@ $ spoondrive cache
   Folder     ~/.cache/spoondrive/copies
 ```
 
-What was read stays on this disk and opens again without SharePoint. When the limit is reached, the copies used longest ago
-leave. `spoondrive cache size 10G` sets the limit, and `spoondrive cache clear` deletes all copies.
+What was read stays on this disk and opens again without SharePoint. When the limit is reached, the least recently used copies are
+deleted first. `spoondrive cache size 10G` sets the limit, and `spoondrive cache clear` deletes all copies.
 
 ## spoondrive log
 
@@ -161,8 +192,8 @@ could not be read. `--all` shows all of it, and `-f` goes on with new lines unti
 
 ## spoondrive doctor
 
-Checks FUSE, the folder, systemd, the browser, the space for copies, the drive and each sign-in, and says for each thing that is
-not in order what helps. It ends with 1 when there is one. `--json` prints the findings for programs.
+Checks FUSE, the folder, systemd, the browser, the space for copies, the drive and each sign-in, and says what helps against each
+problem. It ends with 1 when there is one. `--json` prints the findings for programs.
 
 ## Output for programs
 
@@ -172,6 +203,7 @@ to a file or another program, and colours also when `NO_COLOR` is set. Errors go
 | Exit code | What it means |
 |:---:|:---|
 | 0 | it worked |
-| 1 | it did not |
+| 1 | the command failed |
 | 2 | the command was not understood |
 | 3 | somebody has to sign in first |
+| 4 | `run` found the drive up already |

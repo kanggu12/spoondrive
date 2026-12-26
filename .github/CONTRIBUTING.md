@@ -8,7 +8,10 @@ Go 1.26 or newer builds it, and Docker runs the tests that mount folders and del
 make build      # dist/spoondrive
 make check      # formatting, vet, staticcheck, shellcheck and all tests, which run in a container
 make window     # the sign-in with a real browser, in a container
-make snapshot   # a release build in dist/, with the packages
+make snapshot   # a release build in dist/, with the packages and the images
+make packages   # those packages, installed on the distributions that they are for
+make image      # the container image, as spoondrive:dev
+make chart      # the checks of the Helm chart
 ```
 
 No test needs a SharePoint. [Internals](../docs/internals.md#tests) says how to try a change on the fake one.

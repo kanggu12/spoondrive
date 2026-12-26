@@ -15,7 +15,11 @@ The first version: SharePoint as a folder on Linux, for reading, with the sign-i
 - `spoondrive ls` finds the libraries of all sites, and `spoondrive on` and `off` show them in `~/SharePoint` and take them out.
   `on` also takes addresses out of the browser and links for sharing.
 - Files are read in pieces as programs ask for them, and copies stay on the disk up to a limit (`spoondrive cache`).
-- The folder stays when the network drops or the sign-in runs out, and programs read on after it.
+- Programs that go through many small files, such as `grep -r` and `cp -r`, have the next ones ready when they get there.
+- The folder stays when the network drops or the sign-in runs out, and programs read on after it. A drive that crashes or hangs
+  is started anew.
 - `spoondrive status` shows what is being read and by which program, `spoondrive log` what happened, and `spoondrive doctor` what is
   missing on this computer. `ls`, `status` and `doctor` print JSON.
-- Packages for Debian and Fedora, an install script, a manual page, and completions for bash, zsh and fish.
+- `spoondrive run` keeps the drive up in the foreground, with a sign-in from a file and the libraries that it is given.
+- A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
+- Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.

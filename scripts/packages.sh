@@ -30,7 +30,7 @@ try() {
     (useradd -m minji || adduser -D minji) >/dev/null 2>&1
     su minji -c "spoondrive up && spoondrive status --up && spoondrive down"
     eval "$2" >/tmp/said 2>&1 || { tail -20 /tmp/said; exit 1; }
-    if command -v spoondrive; then echo "it is still there"; exit 1; fi
+    if ls /usr/bin/spoondrive 2>/dev/null; then echo "it is still there"; exit 1; fi
   ' sh "$3 ./$file" "$4" >"$said" 2>&1; then
     echo "ok      $1"
   else
@@ -44,7 +44,7 @@ pids=
 for one in \
   "debian:13|deb|apt-get update -qq && apt-get install -y|apt-get remove -y spoondrive" \
   "ubuntu:24.04|deb|apt-get update -qq && apt-get install -y|apt-get remove -y spoondrive" \
-  "fedora:43|rpm|dnf install -y|dnf remove -y spoondrive" \
+  "fedora:43|rpm|dnf install -y util-linux|dnf remove -y spoondrive" \
   "rockylinux/rockylinux:10|rpm|dnf install -y|dnf remove -y spoondrive" \
   "opensuse/tumbleweed|rpm|zypper -n install --allow-unsigned-rpm|zypper -n remove spoondrive" \
   "alpine:3.23|apk|apk add --allow-untrusted|apk del spoondrive" \

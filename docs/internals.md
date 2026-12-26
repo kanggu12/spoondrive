@@ -29,19 +29,22 @@ PowerShell start the browser with two pipes of Windows and carry what goes throu
 The profile stays, so that Microsoft knows the browser the next time.
 
 SharePoint answers with 403 both when a sign-in ran out and when a folder is closed to you. After a refusal spoondrive asks one
-question that everyone who is signed in gets an answer to. When that is refused too, the sign-in is over, and no more requests go
-out with it until there is a new one.
+question that everyone who is signed in gets an answer to. When that is refused too, the sign-in is over, and nothing more goes out
+with it until there is a new one, but for that question: it is asked again after a minute, because servers also refuse for a moment.
 
 ## Reading
 
 | What | How |
 |:---|:---|
 | A folder | one `PROPFIND` for all in it. Used again for 30 seconds. Up to 10 minutes it is shown at once while a new one is fetched, and after that when the server does not answer in 2 seconds |
-| A file | pieces of 2 MB. When a file is read in order, the next 3 are fetched ahead |
-| At the same time | 6 requests for each server |
+| A file | pieces of 2 MB. When a file is read in order, the next 3 are fetched ahead. A piece that several programs want is fetched once |
+| Many small files | when a program has gone through 3 in the order of the folder, the next ones are fetched, 4 at a time and at most 16 ahead. The same goes for folders |
+| At the same time | 6 requests for each server, 5 of them for files, so that a folder still opens while films are read |
 | A pause that the server asks for (429, 503) | all requests to it wait |
-| A broken connection | the piece is asked for again, 4 times |
-| No network, or signed out | a read waits up to 2 minutes and then fails. A folder that was not seen before fails at once |
+| A broken connection, or an answer 408, 500, 502 or 504 | asked for again, 3 times |
+| A server that says nothing | given up after 60 seconds. A slow line that still brings something is not |
+| No network, or signed out | a read waits up to 2 minutes, counted from when the server was lost, and then fails. A folder that was not seen before fails after a few seconds |
+| A signal to a program that waits | it waits on, unless the signal ends it |
 
 SharePoint sends names with `[`, `]` and letters outside ASCII as they are, against the standard, and strict readers drop them
 without a word. spoondrive reads the listing as text and keeps them.
@@ -53,7 +56,10 @@ spoondrive.
 
 A file that changes on SharePoint gets another inode number, as if it had been replaced here. A program that has the old one open
 keeps its size, and gets "Stale file handle" for parts that it had not read yet. The parts of two versions never meet: each is
-kept under the file's ETag, size and time, and each answer has to carry the ETag of the one before.
+kept under the file's ETag, size and time, and each answer has to carry the ETag of the one before, whichever program asked.
+
+A folder is listed again when a file in it is opened and the listing is older than 30 seconds, so what opens is never older than
+that.
 
 ## Copies
 
@@ -71,6 +77,21 @@ What programs show when something cannot be read:
 | Permission denied | this account has no access |
 | Stale file handle | the file changed while it was read; open it again |
 | Read-only file system | something tried to change a file |
+| Transport endpoint is not connected | the drive crashed, and nothing starts it anew here: `spoondrive up` |
+
+## The service
+
+systemd starts it with `Type=notify` and hears from it every 2 seconds. A service that is silent for a minute is started anew, and so
+is one that crashes, up to 5 times in a minute. Without systemd it runs in the background until the computer is turned off.
+
+The new one takes the folder of the old one off the system first, which no program could use any more. Only one service runs for each
+person: it holds a lock that is gone with it, however it ends. The lock file says where its socket is, for shells with other
+variables than the one that started it.
+
+`spoondrive run` is the same service in the foreground, with a small part beside it that signs in from a file and turns on what the
+command names. It asks the server every 10 minutes whether the sign-in still holds, so that `spoondrive status --ready` knows also
+when nobody reads. In a container the libraries are in a folder below the volume and not on it. What a container that was killed
+leaves there would otherwise be in the way of Docker and Kubernetes, which look at the volume before they start the next one.
 
 ## Where everything is
 
@@ -85,7 +106,9 @@ What programs show when something cannot be read:
 | `~/.local/state/spoondrive/log` | the log, 2 MB of it at the most |
 | `~/.cache/spoondrive/copies` | the copies |
 
-`XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` move them. All of it is for its owner alone.
+`XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` move them, and `SPOONDRIVE_FOLDER` names another folder for a drive that
+has no settings yet. In the image all of it is in `/data/spoondrive`, and the folder is `/mnt/SharePoint`. Everything is for its owner
+alone.
 
 ## Tests
 
@@ -97,6 +120,8 @@ gone after. It gets no folder of the machine and no network:
 | `make test` | all tests as an ordinary user, and those of the mount as root as well |
 | `make window` | the sign-in with a real Chromium |
 | `make check` | formatting, `go vet`, staticcheck and shellcheck, and then `make test` |
+| `make chart` | the Helm chart: `helm lint`, the schemas of Kubernetes, and the values that it must refuse |
+| `make packages` | the packages of `make snapshot`, installed and removed on seven distributions |
 
 The fake SharePoint has the oddities of the real one, refuses what it refuses, and breaks on demand: slow answers, pauses, dropped
 connections, a sign-in page in place of a file. To try spoondrive with it:
