@@ -232,7 +232,7 @@ func (c *Server) repeat(ctx context.Context, method, target string, header map[s
 		case errors.Is(err, errTooLong):
 			// It would be as long the next time.
 			return nil, err
-		case errors.Is(err, errSilent):
+		case errors.Is(err, errSilent) || timedOut(err):
 			// It has waited for long enough already.
 			return nil, errors.Join(drive.ErrOffline, err)
 		case err != nil:
@@ -257,6 +257,13 @@ func (c *Server) repeat(ctx context.Context, method, target string, header map[s
 		return got, nil
 	}
 	return nil, errors.Join(drive.ErrOffline, last)
+}
+
+// timedOut says whether a request found nobody there in time: the network swallows what is sent, or
+// the DNS does.
+func timedOut(err error) bool {
+	var slow net.Error
+	return errors.As(err, &slow) && slow.Timeout()
 }
 
 // replaced says whether there is another sign-in by now than the one that a request went out with.

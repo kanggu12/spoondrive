@@ -48,7 +48,7 @@ with it until there is a new one, but for that question: it is asked again after
 | A pause that the server asks for (429, 503) | all requests to it wait |
 | A broken connection, or an answer 408, 500, 502 or 504 | asked for again, 3 times |
 | A server that says nothing | given up after 60 seconds. A slow line that still brings something is not |
-| No network, or signed out | a read waits up to 2 minutes, counted from when the server was lost, and then fails. A folder that was not seen before fails after a few seconds |
+| No network, or signed out | a read waits up to 2 minutes, counted from when the server was lost, and then fails. A folder that was not seen before fails after a few seconds, and after about 10 when the network swallows what is sent |
 | A signal to a program that waits | it waits on, unless the signal ends it |
 
 SharePoint sends names with `[`, `]` and letters outside ASCII as they are, against the standard, and strict readers drop them

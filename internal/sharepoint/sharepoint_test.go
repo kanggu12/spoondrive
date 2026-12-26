@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -450,6 +452,19 @@ func TestSilentServer(t *testing.T) {
 	}
 	if n := fake.Counts()["read"]; n != 3 {
 		t.Errorf("%d requests, where 3 are enough", n)
+	}
+}
+
+// TestNobodyThere is a network that swallows what is sent. A look into a folder waits for it once.
+func TestNobodyThere(t *testing.T) {
+	_, c, _ := start(t)
+	var tried atomic.Int32
+	c.http.Transport.(*http.Transport).DialContext = func(context.Context, string, string) (net.Conn, error) {
+		tried.Add(1)
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}
+	}
+	if _, err := c.Files(docs, "/sites/finance").List(context.Background(), ""); !errors.Is(err, drive.ErrOffline) || tried.Load() != 1 {
+		t.Errorf("%v after %d tries", err, tried.Load())
 	}
 }
 
