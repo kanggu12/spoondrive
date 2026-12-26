@@ -180,6 +180,11 @@ func TestEveryCommandIsExplained(t *testing.T) {
 		if err := a.help(words); err != nil {
 			t.Fatal(err)
 		}
+		for _, f := range c.flags {
+			if !strings.Contains(out.String(), "  "+dashed(f)+"  ") {
+				t.Errorf("help %s: %s runs into what it does", c.name, dashed(f))
+			}
+		}
 		for line := range strings.Lines(out.String()) {
 			if line = strings.TrimSuffix(line, "\n"); width(line) > 80 || strings.HasSuffix(line, " ") {
 				t.Errorf("help %s: %q", c.name, line)

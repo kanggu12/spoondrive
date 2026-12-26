@@ -313,8 +313,12 @@ func (a *app) help(words []string) error {
 		}
 		if len(c.flags) > 0 {
 			a.say("")
+			wide := 14
 			for _, f := range c.flags {
-				a.say("  %-16s%s", dashed(f), a.wrap(f.what, 18))
+				wide = max(wide, len(dashed(f)))
+			}
+			for _, f := range c.flags {
+				a.say("  %-*s%s", wide+2, dashed(f), a.wrap(f.what, wide+4))
 			}
 		}
 		return nil

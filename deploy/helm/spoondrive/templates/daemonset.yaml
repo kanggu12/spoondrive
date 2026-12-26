@@ -84,9 +84,11 @@ spec:
           livenessProbe:
             exec:
               command: [spoondrive, status, --up]
-            periodSeconds: 30
+            periodSeconds: 10
             timeoutSeconds: 12
             failureThreshold: 3
+            # It hears no wish to end either.
+            terminationGracePeriodSeconds: 5
           # Signed in, and every library on.
           readinessProbe:
             exec:
