@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # The release workflow runs these checks before it builds a release.
+  workflow_call:
+  # By hand, from the Actions tab or `gh workflow run ci.yml`.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: lint and tests on ${{ matrix.os == 'ubuntu-latest' && 'x64' || 'arm64' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          # The newest patch of the Go release go.mod names: it carries the standard library's
+          # security fixes.
+          go-version: "1.26.x"
+          # The newest patch, not the one the runner keeps.
+          check-latest: true
+      # The tests run in a container here too, as an ordinary user and as root.
+      - name: gofmt, vet, staticcheck, shellcheck, go test -race
+        run: make check
+      - name: the sign-in with a real browser
+        if: matrix.os == 'ubuntu-latest'
+        run: make window
+      - name: known vulnerabilities in the code the program reaches
+        run: make vuln
+
+  build:
+    name: release build
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+      - name: third-party notices are current
+        run: make notices && git diff --exit-code docs/THIRD_PARTY_NOTICES.md
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.19.0
+          args: release --snapshot --clean --config .github/goreleaser.yaml
+      # Served from a folder laid out as a release is, the script installs the snapshot and
+      # nothing else.
+      - name: the install script installs, and refuses a damaged download
+        run: |
+          v=$(sed -n 's/^release="\(.*\)"$/\1/p' build/installers/linux-installer.sh)
+          test -n "$v"
+          # The checksums list the script under the name it is published as.
+          grep -q " spoondrive-${v#v}-linux-installer.sh\$" "dist/spoondrive-${v#v}-checksums.txt"
+          mkdir -p "$RUNNER_TEMP/rel/$v"
+          cp dist/*.tar.gz dist/*-checksums.txt "$RUNNER_TEMP/rel/$v/"
+          export SPOONDRIVE_BASE_URL="file://$RUNNER_TEMP/rel" SPOONDRIVE_BIN_DIR="$RUNNER_TEMP/bin"
+          sh build/installers/linux-installer.sh
+          "$RUNNER_TEMP/bin/spoondrive" version | grep -qF "spoondrive ${v#v} "
+          echo damaged >> "$RUNNER_TEMP/rel/$v/spoondrive-${v#v}-linux-x64.tar.gz"
+          if sh build/installers/linux-installer.sh; then exit 1; fi
+          "$RUNNER_TEMP/bin/spoondrive" version | grep -qF "spoondrive ${v#v} "
+      - name: the package installs, with its manual page and completions
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ./dist/spoondrive-*-linux-x64.deb
+          spoondrive version
+          test -s /usr/share/man/man1/spoondrive.1.gz
+          bash -n /usr/share/bash-completion/completions/spoondrive
+          sudo apt-get remove -y spoondrive
+          if [ -e /usr/bin/spoondrive ]; then exit 1; fi

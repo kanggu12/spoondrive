@@ -1,0 +1,32 @@
+name: Bug report
+description: Something that does not work as the docs say.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command or the program, what you expected, and what happened instead. Replace names of your company, sites and files with any others, and leave cookies out.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: "`spoondrive doctor`"
+      description: What it says. It names your account and server, so replace those.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: "`spoondrive log`"
+      description: The lines from around that time.
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: spoondrive X.Y.Z, Ubuntu 24.04 on WSL, Edge
+    validations:
+      required: true
