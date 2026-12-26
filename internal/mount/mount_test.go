@@ -1,0 +1,316 @@
+package mount
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	iofs "io/fs"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/fakepoint"
+	"github.com/kanggu12/spoondrive/internal/sharepoint"
+)
+
+const docs = "/sites/finance/Shared Documents"
+
+// TestMain is also the service that dies in TestAfterACrash.
+func TestMain(m *testing.M) {
+	if folder := os.Getenv("SPOONDRIVE_TEST_HOLD"); folder != "" {
+		if _, err := New(folder, func(string, string, error) {}); err != nil {
+			panic(err)
+		}
+		os.Stdout.WriteString("on\n")
+		select {}
+	}
+	os.Exit(m.Run())
+}
+
+// setup puts a drive with the libraries of a fake server on the system.
+func setup(t *testing.T) (string, *Mount, *fakepoint.Server, []Library) {
+	t.Helper()
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
+		t.Skip("mounts a folder: scripts/throwaway.sh runs it")
+	}
+	fake := fakepoint.New().Sample()
+	web := httptest.NewServer(fake)
+	t.Cleanup(web.Close)
+	s := &sharepoint.Sessions{}
+	if err := s.Save(web.URL, "FedAuth="+fake.SignIn()); err != nil {
+		t.Fatal(err)
+	}
+	server := sharepoint.NewServer(web.URL, s, "test")
+	was := sharepoint.Patience
+	sharepoint.Patience = 0
+	folder := filepath.Join(t.TempDir(), "Share Point")
+	m, err := New(folder, func(l, f string, err error) { t.Logf("trouble with %s in %s: %v", f, l, err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		sharepoint.Patience = was
+		if On(folder) != "" {
+			if err := m.Close(true); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	var all []Library
+	for name, at := range map[string][2]string{
+		"Finance/Documents": {docs, "/sites/finance"},
+		"Finance/Reports":   {"/sites/finance/Reports", "/sites/finance"},
+		"서울 사무소/문서":         {"/sites/seoul/Shared Documents", "/sites/seoul"},
+	} {
+		all = append(all, Library{Name: name, ID: at[0], Drive: drive.New(server.Files(at[0], at[1]), 8<<20, nil, at[0])})
+	}
+	m.Set(all)
+	return folder, m, fake, all
+}
+
+func names(t *testing.T, folder string) (all []string) {
+	t.Helper()
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		all = append(all, e.Name())
+	}
+	return all
+}
+
+func TestWhatPeopleSee(t *testing.T) {
+	folder, _, fake, _ := setup(t)
+	if got := names(t, folder); !slices.Equal(got, []string{"Finance", "서울 사무소"}) {
+		t.Errorf("sites: %q", got)
+	}
+	if got := names(t, folder+"/Finance/Documents/Quarter 3"); !slices.Equal(got, []string{"[draft] plan #2 100%.docx", "보고서 최종.pdf"}) {
+		t.Errorf("odd names: %q", got)
+	}
+	n := 0
+	err := filepath.WalkDir(folder, func(p string, e iofs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		n++
+		got, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rest, inDocs := strings.CutPrefix(p, folder+"/Finance/Documents/")
+		if inDocs && !bytes.Equal(got, fake.Bytes(docs+"/"+rest, 0, int64(len(got)+1))) {
+			t.Errorf("%s has other bytes", rest)
+		}
+		return nil
+	})
+	if err != nil || n != 7 {
+		t.Errorf("%d files, %v", n, err)
+	}
+	// The tools that people have see the same.
+	out, err := exec.Command("sh", "-c", `cd "$1/Finance/Documents" && ls -la "Quarter 3" && stat -c %A:%s:%U Notes.txt && find . -type f | wc -l && df . && du -sb .`, "sh", folder).CombinedOutput()
+	if err != nil {
+		t.Errorf("%v", err)
+	}
+	t.Logf("%s", out)
+}
+
+func TestNothingCanBeChanged(t *testing.T) {
+	folder, _, fake, _ := setup(t)
+	at := folder + "/Finance/Documents/"
+	for what, err := range map[string]error{
+		"write":  os.WriteFile(at+"Notes.txt", []byte("x"), 0o600),
+		"create": os.WriteFile(at+"new.txt", []byte("x"), 0o600),
+		"delete": os.Remove(at + "Notes.txt"),
+		"rename": os.Rename(at+"Notes.txt", at+"b.txt"),
+		"mkdir":  os.Mkdir(at+"d", 0o700),
+		"touch":  os.Chtimes(at+"Notes.txt", time.Now(), time.Now()),
+		"mode":   os.Chmod(at+"Notes.txt", 0o600),
+		"site":   os.Mkdir(folder+"/new", 0o700),
+	} {
+		if !errors.Is(err, syscall.EROFS) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if n := fake.Counts()["write"]; n != 0 {
+		t.Errorf("%d requests that change something", n)
+	}
+}
+
+func TestOneRequestForAFolder(t *testing.T) {
+	folder, _, fake, _ := setup(t)
+	fake.Counts()
+	for range 3 {
+		if out, err := exec.Command("ls", "-la", folder+"/Finance/Documents").CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	if c := fake.Counts(); c["list"] != 1 || c["read"] != 0 {
+		t.Errorf("%v", c)
+	}
+}
+
+func TestOpenFileKeepsItsVersion(t *testing.T) {
+	folder, _, fake, _ := setup(t)
+	const name = "Quarter 3/보고서 최종.pdf"
+	p := folder + "/Finance/Documents/" + name
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.Read(make([]byte, 100)); err != nil {
+		t.Fatal(err)
+	}
+	was, _ := f.Stat()
+	// Somebody saves a shorter version meanwhile. The rest of the old one is not to be had, and
+	// an early end would look like the whole file.
+	fake.Put(docs+"/"+name, fakepoint.File{Size: 1 << 20, Modified: time.Now()})
+	_, err = io.ReadAll(f)
+	if !errors.Is(err, syscall.ESTALE) {
+		t.Errorf("reading on: %v", err)
+	}
+	if now, _ := f.Stat(); now.Size() != was.Size() {
+		t.Errorf("the open file shrank to %d", now.Size())
+	}
+	// A failure told the drive that its listing is old, and so the next one opens what is there now.
+	time.Sleep(known + 100*time.Millisecond)
+	got, err := os.ReadFile(p)
+	if err != nil || !bytes.Equal(got, fake.Bytes(docs+"/"+name, 0, 1<<20)) {
+		t.Errorf("the new version: %d bytes, %v", len(got), err)
+	}
+}
+
+func TestManyReadersOfALargeFile(t *testing.T) {
+	folder, _, fake, _ := setup(t)
+	const name = "2026 budget.xlsx"
+	var wait sync.WaitGroup
+	for i := range 8 {
+		wait.Go(func() {
+			f, err := os.Open(folder + "/Finance/Documents/" + name)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer f.Close()
+			buf := make([]byte, 3<<20)
+			for j := range 4 {
+				off := int64((i*7+j*13)%85)<<20 + int64(i*1001)
+				if _, err := f.ReadAt(buf, off); err != nil {
+					t.Error(err)
+				} else if !bytes.Equal(buf, fake.Bytes(docs+"/"+name, off, int64(len(buf)))) {
+					t.Errorf("other bytes at %d", off)
+				}
+			}
+		})
+	}
+	wait.Wait()
+}
+
+func TestLibrariesComeAndGo(t *testing.T) {
+	folder, m, _, all := setup(t)
+	f, err := os.Open(folder + "/Finance/Reports/2025.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	m.Set(slices.DeleteFunc(slices.Clone(all), func(l Library) bool { return l.Name == "Finance/Reports" }))
+	time.Sleep(known + 100*time.Millisecond)
+	if got := names(t, folder+"/Finance"); !slices.Equal(got, []string{"Documents"}) {
+		t.Errorf("after taking it out: %q", got)
+	}
+	if _, err := os.Stat(folder + "/Finance/Reports"); !errors.Is(err, iofs.ErrNotExist) {
+		t.Errorf("the folder: %v", err)
+	}
+	// What is open can be read to its end.
+	if got, err := io.ReadAll(f); err != nil || len(got) != 1<<20 {
+		t.Errorf("the open file: %d %v", len(got), err)
+	}
+	m.Set(nil)
+	time.Sleep(known + 100*time.Millisecond)
+	if got := names(t, folder); len(got) != 0 {
+		t.Errorf("with nothing on: %q", got)
+	}
+}
+
+func TestCloseWaitsForPrograms(t *testing.T) {
+	folder, m, _, _ := setup(t)
+	c := exec.Command("sleep", "60")
+	c.Dir = folder + "/Finance"
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { c.Process.Kill(); c.Wait() }()
+	if err := m.Close(false); !errors.Is(err, ErrBusy) {
+		t.Errorf("under a program: %v", err)
+	}
+	if got := Users(folder); len(got) != 1 || !strings.HasPrefix(got[0], "sleep (") {
+		t.Errorf("the programs: %q", got)
+	}
+	if err := m.Close(true); err != nil || On(folder) != "" {
+		t.Errorf("at once: %v, still %q", err, On(folder))
+	}
+}
+
+func TestAfterACrash(t *testing.T) {
+	folder, m, _, _ := setup(t)
+	if err := m.Close(false); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command(os.Args[0])
+	c.Env = append(os.Environ(), "SPOONDRIVE_TEST_HOLD="+folder)
+	out, _ := c.StdoutPipe()
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	bufio.NewReader(out).ReadString('\n')
+	c.Process.Kill()
+	c.Wait()
+	if _, err := os.ReadDir(folder); err == nil {
+		t.Fatal("the crash left nothing behind, so this shows nothing")
+	}
+	again, err := New(folder, func(string, string, error) {})
+	if err != nil {
+		t.Fatalf("after a crash: %v", err)
+	}
+	if err := again.Close(false); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestFolderWithFilesIsLeftAlone(t *testing.T) {
+	folder := t.TempDir()
+	if err := os.WriteFile(folder+"/mine.txt", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Prepare(folder); err == nil || !strings.Contains(err.Error(), "has files in it") {
+		t.Errorf("got %v", err)
+	}
+	if err := detach(folder); err == nil {
+		t.Error("a folder that is no drive of ours was taken off")
+	}
+}
+
+func TestInterruptedReadEnds(t *testing.T) {
+	folder, _, fake, _ := setup(t)
+	names(t, folder+"/Finance/Documents")
+	fake.Break(fakepoint.Faults{Slow: 4 * time.Second})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	begin := time.Now()
+	_ = exec.CommandContext(ctx, "cat", folder+"/Finance/Documents/Notes.txt").Run()
+	if d := time.Since(begin); d > 3*time.Second {
+		t.Errorf("cat hung for %s", d)
+	}
+	fake.Break(fakepoint.Faults{})
+}
