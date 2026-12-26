@@ -57,7 +57,7 @@ nfpms:
     maintainer: J.-G. Kang <kanggu12@users.noreply.github.com>
     homepage: https://github.com/kanggu12/spoondrive
     description: |-
-      SharePoint as a folder, with the sign-in of your browser
+      SharePoint as a folder, signed in through your browser
       Shows document libraries of SharePoint Online as a folder of this computer.
       All it needs is a sign-in in a browser: no app to register, nobody to ask.
     license: MIT
@@ -107,10 +107,21 @@ dockers_v2:
       - linux/arm64
     labels:
       org.opencontainers.image.title: spoondrive
-      org.opencontainers.image.description: SharePoint as a folder, with the sign-in of your browser
+      org.opencontainers.image.description: SharePoint as a folder, signed in through your browser
       org.opencontainers.image.version: "{{ .Version }}"
       org.opencontainers.image.revision: "{{ .FullCommit }}"
       org.opencontainers.image.created: "{{ .CommitDate }}"
+      org.opencontainers.image.source: https://github.com/kanggu12/spoondrive
+      org.opencontainers.image.licenses: MIT
+    # On the list of the two images, which is what a registry shows a page of.
+    annotations:
+      org.opencontainers.image.title: spoondrive
+      org.opencontainers.image.description: SharePoint as a folder, signed in through your browser
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .CommitDate }}"
+      org.opencontainers.image.url: https://github.com/kanggu12/spoondrive
+      org.opencontainers.image.documentation: https://github.com/kanggu12/spoondrive/blob/main/docs/containers.md
       org.opencontainers.image.source: https://github.com/kanggu12/spoondrive
       org.opencontainers.image.licenses: MIT
 

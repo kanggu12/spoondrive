@@ -37,6 +37,7 @@ vet:
 lint:
 	go run $(STATICCHECK) ./...
 	shellcheck scripts/*.sh
+	scripts/versions.sh
 
 # On a copy in a container that is gone after: they mount folders, delete files and kill services.
 # The mount goes another way as root, so it runs a second time.
