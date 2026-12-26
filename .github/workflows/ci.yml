@@ -65,8 +65,9 @@ jobs:
           $fake = Start-Process .\fakepoint.exe 127.0.0.1:8900 -PassThru -WindowStyle Hidden
           Start-Sleep 2
           function Check([string]$code) {
-            $me = Invoke-RestMethod http://127.0.0.1:8900/_api/web/currentuser -Headers @{ Cookie = ($code -split ' ', 2)[1] }
-            if ($me.Title -ne 'Minji Kim') { throw 'the code does not sign in' }
+            # Not Invoke-RestMethod: in PowerShell 5.1 it leaves a header named Cookie out.
+            $me = curl.exe -fsS -H "Cookie: $(($code -split ' ', 2)[1])" http://127.0.0.1:8900/_api/web/currentuser
+            if ("$me" -notmatch 'Minji Kim') { throw 'the code does not sign in' }
           }
           powershell -c "& ([scriptblock]::Create((Get-Content -Raw scripts/signin.ps1))) http://127.0.0.1:8900"
           Check (Get-Clipboard -Raw)

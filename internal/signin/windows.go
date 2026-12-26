@@ -51,7 +51,8 @@ func openOnWindows(b Browser, page string) (*Window, error) {
 	if strings.ContainsAny(page, "\" ") {
 		return nil, errors.New("the address has a quote or a space in it")
 	}
-	rest := []string{}
+	// In a terminal of an administrator the browser would start itself again, without the pipes.
+	rest := []string{"--do-not-de-elevate"}
 	for _, f := range flags("") {
 		if !strings.HasPrefix(f, "--user-data-dir") {
 			rest = append(rest, f)

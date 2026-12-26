@@ -40,8 +40,8 @@ main() {
     start=$want/_layouts/15/sharepoint.aspx
   fi
   # All that can be missing comes before the window, so that nobody signs in for nothing.
-  [ -n "$print" ] || clipboard
   [ -n "$browser" ] || find_browser
+  [ -n "$print" ] || clipboard
 
   tmp=$(mktemp -d) || fail 'there is no room for temporary files'
   # deaf is set for a browser that does not listen.
@@ -55,7 +55,9 @@ main() {
   say Sign-in 'waiting for you in the window'
   wait_for_it
   if [ -n "$print" ]; then
-    printf '%s %s\n' "$origin" "$cookie"
+    # A file made by the shell is open to everybody, and this is as good as a password.
+    [ ! -f /dev/stdout ] || chmod 600 /dev/stdout 2>/dev/null || :
+    printf '%s %s\n' "$origin" "$cookie" 2>/dev/null || fail 'the code could not be written'
     say 'Handed on' "$who"
   else
     printf '%s %s' "$origin" "$cookie" | copy || fail 'the clipboard did not take the code'
@@ -91,7 +93,7 @@ EOF
 server() {
   local at=$1 scheme=https
   case $at in
-    *@*) fail "$at is an e-mail address, and that is typed in the window" ;;
+    *@*) fail "$at is an e-mail address. You type it in the window" ;;
     http://127.0.0.1:* | http://localhost:*) scheme=http ;;
     http://*) fail 'the address must start with https://' ;;
   esac
@@ -181,7 +183,10 @@ open_window() {
     deaf=''
   done
   deaf=1
-  no_window "$(basename "$browser") did not start"
+  # The last line of what it said is most often the reason.
+  local why
+  why=$(LC_ALL=C tr -d '\000-\011\013-\037\177' <"$tmp/said" | sed -n -e '/./h' -e '${' -e x -e p -e '}' | cut -c 1-200)
+  no_window "$(basename "$browser") did not start${why:+. It says: $why}"
 }
 
 # ask asks the browser something: the method, more of the question, and how many seconds it may
@@ -196,8 +201,11 @@ ask() {
   return 1
 }
 
-# parts puts every object of the answer on a line of its own.
-parts() { printf '%s' "$answer" | LC_ALL=C tr '{' '\n'; }
+# parts puts every object that begins with this name on a line of its own, without its beginning. A
+# title or an address may have any sign in it, but never one that looks like this: a quote inside a
+# text has a backslash before it.
+parts() { printf '%s\n' "$answer" | LC_ALL=C sed "s/{\"$1\":\"/\\
+/g"; }
 
 # wait_for_it waits until a page of SharePoint is open that knows who is there.
 wait_for_it() {
@@ -205,12 +213,13 @@ wait_for_it() {
   # The page itself asks. It goes the way of the browser, through whatever proxy a company has. The
   # second question is for a person who may not open the first site.
   # shellcheck disable=SC2016 # JavaScript, and nothing for this shell
-  local question='(async()=>{for(const q of [`/_api/web/currentuser?$select=Title,Email`,`/_api/search/query?querytext=%27a%27&rowlimit=1`]){const r=await fetch(q,{headers:{Accept:`application/json;odata=nometadata`},redirect:`manual`});if(r.ok){const p=await r.json();return location.origin+` `+[p.Title,p.Email,location.host].filter(x=>x).join(`, `)}}return ``})()'
+  local question='(async()=>{for(const q of [`/_api/web/currentuser?$select=Title,Email`,`/_api/search/query?querytext=%27a%27&rowlimit=1`]){const r=await fetch(q,{headers:{Accept:`application/json;odata=nometadata`},redirect:`manual`});if(r.ok){const p=await r.json();return location.origin+` `+encodeURIComponent([p.Title,p.Email,location.host].filter(x=>x).join(`, `))}}return ``})()'
   while [ "$SECONDS" -lt "$ends" ]; do
     ask Target.getTargets || fail 'the window was closed before the sign-in was done'
-    pages=$(parts | LC_ALL=C sed -n 's/^"targetId":"\([^"]*\)","type":"page",.*"url":"\([^"]*\)".*/\1 \2/p')
+    # A page without a title has not loaded anything yet. Vivaldi never loads one that is asked before.
+    pages=$(parts targetId | LC_ALL=C sed -n -E 's/^([^"]*)","type":"page","title":"([^"\\]|\\.)+","url":"(([^"\\]|\\.)*)".*/\1 \3/p')
     # Whoever closes the last window leaves the browser running for a while, without a page.
-    [ -n "$pages" ] || fail 'the window was closed before the sign-in was done'
+    case $answer in *'"type":"page"'*) ;; *) fail 'the window was closed before the sign-in was done' ;; esac
     while read -r id url; do
       host=${url#*://}
       host=${host%%[/?#]*}
@@ -230,11 +239,10 @@ wait_for_it() {
       ask Target.detachFromTarget "\"params\":{\"sessionId\":\"$session\"}"
       if [ -n "$found" ] && [ "${found%% *}" = "$origin" ]; then
         who=${found#* }
+        who=$(printf '%b' "${who//%/\\x}" | LC_ALL=C tr -d '\000-\037\177')
         take_cookies "${host%%:*}" && return 0
       fi
-    done <<EOF
-$pages
-EOF
+    done < <(printf '%s\n' "$pages")
     sleep 0.5
   done
   fail 'nobody signed in for 10 minutes'
@@ -251,9 +259,8 @@ take_cookies() {
       # This one counts for all servers of the company, and stands one level up.
       rtFa) case $host in "$at" | *."$at") root=$value ;; esac ;;
     esac
-  done <<EOF
-$(parts | LC_ALL=C sed -n 's/^"name":"\(FedAuth\)","value":"\([^" ]*\)","domain":"\([^" ]*\)".*/\1 \3 \2/p; s/^"name":"\(rtFa\)","value":"\([^" ]*\)","domain":"\([^" ]*\)".*/\1 \3 \2/p')
-EOF
+  # From a pipe: an old bash would write a text that stands here into a file for a moment.
+  done < <(parts name | LC_ALL=C sed -n -E 's/^(FedAuth|rtFa)","value":"([^" ]*)","domain":"([^" ]*)".*/\1 \3 \2/p')
   [ -n "$fed" ] || return 1
   cookie="FedAuth=$fed${root:+; rtFa=$root}"
 }
@@ -262,6 +269,8 @@ EOF
 # the browser again the next time.
 finish() {
   local round
+  # Ctrl-C a second time leaves nothing half done.
+  trap '' INT TERM HUP
   if [ -n "$pid" ]; then
     if [ -n "$deaf" ]; then
       kill "$pid" 2>/dev/null

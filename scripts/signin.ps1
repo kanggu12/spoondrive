@@ -12,6 +12,7 @@
 #   powershell -c "& ([scriptblock]::Create((irm URL))) contoso -Print" | ssh server spoondrive login --stdin
 #
 # It keeps to what the PowerShell 5.1 of Windows can do.
+[CmdletBinding()]
 param(
     # The SharePoint to sign in to: contoso.sharepoint.com, or contoso for short.
     [string]$Address,
@@ -137,7 +138,8 @@ Paste that where spoondrive login waits.
             $pages = @((Ask 'Target.getTargets').targetInfos | Where-Object { $_.type -eq 'page' })
             # Whoever closes the last window leaves the browser running for a while, without a page.
             if ($pages.Count -eq 0) { throw 'closed' }
-            foreach ($page in $pages) {
+            # One without a title has not loaded anything yet. Vivaldi never loads one that is asked before.
+            foreach ($page in $pages | Where-Object { $_.title }) {
                 $at = $page.url -as [Uri]
                 if (-not $at -or -not $at.Host) { continue }
                 $origin = $at.GetLeftPart([UriPartial]::Authority)
@@ -184,7 +186,7 @@ Paste that where spoondrive login waits.
     try {
         $want = ''
         if ($Address) {
-            if ($Address -match '@') { throw "$Address is an e-mail address, and that is typed in the window" }
+            if ($Address -match '@') { throw "$Address is an e-mail address. You type it in the window" }
             $typed = if ($Address -match '://') { $Address } else { "https://$Address" }
             $at = $typed -as [Uri]
             if (-not $at -or -not $at.Host) { throw 'the address names no server' }
@@ -213,9 +215,10 @@ Paste that where spoondrive login waits.
         $how = New-Object Diagnostics.ProcessStartInfo
         $how.FileName = $Browser
         $how.UseShellExecute = $false
+        # In a window of an administrator a browser would start itself again without the pipes.
         $how.Arguments = '"--user-data-dir=' + $mine + '" --remote-debugging-pipe --remote-debugging-io-pipes=' +
             $to.GetClientHandleAsString() + ',' + $from.GetClientHandleAsString() +
-            ' --no-first-run --no-default-browser-check --disable-sync --disable-background-mode' +
+            ' --do-not-de-elevate --no-first-run --no-default-browser-check --disable-sync --disable-background-mode' +
             ' --disable-features=msEdgeFirstRunExperience --new-window --window-size=560,760 ' + $env:SPOONDRIVE_BROWSER_FLAGS + ' ' + $start
         $running = [Diagnostics.Process]::Start($how)
         # These ends are the browser's now. Without this its end would not be noticed.
@@ -242,6 +245,8 @@ Paste that where spoondrive login waits.
         if ($why -eq 'closed') { $why = 'the window was closed before the sign-in was done' }
         Tell "signin: $why"
         if ($noWindow) { Tell ($byHand -f $start) }
+        # Whatever comes after it in the line must not go on without the code.
+        if ($Print) { throw 'signin: nothing was handed on' }
     } finally {
         # Ctrl-C comes by here too.
         if ($running) {

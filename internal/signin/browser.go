@@ -22,7 +22,7 @@ type Browser struct {
 var ErrNoBrowser = errors.New("the sign-in needs Chrome, Edge, Chromium, Brave or Vivaldi, and none of them is installed")
 
 // ErrFirefox means that somebody named one that cannot be used.
-var ErrFirefox = errors.New("the sign-in cannot use Firefox. It has to be Chrome, Edge, Chromium, Brave or Vivaldi")
+var ErrFirefox = errors.New("the sign-in does not work with Firefox. It needs Chrome, Edge, Chromium, Brave or Vivaldi")
 
 // ErrNoScreen means that no window can be shown.
 var ErrNoScreen = errors.New("this computer has no screen for a browser window")
