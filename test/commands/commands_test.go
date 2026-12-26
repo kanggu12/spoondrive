@@ -592,7 +592,7 @@ func TestWaysOut(t *testing.T) {
 	p := newPerson(t)
 	p.want(2, "Try: spoondrive login\n", "login", "minji@contoso.com")
 	p.want(2, "Try: spoondrive on finance/doc", "login", "finance/doc")
-	p.want(1, "Firefox cannot be used", "login", p.host, "--browser", "/usr/bin/firefox")
+	p.want(1, "the sign-in cannot use Firefox", "login", p.host, "--browser", "/usr/bin/firefox")
 	p.want(2, "Try: spoondrive help on", "help", "mount")
 	p.signIn()
 	// An older tool had its files in the same place.
