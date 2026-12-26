@@ -23,13 +23,23 @@ const (
 	// atOnce is how many requests run side by side. Microsoft asks for few of them, and a browser
 	// opens about as many to one server.
 	atOnce = 6
+	// reading is how many of them may be for files. A person who looks into a folder then never
+	// waits behind programs that read.
+	reading = atOnce - 1
 	// tries is how often a request that can be repeated goes out before it fails.
 	tries = 4
 	// longestWait is how long a program that reads a file is kept waiting when the server asks
 	// for a pause. Beyond it the read fails, so that the program does not look frozen.
 	longestWait = 30 * time.Second
-	// perTry ends a try whose connection went silent, as it does after the machine slept.
-	perTry = 60 * time.Second
+	// silence is how long nothing may come before a request ends. A slow line is not silent: how long
+	// a whole answer takes does not count.
+	silence = 60 * time.Second
+	// anew is how long a sign-in that was refused is not tried again. Some companies let people in
+	// from their own network only, and then the same one works again there.
+	anew = time.Minute
+	// spare is how long a server that has been away for longer than anybody waits is left alone after
+	// each request. Otherwise every file of a folder would wait for it.
+	spare = 5 * time.Second
 	// largest is how long an answer may be that is not a file.
 	largest = 128 << 20
 )
@@ -47,17 +57,26 @@ type Server struct {
 	sessions *Sessions
 	agent    string
 	http     *http.Client
-	// slots has room for atOnce requests.
-	slots chan struct{}
+	// slots has room for atOnce requests, and reads for those of them that are for files.
+	slots, reads chan struct{}
+	// silence and anew are the times above. Tests shorten them.
+	silence, anew time.Duration
 
 	// mu guards the fields below.
 	mu sync.Mutex
 	// quietUntil is the time before which the server wants no more requests.
 	quietUntil time.Time
-	// refused is the cookie that no longer works, or "" while the sign-in is good.
-	refused string
-	// silent is whether the last request got no answer at all.
-	silent bool
+	// refused is the cookie that no longer works, or "" while the sign-in is good, and refusedAt is
+	// when it was tried last.
+	refused   string
+	refusedAt time.Time
+	// silent is whether the last request got no answer at all, and silentAt is when that was.
+	silent   bool
+	silentAt time.Time
+	// away is since when nothing can be read, because of either of the two, or zero.
+	away time.Time
+	// last is when the last request went out.
+	last time.Time
 }
 
 // NewServer makes the way to a server. The version goes into the name it gives the server.
@@ -74,8 +93,11 @@ func NewServer(host string, s *Sessions, version string) *Server {
 		Host:     host,
 		sessions: s,
 		// The form Microsoft asks for: traffic that says what it is comes before traffic that does not.
-		agent: "NONISV|spoondrive|spoondrive/" + version,
-		slots: make(chan struct{}, atOnce),
+		agent:   "NONISV|spoondrive|spoondrive/" + version,
+		slots:   make(chan struct{}, atOnce),
+		reads:   make(chan struct{}, reading),
+		silence: silence,
+		anew:    anew,
 		http: &http.Client{
 			Transport: transport,
 			// An expired sign-in is sent on to the sign-in page. Following it would read that page
@@ -99,6 +121,8 @@ func (c *Server) SignedIn() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.refused = ""
+	// Whoever waits for this starts to wait anew.
+	c.away = time.Time{}
 }
 
 // Offline says whether the last request got no answer.
@@ -131,45 +155,71 @@ func (c *Server) ask(ctx context.Context, method, target string, header map[stri
 	if method != http.MethodGet && method != "PROPFIND" {
 		return nil, fmt.Errorf("%s is not a reading request", method)
 	}
-	select {
-	case c.slots <- struct{}{}:
-		defer func() { <-c.slots }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	// First the narrower door, so that nobody holds a place in the wide one while waiting here.
+	doors := []chan struct{}{c.slots}
+	if want != nil {
+		doors = []chan struct{}{c.reads, c.slots}
 	}
-	c.mu.Lock()
-	refused := c.refused
-	c.mu.Unlock()
-	// Asking again with a cookie that was refused brings the same answer, and many refusals look
-	// like an attack to the server.
-	if cookie, err := c.sessions.Cookie(c.Host); err != nil || cookie == refused {
-		return nil, drive.ErrSignedOut
+	for _, door := range doors {
+		select {
+		case door <- struct{}{}:
+			defer func() { <-door }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	got, err := c.repeat(ctx, method, target, header, body, want)
+	if ctx.Err() == nil {
+		c.note(got, err)
+	}
+	return got, err
+}
+
+// repeat is ask without the waiting for a place.
+func (c *Server) repeat(ctx context.Context, method, target string, header map[string]string, body string, want *span) (*answer, error) {
+	if err := c.mayAsk(ctx); err != nil {
+		return nil, err
+	}
+	most := tries
+	if c.lost() {
+		// It has been away for long. One request finds out as well as four whether it is back.
+		most = 1
 	}
 	var last error
-	for try := range tries {
-		if err := c.waitForQuiet(ctx); err != nil {
+	var pause time.Duration
+	for try := range most {
+		if err := errors.Join(sleep(ctx, pause), c.waitForQuiet(ctx)); err != nil {
 			return nil, err
 		}
+		// The connection may be good again. Half a second, then a second, and so on.
+		pause = time.Duration(try+1) * 500 * time.Millisecond
 		got, err := c.once(ctx, method, target, header, body, want)
-		c.heard(err == nil || ctx.Err() != nil)
-		switch {
-		case ctx.Err() != nil:
+		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		c.heard(err == nil && got.status != http.StatusBadGateway && got.status != http.StatusGatewayTimeout)
+		switch {
 		case errors.Is(err, ErrNoSession):
 			return nil, drive.ErrSignedOut
 		case errors.Is(err, errTooLong):
 			// It would be as long the next time.
 			return nil, err
+		case errors.Is(err, errSilent):
+			// It has waited for long enough already.
+			return nil, errors.Join(drive.ErrOffline, err)
 		case err != nil:
-			// The connection broke. Half a second, then a second, and so on.
 			last = err
-			if err := sleep(ctx, time.Duration(try+1)*500*time.Millisecond); err != nil {
-				return nil, err
-			}
 			continue
 		case got.status == http.StatusTooManyRequests || got.status == http.StatusServiceUnavailable:
 			last = fmt.Errorf("the server is busy (HTTP %d)", got.status)
 			c.beQuiet(got.header.Get("Retry-After"), try)
+			pause = 0
+			continue
+		case got.status == http.StatusInternalServerError && try == most-1:
+			// This is about what was asked for, and waiting does not help.
+			return got, nil
+		case got.status >= 500 || got.status == http.StatusRequestTimeout:
+			last = fmt.Errorf("the server answered HTTP %d", got.status)
 			continue
 		}
 		return got, nil
@@ -177,17 +227,85 @@ func (c *Server) ask(ctx context.Context, method, target string, header map[stri
 	return nil, errors.Join(drive.ErrOffline, last)
 }
 
+// mayAsk says why a request has no use now, or nil.
+func (c *Server) mayAsk(ctx context.Context) error {
+	cookie, err := c.sessions.Cookie(c.Host)
+	if err != nil {
+		return drive.ErrSignedOut
+	}
+	now := time.Now()
+	c.mu.Lock()
+	refused := cookie == c.refused
+	// Asking again with a cookie that was refused brings the same answer, and many refusals look
+	// like an attack to the server.
+	again := refused && now.Sub(c.refusedAt) >= c.anew
+	if again {
+		c.refusedAt = now
+	}
+	gone := c.silent && c.gaveUp() && now.Sub(c.silentAt) < spare
+	// The clock of the program stands still while the computer sleeps, and the one on the wall goes
+	// on. All connections are dead after that, and finding it out on each takes a while.
+	slept := !c.last.IsZero() && now.Round(0).Sub(c.last.Round(0))-now.Sub(c.last) > 10*time.Second
+	c.last = now
+	c.mu.Unlock()
+	if slept {
+		c.http.CloseIdleConnections()
+	}
+	switch {
+	case gone:
+		return drive.ErrOffline
+	case !refused:
+		return nil
+	case again:
+		if in, err := c.signedIn(ctx, ""); err != nil || in {
+			return err
+		}
+	}
+	return drive.ErrSignedOut
+}
+
+// note keeps since when nothing can be read.
+func (c *Server) note(got *answer, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case errors.Is(err, drive.ErrSignedOut) || errors.Is(err, drive.ErrOffline):
+		if c.away.IsZero() {
+			c.away = time.Now()
+		}
+	case err == nil && !refusal(got):
+		c.away, c.refused = time.Time{}, ""
+	}
+}
+
+// gaveUp says whether it was away for longer than anybody waits. mu is held.
+func (c *Server) gaveUp() bool { return !c.away.IsZero() && time.Since(c.away) >= Patience }
+
+func (c *Server) lost() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gaveUp()
+}
+
 // heard notes whether the server answered.
 func (c *Server) heard(answered bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.silent = !answered
+	c.silent, c.silentAt = !answered, time.Now()
 }
 
 // once sends a request a single time.
-func (c *Server) once(ctx context.Context, method, target string, header map[string]string, body string, want *span) (*answer, error) {
-	ctx, cancel := context.WithTimeout(ctx, perTry)
-	defer cancel()
+func (c *Server) once(ctx context.Context, method, target string, header map[string]string, body string, want *span) (_ *answer, err error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	quiet := time.AfterFunc(c.silence, func() { cancel(errSilent) })
+	defer quiet.Stop()
+	defer func() {
+		// The error itself says only that the request was ended.
+		if err != nil && context.Cause(ctx) == errSilent {
+			err = errSilent
+		}
+	}()
 	req, err := http.NewRequestWithContext(ctx, method, c.Host+target, strings.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -208,6 +326,7 @@ func (c *Server) once(ctx context.Context, method, target string, header map[str
 		return nil, err
 	}
 	defer resp.Body.Close()
+	data := io.Reader(&noticed{resp.Body, func() { quiet.Reset(c.silence) }})
 	c.keepRenewed(cookie, resp)
 	// Files have an ETag, and all else that is asked for here is no HTML. This is the sign-in page,
 	// sent as if it were the answer, and it must never pass for what is in a file.
@@ -222,22 +341,36 @@ func (c *Server) once(ctx context.Context, method, target string, header map[str
 		// A server may ignore the range and send the whole file. The part is cut out of it then,
 		// and the rest is left unread.
 		if resp.StatusCode == http.StatusOK {
-			if _, err := io.CopyN(io.Discard, resp.Body, want.off); err != nil {
+			if _, err := io.CopyN(io.Discard, data, want.off); err != nil {
 				return nil, err
 			}
 		}
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, most+1))
+	all, err := io.ReadAll(io.LimitReader(data, most+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(data)) > most {
+	if int64(len(all)) > most {
 		if want == nil {
 			return nil, errTooLong
 		}
-		data = data[:most]
+		all = all[:most]
 	}
-	return &answer{resp.StatusCode, resp.Header, data}, nil
+	return &answer{resp.StatusCode, resp.Header, all}, nil
+}
+
+// noticed tells of everything that comes out of an answer.
+type noticed struct {
+	io.Reader
+	tell func()
+}
+
+func (h *noticed) Read(p []byte) (int, error) {
+	n, err := h.Reader.Read(p)
+	if n > 0 {
+		h.tell()
+	}
+	return n, err
 }
 
 // keepRenewed saves the sign-in cookies that came with an answer.
@@ -264,6 +397,9 @@ func (c *Server) beQuiet(retryAfter string, try int) {
 	wait := time.Duration(2<<try) * time.Second
 	if s, err := strconv.Atoi(retryAfter); err == nil && s >= 0 {
 		wait = time.Duration(s) * time.Second
+	} else if at, err := http.ParseTime(retryAfter); err == nil {
+		// The standard allows a time of day as well, and what stands between may write one.
+		wait = time.Until(at)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -306,10 +442,15 @@ func (c *Server) failure(ctx context.Context, got *answer, web string) error {
 	case status == http.StatusNotFound:
 		return drive.ErrNotFound
 	case refusal(got):
-		if c.stillSignedIn(ctx, web) {
+		in, err := c.signedIn(ctx, web)
+		if err == nil && in {
 			return drive.ErrDenied
 		}
-		return drive.ErrSignedOut
+		if err == nil {
+			err = drive.ErrSignedOut
+		}
+		c.note(nil, err)
+		return err
 	default:
 		return fmt.Errorf("the server answered HTTP %d", status)
 	}
@@ -321,24 +462,38 @@ func refusal(got *answer) bool {
 	return got.status == http.StatusUnauthorized || got.status == http.StatusForbidden || got.status >= 300 && got.status < 400
 }
 
-// stillSignedIn finds out whether the cookie works, and notes it when it does not.
-func (c *Server) stillSignedIn(ctx context.Context, web string) bool {
+// signedIn finds out whether the cookie works, and notes it. Without a clear answer it fails, and
+// nobody is called signed out on a guess.
+func (c *Server) signedIn(ctx context.Context, web string) (bool, error) {
 	cookie, err := c.sessions.Cookie(c.Host)
 	if err != nil {
-		return false
+		return false, nil
 	}
+	in := false
 	// The site first. It may be closed to this person by now, and the search is open to everyone.
 	for _, q := range []string{web + "/_api/web/currentuser?$select=Title", "/_api/search/query?querytext='a'&rowlimit=1"} {
+		if err := c.waitForQuiet(ctx); err != nil {
+			return false, err
+		}
 		got, err := c.once(ctx, http.MethodGet, q, map[string]string{"Accept": asJSON}, "", nil)
-		// Without an answer nothing is known, and a sign-in is not called expired on a guess.
-		if err != nil || !refusal(got) {
-			return true
+		if err != nil {
+			return false, errors.Join(drive.ErrOffline, err)
+		}
+		if got.status >= 500 || got.status == http.StatusTooManyRequests || got.status == http.StatusRequestTimeout {
+			return false, errors.Join(drive.ErrOffline, fmt.Errorf("the server answered HTTP %d", got.status))
+		}
+		if in = !refusal(got); in {
+			break
 		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.refused = cookie
-	return false
+	if !in {
+		c.refused, c.refusedAt = cookie, time.Now()
+	} else if c.refused == cookie {
+		c.refused = ""
+	}
+	return in, nil
 }
 
 // Files is one library on a server, as the drive wants it.
@@ -355,7 +510,10 @@ func (c *Server) Files(root, web string) *Files {
 	return &Files{server: c, root: root, web: escape(strings.TrimRight(web, "/"))}
 }
 
-var errTooLong = errors.New("the server sent more than an answer can have")
+var (
+	errTooLong = errors.New("the server sent more than an answer can have")
+	errSilent  = errors.New("the server took the request and sent nothing")
+)
 
 // question asks for the four things a file manager shows, and for what Windows would hide.
 const question = `<?xml version="1.0" encoding="utf-8"?><propfind xmlns="DAV:"><prop>` +
@@ -451,7 +609,9 @@ func hrefPath(href string) string {
 func (l *Files) Read(ctx context.Context, file string, off, n int64) ([]byte, drive.Version, error) {
 	for until := time.Now().Add(Patience); ; {
 		data, v, err := l.read(ctx, file, off, n)
-		if !errors.Is(err, drive.ErrSignedOut) && !errors.Is(err, drive.ErrOffline) || time.Now().After(until) {
+		// How long the server has been away counts, and not how long this program waits: the next
+		// one, and the next file, would each wait as long again.
+		if !errors.Is(err, drive.ErrSignedOut) && !errors.Is(err, drive.ErrOffline) || time.Now().After(until) || l.server.lost() {
 			return data, v, err
 		}
 		if err := sleep(ctx, time.Second); err != nil {

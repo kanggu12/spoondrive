@@ -392,3 +392,123 @@ func TestSessionsAreOnlyForTheirOwner(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestShortFaultsPass(t *testing.T) {
+	fake, c, _ := start(t)
+	files := c.Files(docs, "/sites/finance")
+	for _, status := range []int{408, 500, 502, 503, 504} {
+		fake.Break(fakepoint.Faults{Fail: 1, With: status, RetryAfter: "0"})
+		if _, err := files.List(context.Background(), ""); err != nil {
+			t.Errorf("%d, and then a listing: %v", status, err)
+		}
+		fake.Break(fakepoint.Faults{Fail: 1, With: status, RetryAfter: "0"})
+		if data, _, err := files.Read(context.Background(), "Notes.txt", 0, 28); err != nil || len(data) != 28 {
+			t.Errorf("%d, and then a read: %v", status, err)
+		}
+	}
+	// One that stays is about this file. Nobody waits two minutes for it.
+	fake.Break(fakepoint.Faults{Fail: 100, With: 500})
+	began := time.Now()
+	if _, _, err := files.Read(context.Background(), "Notes.txt", 0, 28); err == nil || errors.Is(err, drive.ErrOffline) || time.Since(began) > 10*time.Second {
+		t.Errorf("%v after %s", err, time.Since(began))
+	}
+}
+
+func TestSilentServer(t *testing.T) {
+	fake, c, _ := start(t)
+	c.silence = 300 * time.Millisecond
+	files := c.Files(docs, "/sites/finance")
+	fake.Break(fakepoint.Faults{Mute: 1})
+	began := time.Now()
+	if _, err := files.List(context.Background(), ""); !errors.Is(err, drive.ErrOffline) || time.Since(began) > 2*time.Second {
+		t.Errorf("a listing: %v after %s", err, time.Since(began))
+	}
+	fake.Break(fakepoint.Faults{Mute: 1})
+	if data, _, err := files.Read(context.Background(), "Notes.txt", 0, 28); err != nil || len(data) != 28 {
+		t.Errorf("a read: %v", err)
+	}
+	// Slow is not silent: 2 MB in 8 parts take four times as long as nothing may come.
+	fake.Break(fakepoint.Faults{Crawl: 150 * time.Millisecond})
+	if data, _, err := files.Read(context.Background(), "2026 budget.xlsx", 0, 2<<20); err != nil || len(data) != 2<<20 {
+		t.Errorf("a slow read: %v", err)
+	}
+	if n := fake.Counts()["read"]; n != 3 {
+		t.Errorf("%d requests, where 3 are enough", n)
+	}
+}
+
+func TestLooksDoNotWaitForReaders(t *testing.T) {
+	fake, c, _ := start(t)
+	files := c.Files(docs, "/sites/finance")
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	fake.Break(fakepoint.Faults{Mute: 10})
+	for range 10 {
+		go files.Read(ctx, "2026 budget.xlsx", 0, 2<<20)
+	}
+	time.Sleep(200 * time.Millisecond)
+	fake.Break(fakepoint.Faults{})
+	began := time.Now()
+	if _, err := files.List(context.Background(), ""); err != nil || time.Since(began) > time.Second {
+		t.Errorf("%v after %s", err, time.Since(began))
+	}
+}
+
+func TestRefusalThatPasses(t *testing.T) {
+	fake, c, s := start(t)
+	c.anew = 200 * time.Millisecond
+	files := c.Files(docs, "/sites/finance")
+	cookie, err := s.Cookie(c.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As when somebody leaves the network of the company, and comes back with the same sign-in.
+	fake.SignOut()
+	if _, err := files.List(context.Background(), ""); !errors.Is(err, drive.ErrSignedOut) {
+		t.Fatal(err)
+	}
+	fake.Allow(cookie)
+	time.Sleep(c.anew)
+	if _, err := files.List(context.Background(), ""); err != nil || c.SignedOut() {
+		t.Errorf("the same sign-in works again, and still: %v, signed out %v", err, c.SignedOut())
+	}
+}
+
+func TestOnePatienceForAll(t *testing.T) {
+	fake, c, _ := start(t)
+	hurry(t, 1500*time.Millisecond)
+	files := c.Files(docs, "/sites/finance")
+	fake.SignOut()
+	began := time.Now()
+	if _, _, err := files.Read(context.Background(), "Notes.txt", 0, 28); !errors.Is(err, drive.ErrSignedOut) || time.Since(began) < Patience {
+		t.Errorf("%v after %s", err, time.Since(began))
+	}
+	// The second time the kernel asks, and every other file: it has been long enough.
+	began = time.Now()
+	for range 10 {
+		if _, _, err := files.Read(context.Background(), "2026 budget.xlsx", 0, 28); !errors.Is(err, drive.ErrSignedOut) {
+			t.Error(err)
+		}
+	}
+	if d := time.Since(began); d > 500*time.Millisecond {
+		t.Errorf("10 more files took %s", d)
+	}
+}
+
+func TestNoWordAboutTheSignIn(t *testing.T) {
+	fake, c, _ := start(t)
+	fake.Break(fakepoint.Faults{NoWord: true})
+	fake.SignOut()
+	_, err := c.Files(docs, "/sites/finance").List(context.Background(), "")
+	if errors.Is(err, drive.ErrDenied) || !errors.Is(err, drive.ErrOffline) || c.SignedOut() {
+		t.Errorf("%v, signed out %v", err, c.SignedOut())
+	}
+}
+
+func TestPauseUntilATime(t *testing.T) {
+	_, c, _ := start(t)
+	c.beQuiet(time.Now().Add(20*time.Second).UTC().Format(http.TimeFormat), 0)
+	if d := c.Resting(); d < 15*time.Second || d > 21*time.Second {
+		t.Errorf("a pause of %s", d)
+	}
+}

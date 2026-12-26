@@ -72,7 +72,7 @@ func setup(t *testing.T) (string, *Mount, *fakepoint.Server, []Library) {
 		"Finance/Reports":   {"/sites/finance/Reports", "/sites/finance"},
 		"서울 사무소/문서":         {"/sites/seoul/Shared Documents", "/sites/seoul"},
 	} {
-		all = append(all, Library{Name: name, ID: at[0], Drive: drive.New(server.Files(at[0], at[1]), 8<<20, nil, at[0])})
+		all = append(all, Library{Name: name, Drive: drive.New(server.Files(at[0], at[1]), 8<<20, nil, at[0])})
 	}
 	m.Set(all)
 	return folder, m, fake, all
@@ -189,6 +189,33 @@ func TestOpenFileKeepsItsVersion(t *testing.T) {
 	if err != nil || !bytes.Equal(got, fake.Bytes(docs+"/"+name, 0, 1<<20)) {
 		t.Errorf("the new version: %d bytes, %v", len(got), err)
 	}
+}
+
+func TestTwoVersionsNeverMix(t *testing.T) {
+	folder, _, fake, _ := setup(t)
+	const name = "2026 budget.xlsx"
+	p := folder + "/Finance/Documents/" + name
+	first := make([]byte, 1<<20)
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(f, first); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	// Somebody saves another version of the same size. The kernel still has the start of the old
+	// one, and gives it to the next program without a question.
+	fake.Put(docs+"/"+name, fakepoint.File{Size: 88 << 20, Modified: time.Now()})
+	old, now := bytes.Clone(first), fake.Bytes(docs+"/"+name, 0, 88<<20)
+	if bytes.Equal(old, now[:len(old)]) {
+		t.Fatal("the versions do not differ, so this shows nothing")
+	}
+	got, err := os.ReadFile(p)
+	if err == nil && !bytes.Equal(got, now) {
+		t.Errorf("a mix of two versions, and no error. The start is the old one: %v", bytes.Equal(got[:len(old)], old))
+	}
+	t.Logf("%d bytes, %v", len(got), err)
 }
 
 func TestManyReadersOfALargeFile(t *testing.T) {
@@ -311,6 +338,71 @@ func TestInterruptedReadEnds(t *testing.T) {
 	_ = exec.CommandContext(ctx, "cat", folder+"/Finance/Documents/Notes.txt").Run()
 	if d := time.Since(begin); d > 3*time.Second {
 		t.Errorf("cat hung for %s", d)
+	}
+	fake.Break(fakepoint.Faults{})
+}
+
+// TestSignalsThatEndNothing stops find for a moment and lets it go on, as Ctrl-Z and fg do.
+func TestSignalsThatEndNothing(t *testing.T) {
+	folder, _, fake, _ := setup(t)
+	fake.Break(fakepoint.Faults{Slow: 250 * time.Millisecond})
+	var out bytes.Buffer
+	c := exec.Command("find", folder+"/Finance")
+	c.Stdout, c.Stderr = &out, &out
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- c.Wait() }()
+	for {
+		select {
+		case err := <-ended:
+			if err != nil || strings.Contains(out.String(), "Interrupted") || strings.Count(out.String(), "\n") != 11 {
+				t.Errorf("%v\n%s", err, &out)
+			}
+			return
+		case <-time.After(100 * time.Millisecond):
+			_ = c.Process.Signal(syscall.SIGSTOP)
+			time.Sleep(20 * time.Millisecond)
+			_ = c.Process.Signal(syscall.SIGCONT)
+		}
+	}
+}
+
+func TestCopiesBelongToTheirOwner(t *testing.T) {
+	folder, _, _, _ := setup(t)
+	to := t.TempDir() + "/copy"
+	if out, err := exec.Command("cp", "-r", folder+"/Finance/Documents/Quarter 3", to).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	files, err := os.ReadDir(to)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("%v %v", files, err)
+	}
+	for _, f := range files {
+		if i, err := f.Info(); err != nil || i.Mode().Perm()&0o600 != 0o600 {
+			t.Errorf("%s cannot be changed: %v %v", f.Name(), i.Mode(), err)
+		}
+	}
+	if i, err := os.Stat(to); err != nil || i.Mode().Perm()&0o700 != 0o700 {
+		t.Errorf("the folder cannot be deleted: %v %v", i.Mode(), err)
+	}
+	if err := os.WriteFile(folder+"/Finance/Documents/new.txt", nil, 0o600); !errors.Is(err, syscall.EROFS) {
+		t.Errorf("writing here: %v", err)
+	}
+}
+
+// TestAWaitDoesNotKeepTheFolder has a read under way that its program left, as after Ctrl-C.
+func TestAWaitDoesNotKeepTheFolder(t *testing.T) {
+	folder, m, fake, _ := setup(t)
+	names(t, folder+"/Finance/Documents")
+	fake.Break(fakepoint.Faults{Slow: 5 * time.Second})
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	_ = exec.CommandContext(ctx, "cat", folder+"/Finance/Documents/2026 budget.xlsx").Run()
+	began := time.Now()
+	if err := m.Close(false); err != nil || time.Since(began) > time.Second {
+		t.Errorf("%v after %s", err, time.Since(began))
 	}
 	fake.Break(fakepoint.Faults{})
 }

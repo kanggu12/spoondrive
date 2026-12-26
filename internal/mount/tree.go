@@ -5,13 +5,13 @@ package mount
 import (
 	"context"
 	"errors"
-	"hash/fnv"
 	"os"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -28,9 +28,7 @@ const known = time.Second
 // Library is a library in the folder.
 type Library struct {
 	// Name is Site/Library.
-	Name string
-	// ID stays the same when the name changes.
-	ID    string
+	Name  string
 	Drive *drive.Drive
 }
 
@@ -41,6 +39,8 @@ type Trouble func(library, file string, err error)
 type tree struct {
 	trouble Trouble
 	started time.Time
+	// ending is set while the folder is taken off, and then nobody goes on waiting.
+	ending atomic.Bool
 
 	// mu guards sites.
 	mu    sync.Mutex
@@ -87,18 +87,6 @@ func (t *tree) library(site, name string) (Library, bool) {
 	return l, found
 }
 
-// number makes the inode number of something from what it is. A program that asks twice then sees
-// the same file, also after the service was started again.
-func number(parts ...string) uint64 {
-	h := fnv.New64a()
-	for _, p := range parts {
-		h.Write([]byte(p))
-		h.Write([]byte{0})
-	}
-	// The upper half is for the numbers that the FUSE library gives out itself, and 0 and 1 are taken.
-	return h.Sum64()&^(1<<63) | 2
-}
-
 // shelf is the folder itself, or a site in it. Nothing in it comes from the network.
 type shelf struct {
 	fs.Inode
@@ -120,7 +108,7 @@ func (s *shelf) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*f
 			return nil, syscall.ENOENT
 		}
 		s.fill(&out.Attr)
-		n := s.NewInode(ctx, &shelf{tree: s.tree, site: name}, fs.StableAttr{Mode: syscall.S_IFDIR, Ino: number("site", name)})
+		n := s.NewInode(ctx, &shelf{tree: s.tree, site: name}, fs.StableAttr{Mode: syscall.S_IFDIR, Ino: drive.Number("site", name)})
 		return n, 0
 	}
 	l, found := s.tree.library(s.site, name)
@@ -129,16 +117,16 @@ func (s *shelf) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*f
 	}
 	s.fill(&out.Attr)
 	return s.NewInode(ctx, &node{tree: s.tree, library: l, entry: drive.Entry{Folder: true, Modified: s.tree.started}},
-		fs.StableAttr{Mode: syscall.S_IFDIR, Ino: number("folder", l.ID, "")}), 0
+		fs.StableAttr{Mode: syscall.S_IFDIR, Ino: l.Drive.Number("", drive.Entry{Folder: true})}), 0
 }
 
 func (s *shelf) Readdir(context.Context) (fs.DirStream, syscall.Errno) {
 	var all []fuse.DirEntry
 	for _, name := range s.tree.names(s.site) {
-		ino := number("site", name)
+		ino := drive.Number("site", name)
 		if s.site != "" {
 			l, _ := s.tree.library(s.site, name)
-			ino = number("folder", l.ID, "")
+			ino = l.Drive.Number("", drive.Entry{Folder: true})
 		}
 		all = append(all, fuse.DirEntry{Name: name, Mode: syscall.S_IFDIR, Ino: ino})
 	}
@@ -151,7 +139,7 @@ func (s *shelf) Getattr(_ context.Context, _ fs.FileHandle, out *fuse.AttrOut) s
 }
 
 func (s *shelf) fill(a *fuse.Attr) {
-	a.Mode = syscall.S_IFDIR | 0o555
+	a.Mode = syscall.S_IFDIR | 0o755
 	a.Nlink = 1
 	a.SetTimes(&s.tree.started, &s.tree.started, &s.tree.started)
 }
@@ -173,6 +161,9 @@ type node struct {
 	library Library
 	path    string
 
+	// seen goes with the parts that the kernel keeps of this file. Both leave together with the node.
+	seen drive.Seen
+
 	// mu guards entry, which only a folder ever changes.
 	mu    sync.Mutex
 	entry drive.Entry
@@ -189,30 +180,36 @@ var (
 // stable is what the number of an entry is made of.
 func (n *node) stable(e drive.Entry, p string) fs.StableAttr {
 	if e.Folder {
-		return fs.StableAttr{Mode: syscall.S_IFDIR, Ino: number("folder", n.library.ID, p)}
+		return fs.StableAttr{Mode: syscall.S_IFDIR, Ino: n.library.Drive.Number(p, e)}
 	}
-	return fs.StableAttr{Mode: syscall.S_IFREG, Ino: number("file", n.library.ID, p, e.ETag,
-		strconv.FormatInt(e.Size, 10), strconv.FormatInt(e.Modified.UnixNano(), 10))}
+	return fs.StableAttr{Mode: syscall.S_IFREG, Ino: n.library.Drive.Number(p, e)}
 }
 
 func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	p := path.Join(n.path, name)
-	e, err := n.library.Drive.Lookup(ctx, p)
+	wait, stop := n.tree.patient(ctx)
+	defer stop()
+	e, err := n.library.Drive.Lookup(wait, p)
 	if err != nil {
 		return nil, n.failed(p, err)
 	}
-	child := n.NewInode(ctx, &node{tree: n.tree, library: n.library, path: p, entry: e}, n.stable(e, p))
-	// The folder may have been known before, and then its own node is used with what was true then.
-	if c, ok := child.Operations().(*node); ok {
-		c.mu.Lock()
-		c.entry = e
-		c.mu.Unlock()
-	}
 	fill(&out.Attr, e)
-	return child, 0
+	at := n.stable(e, p)
+	// A folder that somebody has open is known already, and has to hear of its new time.
+	if known := n.GetChild(name); known != nil && known.StableAttr().Ino == at.Ino {
+		if c, ok := known.Operations().(*node); ok {
+			c.mu.Lock()
+			c.entry = e
+			c.mu.Unlock()
+			return known, 0
+		}
+	}
+	return n.NewInode(ctx, &node{tree: n.tree, library: n.library, path: p, entry: e}, at), 0
 }
 
 func (n *node) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
+	ctx, stop := n.tree.patient(ctx)
+	defer stop()
 	entries, err := n.library.Drive.List(ctx, n.path)
 	if err != nil {
 		return nil, n.failed(n.path, err)
@@ -233,9 +230,11 @@ func (n *node) Getattr(_ context.Context, _ fs.FileHandle, out *fuse.AttrOut) sy
 }
 
 func fill(a *fuse.Attr, e drive.Entry) {
-	a.Mode = syscall.S_IFREG | 0o444
+	// Nothing can be written here all the same, since the whole folder is there for reading only.
+	// Copies take these over, and one that its owner could not change or delete would be a nuisance.
+	a.Mode = syscall.S_IFREG | 0o644
 	if e.Folder {
-		a.Mode = syscall.S_IFDIR | 0o555
+		a.Mode = syscall.S_IFDIR | 0o755
 	}
 	// 0 is what a deleted file has. For folders, 1 says that nobody counted what is in them.
 	a.Nlink = 1
@@ -251,11 +250,18 @@ func (n *node) Open(ctx context.Context, _ uint32) (fs.FileHandle, uint32, sysca
 	n.mu.Lock()
 	e := n.entry
 	n.mu.Unlock()
+	wait, stop := n.tree.patient(ctx)
+	defer stop()
+	if !n.library.Drive.Current(wait, n.path, e) {
+		// The kernel takes this from an open, and from nothing else, as the request to look the name
+		// up again. The program gets the new version, or hears that the file is gone.
+		return nil, 0, syscall.ESTALE
+	}
 	program := ""
 	if c, ok := fuse.FromContext(ctx); ok {
 		program = programOf(int(c.Pid))
 	}
-	h := &handle{node: n, file: n.library.Drive.OpenAt(n.path, e)}
+	h := &handle{node: n, file: n.library.Drive.OpenAt(n.path, e, &n.seen)}
 	h.closed = n.library.Drive.Opened(n.path, e.Size, program)
 	// The number of this file stands for one version of it, so what the kernel kept is still right.
 	return h, fuse.FOPEN_KEEP_CACHE, 0
@@ -283,6 +289,8 @@ var (
 )
 
 func (h *handle) Read(ctx context.Context, buf []byte, off int64) (fuse.ReadResult, syscall.Errno) {
+	ctx, stop := h.node.tree.patient(ctx)
+	defer stop()
 	n, err := h.file.ReadAt(ctx, buf, off)
 	// The end of the file is no failure. A part before one is, because the program would take it
 	// for the end.
@@ -295,6 +303,40 @@ func (h *handle) Read(ctx context.Context, buf []byte, off int64) (fuse.ReadResu
 func (h *handle) Release(context.Context) syscall.Errno {
 	h.closed()
 	return 0
+}
+
+// patient makes a context that ends when the program does. The kernel tells of every signal that a
+// program gets, also of one that only stops it for a moment, as Ctrl-Z does. No program expects a
+// local folder to give up on that, and find and cp -r would leave out whole folders.
+func (t *tree) patient(ctx context.Context) (context.Context, func()) {
+	c, known := fuse.FromContext(ctx)
+	if !known {
+		return ctx, func() {}
+	}
+	out, end := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		for out.Err() == nil && !t.ending.Load() && !dying(c.Pid) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		end()
+	})
+	return out, func() { stop(); end() }
+}
+
+// dying says whether a thread is gone or about to go. Whatever signal ends a program, the kernel
+// has a SIGKILL waiting for each of its threads then.
+func dying(thread uint32) bool {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(int(thread)) + "/status")
+	if err != nil {
+		return true
+	}
+	for line := range strings.Lines(string(data)) {
+		if v, found := strings.CutPrefix(line, "SigPnd:"); found {
+			waiting, err := strconv.ParseUint(strings.TrimSpace(v), 16, 64)
+			return err != nil || waiting&(1<<(syscall.SIGKILL-1)) != 0
+		}
+	}
+	return true
 }
 
 // failed tells about an error, and turns it into the one that programs know.

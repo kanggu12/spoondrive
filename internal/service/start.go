@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -39,10 +40,26 @@ func Systemd() bool {
 	return place.Runtime() != "" && systemctl("show-environment") == nil
 }
 
+// files returns where the file for systemd can be. The first is where it belongs, and systemd does
+// not look there when only the shell knows of XDG_CONFIG_HOME.
+func files(p place.Places) []string {
+	return []string{filepath.Join(p.Units, unit), filepath.Join(p.Home, ".config/systemd/user", unit)}
+}
+
 // Installed says whether the drive comes up with every sign-in to the computer.
 func Installed(p place.Places) bool {
-	_, err := os.Stat(filepath.Join(p.Units, unit))
-	return err == nil
+	return slices.ContainsFunc(files(p), func(f string) bool { _, err := os.Stat(f); return err == nil })
+}
+
+// install writes the file for systemd to where it looks.
+func install(p place.Places, self string) error {
+	at := files(p)
+	c := exec.Command("systemctl", "--user", "show", "--property=UnitPath", "--value")
+	c.Env = append(os.Environ(), "XDG_RUNTIME_DIR="+place.Runtime())
+	if said, err := c.Output(); err == nil && !slices.Contains(strings.Fields(string(said)), p.Units) {
+		at = at[1:]
+	}
+	return place.Write(at[0], []byte(definition(self, os.Getenv)))
 }
 
 // Start brings the drive up and waits until it is. With systemd it also comes back after a crash
@@ -59,7 +76,7 @@ func Start(p place.Places) (Status, error) {
 	before := size(p.Log())
 	var ended <-chan error
 	if Systemd() {
-		if err := place.Write(filepath.Join(p.Units, unit), []byte(definition(self))); err != nil {
+		if err := install(p, self); err != nil {
 			return Status{}, err
 		}
 		// Started and not restarted: two commands at the same time would end each other's service.
@@ -91,7 +108,7 @@ func Start(p place.Places) (Status, error) {
 				ended = nil
 				continue
 			}
-			return Status{}, fmt.Errorf("the drive ended at once: %v", err)
+			return Status{}, fmt.Errorf("the drive ended at once: %w", err)
 		default:
 		}
 	}
@@ -99,17 +116,28 @@ func Start(p place.Places) (Status, error) {
 }
 
 // definition is what systemd is told.
-func definition(self string) string {
-	// systemd reads % and spaces in its own way.
+func definition(self string, env func(string) string) string {
+	// systemd reads % and $ in its own way.
 	self = strings.ReplaceAll(self, "%", "%%")
+	// A shell can have other folders than systemd knows of, and the service has to look where the
+	// commands do.
+	folders := ""
+	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
+		if v := env(name); filepath.IsAbs(v) && !strings.ContainsAny(v, "\"\\\n") {
+			folders += `Environment="` + name + "=" + strings.ReplaceAll(v, "%", "%%") + "\"\n"
+		}
+	}
 	return `[Unit]
 Description=SharePoint as a folder
 # When the program was removed while the drive was up, nothing tries to start it again.
 ConditionFileIsExecutable=` + self + `
+# What fails five times in a minute will go on doing so.
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=notify
-ExecStart="` + self + `" serve
+` + folders + `ExecStart="` + strings.ReplaceAll(self, "$", "$$") + `" serve
 Restart=on-failure
 RestartSec=2
 # A service that says nothing for this long hangs, and a new one takes its place.
@@ -141,11 +169,29 @@ func background(self string) (<-chan error, error) {
 	c := exec.Command(self, "serve")
 	c.Dir = "/"
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	// The log has the reason for an end, unless it is the log that cannot be written. A file without
+	// a name takes it then. A pipe would end the service with its first word after this command.
+	said, err := os.CreateTemp("", "spoondrive")
+	if err != nil {
+		return nil, err
+	}
+	os.Remove(said.Name())
+	c.Stderr = said
 	if err := c.Start(); err != nil {
+		said.Close()
 		return nil, err
 	}
 	ended := make(chan error, 1)
-	go func() { ended <- c.Wait() }()
+	go func() {
+		defer said.Close()
+		err := c.Wait()
+		text := make([]byte, 1000)
+		if n, _ := said.ReadAt(text, 0); n > 0 && c.ProcessState.ExitCode() != RunningCode {
+			first, _, _ := strings.Cut(string(text[:n]), "\n")
+			err = errors.New(strings.TrimPrefix(first, "spoondrive: "))
+		}
+		ended <- err
+	}()
 	return ended, nil
 }
 
@@ -155,8 +201,10 @@ func Uninstall(p place.Places) error {
 		return nil
 	}
 	_ = systemctl("disable", "--now", unit)
-	if err := os.Remove(filepath.Join(p.Units, unit)); err != nil {
-		return err
+	for _, f := range files(p) {
+		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	return systemctl("daemon-reload")
 }

@@ -3,6 +3,7 @@ package drive
 import (
 	"container/list"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -40,8 +41,10 @@ type block struct {
 	data []byte
 	etag string
 	err  error
-	// used is when it was asked for last. The lock of the blocks guards it.
-	used time.Time
+	// used is when it was asked for last, and wanted is whether a program did that, or only somebody
+	// who thinks that it will. The lock of the blocks guards both.
+	used   time.Time
+	wanted bool
 }
 
 // blocks keeps the parts that were used last.
@@ -51,7 +54,8 @@ type blocks struct {
 	activity *Activity
 	// id is in front of every path in the copies.
 	id string
-	// room is how many blocks are kept.
+	// room is how many blocks are kept that were used, and how many may be here or on their way that
+	// nobody asked for yet.
 	room int
 	// closed is set when no more copies are wanted.
 	closed atomic.Bool
@@ -63,29 +67,63 @@ type blocks struct {
 }
 
 func newBlocks(r Remote, memory int64, copies *Copies, id string, a *Activity) *blocks {
-	// Fewer would throw out what is read ahead before it is used.
+	// With fewer, one program would find no room for what is read ahead for it.
 	room := max(int(memory/blockSize), 2*(ahead+1))
 	return &blocks{remote: r, copies: copies, id: id, activity: a, room: room, byKey: map[blockKey]*list.Element{}, order: list.New()}
 }
 
-// get returns a block and starts the request for it when nobody has. It does not wait.
-func (b *blocks) get(k blockKey) *block {
+// get returns a block and starts the request for it when nobody has. It does not wait. wanted says
+// that a program asks for it now.
+func (b *blocks) get(k blockKey, wanted bool) *block {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if e := b.byKey[k]; e != nil {
 		b.order.MoveToFront(e)
 		n := e.Value.(*block)
-		n.used = time.Now()
+		n.used, n.wanted = time.Now(), n.wanted || wanted
 		return n
 	}
-	n := &block{key: k, done: make(chan struct{}), used: time.Now()}
+	n := &block{key: k, done: make(chan struct{}), used: time.Now(), wanted: wanted}
 	b.byKey[k] = b.order.PushFront(n)
-	for b.order.Len() > b.room {
-		// A reader that still waits for this block has it in hand, so it can go from here.
-		b.drop(b.order.Back().Value.(*block))
-	}
+	b.makeRoom()
 	go b.fetch(n)
 	return n
+}
+
+// makeRoom drops what was used longest ago. mu is held.
+func (b *blocks) makeRoom() {
+	used := b.order.Len() - b.early()
+	for e := b.order.Back(); e != nil && used > b.room; {
+		n := e.Value.(*block)
+		e = e.Prev()
+		if n.wanted && ended(n.done) {
+			b.drop(n)
+			used--
+		}
+	}
+}
+
+// early counts what is on its way or came before it was asked for. If it went from here, it would
+// be fetched a second time. mu is held.
+func (b *blocks) early() int {
+	n := 0
+	for e := b.order.Front(); e != nil; e = e.Next() {
+		if one := e.Value.(*block); !one.wanted || !ended(one.done) {
+			n++
+		}
+	}
+	return n
+}
+
+// expect starts a request for a block that somebody will ask for, unless there are many already.
+func (b *blocks) expect(k blockKey) *block {
+	b.mu.Lock()
+	full := b.byKey[k] == nil && b.early() >= b.room
+	b.mu.Unlock()
+	if full {
+		return nil
+	}
+	return b.get(k, false)
 }
 
 // rest lets go of what nobody asked for lately. The copies on the disk have it still.
@@ -99,13 +137,19 @@ func (b *blocks) rest() {
 		}
 		// drop takes it out of the order, and with it the way to the next one.
 		e = e.Prev()
-		select {
-		case <-n.done:
+		// One that is still on its way, over a slow line or until somebody signs in, can be joined.
+		if ended(n.done) {
 			b.drop(n)
-		default:
-			// Still on its way, over a slow line or after a new sign-in, and others can join.
 		}
 	}
+}
+
+// forget lets go of everything.
+func (b *blocks) forget() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	clear(b.byKey)
+	b.order.Init()
 }
 
 // drop takes a block out. mu is held.
@@ -161,12 +205,32 @@ type File struct {
 	path  string
 	entry Entry
 
-	// mu guards the two below, since a system reads ahead with several threads.
+	seen *Seen
+
+	// mu guards last, since a system reads ahead with several threads.
 	mu sync.Mutex
-	// etag is what the server called the version when it sent the first part.
-	etag string
 	// last is the block that was read last, or -1.
 	last int64
+	// begun is whether anything was read.
+	begun bool
+}
+
+// Seen is what the server called a version when it sent the first part of it. All who read this
+// version share one, for as long as the system keeps parts of it: a program that opens the file
+// again gets those without a question here, and the rest has to be of the same version.
+type Seen struct {
+	mu   sync.Mutex
+	etag string
+}
+
+// same says whether a part belongs to the others. The first part decides what they are.
+func (s *Seen) same(etag string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.etag == "" {
+		s.etag = etag
+	}
+	return s.etag == etag
 }
 
 // Open opens a file at the version that its listing shows.
@@ -178,13 +242,13 @@ func (d *Drive) Open(ctx context.Context, p string) (*File, error) {
 	if e.Folder {
 		return nil, ErrNotFile
 	}
-	return d.OpenAt(p, e), nil
+	return d.OpenAt(p, e, new(Seen)), nil
 }
 
 // OpenAt opens the version of a file that was seen before. When the server has another one by
 // now, reading fails with ErrChanged.
-func (d *Drive) OpenAt(p string, e Entry) *File {
-	return &File{drive: d, path: p, entry: e, last: -1}
+func (d *Drive) OpenAt(p string, e Entry, seen *Seen) *File {
+	return &File{drive: d, path: p, entry: e, seen: seen, last: -1}
 }
 
 // Entry returns the version that the file was opened at.
@@ -193,10 +257,17 @@ func (f *File) Entry() Entry { return f.entry }
 // ReadAt fills buf from a place in the file and returns how much it filled. It ends early only at
 // the end of the file, and then with io.EOF.
 func (f *File) ReadAt(ctx context.Context, buf []byte, off int64) (int, error) {
+	f.mu.Lock()
+	first := !f.begun
+	f.begun = true
+	f.mu.Unlock()
+	if first {
+		f.drive.step(f.path, false)
+	}
 	n := 0
 	for n < len(buf) && off < f.entry.Size {
 		index := off / blockSize
-		b := f.drive.blocks.get(f.key(index))
+		b := f.drive.blocks.get(f.key(index), true)
 		f.readAhead(index)
 		select {
 		case <-b.done:
@@ -216,25 +287,20 @@ func (f *File) ReadAt(ctx context.Context, buf []byte, off int64) (int, error) {
 	return n, nil
 }
 
-func (f *File) key(index int64) blockKey {
-	return blockKey{f.path, f.entry.ETag, f.entry.Size, f.entry.Modified.UnixNano(), index}
+func (f *File) key(index int64) blockKey { return keyOf(f.path, f.entry, index) }
+
+func keyOf(p string, e Entry, index int64) blockKey {
+	return blockKey{p, e.ETag, e.Size, e.Modified.UnixNano(), index}
 }
 
 // check makes sure that a block belongs to the version that was read before. Two versions in one
 // file would be damage that nobody notices.
 func (f *File) check(b *block) error {
 	err := b.err
-	if err == nil {
-		f.mu.Lock()
-		if f.etag == "" {
-			f.etag = b.etag
-		}
-		if f.etag != b.etag {
-			err = ErrChanged
-		}
-		f.mu.Unlock()
+	if err == nil && !f.seen.same(b.etag) {
+		err = ErrChanged
 	}
-	if err == ErrChanged {
+	if errors.Is(err, ErrChanged) || errors.Is(err, ErrNotFound) {
 		// The listing is out of date. Without this, opening the file again would fail for as long
 		// as the listing is kept.
 		f.drive.forget(f.path)
@@ -253,6 +319,6 @@ func (f *File) readAhead(index int64) {
 		return
 	}
 	for i := index + 1; i <= index+ahead && i*blockSize < f.entry.Size; i++ {
-		f.drive.blocks.get(f.key(i))
+		f.drive.blocks.expect(f.key(i))
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"math/rand/v2"
 	"net/http"
@@ -34,6 +35,14 @@ type Faults struct {
 	// Busy answers this many requests with 429, and RetryAfter is what it says then.
 	Busy       int
 	RetryAfter string
+	// Fail answers this many requests with the status With.
+	Fail, With int
+	// Mute takes this many requests and never answers them.
+	Mute int
+	// Crawl is how long each part of 256 KB of a file takes.
+	Crawl time.Duration
+	// NoWord answers no question about who is signed in.
+	NoWord bool
 	// Drop breaks this many connections in the middle of a file.
 	Drop int
 	// WholeFile ignores the range and sends everything, as servers may.
@@ -149,6 +158,13 @@ func (s *Server) SignIn() string {
 	return v
 }
 
+// Allow makes a sign-in work again, given as the header Cookie.
+func (s *Server) Allow(cookie string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.valid[strings.TrimPrefix(cookie, "FedAuth=")] = true
+}
+
 // SignOut ends all sign-ins.
 func (s *Server) SignOut() {
 	s.mu.Lock()
@@ -218,6 +234,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if busy {
 		s.faults.Busy--
 	}
+	mute, fail := s.faults.Mute > 0, s.faults.Fail > 0
+	if mute {
+		s.faults.Mute--
+	} else if fail {
+		s.faults.Fail--
+	}
 	cookie, _ := r.Cookie("FedAuth")
 	in := cookie != nil && s.valid[cookie.Value]
 	p := path.Clean(r.URL.Path)
@@ -240,6 +262,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	time.Sleep(f.Slow)
 
 	switch {
+	case mute:
+		// Until whoever asked goes away, which shows only after the whole request was read.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	case fail:
+		w.Header().Set("Retry-After", f.RetryAfter)
+		w.WriteHeader(f.With)
+	case f.NoWord && strings.Contains(p, "/_api/"):
+		w.WriteHeader(http.StatusTooManyRequests)
 	case busy:
 		if f.RetryAfter != "" {
 			w.Header().Set("Retry-After", f.RetryAfter)
@@ -486,6 +517,7 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request, p string, f Faults
 			// Ends the connection in the middle, without the rest.
 			panic(http.ErrAbortHandler)
 		}
+		time.Sleep(f.Crawl)
 		if _, err := w.Write(file.bytes(p, off, min(step, to-off+1))); err != nil {
 			return
 		}

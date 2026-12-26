@@ -2,13 +2,16 @@ package drive
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -75,6 +78,7 @@ func (d *Drive) age(p string, by time.Duration) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.folders[p].at = d.folders[p].at.Add(-by)
+	d.folders[p].missed = d.folders[p].missed.Add(-by)
 }
 
 func read(t *testing.T, d *Drive, off, n int) ([]byte, error) {
@@ -329,4 +333,185 @@ func TestActivity(t *testing.T) {
 	if err != nil || string(data) != `"00000100001"` || json.Unmarshal(data, &back) != nil || !slices.Equal(back, all[0].Parts) {
 		t.Errorf("%s %v", data, err)
 	}
+}
+
+// forest is a remote with folders in folders. Each answer takes as long as one from far away.
+type forest struct {
+	mu      sync.Mutex
+	folders map[string][]Entry
+	lists   int
+	reads   int
+	busy    int
+	most    int
+}
+
+// grow makes a forest: folders with 5 folders and files each, down to a depth. The names come in
+// no order that a program would use.
+func grow(p string, depth int, into map[string][]Entry) {
+	var all []Entry
+	for i := range 12 {
+		all = append(all, Entry{Name: fmt.Sprintf("%x-%d.txt", (i*7+3)%12, i), Size: int64(1000 + i), ETag: fmt.Sprintf("%s %d", p, i)})
+	}
+	for i := range 5 {
+		if depth > 0 {
+			e := Entry{Name: fmt.Sprintf("%x folder", (i*3+2)%5), Folder: true}
+			all = append(all, e)
+			grow(path.Join(p, e.Name), depth-1, into)
+		}
+	}
+	into[p] = all
+}
+
+func (f *forest) answer(n *int) {
+	f.mu.Lock()
+	*n++
+	f.busy++
+	f.most = max(f.most, f.busy)
+	f.mu.Unlock()
+	time.Sleep(300 * time.Millisecond)
+	f.mu.Lock()
+	f.busy--
+	f.mu.Unlock()
+}
+
+func (f *forest) List(_ context.Context, folder string) ([]Entry, error) {
+	f.answer(&f.lists)
+	return f.folders[folder], nil
+}
+
+func (f *forest) Read(_ context.Context, p string, _, n int64) ([]byte, Version, error) {
+	f.answer(&f.reads)
+	for _, e := range f.folders[parent(p)] {
+		if e.Name == path.Base(p) {
+			return make([]byte, n), Version{ETag: e.ETag, Size: e.Size}, nil
+		}
+	}
+	return nil, Version{}, ErrNotFound
+}
+
+// TestWalks goes through a tree in the ways that programs do. The time is that of the test's own
+// clock, so it says exactly how many requests ran side by side.
+func TestWalks(t *testing.T) {
+	folders := map[string][]Entry{}
+	grow("", 3, folders)
+	for _, c := range []struct {
+		name  string
+		files bool
+		order func(d *Drive, p string, all []Entry) func(a, b Entry) int
+	}{
+		{"find", false, nil},
+		{"ls -R", false, func(*Drive, string, []Entry) func(a, b Entry) int {
+			return func(a, b Entry) int { return strings.Compare(a.Name, b.Name) }
+		}},
+		{"grep -r", true, nil},
+		{"cp -r", true, func(d *Drive, p string, _ []Entry) func(a, b Entry) int {
+			return func(a, b Entry) int {
+				return cmp.Compare(d.Number(path.Join(p, a.Name), a), d.Number(path.Join(p, b.Name), b))
+			}
+		}},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			f := &forest{folders: folders}
+			d := New(f, 32<<20, nil, "x")
+			visited, read := 0, 0
+			var walk func(p string)
+			walk = func(p string) {
+				all, err := d.List(t.Context(), p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				visited++
+				all = slices.Clone(all)
+				if c.order != nil {
+					slices.SortFunc(all, c.order(d, p, all))
+				}
+				for _, e := range all {
+					q := path.Join(p, e.Name)
+					if e.Folder {
+						walk(q)
+					} else if c.files {
+						file, err := d.Open(t.Context(), q)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if n, err := file.ReadAt(t.Context(), make([]byte, e.Size), 0); err != nil || int64(n) != e.Size {
+							t.Fatalf("%s: %d %v", q, n, err)
+						}
+						read++
+					}
+				}
+			}
+			began := time.Now()
+			walk("")
+			took, alone := time.Since(began), time.Duration(visited+read)*300*time.Millisecond
+			// Until the last ones are here that nobody asked for.
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			t.Logf("%s: %d folders and %d files in %s, one by one %s; %d and %d requests, %d at once", c.name, visited, read, took, alone, f.lists, f.reads, f.most)
+			if took > alone/3 {
+				t.Errorf("%s took %s, and one by one would take %s", c.name, took, alone)
+			}
+			// Hardly anything that was not wanted, and never many at once.
+			if f.lists > visited+waiting || f.reads > read+waiting || !c.files && f.reads > 0 || f.most > 2*(wide+1) {
+				t.Errorf("%s: %d listings and %d reads, %d at once", c.name, f.lists, f.reads, f.most)
+			}
+		})
+	}
+}
+
+// TestNoWalk looks at a few things without any order. Nothing is fetched that was not asked for.
+func TestNoWalk(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		folders := map[string][]Entry{}
+		grow("", 0, folders)
+		f := &forest{folders: folders}
+		d := New(f, 32<<20, nil, "x")
+		for _, i := range []int{5, 2, 9, 0, 7, 1} {
+			file, err := d.Open(t.Context(), folders[""][i].Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := file.ReadAt(t.Context(), make([]byte, 100), 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if f.reads > 6+wide {
+			t.Errorf("%d requests for 6 files", f.reads)
+		}
+	})
+}
+
+// TestManyReadersFetchNothingTwice has more parts under way than there is room for.
+func TestManyReadersFetchNothingTwice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const readers, parts = 12, 10
+		f := &forest{folders: map[string][]Entry{"": nil}}
+		for i := range readers {
+			f.folders[""] = append(f.folders[""], Entry{Name: fmt.Sprintf("%d.bin", i), Size: parts * blockSize, ETag: fmt.Sprint(i)})
+		}
+		d := New(f, 32<<20, nil, "x")
+		var wait sync.WaitGroup
+		for _, e := range f.folders[""] {
+			wait.Go(func() {
+				file, err := d.Open(t.Context(), e.Name)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				buf := make([]byte, 128<<10)
+				for off := int64(0); off < e.Size; off += int64(len(buf)) {
+					if _, err := file.ReadAt(t.Context(), buf, off); err != nil {
+						t.Error(err)
+					}
+					time.Sleep(time.Millisecond)
+				}
+			})
+		}
+		wait.Wait()
+		if f.reads != readers*parts {
+			t.Errorf("%d requests for %d parts", f.reads, readers*parts)
+		}
+	})
 }

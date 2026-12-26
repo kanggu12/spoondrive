@@ -119,10 +119,13 @@ func (c *Copies) Clear() int64 {
 	c.writing.Lock()
 	defer c.writing.Unlock()
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	had := c.size
-	for c.order.Len() > 0 {
-		c.drop(c.order.Back())
+	had, all := c.size, c.byID
+	c.byID, c.size = map[string]*list.Element{}, 0
+	c.order.Init()
+	c.mu.Unlock()
+	// Deleting many takes a while, and whoever reads does not wait for it.
+	for id := range all {
+		os.Remove(c.file(id))
 	}
 	// Nobody writes now, so what is unfinished stays so.
 	left, _ := filepath.Glob(filepath.Join(c.dir, "??", unfinished+"*"))

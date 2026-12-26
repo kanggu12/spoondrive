@@ -30,7 +30,7 @@ import (
 )
 
 // memory is how much of what was read last each library keeps at hand. The rest is on the disk.
-const memory = 64 << 20
+const memory = 32 << 20
 
 // ErrRunning means that another service of the same person runs.
 var ErrRunning = errors.New("the drive is up already")
@@ -58,7 +58,8 @@ type service struct {
 	config  config.Config
 	up      bool // after the settings were read for the first time
 	servers map[string]*sharepoint.Server
-	drives  map[string]*drive.Drive
+	// drives has those that were on since the start. The ones that are off are closed.
+	drives map[string]*drive.Drive
 	// states are those that the log has already told about.
 	states map[string]string
 	// probed is when a server that was away was asked last.
@@ -83,11 +84,21 @@ func Run(ctx context.Context, p place.Places) error {
 		return err
 	}
 	log := OpenLog(p.Log())
+	// Two shells can have different runtime folders in their environment. This tells all of them
+	// where the socket is, and means nothing once the service is gone.
+	if err := errors.Join(lock.Truncate(0), writeAt(lock, p.Socket)); err != nil {
+		return err
+	}
 	if err := run(ctx, p, log); err != nil {
 		log.Say("The drive did not start: %v", err)
 		return err
 	}
 	return nil
+}
+
+func writeAt(f *os.File, text string) error {
+	_, err := f.WriteAt([]byte(text), 0)
+	return err
 }
 
 func run(ctx context.Context, p place.Places, log *Log) error {
@@ -118,11 +129,20 @@ func run(ctx context.Context, p place.Places, log *Log) error {
 	// What the last service left. This one has the lock, so nobody listens there.
 	os.Remove(p.Socket)
 	l, err := net.Listen("unix", p.Socket)
+	if errors.Is(err, syscall.EINVAL) {
+		// The system takes 107 letters, and only a home folder deep down gets there.
+		err = fmt.Errorf("the path of %s is too long for the system. XDG_STATE_HOME can name a shorter place", p.Socket)
+	}
 	if err != nil {
 		return errors.Join(err, s.folder.Close(true))
 	}
 	// The folder keeps others out already. This says so on the socket too.
 	if err := os.Chmod(p.Socket, 0o600); err != nil {
+		return errors.Join(err, l.Close(), s.folder.Close(true))
+	}
+	// What a command noted since the settings were read above found nobody to tell. From here on it
+	// does, and waits until this is through.
+	if err := s.reload(); err != nil {
 		return errors.Join(err, l.Close(), s.folder.Close(true))
 	}
 	server := &http.Server{Handler: s.handler()}
@@ -176,6 +196,18 @@ func (s *service) trouble(library, file string, err error) {
 	s.log.Again("%s/%s: %v", library, file, err)
 }
 
+// reload makes the folder what the settings say now.
+func (s *service) reload() error {
+	s.applying.Lock()
+	defer s.applying.Unlock()
+	c, err := config.Load(s.places)
+	if err != nil {
+		return err
+	}
+	s.apply(c)
+	return nil
+}
+
 // apply makes the folder what the settings say.
 func (s *service) apply(c config.Config) {
 	s.mu.Lock()
@@ -195,10 +227,12 @@ func (s *service) apply(c config.Config) {
 			continue
 		}
 		keep[id] = true
-		if s.drives[id] == nil {
+		if d := s.drives[id]; d != nil {
+			d.Reopen()
+		} else {
 			s.drives[id] = drive.New(s.server(l.Host).Files(l.Root, l.Web), memory, s.copies, id)
 		}
-		all = append(all, mount.Library{Name: l.Name, ID: id, Drive: s.drives[id]})
+		all = append(all, mount.Library{Name: l.Name, Drive: s.drives[id]})
 		// At the start all of them are new, and one line for the drive is enough.
 		if s.up && !slices.Contains(was, l) {
 			s.log.Say("%s: on", l.Name)
@@ -211,9 +245,9 @@ func (s *service) apply(c config.Config) {
 	}
 	for id, d := range s.drives {
 		if !keep[id] {
-			// What is still on its way for it is not written to the disk any more.
+			// What is still on its way for it is not written to the disk any more. The drive stays for
+			// the case that the library is switched on again.
 			d.Close()
-			delete(s.drives, id)
 		}
 	}
 	s.folder.Set(all)
@@ -317,13 +351,6 @@ func (s *service) handler() http.Handler {
 	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) { send(w, http.StatusOK, s.status()) })
 	// The settings changed, or with ?signed-in=1 somebody signed in.
 	m.HandleFunc("POST /api/reload", func(w http.ResponseWriter, r *http.Request) {
-		s.applying.Lock()
-		defer s.applying.Unlock()
-		c, err := config.Load(s.places)
-		if err != nil {
-			send(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
 		if r.URL.Query().Get("signed-in") == "1" {
 			s.mu.Lock()
 			for _, server := range s.servers {
@@ -331,7 +358,10 @@ func (s *service) handler() http.Handler {
 			}
 			s.mu.Unlock()
 		}
-		s.apply(c)
+		if err := s.reload(); err != nil {
+			send(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
 		send(w, http.StatusOK, s.status())
 	})
 	m.HandleFunc("DELETE /api/copies", func(w http.ResponseWriter, r *http.Request) {
@@ -358,7 +388,7 @@ func (s *service) handler() http.Handler {
 
 // Client talks to the running service.
 type Client struct {
-	socket string
+	places place.Places
 	http   *http.Client
 }
 
@@ -368,10 +398,18 @@ const answers = 10 * time.Second
 
 // Dial makes the way to the service of a person.
 func Dial(p place.Places) *Client {
-	return &Client{socket: p.Socket, http: &http.Client{Timeout: answers, Transport: &http.Transport{
+	return &Client{places: p, http: &http.Client{Timeout: answers, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", p.Socket)
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket(p))
 		}}}}
+}
+
+// socket returns where the service of a person listens, as the service itself noted it.
+func socket(p place.Places) string {
+	if at, err := os.ReadFile(p.Lock()); err == nil && filepath.IsAbs(string(at)) {
+		return string(at)
+	}
+	return p.Socket
 }
 
 // ErrDown means that no service runs.
@@ -481,7 +519,7 @@ func (c *Client) Kill(folder string) error {
 // process returns the number of the process that listens on the socket. The system knows it, also
 // when that process does nothing any more.
 func (c *Client) process() (int, error) {
-	conn, err := net.DialTimeout("unix", c.socket, time.Second)
+	conn, err := net.DialTimeout("unix", socket(c.places), time.Second)
 	if err != nil {
 		return 0, err
 	}

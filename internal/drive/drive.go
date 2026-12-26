@@ -52,9 +52,11 @@ const (
 	fresh = 30 * time.Second
 	// recent is how old a listing may be to be shown at once while a new one is on its way.
 	recent = 10 * time.Minute
-	// enough is how long a look at an older listing waits for the new one. After that the old one
-	// has to do, so that a folder that was seen before opens also without a network.
+	// enough is how long all looks at an older listing together wait for the new one. After that the
+	// old one has to do, so that a folder that was seen before opens also without a network.
 	enough = 2 * time.Second
+	// again is how long nothing newer is asked for after the server gave no answer.
+	again = 15 * time.Second
 	// manyFolders is how many listings are kept before the old ones are thrown out.
 	manyFolders = 2000
 )
@@ -71,6 +73,8 @@ type Drive struct {
 	folders map[string]*folder
 	// coming are the requests for listings that are under way.
 	coming map[string]*folder
+	// walk follows programs that go through many files. Its lock is taken before mu.
+	walk walk
 }
 
 // folder is one listing, or the request for it that is under way.
@@ -81,6 +85,21 @@ type folder struct {
 	byName  map[string]Entry
 	err     error
 	at      time.Time
+	// began is when the request went out.
+	began time.Time
+	// missed is when a newer listing was wanted last and the server did not give one.
+	missed time.Time
+	// rows is the listing in the orders of the walk, which guards them.
+	rows [orders]*row
+}
+
+// age is how old a listing is by the clock on the wall, which goes on while the computer sleeps.
+func (f *folder) age() time.Duration {
+	if age := time.Since(f.at); age >= 0 {
+		return age
+	}
+	// The clock was set back, and nothing is known.
+	return recent
 }
 
 // New makes a drive that keeps up to memory bytes of what was read. The copies keep the rest on
@@ -93,15 +112,32 @@ func New(r Remote, memory int64, copies *Copies, id string) *Drive {
 // Rest gives back the memory of parts that nobody reads any more. It is called now and then.
 func (d *Drive) Rest() { d.blocks.rest() }
 
-// Close ends the copies of this library. Files that are open can still be read.
-func (d *Drive) Close() { d.blocks.closed.Store(true) }
+// Close forgets what is known of this library, and keeps no more copies. Files that are open can
+// still be read, and Reopen takes it into use again.
+func (d *Drive) Close() {
+	d.blocks.closed.Store(true)
+	d.walk.mu.Lock()
+	d.walk.begin()
+	d.walk.mu.Unlock()
+	d.blocks.forget()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	clear(d.folders)
+	// A listing on its way was asked for by somebody who may have signed out by now.
+	clear(d.coming)
+}
+
+// Reopen takes a library that was closed into use. The system can still have files and folders of
+// it that lead here, so it has to be the same one.
+func (d *Drive) Reopen() { d.blocks.closed.Store(false) }
 
 // List returns what is in a folder.
 func (d *Drive) List(ctx context.Context, p string) ([]Entry, error) {
-	f, err := d.folder(ctx, p)
+	f, err := d.folder(ctx, p, recent)
 	if err != nil {
 		return nil, err
 	}
+	d.step(p, true)
 	return f.entries, nil
 }
 
@@ -111,7 +147,21 @@ func (d *Drive) Lookup(ctx context.Context, p string) (Entry, error) {
 	if p == "" {
 		return Entry{Folder: true}, nil
 	}
-	f, err := d.folder(ctx, parent(p))
+	return d.entry(ctx, p, recent)
+}
+
+// Current says whether an entry is still what the server has, as far as can be found out. Somebody
+// may have saved the file since its folder was listed, and what is known of it leads nowhere then.
+func (d *Drive) Current(ctx context.Context, p string, e Entry) bool {
+	now, err := d.entry(ctx, p, fresh)
+	if errors.Is(err, ErrNotFound) {
+		return false
+	}
+	return err != nil || now.ETag == e.ETag && now.Size == e.Size && now.Modified.Equal(e.Modified)
+}
+
+func (d *Drive) entry(ctx context.Context, p string, shown time.Duration) (Entry, error) {
+	f, err := d.folder(ctx, parent(p), shown)
 	if err != nil {
 		return Entry{}, err
 	}
@@ -122,33 +172,34 @@ func (d *Drive) Lookup(ctx context.Context, p string) (Entry, error) {
 	return e, nil
 }
 
-// folder returns a listing, from memory while it is fresh. An older one is shown too, and asked
-// for again behind the scenes. Callers that want the same one at the same time share a request.
-func (d *Drive) folder(ctx context.Context, p string) (*folder, error) {
+// folder returns a listing, from memory while it is fresh. One that is not older than shown is
+// good enough too, and asked for again behind the scenes. Callers that want the same one at the
+// same time share a request.
+func (d *Drive) folder(ctx context.Context, p string, shown time.Duration) (*folder, error) {
 	d.mu.Lock()
 	have := d.folders[p]
 	var age time.Duration
 	if have != nil {
-		if age = time.Since(have.at); age < fresh {
+		// While the server is away there is no use in asking for each file anew.
+		if age = have.age(); age < fresh || time.Since(have.missed) < again {
 			d.mu.Unlock()
 			return have, nil
 		}
 	}
 	next := d.coming[p]
 	if next == nil {
-		next = &folder{done: make(chan struct{})}
-		d.coming[p] = next
-		go d.fetch(p, next)
+		next = d.start(p)
 	}
 	d.mu.Unlock()
 
 	// With nothing to show, the only way is to wait.
 	var tooLong <-chan time.Time
 	if have != nil {
-		if age < recent {
+		if age < shown {
 			return have, nil
 		}
-		t := time.NewTimer(enough)
+		// Whoever comes later waits only for what is left of the time.
+		t := time.NewTimer(enough - time.Since(next.began))
 		defer t.Stop()
 		tooLong = t.C
 	}
@@ -165,6 +216,14 @@ func (d *Drive) folder(ctx context.Context, p string) (*folder, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// start sends the request for a listing. mu is held.
+func (d *Drive) start(p string) *folder {
+	f := &folder{done: make(chan struct{}), began: time.Now()}
+	d.coming[p] = f
+	go d.fetch(p, f)
+	return f
 }
 
 // fetch fills a listing. It does not end with the caller that started it, because others may
@@ -186,9 +245,19 @@ func (d *Drive) fetch(p string, f *folder) {
 	}
 	f.err = err
 	d.mu.Lock()
-	f.at = time.Now()
+	f.at = time.Now().Round(0)
+	if d.coming[p] != f {
+		// The library was closed meanwhile. Whoever waits gets the answer, and nobody else.
+		d.mu.Unlock()
+		close(f.done)
+		return
+	}
 	delete(d.coming, p)
 	switch {
+	case errors.Is(err, ErrSignedOut) || errors.Is(err, ErrOffline):
+		if have := d.folders[p]; have != nil {
+			have.missed = time.Now()
+		}
 	case err == nil:
 		d.makeRoom()
 		d.folders[p] = f

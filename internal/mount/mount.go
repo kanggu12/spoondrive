@@ -54,6 +54,9 @@ func New(folder string, trouble Trouble) (*Mount, error) {
 			// Larger reads mean fewer ways between the kernel and here.
 			MaxWrite:     1 << 20,
 			MaxReadAhead: 1 << 20,
+			// The kernel lets only 12 reads wait by itself. While somebody is signed out those of a few
+			// programs wait for minutes, and nobody else could read what is here already.
+			MaxBackground: 256,
 			// SharePoint has nothing of the kind, and ls asks for each file.
 			DisableXAttrs: true,
 		},
@@ -94,11 +97,14 @@ func (m *Mount) Set(all []Library) { m.tree.set(all) }
 
 // Close takes the folder off the system. With now it also does so under programs that use it.
 func (m *Mount) Close(now bool) error {
+	// A read that nobody waits for any more would hold it up.
+	m.tree.ending.Store(true)
 	if now {
 		// The folder goes at once, and what programs have open fails when the service ends.
 		return detach(m.folder)
 	}
 	if err := m.server.Unmount(); err != nil {
+		m.tree.ending.Store(false)
 		return ErrBusy
 	}
 	return nil
