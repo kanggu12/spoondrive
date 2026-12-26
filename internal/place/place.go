@@ -2,6 +2,7 @@
 package place
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,12 +56,12 @@ func Find() (Places, error) {
 // Runtime returns the folder for sockets of this person, or "" when the system made none. su and
 // sudo drop the variable that names it, and the folder is there all the same.
 func Runtime() string {
-	if v := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(v) {
-		return v
-	}
-	run := fmt.Sprintf("/run/user/%d", os.Getuid())
-	if i, err := os.Stat(run); err == nil && i.IsDir() {
-		return run
+	for _, run := range []string{os.Getenv("XDG_RUNTIME_DIR"), fmt.Sprintf("/run/user/%d", os.Getuid())} {
+		// The standard wants it to be this person's and closed to all others. In a shared one, such
+		// as /tmp, somebody else could put a socket where the service has its own.
+		if i, err := os.Stat(run); err == nil && filepath.IsAbs(run) && i.IsDir() && i.Mode().Perm()&0o077 == 0 && i.Sys().(*syscall.Stat_t).Uid == uint32(os.Getuid()) {
+			return run
+		}
 	}
 	return ""
 }
@@ -91,6 +92,25 @@ func (p Places) Short(path string) string {
 	return path
 }
 
+// unfinished starts the name of a file that is being written.
+const unfinished = ".new-"
+
+// Sweep deletes what is left in a folder of files that were never finished, because the program
+// was killed meanwhile.
+func Sweep(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	errs := []error{err}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), unfinished) && e.Type().IsRegular() {
+			errs = append(errs, os.Remove(filepath.Join(dir, e.Name())))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // Locked runs f while nobody else holds the lock of this name, in this process or another one.
 func Locked(path string, f func() error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -116,7 +136,7 @@ func Write(path string, data []byte) error {
 		return err
 	}
 	// CreateTemp makes the file for its owner alone, from its first byte on.
-	f, err := os.CreateTemp(dir, ".new-*")
+	f, err := os.CreateTemp(dir, unfinished+"*")
 	if err != nil {
 		return err
 	}

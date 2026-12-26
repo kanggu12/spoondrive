@@ -315,6 +315,70 @@ func TestServiceHangs(t *testing.T) {
 	}
 }
 
+func TestLogoutLeavesNothing(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	if _, err := os.ReadFile(p.file("Finance/Documents/Notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	state, copies := p.home+"/.local/state/spoondrive", p.home+"/.cache/spoondrive/copies"
+	p.soon("a copy", func() bool { all, _ := filepath.Glob(copies + "/*/*"); return len(all) == 1 })
+	p.want(0, "is down", "down")
+	// The copies are on a larger disk by now, the settings were deleted, and a program was killed
+	// while it wrote.
+	if err := errors.Join(os.Rename(copies, p.home+"/large"), os.Symlink("../../large", copies), os.Remove(p.home+"/.config/spoondrive/config.json"),
+		os.WriteFile(state+"/.new-1", []byte("FedAuth"), 0o600), os.WriteFile(copies+"/00-is-mine", nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	p.want(0, "of copies are deleted", "logout")
+	data, err := os.ReadFile(state + "/sessions.json")
+	if err != nil || bytes.Contains(data, []byte("FedAuth")) {
+		t.Errorf("the sign-ins: %s %v", data, err)
+	}
+	if left, _ := filepath.Glob(p.home + "/large/*/*"); len(left) != 0 {
+		t.Errorf("copies: %q", left)
+	}
+	if _, err := os.Stat(state + "/.new-1"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("what was never finished: %v", err)
+	}
+	if _, err := os.Stat(copies + "/00-is-mine"); err != nil {
+		t.Errorf("a file of somebody else: %v", err)
+	}
+	p.want(0, "Nobody is signed in.", "logout")
+}
+
+func TestPasteAtATerminal(t *testing.T) {
+	p := newPerson(t)
+	line := "Cookie: WSS=" + strings.Repeat("x", 6000) + "; FedAuth=" + p.fake.SignIn() + "; other=1"
+	c := exec.Command("script", "-qec", program+" login "+p.host+" --stdin", "/dev/null")
+	c.Env = p.command().Env
+	in, err := c.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	c.Stdout = &out
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	if _, err := in.Write([]byte(line + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil || !strings.Contains(out.String(), fakepoint.Email) || strings.Contains(out.String(), "FedAuth") {
+			t.Errorf("%v: %s", err, out.String())
+		}
+	case <-time.After(20 * time.Second):
+		c.Process.Kill()
+		t.Errorf("it still waits: %s", out.String())
+	}
+}
+
 func TestHomeBehindALink(t *testing.T) {
 	p := newPerson(t)
 	link := t.TempDir() + "/link"
@@ -441,7 +505,7 @@ func TestAddresses(t *testing.T) {
 	}
 }
 
-func TestLogoutLeavesNothing(t *testing.T) {
+func TestLogoutAfterSomethingWentWrong(t *testing.T) {
 	p := newPerson(t)
 	p.signIn()
 	p.want(0, "is on", "on", "finance/doc")

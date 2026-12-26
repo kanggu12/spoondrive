@@ -10,6 +10,7 @@ import (
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
 	"github.com/kanggu12/spoondrive/internal/signin"
@@ -104,7 +105,7 @@ func (a *app) signIn(host string) (string, error) {
 		return err == nil
 	}
 	if a.has("stdin") {
-		text, err := readAll(a.stdin)
+		text, err := a.paste()
 		if err != nil {
 			return "", err
 		}
@@ -202,17 +203,13 @@ func (a *app) remember(host string, who sharepoint.Person) error {
 // logout forgets the sign-ins and all that came with them.
 func (a *app) logout([]string) error {
 	c, err := config.Load(a.places)
-	if err != nil {
+	// Damaged settings name nobody, and everything goes all the same.
+	if err != nil && !errors.Is(err, config.ErrDamaged) {
 		return err
 	}
-	if len(c.Accounts) == 0 {
-		a.say("Nobody is signed in.")
-		return nil
-	}
-	var errs []error
-	for _, one := range c.Accounts {
-		errs = append(errs, a.sessions().Save(one.Host, ""))
-	}
+	// All of it goes, whatever the settings say: a window that was closed too early or settings that
+	// were deleted leave a sign-in without an account.
+	errs := []error{a.sessions().Clear(), place.Sweep(a.places.State)}
 	// The libraries leave the folder at once, and nothing new is copied.
 	if _, err := a.client.Reload(); err != nil && !errors.Is(err, service.ErrDown) {
 		errs = append(errs, err)
@@ -226,11 +223,17 @@ func (a *app) logout([]string) error {
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
+	if len(c.Accounts) == 0 && had == 0 {
+		a.say("Nobody is signed in.")
+		return nil
+	}
 	var hosts []string
 	for _, one := range c.Accounts {
 		hosts = append(hosts, bare(one.Host))
 	}
-	a.say("Signed out of %s.", strings.Join(hosts, " and "))
+	if len(hosts) > 0 {
+		a.say("Signed out of %s.", strings.Join(hosts, " and "))
+	}
 	if had > 0 {
 		a.say("%s of copies are deleted from this disk.", bytes(had))
 	}

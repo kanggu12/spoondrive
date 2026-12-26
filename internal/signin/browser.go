@@ -223,14 +223,16 @@ func ForgetAll(want string) error {
 	if p, err := snapProfiles(); err == nil {
 		all = append(all, p)
 	}
+	var errs []error
 	if OnWSL() {
+		// Those on this side go also when the ones on Windows cannot be found.
 		p, err := windowsProfiles()
 		if err != nil {
-			return err
+			errs = append(errs, err)
+		} else {
+			all = append(all, p)
 		}
-		all = append(all, p)
 	}
-	var errs []error
 	for _, p := range all {
 		errs = append(errs, Forget(p))
 	}

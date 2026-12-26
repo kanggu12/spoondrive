@@ -58,7 +58,7 @@ The sign-in needs a browser, and a server has none. Take it from a computer that
 1. Open your SharePoint in the browser, press F12 and choose the tab Network.
 2. Load the page again and click the first line, which has the address of the page.
 3. Under Request Headers, copy the value of `Cookie`.
-4. On the server, run this, paste, press Enter and then Ctrl-D:
+4. On the server, run this, paste it and press Enter:
 
 ```sh
 spoondrive login contoso.sharepoint.com --stdin

@@ -30,6 +30,8 @@ const (
 	longestWait = 30 * time.Second
 	// perTry ends a try whose connection went silent, as it does after the machine slept.
 	perTry = 60 * time.Second
+	// largest is how long an answer may be that is not a file.
+	largest = 128 << 20
 )
 
 // Patience is how long a read waits for somebody to sign in, or for the network to come back.
@@ -155,6 +157,9 @@ func (c *Server) ask(ctx context.Context, method, target string, header map[stri
 			return nil, ctx.Err()
 		case errors.Is(err, ErrNoSession):
 			return nil, drive.ErrSignedOut
+		case errors.Is(err, errTooLong):
+			// It would be as long the next time.
+			return nil, err
 		case err != nil:
 			// The connection broke. Half a second, then a second, and so on.
 			last = err
@@ -209,8 +214,11 @@ func (c *Server) once(ctx context.Context, method, target string, header map[str
 	if resp.StatusCode == http.StatusOK && resp.Header.Get("ETag") == "" && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
 		return &answer{http.StatusUnauthorized, resp.Header, nil}, nil
 	}
-	var from io.Reader = resp.Body
+	// Whoever asked for a part of a file gets that much. Of anything else, more than this is no
+	// answer: a folder with 100,000 files in it takes about a third.
+	most := int64(largest)
 	if want != nil {
+		most = want.n
 		// A server may ignore the range and send the whole file. The part is cut out of it then,
 		// and the rest is left unread.
 		if resp.StatusCode == http.StatusOK {
@@ -218,11 +226,16 @@ func (c *Server) once(ctx context.Context, method, target string, header map[str
 				return nil, err
 			}
 		}
-		from = io.LimitReader(resp.Body, want.n)
 	}
-	data, err := io.ReadAll(from)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, most+1))
 	if err != nil {
 		return nil, err
+	}
+	if int64(len(data)) > most {
+		if want == nil {
+			return nil, errTooLong
+		}
+		data = data[:most]
 	}
 	return &answer{resp.StatusCode, resp.Header, data}, nil
 }
@@ -342,10 +355,15 @@ func (c *Server) Files(root, web string) *Files {
 	return &Files{server: c, root: root, web: escape(strings.TrimRight(web, "/"))}
 }
 
+var errTooLong = errors.New("the server sent more than an answer can have")
+
 // question asks for the four things a file manager shows, and for what Windows would hide.
 const question = `<?xml version="1.0" encoding="utf-8"?><propfind xmlns="DAV:"><prop>` +
 	`<resourcetype/><getcontentlength/><getlastmodified/><getetag/>` +
 	`<Win32FileAttributes xmlns="urn:schemas-microsoft-com:"/></prop></propfind>`
+
+// largestFile is four times what SharePoint takes. A size beyond it is a mistake.
+const largestFile = 1 << 40
 
 // hidden is the bit of the attributes of Windows for what is not shown.
 const hidden = 0x2
@@ -405,7 +423,7 @@ func (l *Files) List(ctx context.Context, folder string) ([]drive.Entry, error) 
 		}
 		// Every library has a folder "Forms" with its own pages, marked like this. The web does not
 		// show it, and most of what is in it cannot be read.
-		if e.Folder && attributes&hidden != 0 {
+		if e.Folder && attributes&hidden != 0 || e.Size > largestFile {
 			continue
 		}
 		entries = append(entries, e)
@@ -452,7 +470,11 @@ func (l *Files) read(ctx context.Context, file string, off, n int64) ([]byte, dr
 	switch got.status {
 	case http.StatusPartialContent:
 		// "bytes 0-99/1234" ends with the size of the whole file.
-		_, size, _ := strings.Cut(got.header.Get("Content-Range"), "/")
+		part, size, _ := strings.Cut(got.header.Get("Content-Range"), "/")
+		// Another part than the one that was asked for would end up in the wrong place.
+		if from, _, _ := strings.Cut(strings.TrimPrefix(part, "bytes "), "-"); from != strconv.FormatInt(off, 10) {
+			return nil, v, fmt.Errorf("the server sent another part of the file (%s)", got.header.Get("Content-Range"))
+		}
 		if s, err := strconv.ParseInt(size, 10, 64); err == nil {
 			v.Size = s
 		}

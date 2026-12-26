@@ -18,18 +18,22 @@ const powershell = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.ex
 
 // carrier starts the browser with two pipes of Windows and carries what goes through them to the
 // standard input and output, which are all that a program of Windows shares with this Linux.
-// %[1]s is the path of the browser, and %[2]s its flags with the page.
+// %[1]s is the path of the browser, and %[2]s its flags with the page. Both are Base64, so that
+// nothing in them is ever read as a part of the script: PowerShell ends a text at typographic
+// quotes too.
 const carrier = `$ErrorActionPreference = 'Stop'
+$path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('%[1]s'))
+$flags = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('%[2]s'))
 $to = New-Object IO.Pipes.AnonymousPipeServerStream('Out', 'Inheritable')
 $from = New-Object IO.Pipes.AnonymousPipeServerStream('In', 'Inheritable')
 $profiles = Join-Path $env:LOCALAPPDATA 'spoondrive\browser'
-$mine = Join-Path $profiles ([IO.Path]::GetFileNameWithoutExtension('%[1]s'))
+$mine = Join-Path $profiles ([IO.Path]::GetFileNameWithoutExtension($path))
 $null = New-Item -ItemType Directory -Force $mine
 $null = New-Item -ItemType File -Force (Join-Path $profiles '.spoondrive')
 $start = New-Object Diagnostics.ProcessStartInfo
-$start.FileName = '%[1]s'
+$start.FileName = $path
 $start.UseShellExecute = $false
-$start.Arguments = '"--user-data-dir=' + $mine + '" --remote-debugging-io-pipes=' + $to.GetClientHandleAsString() + ',' + $from.GetClientHandleAsString() + ' %[2]s'
+$start.Arguments = '"--user-data-dir=' + $mine + '" --remote-debugging-io-pipes=' + $to.GetClientHandleAsString() + ',' + $from.GetClientHandleAsString() + ' ' + $flags
 $browser = [Diagnostics.Process]::Start($start)
 $to.DisposeLocalCopyOfClientHandle()
 $from.DisposeLocalCopyOfClientHandle()
@@ -43,9 +47,9 @@ func openOnWindows(b Browser, page string) (*Window, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A quote would end the text of the script. No address and no path of a browser has one.
-	if strings.ContainsAny(path+page, "'\"") {
-		return nil, errors.New("the address has a quote in it")
+	// The page is one word on the command line of the browser.
+	if strings.ContainsAny(page, "\" ") {
+		return nil, errors.New("the address has a quote or a space in it")
 	}
 	rest := []string{}
 	for _, f := range flags("") {
@@ -55,7 +59,8 @@ func openOnWindows(b Browser, page string) (*Window, error) {
 	}
 	rest = append(rest, extra()...)
 	c := exec.Command(shell(), "-NoProfile", "-NonInteractive", "-EncodedCommand",
-		encoded(fmt.Sprintf(carrier, path, strings.Join(append(rest, page), " "))))
+		encoded(fmt.Sprintf(carrier, base64.StdEncoding.EncodeToString([]byte(path)),
+			base64.StdEncoding.EncodeToString([]byte(strings.Join(append(rest, page), " "))))))
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// PowerShell warns about a folder that Windows cannot be in.
 	c.Dir = "/mnt/c"

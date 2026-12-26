@@ -62,8 +62,8 @@ func (a *app) known(anew bool) ([]config.Known, error) {
 
 // oneLine is the first line of an error.
 func oneLine(err error) string {
-	line, _, _ := strings.Cut(err.Error(), "\n")
-	return line
+	line, _, _ := strings.Cut(strings.TrimSpace(err.Error()), "\n")
+	return clean(line)
 }
 
 // erase takes away the line about what is going on.

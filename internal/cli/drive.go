@@ -269,6 +269,8 @@ func (a *app) down([]string) error {
 
 // takeDown stops the service and waits until it is gone.
 func (a *app) takeDown(now bool) error {
+	// This program would itself be in the way when it was typed in the folder.
+	_ = os.Chdir("/")
 	err := a.client.Stop(now)
 	var busy *service.BusyError
 	if errors.As(err, &busy) {

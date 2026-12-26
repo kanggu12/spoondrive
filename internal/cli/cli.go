@@ -10,6 +10,9 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/place"
@@ -329,7 +332,12 @@ func dashed(f flag) string {
 	return s
 }
 
-func upper(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
+func upper(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
 
 func (a *app) version([]string) error {
 	line := "spoondrive " + version.Version
@@ -348,8 +356,54 @@ func (a *app) serve([]string) error {
 	return err
 }
 
-// readAll reads what was piped in. A cookie is a few kilobytes, and more is a mistake.
-func readAll(r io.Reader) (string, error) {
-	data, err := io.ReadAll(io.LimitReader(r, 1<<20))
-	return string(data), err
+// paste reads a sign-in from the standard input: all that was piped in, or what somebody pastes.
+func (a *app) paste() (string, error) {
+	fd := int(a.stdin.Fd())
+	was, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	if err != nil {
+		// No terminal. A cookie is a few kilobytes, and more is a mistake.
+		data, err := io.ReadAll(io.LimitReader(a.stdin, 1<<20))
+		return string(data), err
+	}
+	// It is as good as a password, so it does not show. And a terminal that puts lines together
+	// drops what is longer than 4,095 characters, which such a header can be.
+	quiet := *was
+	quiet.Lflag &^= unix.ECHO | unix.ICANON
+	quiet.Cc[unix.VMIN], quiet.Cc[unix.VTIME] = 1, 0
+	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &quiet); err != nil {
+		return "", err
+	}
+	defer unix.IoctlSetTermios(fd, unix.TCSETS, was)
+	fmt.Fprintln(a.err, "Paste the Cookie header and press Enter. It does not show here.")
+	pieces := make(chan string)
+	go func() {
+		defer close(pieces)
+		for buf := make([]byte, 4096); ; {
+			n, err := a.stdin.Read(buf)
+			if err != nil {
+				return
+			}
+			pieces <- string(buf[:n])
+		}
+	}()
+	text := ""
+	for {
+		// A paste can have several lines. It is over when nothing follows after the end of one.
+		var over <-chan time.Time
+		if strings.HasSuffix(text, "\n") && strings.TrimSpace(text) != "" {
+			over = time.After(300 * time.Millisecond)
+		}
+		select {
+		case piece, more := <-pieces:
+			before, _, ended := strings.Cut(piece, "\x04")
+			text += before
+			if !more || ended || len(text) > 1<<20 {
+				return text, nil
+			}
+		case <-over:
+			return text, nil
+		case <-a.ctx.Done():
+			return "", a.ctx.Err()
+		}
+	}
 }

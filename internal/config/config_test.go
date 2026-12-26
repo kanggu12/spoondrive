@@ -56,10 +56,11 @@ func TestNamesAreFoldersAndUnique(t *testing.T) {
 		{Site: "team", Title: "Documents", Web: "/sites/team2", Root: "/sites/team2/Shared Documents"},
 		{Site: "R/D \n", Title: "In / Out", Web: "/sites/rd", Root: "/sites/rd/io"},
 		{Site: "..", Title: "Documents", Web: "/sites/dots", Root: "/sites/dots/d"},
+		{Site: "Red\u009b31m", Title: "..", Web: "/sites/red", Root: "/sites/red/two"},
 	}) {
 		names = append(names, k.Name)
 	}
-	want := []string{"dots/Documents", "R-D/In - Out", "Team (team1)/Documents", "team (team2)/Documents"}
+	want := []string{"dots/Documents", "R-D/In - Out", "Red31m/two", "Team (team1)/Documents", "team (team2)/Documents"}
 	if !slices.Equal(names, want) {
 		t.Errorf("got %q, want %q", names, want)
 	}

@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
@@ -253,6 +255,58 @@ func TestNothingIsEverChanged(t *testing.T) {
 	}
 }
 
+func TestAServerThatLies(t *testing.T) {
+	// Only a hostile or a broken server does these.
+	var answer func(w http.ResponseWriter)
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { answer(w) }))
+	defer web.Close()
+	s := &Sessions{}
+	if err := s.Save(web.URL, "FedAuth=x"); err != nil {
+		t.Fatal(err)
+	}
+	files := NewServer(web.URL, s, "test").Files("/sites/a/Docs", "/sites/a")
+
+	answer = func(w http.ResponseWriter) {
+		w.Header().Set("Content-Range", "bytes 0-99/1000")
+		w.Header().Set("ETag", `"1"`)
+		w.WriteHeader(http.StatusPartialContent)
+		w.Write(make([]byte, 100))
+	}
+	if _, _, err := files.Read(t.Context(), "a", 100, 100); err == nil {
+		t.Error("another part of the file was taken")
+	}
+
+	listing := func(size string) string {
+		return `<D:multistatus xmlns:D="DAV:"><D:response><D:href>/sites/a/Docs/x</D:href><D:propstat><D:prop><D:resourcetype/><D:getcontentlength>` +
+			size + `</D:getcontentlength></D:prop></D:propstat></D:response></D:multistatus>`
+	}
+	for size, want := range map[string]int{"1000": 1, "4611686018427387904": 0} {
+		answer = func(w http.ResponseWriter) { w.WriteHeader(http.StatusMultiStatus); io.WriteString(w, listing(size)) }
+		if got, err := files.List(t.Context(), ""); err != nil || len(got) != want {
+			t.Errorf("a size of %s: %+v %v", size, got, err)
+		}
+	}
+
+	asked := 0
+	answer = func(w http.ResponseWriter) {
+		asked++
+		w.WriteHeader(http.StatusMultiStatus)
+		for piece := make([]byte, 1<<20); ; {
+			if _, err := w.Write(piece); err != nil {
+				return
+			}
+		}
+	}
+	if _, err := files.List(t.Context(), ""); !errors.Is(err, errTooLong) || asked != 1 {
+		t.Errorf("an endless listing: %v after %d requests", err, asked)
+	}
+
+	answer = func(w http.ResponseWriter) { io.WriteString(w, "{\"Title\":\"Mal\\u001b]0;x\\u0007lory\\u009b31m\"}") }
+	if me, err := NewServer(web.URL, s, "test").Me(t.Context(), ""); err != nil || me.Name != "Mal]0;xlory31m" {
+		t.Errorf("a name with codes for the terminal: %q %v", me.Name, err)
+	}
+}
+
 func TestTry(t *testing.T) {
 	fake, c, _ := start(t)
 	good := "FedAuth=" + fake.SignIn()
@@ -296,7 +350,13 @@ func TestAddresses(t *testing.T) {
 		"https://Contoso.sharepoint.com/sites": "https://contoso.sharepoint.com",
 		"http://127.0.0.1:8080/x":              "http://127.0.0.1:8080",
 		"http://contoso.sharepoint.com":        "",
-		"":                                     "",
+		"https://[::1]:8443/x":                 "https://[::1]:8443",
+		// Nothing that means something to a shell. PowerShell ends a text at typographic quotes too.
+		"https://contoso.sharepoint.com’;calc;’/sites": "",
+		"https://contoso$(id).sharepoint.com":          "",
+		"https://contoso;id":                           "",
+		"--help":                                       "",
+		"":                                             "",
 	} {
 		if got, err := ParseHost(raw); got != want || (err == nil) != (want != "") {
 			t.Errorf("%q: %q %v", raw, got, err)
@@ -308,6 +368,7 @@ func TestAddresses(t *testing.T) {
 		"https://contoso.sharepoint.com/sites/finance/Shared%20Documents/":                             "/sites/finance/Shared Documents",
 		"https://contoso.sharepoint.com/sites/a/../b/Docs":                                             "/sites/b/Docs",
 		"https://contoso.sharepoint.com/":                                                              "",
+		"https://contoso.sharepoint.com’;calc;’/sites/a/Docs":                                          "",
 	} {
 		l, err := ParseLibrary(raw)
 		if l.Root != want || (err == nil) != (want != "") {

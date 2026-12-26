@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/kanggu12/spoondrive/internal/drive"
 )
@@ -64,7 +65,18 @@ func (c *Server) Me(ctx context.Context, web string) (Person, error) {
 		// "i:0#.f|membership|name@contoso.com" ends with the address.
 		p.Email = me.LoginName[strings.LastIndexByte(me.LoginName, '|')+1:]
 	}
+	p.Name, p.Email = plain(p.Name), plain(p.Email)
 	return p, err
+}
+
+// plain takes out of a name what would give orders to a terminal.
+func plain(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s))
 }
 
 // Try finds out whether a cookie signs somebody in to a server, and who that is. It leaves the
@@ -82,8 +94,12 @@ func Try(ctx context.Context, host, cookie, version string) (Person, error) {
 	return p, err
 }
 
-// page is how many sites the search sends at once, which is the most that it does.
-const page = 500
+const (
+	// page is how many sites the search sends at once, which is the most that it does.
+	page = 500
+	// mostSites ends the search at a server that never stops sending.
+	mostSites = 100_000
+)
 
 // Sites returns the sites that the search knows, as their titles and paths on the server.
 func (c *Server) Sites(ctx context.Context) (map[string]string, error) {
@@ -118,11 +134,11 @@ func (c *Server) Sites(ctx context.Context) (map[string]string, error) {
 			if err != nil || !strings.EqualFold(u.Scheme+"://"+u.Host, c.Host) || strings.HasPrefix(u.Path, "/personal/") {
 				continue
 			}
-			sites[strings.TrimRight(u.Path, "/")] = cell["Title"]
+			sites[strings.TrimRight(u.Path, "/")] = plain(cell["Title"])
 		}
 		// A large company has more than one page of them.
 		start += len(got.Table.Rows)
-		if len(got.Table.Rows) == 0 || start >= got.TotalRows {
+		if len(got.Table.Rows) == 0 || start >= min(got.TotalRows, mostSites) {
 			return sites, nil
 		}
 	}

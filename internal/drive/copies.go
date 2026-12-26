@@ -49,13 +49,18 @@ func OpenCopies(dir string, limit int64) (*Copies, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	// The folder can be a link to a larger disk, and a walk does not follow the one it starts at.
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
 	c := &Copies{dir: dir, limit: limit, byID: map[string]*list.Element{}, order: list.New()}
 	type old struct {
 		copied
 		used time.Time
 	}
 	var have []old
-	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+	err = filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
 		if err != nil || e.IsDir() {
 			return err
 		}
@@ -118,6 +123,11 @@ func (c *Copies) Clear() int64 {
 	had := c.size
 	for c.order.Len() > 0 {
 		c.drop(c.order.Back())
+	}
+	// Nobody writes now, so what is unfinished stays so.
+	left, _ := filepath.Glob(filepath.Join(c.dir, "??", unfinished+"*"))
+	for _, p := range left {
+		os.Remove(p)
 	}
 	return had
 }

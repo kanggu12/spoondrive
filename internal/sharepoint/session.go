@@ -109,6 +109,14 @@ func (s *Sessions) Save(host, cookie string) error {
 	})
 }
 
+// Clear forgets all sign-ins.
+func (s *Sessions) Clear() error {
+	return s.change(func(all map[string]string) bool {
+		clear(all)
+		return true
+	})
+}
+
 // renew puts in the cookies that the server sent in place of old ones, as a browser does.
 func (s *Sessions) renew(host, sent string, fresh map[string]string) error {
 	parts := strings.Split(sent, "; ")

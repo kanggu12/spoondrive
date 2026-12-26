@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
@@ -140,7 +141,11 @@ func Named(host string, all []sharepoint.Found) []Known {
 		if site == "" {
 			site = folderName(path.Base(l.Web))
 		}
-		return site + "/" + folderName(l.Title)
+		title := folderName(l.Title)
+		if title == "" {
+			title = folderName(path.Base(l.Root))
+		}
+		return site + "/" + title
 	}
 	for _, l := range all {
 		// Two names that differ only in case are two folders on Linux, and one to people.
@@ -169,7 +174,7 @@ func folderName(title string) string {
 		switch {
 		case r == '/' || r == '\\':
 			return '-'
-		case r < ' ' || r == 0x7f:
+		case unicode.IsControl(r):
 			// Line breaks and terminal codes have no place in a name.
 			return -1
 		}

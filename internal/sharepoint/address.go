@@ -30,7 +30,7 @@ func ParseLibrary(raw string) (Library, error) {
 	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname())) {
 		return Library{}, errors.New("the address must start with https://")
 	}
-	if u.Host == "" {
+	if !isServer(u.Host) {
 		return Library{}, errors.New("the address names no server")
 	}
 	root := u.Path
@@ -58,7 +58,7 @@ func ParseHost(raw string) (string, error) {
 		raw = "https://" + raw
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+	if err != nil || !isServer(u.Host) {
 		return "", errors.New("the address names no server")
 	}
 	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname())) {
@@ -80,6 +80,21 @@ func SharedLink(raw string) *url.URL {
 		return nil
 	}
 	return u
+}
+
+// isServer says whether a text can be the name of a server, with its port. The standard library
+// lets through nearly everything here, and the name goes on to other programs.
+func isServer(host string) bool {
+	if host == "" || strings.HasPrefix(host, ".") || strings.HasPrefix(host, "-") {
+		return false
+	}
+	for _, r := range host {
+		// The last three are for a port and for an address like [::1].
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune(".-:[]", r) {
+			return false
+		}
+	}
+	return true
 }
 
 // isLoopback says whether a host name is this machine.
