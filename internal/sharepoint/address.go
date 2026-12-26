@@ -1,0 +1,99 @@
+// Package sharepoint reads a SharePoint Online document library with the sign-in of a web browser.
+package sharepoint
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"path"
+	"strings"
+)
+
+// Library is a document library, or a folder in one.
+type Library struct {
+	// Host is the scheme and the server, such as https://contoso.sharepoint.com.
+	Host string
+	// Root is the decoded path on that server, with no slash at its end.
+	Root string
+}
+
+// ParseLibrary reads an address as people have it: copied from the browser's address bar, with
+// the page that shows the library and the folder that was open, or the plain address.
+func ParseLibrary(raw string) (Library, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return Library{}, fmt.Errorf("the address cannot be read: %w", err)
+	}
+	// The cookie is as good as a password, so it never goes out unencrypted. A server on this
+	// machine is the exception, because the tests run one.
+	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname())) {
+		return Library{}, errors.New("the address must start with https://")
+	}
+	if u.Host == "" {
+		return Library{}, errors.New("the address names no server")
+	}
+	root := u.Path
+	// The browser shows a library as .../Shared Documents/Forms/AllItems.aspx.
+	if at := strings.Index(root, "/Forms/"); at > 0 && strings.HasSuffix(root, ".aspx") {
+		root = root[:at]
+		// The folder that was open is in the query, as a path from the server's root.
+		if id := u.Query().Get("id"); id == root || strings.HasPrefix(id, root+"/") {
+			root = id
+		}
+	}
+	// Clean also drops the slash at the end and any "..", so that Root compares as text.
+	root = path.Clean("/" + root)
+	if root == "/" {
+		return Library{}, errors.New("the address names a server but no library")
+	}
+	return Library{Host: u.Scheme + "://" + strings.ToLower(u.Host), Root: root}, nil
+}
+
+// ParseHost reads the address of a server: contoso.sharepoint.com, or anything copied from there.
+func ParseHost(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	// People leave out what a browser fills in.
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", errors.New("the address names no server")
+	}
+	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname())) {
+		return "", errors.New("the address must start with https://")
+	}
+	host := strings.ToLower(u.Host)
+	// "contoso" alone is what people call their SharePoint.
+	if !strings.ContainsAny(host, ".:") && host != "localhost" {
+		host += ".sharepoint.com"
+	}
+	return u.Scheme + "://" + host, nil
+}
+
+// SharedLink returns the address when it is a link that SharePoint made for sharing, else nil.
+// Such a link has no path in it, only a code: /:f:/s/finance/EhT0c...
+func SharedLink(raw string) *url.URL {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.HasPrefix(u.Path, "/:") {
+		return nil
+	}
+	return u
+}
+
+// isLoopback says whether a host name is this machine.
+func isLoopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || ip != nil && ip.IsLoopback()
+}
+
+// escape writes a decoded path the way a URL carries it. Each part is escaped by itself, which
+// keeps the slashes and covers '[', ']', '#', '%' and letters outside ASCII.
+func escape(p string) string {
+	parts := strings.Split(p, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return strings.Join(parts, "/")
+}

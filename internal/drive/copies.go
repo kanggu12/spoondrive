@@ -1,0 +1,248 @@
+package drive
+
+import (
+	"bytes"
+	"container/list"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Copies keeps parts of files on the disk, so that what was read once opens again without the
+// server. All libraries share one, and the parts used longest ago leave first. A nil Copies keeps
+// nothing.
+type Copies struct {
+	// dir holds one file for each part, named after what is in it.
+	dir string
+	// writing is held by all who write a copy, and by the one who deletes them all, so that none
+	// turns up after that.
+	writing sync.RWMutex
+
+	// mu guards the fields below. The front of order is what was used last.
+	mu    sync.Mutex
+	limit int64
+	size  int64
+	byID  map[string]*list.Element
+	order *list.List
+}
+
+// unfinished starts the name of a copy that is being written.
+const unfinished = ".new-"
+
+// copied is one part on the disk.
+type copied struct {
+	id   string
+	size int64
+}
+
+// OpenCopies takes up the copies in a folder. limit is how many bytes they may have.
+func OpenCopies(dir string, limit int64) (*Copies, error) {
+	// Only their owner reads them: they are other people's documents.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	c := &Copies{dir: dir, limit: limit, byID: map[string]*list.Element{}, order: list.New()}
+	type old struct {
+		copied
+		used time.Time
+	}
+	var have []old
+	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		// What was being written when a service was killed. One from just now may still be written.
+		if strings.HasPrefix(e.Name(), unfinished) {
+			if i, err := e.Info(); err == nil && time.Since(i.ModTime()) > time.Hour {
+				os.Remove(p)
+			}
+			return nil
+		}
+		// Only what looks like ours counts, and only ours is ever deleted.
+		if len(e.Name()) != 2*sha256.Size {
+			return nil
+		}
+		// A file that left since the folder was read is no longer a copy.
+		if i, err := e.Info(); err == nil {
+			have = append(have, old{copied{e.Name(), i.Size()}, i.ModTime()})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// The time of a file says when it was used last, see Get.
+	slices.SortFunc(have, func(a, b old) int { return b.used.Compare(a.used) })
+	for _, o := range have {
+		c.byID[o.id] = c.order.PushBack(&o.copied)
+		c.size += o.size
+	}
+	c.mu.Lock()
+	c.makeRoom()
+	c.mu.Unlock()
+	return c, nil
+}
+
+// Size returns how many bytes the copies have, and how many they may have.
+func (c *Copies) Size() (has, limit int64) {
+	if c == nil {
+		return 0, 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.size, c.limit
+}
+
+// Limit changes how many bytes the copies may have.
+func (c *Copies) Limit(limit int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.limit = limit
+	c.makeRoom()
+}
+
+// Clear deletes all copies and returns how many bytes they had.
+func (c *Copies) Clear() int64 {
+	c.writing.Lock()
+	defer c.writing.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	had := c.size
+	for c.order.Len() > 0 {
+		c.drop(c.order.Back())
+	}
+	return had
+}
+
+// file returns where a part is. Folders by the first two letters keep each of them small.
+func (c *Copies) file(id string) string { return filepath.Join(c.dir, id[:2], id) }
+
+// A copy is its data, then the server's name for the version, then this at the end.
+const tail = 4 + sha256.Size
+
+// Get returns a part and the name of its version.
+func (c *Copies) Get(name string) (data []byte, etag string, found bool) {
+	if c == nil || name == "" {
+		return nil, "", false
+	}
+	sum := sha256.Sum256([]byte(name))
+	id := hex.EncodeToString(sum[:])
+	c.mu.Lock()
+	e := c.byID[id]
+	if e != nil {
+		c.order.MoveToFront(e)
+	}
+	c.mu.Unlock()
+	if e == nil {
+		return nil, "", false
+	}
+	all, err := os.ReadFile(c.file(id))
+	// A disk can lose the end of a file in a power cut, and the sum finds that and anything else.
+	if err == nil && len(all) >= tail {
+		body, check := all[:len(all)-sha256.Size], all[len(all)-sha256.Size:]
+		n := int(binary.LittleEndian.Uint32(body[len(body)-4:]))
+		if want := sha256.Sum256(body); bytes.Equal(want[:], check) && n <= len(body)-4 {
+			now := time.Now()
+			// For the order after the next start. If it fails, the copy leaves a little early.
+			_ = os.Chtimes(c.file(id), now, now)
+			at := len(body) - 4 - n
+			return body[:at:at], string(body[at : at+n]), true
+		}
+	}
+	// Broken or gone. The server has it still.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.byID[id]; e != nil {
+		c.drop(e)
+	}
+	return nil, "", false
+}
+
+// Put keeps a part, if it is still wanted when its turn comes. It says nothing when it cannot: the
+// part is fetched again then.
+func (c *Copies) Put(name, etag string, data []byte, wanted func() bool) {
+	if c == nil || name == "" {
+		return
+	}
+	c.writing.RLock()
+	defer c.writing.RUnlock()
+	if !wanted() {
+		return
+	}
+	sum := sha256.Sum256([]byte(name))
+	id := hex.EncodeToString(sum[:])
+	size := int64(len(data) + len(etag) + tail)
+	c.mu.Lock()
+	skip := c.byID[id] != nil || size > c.limit
+	c.mu.Unlock()
+	if skip {
+		return
+	}
+	body := make([]byte, 0, size)
+	body = append(body, data...)
+	body = append(body, etag...)
+	body = binary.LittleEndian.AppendUint32(body, uint32(len(etag)))
+	check := sha256.Sum256(body)
+	body = append(body, check[:]...)
+	if err := c.write(id, body); err != nil {
+		// Most likely the disk is full. Half of the copies leave, so that they are never what
+		// keeps other programs from saving.
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for half := c.size / 2; c.size > half && c.order.Len() > 0; {
+			c.drop(c.order.Back())
+		}
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.byID[id] == nil {
+		c.byID[id] = c.order.PushFront(&copied{id, size})
+		c.size += size
+	}
+	c.makeRoom()
+}
+
+// write makes the file in one step, so that nobody finds half of one.
+func (c *Copies) write(id string, body []byte) error {
+	dir := filepath.Dir(c.file(id))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, unfinished+"*")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(body)
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = os.Rename(f.Name(), c.file(id))
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return err
+}
+
+// makeRoom deletes what was used longest ago until the rest fits. mu is held.
+func (c *Copies) makeRoom() {
+	for c.size > c.limit && c.order.Len() > 0 {
+		c.drop(c.order.Back())
+	}
+}
+
+// drop deletes one copy. mu is held.
+func (c *Copies) drop(e *list.Element) {
+	it := e.Value.(*copied)
+	c.order.Remove(e)
+	delete(c.byID, it.id)
+	c.size -= it.size
+	os.Remove(c.file(it.id))
+}
