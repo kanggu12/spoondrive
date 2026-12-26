@@ -22,7 +22,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/fakepoint"
+	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/service"
 )
 
@@ -258,7 +260,7 @@ func TestNetworkGoesAndComesBack(t *testing.T) {
 		read <- len(got)
 	}()
 	p.soon("the status says that there is no answer", func() bool { return p.status().Accounts[0].State == service.Offline })
-	p.want(0, "Files already on this disk still open", "status")
+	p.want(0, "does not answer. Files on this disk still open", "status")
 	if got, err := os.ReadFile(p.file("Finance/Documents/Quarter 3/보고서 최종.pdf")); err != nil || !bytes.Equal(got, want) {
 		t.Errorf("a file that was read before: %v", err)
 	}
@@ -312,7 +314,7 @@ func TestServiceHangs(t *testing.T) {
 	p := newPerson(t)
 	p.signIn()
 	p.want(0, "is on", "on", "finance/doc")
-	for _, way := range []struct{ says, command string }{{"did not answer, and starts anew", "up"}, {"The drive is down.", "down --now"}} {
+	for _, way := range []struct{ says, command string }{{"did not answer and is restarted", "up"}, {"The drive is down.", "down --now"}} {
 		if err := syscall.Kill(p.services()[0], syscall.SIGSTOP); err != nil {
 			t.Fatal(err)
 		}
@@ -506,6 +508,11 @@ func TestAddresses(t *testing.T) {
 	p.want(0, "Finance/Quarter 3 is on", "on", p.host+"/sites/finance/Shared%20Documents/Forms/AllItems.aspx?id=%2Fsites%2Ffinance%2FShared%20Documents%2FQuarter%203")
 	p.want(0, "서울 사무소/문서 is on", "on", p.host+"/sites/seoul/SitePages/Home.aspx")
 	p.want(1, "a site, and it has 2 libraries", "on", p.host+"/sites/finance")
+	// The name is that of the web, also before anybody asked for the list.
+	if err := os.Remove(filepath.Join(p.home, ".local/state/spoondrive/libraries.json")); err != nil {
+		t.Fatal(err)
+	}
+	p.want(0, "Finance/Documents is on", "on", p.host+"/sites/finance/Shared%20Documents")
 	p.want(1, "no folder that you can open", "on", p.host+"/sites/finance/Shared%20Documents/nothing")
 	p.want(2, "must start with https://", "on", "http://contoso.sharepoint.com/sites/x/y")
 	if e, err := os.ReadDir(p.file("Finance/Quarter 3")); err != nil || len(e) != 2 {
@@ -599,7 +606,7 @@ func TestWaysOut(t *testing.T) {
 	p := newPerson(t)
 	p.want(2, "Try: spoondrive login\n", "login", "minji@contoso.com")
 	p.want(2, "Try: spoondrive on finance/doc", "login", "finance/doc")
-	p.want(1, "the sign-in cannot use Firefox", "login", p.host, "--browser", "/usr/bin/firefox")
+	p.want(1, "the sign-in does not work with Firefox", "login", p.host, "--browser", "/usr/bin/firefox")
 	p.want(2, "Try: spoondrive help on", "help", "mount")
 	p.signIn()
 	// An older tool had its files in the same place.
@@ -616,6 +623,14 @@ func TestWaysOut(t *testing.T) {
 		t.Errorf("a file of the person: %q %v", data, err)
 	}
 	p.want(2, "has no unit. Write 10G or 10M", "cache", "size", "10")
+	p.want(2, "Try: spoondrive cache size 25G", "cache", "size", "25")
+	// The hint of a command is never one that does more than was asked for.
+	p.want(2, "Try: spoondrive status", "logout", "contoso", "fabrikam")
+	p.want(2, "Try: spoondrive status", "logout", "https://")
+	p.want(2, "Try: spoondrive login contoso.sharepoint.com", "login", "http://contoso.sharepoint.com")
+	p.want(2, "In Teams, \"Open in SharePoint\" leads to one", "login", "https://teams.microsoft.com/l/team/19")
+	p.want(2, "is not a SharePoint address", "on", "https://drive.contoso.com/sites/finance/doc")
+	p.want(1, "Try: spoondrive on "+p.host+"/sites/design/Assets", "open", p.host+"/sites/design/Assets")
 	p.want(0, "up to 20 GB", "cache", "size", "20", "G")
 	// The page of a library with a file open in it means the folder that the file is in.
 	p.want(0, "Finance/Quarter 4 is on", "on", p.host+"/sites/finance/Shared%20Documents/Forms/AllItems.aspx?id=%2Fsites%2Ffinance%2FShared%20Documents%2FQuarter%204%2Fempty.csv&parent=x")
@@ -641,6 +656,28 @@ func TestTwoCompanies(t *testing.T) {
 	p.host, p.fake = web.URL, other
 	p.signIn()
 	p.want(0, "is on", "on", web.URL+"/sites/design/Assets")
+	// Whoever signed in through an address has the libraries of the first server only, and they are fresh.
+	list := filepath.Join(p.home, ".local/state/spoondrive/libraries.json")
+	if err := config.ChangeFound(place.Places{State: filepath.Dir(list)}, func(f *config.Found) {
+		f.Libraries = slices.DeleteFunc(f.Libraries, func(k config.Known) bool { return k.Host == web.URL })
+		f.Asked = []string{first}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if out := p.want(0, "Design/Assets", "ls", "design"); strings.Count(out, "Design/Assets") != 2 {
+		t.Errorf("%s", out)
+	}
+	// What is pasted without an address is for whatever server it says.
+	c := p.command("login", "--stdin")
+	c.Stdin = strings.NewReader(web.URL + " FedAuth=" + other.SignIn())
+	if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), strings.TrimPrefix(web.URL, "http://")) {
+		t.Errorf("%v %s", err, out)
+	}
+	c = p.command("login", first, "--stdin")
+	c.Stdin = strings.NewReader(web.URL + " FedAuth=" + other.SignIn())
+	if out, err := c.CombinedOutput(); err == nil || !strings.Contains(string(out), "and not for") || !strings.Contains(string(out), "Try: spoondrive login 127.0.0.1:") {
+		t.Errorf("%v %s", err, out)
+	}
 	p.want(1, "nobody is signed in to", "logout", "contoso")
 	p.want(0, "Signed out of", "logout", web.URL)
 	st := p.status()
@@ -693,7 +730,7 @@ func TestInTheForeground(t *testing.T) {
 	p.want(2, "a library name is empty", "run", "finance/doc", "")
 	p.want(2, "has no unit", "run", "--cache", "10")
 	begin := func(names ...string) (*exec.Cmd, func() string) {
-		c := p.command(append([]string{"run", "--server", p.host, "--cookie", secret, "--cache", "1G"}, names...)...)
+		c := p.command(append([]string{"run", "--server", p.host, "--sign-in", secret, "--cache", "1G"}, names...)...)
 		out, err := os.Create(filepath.Join(p.home, "out"))
 		if err != nil {
 			t.Fatal(err)
@@ -766,7 +803,7 @@ func (p *person) begin(cookie string, more ...string) (r *exec.Cmd, said *locked
 	if len(more) == 0 {
 		more = []string{"finance/doc"}
 	}
-	r, said = p.command(append([]string{"run", "--server", p.host, "--cookie", cookie}, more...)...), &lockedText{}
+	r, said = p.command(append([]string{"run", "--server", p.host, "--sign-in", cookie}, more...)...), &lockedText{}
 	r.Stdout, r.Stderr = said, said
 	if err := r.Start(); err != nil {
 		p.Fatal(err)
@@ -848,7 +885,7 @@ func TestTheForegroundEndsInOrder(t *testing.T) {
 	})
 	t.Run("nobody takes the output", func(t *testing.T) {
 		p := newPerson(t)
-		c := p.command("run", "--server", p.host, "--cookie", p.secret(), "finance/doc")
+		c := p.command("run", "--server", p.host, "--sign-in", p.secret(), "finance/doc")
 		in, out, err := os.Pipe()
 		if err != nil {
 			t.Fatal(err)
@@ -870,7 +907,7 @@ func TestTheForegroundEndsInOrder(t *testing.T) {
 	})
 	t.Run("Ctrl-S", func(t *testing.T) {
 		p := newPerson(t)
-		c := exec.Command("script", "-qec", "echo $$ > "+p.home+"/pid; exec "+program+" run --server "+p.host+" --cookie "+p.secret()+" finance/doc", "/dev/null")
+		c := exec.Command("script", "-qec", "echo $$ > "+p.home+"/pid; exec "+program+" run --server "+p.host+" --sign-in "+p.secret()+" finance/doc", "/dev/null")
 		c.Env = p.command().Env
 		in, err := c.StdinPipe()
 		if err != nil {

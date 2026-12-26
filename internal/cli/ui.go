@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -19,6 +20,8 @@ const (
 	red    = "31"
 	green  = "32"
 	yellow = "33"
+	// bar is for the band of a file: what is not here steps back.
+	bar = "bar"
 )
 
 // ui writes to a terminal, or plainly to a file or another program.
@@ -64,8 +67,14 @@ func (u *ui) paint(colour, text string) string {
 	if !u.colour || colour == plain || text == "" {
 		return text
 	}
+	if colour == bar {
+		return unread.ReplaceAllString(text, "\x1b["+dim+"m$0\x1b[0m")
+	}
 	return "\x1b[" + colour + "m" + text + "\x1b[0m"
 }
+
+// unread finds the empty stretches of a band.
+var unread = regexp.MustCompile("[░.]+")
 
 // mark colours a text among the errors.
 func (u *ui) mark(colour, text string) string {
@@ -97,7 +106,7 @@ func (u *ui) line(name, colour, text string) {
 		fmt.Fprint(u.out, "\r\x1b[K")
 		u.open = false
 	}
-	fmt.Fprintf(u.out, "  %s%s%s\n", u.paint(dim, name), strings.Repeat(" ", max(1, labels-width(name))), u.paint(colour, text))
+	fmt.Fprintf(u.out, "  %s%s%s\n", u.paint(dim, name), strings.Repeat(" ", max(1, labels-width(name))), u.paint(colour, u.fit(text, labels+2, 0)))
 }
 
 // wait writes what is going on. The next line takes its place. Where nobody watches there is
@@ -140,6 +149,19 @@ func (u *ui) wrap(text string, indent int) string {
 		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n"+strings.Repeat(" ", indent))
+}
+
+// fit breaks a text at the width of the terminal, and leaves it as it is where there is none. first is
+// how much of the first line is taken already, beside the indent.
+func (u *ui) fit(text string, indent, first int) string {
+	if u.width == 0 || first+indent+width(text) <= u.width || strings.Contains(text, "\x1b") {
+		return text
+	}
+	broken := u.wrap(strings.Repeat("x", max(0, first-1))+" "+text, indent)
+	if first == 0 {
+		return broken
+	}
+	return strings.TrimPrefix(broken, strings.Repeat("x", first-1)+" ")
 }
 
 // next says what to type now.

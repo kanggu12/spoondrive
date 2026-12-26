@@ -72,14 +72,14 @@ func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 	}
 	server, err := fs.Mount(folder, &shelf{tree: m.tree}, o)
 	if err != nil {
-		return nil, explain(err, others)
+		return nil, explain(err)
 	}
 	m.server = server
 	return m, nil
 }
 
 // explain says what a person can do about a mount that failed.
-func explain(err error, others bool) error {
+func explain(err error) error {
 	if _, missing := os.Stat("/dev/fuse"); missing != nil {
 		return errors.New("there is no /dev/fuse here, which every drive like this one needs. A container gets it with --device /dev/fuse")
 	}
@@ -93,12 +93,26 @@ func explain(err error, others bool) error {
 			return errors.New("this container may not mount. It needs --cap-add SYS_ADMIN and --device /dev/fuse, and on Debian and Ubuntu also --security-opt apparmor=unconfined")
 		}
 	}
-	if others && os.Geteuid() != 0 {
-		if conf, _ := os.ReadFile("/etc/fuse.conf"); !slices.ContainsFunc(strings.Split(string(conf), "\n"), func(l string) bool { return strings.TrimSpace(l) == "user_allow_other" }) {
-			return errors.New("only root may let others read the folder, unless /etc/fuse.conf has the line user_allow_other")
-		}
-	}
 	return fmt.Errorf("the folder cannot be put on this system: %w", err)
+}
+
+// ErrOnlyRoot means that this person may not show the folder to others.
+var ErrOnlyRoot = errors.New("only root may let others read the folder, unless /etc/fuse.conf has the line user_allow_other")
+
+// ForOthers says whether this person may show the folder to others. The program that mounts says the
+// same later, in words of its own.
+func ForOthers() error {
+	if os.Geteuid() == 0 {
+		return nil
+	}
+	conf, err := os.ReadFile("/etc/fuse.conf")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if !slices.ContainsFunc(strings.Split(string(conf), "\n"), func(l string) bool { return strings.TrimSpace(l) == "user_allow_other" }) {
+		return ErrOnlyRoot
+	}
+	return nil
 }
 
 // Folder returns where it is.

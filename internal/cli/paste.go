@@ -2,9 +2,14 @@ package cli
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -35,14 +40,23 @@ func (a *app) noScreen(host string) (string, string, sharepoint.Person, error) {
 		// Nobody is there to paste anything.
 		return "", "", sharepoint.Person{}, wrong("spoondrive help login", "this computer has no screen for a browser window")
 	}
-	a.line("Window", plain, "none, because this computer has no screen")
+	const why = "this computer has no screen"
+	if a.abroad() {
+		return "", "", sharepoint.Person{}, wrong("spoondrive help login", why+" for a browser window")
+	}
+	a.line("Window", plain, "none, because "+why)
 	return a.byHand(host)
 }
 
-// noWindow signs in where a window should open and does not. The problem says why.
-func (a *app) noWindow(host string, p *problem) (string, string, sharepoint.Person, error) {
+// abroad says whether the sign-in is for another computer. Then the window of this one is wanted, and
+// the steps that lead to a third would help nobody.
+func (a *app) abroad() bool { return a.has("copy") || a.has("print") }
+
+// noWindow signs in where a window should open and does not. The problem says why, and helps is what
+// the command does that it names.
+func (a *app) noWindow(host, helps string, p *problem) (string, string, sharepoint.Person, error) {
 	// Whoever asked for one browser wants to hear about that one.
-	if !isTerminal(a.stdin) || a.has("browser") {
+	if !isTerminal(a.stdin) || a.has("browser") || a.abroad() {
 		return "", "", sharepoint.Person{}, p
 	}
 	a.line("Window", plain, "none")
@@ -54,8 +68,8 @@ func (a *app) noWindow(host string, p *problem) (string, string, sharepoint.Pers
 	}
 	a.finish()
 	fmt.Fprintf(a.err, "\n%s\n", clean(strings.Join(why, "\n")))
-	if p.try != "spoondrive help login" {
-		fmt.Fprintf(a.err, "%s %s\n", a.mark(dim, "To have one:"), clean(p.try))
+	if helps != "" {
+		fmt.Fprintf(a.err, "%s %s\n", a.mark(dim, helps), clean(p.try))
 	}
 	return a.byHand(host)
 }
@@ -94,11 +108,13 @@ a code on the clipboard once you are signed in.
 
     %s
 
-Or with nothing but the browser: open %s
-there, press F12 (Cmd-Option-I on a Mac), choose Network, load the page again,
-right-click the first line, and choose Copy, Copy as cURL.
+Or with nothing but the browser there:
 
-Paste it here and press Enter. It does not show.
+  1. Open %s and sign in.
+  2. Press F12 (Cmd-Option-I on a Mac), choose Network, and load the page again.
+  3. Right-click the first line of the list, and choose Copy, Copy as cURL.
+
+Paste it here and press Enter. What you paste is not shown.
 `, windows, from, others, own, start)
 }
 
@@ -120,13 +136,12 @@ func (a *app) byHand(host string) (at, cookie string, who sharepoint.Person, err
 		if err != nil {
 			return "", "", who, err
 		}
-		a.wait("Sign-in", "asking whether it works")
 		at, cookie, who, again, err := a.understand(host, text)
+		a.erase()
 		if !again {
 			a.say("")
 			return at, cookie, who, err
 		}
-		a.finish()
 		fmt.Fprintf(a.err, "\n%s %s\nPaste it again, or press Ctrl-C to stop.\n", a.mark(red, "spoondrive:"), clean(err.Error()))
 	}
 }
@@ -142,13 +157,16 @@ func (a *app) understand(host, text string) (at, cookie string, who sharepoint.P
 		return bad("%v. The first line of the list has it, when the page was open and you were signed in", err)
 	case err != nil:
 		return bad("%v", err)
-	case host != "" && at != "" && at != host:
-		return bad("this is a request to %s, and not to %s", bare(at), bare(host))
+	case at != "" && at != host && host != "" && !a.guessed:
+		return "", "", who, true, &problem{code: misused, text: fmt.Sprintf("this sign-in is for %s, and not for %s", bare(at), bare(host)),
+			try: "spoondrive login " + short(at) + " --stdin"}
 	case at == "" && host == "":
 		return "", "", who, false, &problem{code: misused, text: "the text does not say which SharePoint it is for", try: "spoondrive login contoso.sharepoint.com --stdin"}
 	case at == "":
 		at = host
 	}
+	// A server can take its time, or ask for a pause first.
+	a.wait("Sign-in", "asking whether it works")
 	who, err = sharepoint.Try(a.ctx, at, cookie, version.Version)
 	if errors.Is(err, drive.ErrSignedOut) {
 		return bad("%s does not accept this sign-in. It has expired, or your company lets it work only where it was made", bare(at))
@@ -157,9 +175,48 @@ func (a *app) understand(host, text string) (at, cookie string, who sharepoint.P
 		return "", "", who, false, a.ctx.Err()
 	}
 	if err != nil {
-		return "", "", who, false, wrong("spoondrive doctor", "%s does not answer", bare(at))
+		return "", "", who, false, wrong("curl -I "+at, "%s", away(at, err))
 	}
 	return at, cookie, who, false, nil
+}
+
+// away says why a server does not answer, as far as this computer knows. The browser often gets
+// through where this program does not, and then the reason is on this side.
+func away(host string, err error) string {
+	name := bare(host)
+	if host == "" {
+		name = "SharePoint"
+	}
+	var unknown x509.UnknownAuthorityError
+	var refused *tls.CertificateVerificationError
+	var on *net.OpError
+	var lookup *net.DNSError
+	switch {
+	case errors.As(err, &unknown):
+		return "this computer does not know the certificate that " + name + " answers with. The proxy of a company often brings its own, which has to be installed here too"
+	case errors.As(err, &refused):
+		return "the certificate that " + name + " answers with is not accepted: " + refused.Err.Error()
+	case errors.As(err, &on) && on.Op == "proxyconnect":
+		return "the proxy " + proxy(host) + " does not answer. It comes from HTTPS_PROXY"
+	case strings.Contains(err.Error(), "Proxy Authentication Required"):
+		return "the proxy " + proxy(host) + " wants a name and a password. They belong into HTTPS_PROXY: http://NAME:PASSWORD@" + proxy(host)
+	case errors.As(err, &lookup):
+		return "there is no server " + name + ", or this computer has no network"
+	}
+	return name + " does not answer"
+}
+
+// proxy is the one that leads to a server.
+func proxy(host string) string {
+	if host == "" {
+		host = "https://sharepoint.com"
+	}
+	if to, err := url.Parse(host); err == nil {
+		if by, err := http.ProxyFromEnvironment(&http.Request{URL: to}); err == nil && by != nil {
+			return by.Host
+		}
+	}
+	return "of this computer"
 }
 
 // paste reads what somebody pastes at the terminal.

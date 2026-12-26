@@ -406,11 +406,15 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, p string) {
 		webs = webs[min(start, total):]
 		webs = webs[:min(limit, 500, len(webs))]
 		rows := []any{}
+		scheme := "http://"
+		if r.TLS != nil {
+			scheme = "https://"
+		}
 		for _, web := range webs {
 			title := s.sites[web]
 			rows = append(rows, map[string]any{"Cells": []any{
 				map[string]any{"Key": "Title", "Value": title},
-				map[string]any{"Key": "Path", "Value": "http://" + r.Host + web}}})
+				map[string]any{"Key": "Path", "Value": scheme + r.Host + web}}})
 		}
 		answer(map[string]any{"PrimaryQueryResult": map[string]any{"RelevantResults": map[string]any{
 			"TotalRows": total, "Table": map[string]any{"Rows": rows}}}})

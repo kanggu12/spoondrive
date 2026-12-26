@@ -24,8 +24,8 @@ import (
 // current is how old the list of libraries may be before SharePoint is asked again.
 const current = 10 * time.Minute
 
-// known returns the libraries of all accounts. An old list is asked for again, or any with anew.
-func (a *app) known(anew bool) ([]config.Known, error) {
+// known returns the libraries of all accounts. An old list is asked for again, or any with again.
+func (a *app) known(again bool) ([]config.Known, error) {
 	c, err := config.Load(a.places)
 	if err != nil {
 		return nil, err
@@ -34,7 +34,9 @@ func (a *app) known(anew bool) ([]config.Known, error) {
 		return nil, &problem{code: needLogin, text: "nobody is signed in", try: "spoondrive login"}
 	}
 	have := config.LoadFound(a.places)
-	if !anew && len(have.Libraries) > 0 && a.now().Sub(have.At) < current {
+	// Somebody who signed in through an address of a library has not been asked for the others yet.
+	unasked := slices.ContainsFunc(c.Accounts, func(one config.Account) bool { return !slices.Contains(have.Asked, one.Host) })
+	if !again && len(have.Libraries) > 0 && !unasked && a.now().Sub(have.At) < current {
 		return have.Libraries, nil
 	}
 	a.wait("Libraries", "asking SharePoint")
@@ -55,7 +57,7 @@ func (a *app) known(anew bool) ([]config.Known, error) {
 	// An old list is better than none, as long as it says that it is old.
 	why := upper(oneLine(problems[0]))
 	if errors.Is(problems[0], drive.ErrOffline) {
-		why = "No answer from SharePoint"
+		why = upper(away("", problems[0]))
 	}
 	a.note("%s. This is the list from %s.", why, a.day(have.At))
 	var p *problem
@@ -69,6 +71,15 @@ func (a *app) known(anew bool) ([]config.Known, error) {
 func oneLine(err error) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(err.Error()), "\n")
 	return clean(line)
+}
+
+// because is why a file or a folder cannot be used, without the names that say it once more.
+func because(err error) string {
+	var at *os.PathError
+	if errors.As(err, &at) {
+		return at.Err.Error()
+	}
+	return oneLine(err)
 }
 
 // erase takes away the line about what is going on.
@@ -111,7 +122,7 @@ func (a *app) ls(words []string) error {
 	}
 	if len(all) == 0 {
 		if total == 0 {
-			return wrong("spoondrive on 'ADDRESS'", "the search found no library. The address of one works all the same, copied from the browser")
+			return wrong("spoondrive on 'https://...'", "the search found no library. Any works by its address from the browser")
 		}
 		return wrong("spoondrive ls", "no library has %q in its name", strings.Join(words, " "))
 	}
@@ -180,12 +191,17 @@ func (a *app) json(v any) error {
 // filled makes sure that every name has something in it. An empty one is mostly a variable that
 // a script did not set, and it must not be taken for all of them.
 func filled(command string, words []string) error {
+	// Where the names are that this command takes.
+	try := "spoondrive ls"
+	if command == "off" {
+		try = "spoondrive status"
+	}
 	if len(words) == 0 {
-		return &problem{code: misused, text: command + " needs the name of a library", try: "spoondrive ls"}
+		return &problem{code: misused, text: command + " needs the name of a library", try: try}
 	}
 	for _, w := range words {
 		if strings.Trim(w, " /\t\n") == "" {
-			return &problem{code: misused, text: "a library name is empty", try: "spoondrive ls"}
+			return &problem{code: misused, text: "a library name is empty", try: try}
 		}
 	}
 	return nil
@@ -349,7 +365,7 @@ func one(word string, found []config.Known, command string) (config.Library, err
 	switch len(found) {
 	case 0:
 		return config.Library{}, &problem{code: failed, text: fmt.Sprintf("no library is called %q", word), try: "spoondrive ls",
-			more: []string{"The address of a library works too, copied from the browser: spoondrive " + command + " 'https://...'"}}
+			more: []string{"Its address from the browser works too: spoondrive " + command + " 'https://...'"}}
 	case 1:
 		return found[0].Library, nil
 	}
@@ -357,6 +373,10 @@ func one(word string, found []config.Known, command string) (config.Library, err
 	for i, k := range found {
 		if i == 10 {
 			p.more = append(p.more, fmt.Sprintf("and %d more", len(found)-i))
+			// One of so many would be a guess.
+			if command == "on" {
+				p.try = "spoondrive ls " + quoted(word)
+			}
 			break
 		}
 		p.more = append(p.more, k.Name)
@@ -474,7 +494,7 @@ func (a *app) off(words []string) error {
 		found := amongOn(c.On, w)
 		if len(found) == 0 {
 			// Taking out what is not in there is done already.
-			if m := config.Match(config.LoadFound(a.places).Libraries, w); len(m) > 0 {
+			if m := config.Match(config.LoadFound(a.places).Libraries, w); len(m) == 1 {
 				a.say("%s was not on.", m[0].Name)
 				continue
 			}
@@ -527,6 +547,9 @@ func (a *app) open(words []string) error {
 		found := amongOn(c.On, word)
 		if len(found) == 0 && len(config.Match(config.LoadFound(a.places).Libraries, word)) > 0 {
 			return wrong("spoondrive on "+quoted(word), "%q is not on", word)
+		}
+		if len(found) == 0 && sharepoint.IsAddress(word) {
+			return wrong("spoondrive on "+quoted(word), "that library is not on")
 		}
 		l, err := one(word, found, "open")
 		if err != nil {
@@ -591,9 +614,9 @@ func (a *app) folder(words []string) error {
 	}
 	if err := mount.Usable(to); err != nil {
 		if errors.Is(err, mount.ErrFiles) {
-			return wrong("spoondrive folder "+quoted(path.Join(to, "SharePoint")), "%s has files in it, and the libraries need an empty folder", a.places.Short(to))
+			return wrong("spoondrive folder "+quoted(path.Join(to, "Online")), "%s has files in it, and the libraries need an empty folder", a.places.Short(to))
 		}
-		return wrong("", "%v", oneLine(err))
+		return wrong("spoondrive help folder", "the libraries cannot be in %s: %s", a.places.Short(to), because(err))
 	}
 	_, err = a.client.Status()
 	up := err == nil

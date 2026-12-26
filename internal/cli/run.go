@@ -18,6 +18,7 @@ import (
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/mount"
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
@@ -40,7 +41,7 @@ const (
 // foreground keeps the drive up until it is told to stop, and sees to what it was started with. It
 // is what a container runs, and all other commands work beside it.
 func (a *app) foreground(words []string) error {
-	k := &keeper{names: words, file: a.flags["cookie"]}
+	k := &keeper{names: words, file: a.flags["sign-in"]}
 	if a.has("none") && len(words) > 0 {
 		return &problem{code: misused, text: "--none and names do not go together", try: "spoondrive help run"}
 	}
@@ -56,8 +57,8 @@ func (a *app) foreground(words []string) error {
 		}
 		k.host = host
 	}
-	if a.has("server") != a.has("cookie") {
-		return &problem{code: misused, text: "--server and --cookie go together", try: "spoondrive help run"}
+	if a.has("server") != a.has("sign-in") {
+		return &problem{code: misused, text: "--server and --sign-in go together", try: "spoondrive help run"}
 	}
 	size := int64(0)
 	if a.has("cache") {
@@ -81,6 +82,11 @@ func (a *app) foreground(words []string) error {
 	}
 	if err := a.possible(); err != nil {
 		return err
+	}
+	if a.has("others") {
+		if err := mount.ForOthers(); err != nil {
+			return wrong("echo user_allow_other | sudo tee -a /etc/fuse.conf", "%v", err)
+		}
 	}
 	k.log = service.OpenLog(a.places.Log())
 	out := newLines(a.out)
@@ -336,7 +342,7 @@ func (k *keeper) take(text string) (sharepoint.Person, error) {
 		return who, fmt.Errorf("%s does not accept the one in %s. It may have expired", bare(k.host), k.file)
 	}
 	if err != nil {
-		return who, fmt.Errorf("%s does not answer", bare(k.host))
+		return who, errors.New(away(k.host, err))
 	}
 	return who, k.settle(k.host, cookie, who)
 }

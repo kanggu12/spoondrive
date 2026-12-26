@@ -46,7 +46,7 @@ func (a *app) doctor([]string) error {
 		if !ok {
 			mark = a.paint(red, "FAIL ")
 		}
-		a.say("  %s %-10s %s", mark, name, note)
+		a.say("  %s %-10s %s", mark, name, a.fit(note, 19, 0))
 		if f.Fix != "" {
 			a.say("  %s %-10s %s %s", "     ", "", a.paint(dim, "Try:"), f.Fix)
 		}
@@ -92,7 +92,7 @@ func (a *app) doctor([]string) error {
 		again = installBrowser()
 		add("Browser", false, oneLine(err), again)
 	case errors.Is(err, signin.ErrNoScreen):
-		add("Browser", true, "none, and none is needed: without a screen the sign-in comes from another computer", "")
+		add("Browser", true, "none, and none is needed: this computer has no screen", "")
 	default:
 		add("Browser", false, oneLine(err), again)
 	}
@@ -101,7 +101,7 @@ func (a *app) doctor([]string) error {
 	// Copies that are there already need no more room.
 	if need := c.Copies - has; err == nil && free < need {
 		add("Copies", false, fmt.Sprintf("%s are free, and the copies may still take %s", bytes(free), bytes(need)),
-			fmt.Sprintf("spoondrive cache size %dG", max(1, (free+has)>>31)))
+			"spoondrive cache size "+half(free+has))
 	} else {
 		add("Copies", true, fmt.Sprintf("%s, and %s are free on the disk", of(has, c.Copies), bytes(free)), "")
 	}
@@ -134,7 +134,7 @@ func (a *app) doctor([]string) error {
 		case errors.Is(err, drive.ErrSignedOut):
 			add("Account", false, "signed out of "+bare(one.Host), again)
 		default:
-			add("Account", false, bare(one.Host)+" does not answer", "")
+			add("Account", false, away(one.Host, err), "curl -I "+one.Host)
 		}
 	}
 
@@ -155,6 +155,14 @@ func (a *app) doctor([]string) error {
 		return &problem{code: failed, text: plural(bad, "problem", "problems") + " found"}
 	}
 	return nil
+}
+
+// half is half of a size, as cache size takes it.
+func half(n int64) string {
+	if n >= 2<<30 {
+		return fmt.Sprintf("%dG", n>>31)
+	}
+	return fmt.Sprintf("%dM", max(1, n>>21))
 }
 
 // fusermount returns the helper that mounts for people who are not root.

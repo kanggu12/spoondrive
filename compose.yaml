@@ -28,7 +28,7 @@ services:
     # With these two lines nobody has to type anything: the sign-in is in the file cookie of the folder
     # sign-in beside this file, and the libraries are those at the end. This makes the file on a
     # computer with spoondrive and a browser: spoondrive login --print > cookie
-    # command: [run, --others, --server, contoso.sharepoint.com, --cookie, /sign-in/cookie, finance/documents]
+    # command: [run, --others, --server, contoso.sharepoint.com, --sign-in, /sign-in/cookie, finance/documents]
     volumes:
       # - ./sign-in:/sign-in:ro
       - data:/data

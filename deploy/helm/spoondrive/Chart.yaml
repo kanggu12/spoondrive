@@ -8,6 +8,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 kubeVersion: ">=1.25.0-0"
 home: https://github.com/kanggu12/spoondrive
+icon: https://raw.githubusercontent.com/kanggu12/spoondrive/main/docs/assets/icon.svg
 sources:
   - https://github.com/kanggu12/spoondrive
 keywords: [sharepoint, fuse, storage, documents]

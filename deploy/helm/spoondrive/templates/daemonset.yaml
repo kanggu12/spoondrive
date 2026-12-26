@@ -60,7 +60,7 @@ spec:
             - run
             - --others
             - {{ printf "--server=%s" .Values.server | quote }}
-            - --cookie=/run/secrets/spoondrive/cookie
+            - --sign-in=/run/secrets/spoondrive/cookie
             - {{ printf "--cache=%s" .Values.cache | quote }}
             {{- if not .Values.libraries }}
             - --none
@@ -83,7 +83,7 @@ spec:
             periodSeconds: 2
             timeoutSeconds: 12
             failureThreshold: 30
-          # A drive that hangs answers this no more, and starts anew.
+          # A drive that hangs answers this no more, and is restarted.
           livenessProbe:
             exec:
               command: [spoondrive, status, --up]

@@ -238,6 +238,13 @@ func (c *Server) Look(ctx context.Context, l Library) (Found, error) {
 	if err != nil {
 		return Found{}, err
 	}
+	// The name of a library can differ from its address: Documents is at Shared Documents. A folder in
+	// one has no other name.
+	if all, err := c.Libraries(ctx, web, site.Title); err == nil {
+		if i := slices.IndexFunc(all, func(f Found) bool { return strings.EqualFold(f.Root, l.Root) }); i >= 0 {
+			return all[i], nil
+		}
+	}
 	return Found{Site: site.Title, Title: path.Base(l.Root), Web: web, Root: l.Root, Items: len(entries)}, nil
 }
 

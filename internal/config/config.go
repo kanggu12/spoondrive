@@ -62,6 +62,8 @@ type Known struct {
 type Found struct {
 	At        time.Time `json:"at"`
 	Libraries []Known   `json:"libraries"`
+	// Asked are the servers whose libraries these are, also when one of them has none.
+	Asked []string `json:"asked"`
 }
 
 // Load reads the settings. Without a file they are what a new installation has.
@@ -119,7 +121,7 @@ func Change(p place.Places, f func(*Config) error) (Config, error) {
 }
 
 // LoadFound reads what the last search brought. A file that cannot be read counts as none,
-// because the next search writes it anew.
+// because the next search writes another.
 func LoadFound(p place.Places) Found {
 	var f Found
 	if data, err := os.ReadFile(p.Libraries()); err != nil || json.Unmarshal(data, &f) != nil {

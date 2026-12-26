@@ -167,9 +167,9 @@ func (a *app) man([]string) error {
 	}
 	w := func(format string, args ...any) { fmt.Fprintf(a.out, format+"\n", args...) }
 	w(`.TH SPOONDRIVE 1 "%s" "spoondrive %s" "User Commands"`, version.Date, version.Version)
-	w(".SH NAME\nspoondrive %s SharePoint as a folder, using your browser's sign\\-in", `\-`)
+	w(".SH NAME\nspoondrive %s SharePoint as a folder, signed in through your browser", `\-`)
 	w(".SH SYNOPSIS\n.B spoondrive\n.RI [ COMMAND ]")
-	w(".SH DESCRIPTION\n%s", text("Shows document libraries of SharePoint Online as a folder of this computer. All that is needed is to be able to sign in with a browser: no app has to be registered and nobody has to approve one.\nWithout a command it says how everything stands."))
+	w(".SH DESCRIPTION\n%s", text("Shows document libraries of SharePoint Online as a folder on this computer. You sign in in a browser window. No app has to be registered.\nWithout a command it shows what is on and what is being read."))
 	group := ""
 	for _, c := range commands {
 		if c.group == "" {
@@ -188,8 +188,9 @@ func (a *app) man([]string) error {
 			w(".RS\n.TP\n.B %s\n%s\n.RE", text(dashed(f)), text(f.what))
 		}
 	}
-	w(".SH EXIT STATUS\n.TP\n.B 0\nIt worked.\n.TP\n.B 1\nThe command failed.\n.TP\n.B 2\nThe command was not understood.\n.TP\n.B 3\nSomebody has to sign in first.")
+	w(".SH EXIT STATUS\n.TP\n.B 0\nIt worked.\n.TP\n.B 1\nThe command failed.\n.TP\n.B 2\nThe command was not understood.\n.TP\n.B 3\nSomebody has to sign in first.\n.TP\n.B 4\nThe drive is up already, from another run or serve.")
 	w(".SH FILES\n.TP\n.I ~/SharePoint\nThe folder.\n.TP\n.I ~/.config/spoondrive/config.json\nThe settings.\n.TP\n.I ~/.local/state/spoondrive\nThe sign\\-ins, which only their owner can read, and the log.\n.TP\n.I ~/.cache/spoondrive\nThe copies.")
 	w(".SH ENVIRONMENT\n.TP\n.B NO_COLOR\nWrites without colours.")
+	w(".SH SEE ALSO\nhttps://github.com/kanggu12/spoondrive")
 	return nil
 }

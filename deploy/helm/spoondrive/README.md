@@ -36,7 +36,7 @@ spoondrive on your own computer, how a pod uses the claim, and what to do when t
 | `imagePullSecrets` | `[]` | For a registry that asks for a sign-in. |
 | `nameOverride` | | In place of `spoondrive` in the names and labels. |
 | `fullnameOverride` | | The whole name of everything the chart makes. |
-| `resources` | 20m CPU, 64 to 512 MiB | What the pod asks for and may use. Each library that is read keeps up to 32 MiB in memory. |
+| `resources` | 20m CPU, 64 to 512 MiB | What the pod asks for and may use. What was read last takes 64 MiB of it, and as much again what is fetched ahead. |
 | `nodeSelector` | `kubernetes.io/os: linux` | On which nodes it runs. |
 | `tolerations`, `affinity` | | The same. A node with a taint needs a toleration. |
 | `priorityClassName` | | The priority of the pods. |

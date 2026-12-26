@@ -67,6 +67,10 @@ func TestDay(t *testing.T) {
 
 func TestBand(t *testing.T) {
 	u := &ui{}
+	coloured := &ui{colour: true, blocks: true}
+	if got := coloured.paint(bar, "██▒░░░█"); got != "██▒\x1b[2m░░░\x1b[0m█" {
+		t.Errorf("the band in colours: %q", got)
+	}
 	parts := make([]bool, 44)
 	for i := 10; i < 25; i++ {
 		parts[i] = true
@@ -133,7 +137,7 @@ func TestQuoted(t *testing.T) {
 }
 
 func TestNearest(t *testing.T) {
-	for typed, want := range map[string]string{"mount": "on", "umount": "off", "stauts": "status", "logni": "login", "LS": "ls", "xyzzy": "", "serv": ""} {
+	for typed, want := range map[string]string{"mount": "on", "umount": "off", "stauts": "status", "logni": "login", "LS": "ls", "xyzzy": "", "serv": "", "foo": "", "lgo": "", "lof": "log"} {
 		if got := nearest(typed); got != want {
 			t.Errorf("%q: %q, want %q", typed, got, want)
 		}
@@ -234,14 +238,14 @@ func TestStepsForAnotherComputer(t *testing.T) {
 		{"", "0.1.0", `powershell -c "irm ` + at + `v0.1.0/scripts/signin.ps1 | iex"`},
 		{"", "0.1.0", "curl -fsSL " + at + "v0.1.0/scripts/signin.sh | bash\n"},
 		{"", "0.1.0", "spoondrive login --copy\n"},
-		{"", "0.1.0", "https://www.office.com/launch/sharepoint\n"},
+		{"", "0.1.0", "1. Open https://www.office.com/launch/sharepoint and sign in.\n"},
 		// What is not released has no tag of its own.
 		{"", "dev", at + "main/scripts/signin.sh"},
 		{"", "0.2.0-snapshot", at + "main/scripts/signin.sh"},
 		{"https://contoso.sharepoint.com", "0.1.0", at + `v0.1.0/scripts/signin.ps1))) contoso.sharepoint.com"`},
 		{"https://contoso.sharepoint.com", "0.1.0", "signin.sh | bash -s -- contoso.sharepoint.com\n"},
 		{"https://contoso.sharepoint.com", "0.1.0", "spoondrive login contoso.sharepoint.com --copy\n"},
-		{"https://contoso.sharepoint.com", "0.1.0", "https://contoso.sharepoint.com/_layouts/15/sharepoint.aspx\n"},
+		{"https://contoso.sharepoint.com", "0.1.0", "1. Open https://contoso.sharepoint.com/_layouts/15/sharepoint.aspx and sign in.\n"},
 	} {
 		if got := steps(one.host, one.version); !strings.Contains(got, one.line) {
 			t.Errorf("%q is not in %s", one.line, got)

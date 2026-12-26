@@ -149,13 +149,15 @@ var (
 	named = regexp.MustCompile(`\b(FedAuth|rtFa)(?:=|"\s*,\s*")([A-Za-z0-9+/=%_.\-]+)`)
 	// to finds the server that a copied request went to. Further addresses follow in its headers.
 	to = regexp.MustCompile(`(?s)^\s*(?:curl\s[^:]*?|.*?-Uri\s+)?['"]?(https?://[^\s'"/?#]+)`)
+	// before finds the server in what Written made, when something else is in front of it.
+	before = regexp.MustCompile(`(https?://[^\s'"/?#]+) FedAuth=`)
 	// bare is the value of FedAuth copied on its own. It is Base64 of a text that starts with a
 	// byte order mark, hence the same four letters each time.
 	bare = regexp.MustCompile(`^77u/[A-Za-z0-9+/=%]{100,}$`)
 )
 
 // CookieFrom finds the sign-in cookies in a text, and the server that they are for when the text says
-// so. It is a request that was copied out of a browser, a Cookie header, the value of FedAuth alone,
+// so. It is a request that was copied from a browser, a Cookie header, the value of FedAuth alone,
 // or what Written made.
 func CookieFrom(text string) (cookie, host string, err error) {
 	text = decoded(text)
@@ -174,7 +176,11 @@ func CookieFrom(text string) (cookie, host string, err error) {
 	if found["FedAuth"] == "" {
 		return "", "", ErrNotInIt
 	}
-	if m := to.FindStringSubmatch(text); m != nil {
+	m := before.FindStringSubmatch(text)
+	if m == nil {
+		m = to.FindStringSubmatch(text)
+	}
+	if m != nil {
 		// What is no server is no reason to refuse the cookies.
 		host, _ = ParseHost(m[1])
 	}

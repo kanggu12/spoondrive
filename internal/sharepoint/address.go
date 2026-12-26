@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -67,14 +68,14 @@ func ParseHost(raw string) (string, error) {
 	// What people type for a sign-in elsewhere. As an address it would be a name for the server
 	// contoso.com, and the window would open there.
 	if err == nil && u.User != nil {
-		return "", fmt.Errorf("%s is an e-mail address, and that is typed in the window", strings.TrimPrefix(raw, "https://"))
+		return "", fmt.Errorf("%s is an e-mail address. You type it in the window", strings.TrimPrefix(raw, "https://"))
 	}
 	if err != nil || !isServer(u.Host) {
 		return "", errors.New("the address names no server")
 	}
 	// "finance/doc" is a library, and not the company Finance.
 	if short := !strings.ContainsAny(u.Host, ".:") && u.Host != "localhost"; short && strings.Trim(u.Path, "/") != "" {
-		return "", fmt.Errorf("%q is no server", strings.TrimPrefix(raw, "https://"))
+		return "", fmt.Errorf("%q is a library, and this takes a server", strings.TrimPrefix(raw, "https://"))
 	}
 	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname())) {
 		return "", errors.New("the address must start with https://")
@@ -84,7 +85,30 @@ func ParseHost(raw string) (string, error) {
 	if !strings.ContainsAny(host, ".:") && host != "localhost" {
 		host += ".sharepoint.com"
 	}
+	if name := (&url.URL{Host: host}).Hostname(); !isLoopback(name) && !isSharePoint(name) {
+		return "", fmt.Errorf("%s is %w%s", host, ErrElsewhere, inTeams(name))
+	}
 	return u.Scheme + "://" + host, nil
+}
+
+// ErrElsewhere means that an address is not one of SharePoint. A window would open there, and nobody
+// could ever sign in to SharePoint in it.
+var ErrElsewhere = errors.New("not a SharePoint address")
+
+// isSharePoint says whether a server is one of SharePoint Online: that of the world, the two of the
+// government of the United States, and the one in China.
+func isSharePoint(host string) bool {
+	return slices.ContainsFunc([]string{".sharepoint.com", ".sharepoint.us", ".sharepoint-mil.us", ".sharepoint.cn"}, func(end string) bool {
+		return strings.HasSuffix(host, end) && len(host) > len(end)
+	})
+}
+
+// inTeams helps with the address that people copy most, after those of SharePoint.
+func inTeams(host string) string {
+	if strings.Contains(host, "teams.") {
+		return ". In Teams, \"Open in SharePoint\" leads to one"
+	}
+	return ""
 }
 
 // IsAddress says whether a text is an address and not the name of a library. People also copy it

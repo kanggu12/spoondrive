@@ -27,7 +27,7 @@ func (a *app) home() error {
 	if len(c.Accounts) > 0 {
 		return a.status(nil)
 	}
-	a.say("%s  SharePoint as a folder, using your browser's sign-in", a.paint(bold, "spoondrive "+version.Version))
+	a.say("%s  SharePoint as a folder, signed in through your browser", a.paint(bold, "spoondrive "+version.Version))
 	a.say("")
 	for i, step := range [][2]string{{"spoondrive login", "sign in, in a browser window"},
 		{"spoondrive on NAME", "show a library in " + a.places.Short(c.Folder)}, {"spoondrive open", "open the folder"}} {
@@ -39,7 +39,7 @@ func (a *app) home() error {
 
 // colours of the states.
 var colours = map[string]string{service.Good: plain, service.On: green, service.Reading: green, service.SignedOut: red,
-	service.Offline: yellow, service.Resting: yellow, service.Checking: yellow, service.Down: dim}
+	service.Offline: yellow, service.Resting: yellow, service.Checking: yellow, service.Down: yellow}
 
 // check says whether the drive is up, and with ready also whether everything can be read. It is what
 // Docker and Kubernetes ask.
@@ -101,11 +101,14 @@ func (a *app) status([]string) error {
 				next += " " + strings.TrimSuffix(bare(one.Host), ".sharepoint.com")
 			}
 		case service.Offline:
-			a.line("Account", plain, who+a.paint(yellow, "  not responding. Files already on this disk still open"))
+			a.line("Account", plain, who)
+			a.line("", yellow, "does not answer. Files on this disk still open")
 		case service.Checking:
-			a.line("Account", plain, who+a.paint(yellow, "  asking whether the sign-in still works"))
+			a.line("Account", plain, who)
+			a.line("", yellow, "asking whether the sign-in still works")
 		case service.Resting:
-			a.line("Account", plain, who+a.paint(yellow, fmt.Sprintf("  asked for a pause. Reading continues in %d s", one.Wait)))
+			a.line("Account", plain, who)
+			a.line("", yellow, fmt.Sprintf("asked for a pause. Reading goes on in %d s", one.Wait))
 		default:
 			a.line("Account", plain, who)
 		}
@@ -203,7 +206,7 @@ func (a *app) showFiles(st service.Status) {
 			}
 			// Whole, because most libraries are called Documents. The table shortens it.
 			name := l.Name + "/" + f.Path
-			rows = append(rows, []cell{{name, plain}, {a.band(f.Parts, 16), plain}, {of(f.Have, f.Size), plain}, {strings.Join(f.Programs, ", "), plain}})
+			rows = append(rows, []cell{{name, plain}, {a.band(f.Parts, 16), bar}, {of(f.Have, f.Size), plain}, {strings.Join(f.Programs, ", "), plain}})
 		}
 	}
 	if len(rows) == 0 {
@@ -227,7 +230,7 @@ func (a *app) up([]string) error {
 		if err := a.client.Kill(c.Folder); err != nil {
 			return err
 		}
-		a.say("The drive did not answer, and starts anew.")
+		a.say("The drive did not answer and is restarted.")
 	}
 	was := err == nil
 	if was && st.Older() {
@@ -343,7 +346,7 @@ func (a *app) takeDown(now bool) error {
 			p.try = "cd && spoondrive down"
 		}
 		if len(p.more) == 0 {
-			p.more = []string{"a program that cannot be named, perhaps one of the file manager"}
+			p.more = []string{"a program that does not show its name, such as a file manager"}
 		}
 		return p
 	}
@@ -386,9 +389,14 @@ func (a *app) cache(words []string) error {
 		return &problem{code: misused, text: "cache size needs a size, such as 10G", try: "spoondrive cache size 10G"}
 	case words[0] == "size":
 		// "20 G" is one size too.
-		limit, err := parseSize(strings.Join(words[1:], " "))
+		text := strings.Join(words[1:], " ")
+		limit, err := parseSize(text)
 		if err != nil {
-			return &problem{code: misused, text: err.Error(), try: "spoondrive cache size 10G"}
+			try := "10G"
+			if _, err := strconv.ParseUint(text, 10, 16); err == nil && text != "0" {
+				try = text + "G"
+			}
+			return &problem{code: misused, text: err.Error(), try: "spoondrive cache size " + try}
 		}
 		if _, err := config.Change(a.places, func(c *config.Config) error { c.Copies = limit; return nil }); err != nil {
 			return err
@@ -431,7 +439,7 @@ func parseSize(text string) (int64, error) {
 		return 0, fmt.Errorf("%q has no unit. Write %sG or %sM", text, s, s)
 	}
 	if err != nil || n <= 0 || n > 1<<20 {
-		return 0, fmt.Errorf("%q is no size", text)
+		return 0, fmt.Errorf("%q is not a size. Write 10G or 500M", text)
 	}
 	return int64(n * float64(unit)), nil
 }
@@ -462,7 +470,7 @@ func (a *app) log([]string) error {
 	var f *os.File
 	defer func() { f.Close() }()
 	for {
-		// The log starts anew when it is large, and then the open file is the old one.
+		// Another log begins when it is large, and then the open file is the old one.
 		now, err := os.Stat(a.places.Log())
 		if err == nil {
 			if f == nil {

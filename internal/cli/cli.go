@@ -73,7 +73,9 @@ type app struct {
 	typed <-chan string
 	// alone is whether nobody is there who could sign in.
 	alone bool
-	flags map[string]string
+	// guessed is whether the server of a sign-in is one that nobody named.
+	guessed bool
+	flags   map[string]string
 }
 
 // has says whether an option was given.
@@ -103,20 +105,20 @@ func init() {
 		{"Libraries", "open", "[NAME]", "open the folder in the file manager", "", nil, (*app).open},
 		{"Drive", "status", "", "show what is on and what is being read",
 			"PARTS shows a file from its start to its end, filled where it was read.", []flag{asJSON,
-				{"up", "", "print nothing, and end with 1 unless the drive is up"}, {"ready", "", "the same, unless everybody is signed in and no library is missing"}}, (*app).status},
+				{"up", "", "end with 1 unless the drive is up"}, {"ready", "", "end with 1 unless it is up, everybody is signed in and no library is missing"}}, (*app).status},
 		{"Drive", "up", "", "start the drive", "It also comes up by itself when you sign in to this computer, until it is taken down.", nil, (*app).up},
 		{"Drive", "down", "", "stop the drive", "Libraries that are on come back at the next start.",
 			[]flag{{"now", "", "stop even while programs use the folder"}}, (*app).down},
-		{"Drive", "run", "[NAME...]", "keep the drive up here, until Ctrl-C",
-			"For a container, or a system without systemd. The other commands work beside it.\n\nWith names, these libraries are on and no others. Without any, what was on before stays on. With a file, it signs in by itself, and again when there is something new in the file.",
-			[]flag{{"server", "ADDRESS", "the server that the file is for"}, {"cookie", "FILE", "a file with a sign-in, such as login --print writes"},
+		{"Drive", "run", "[NAME...]", "run the drive in this terminal until Ctrl-C",
+			"For a container, or a system without systemd. The other commands work beside it.\n\nWith names, these libraries are on and no others. Without any, what was on before stays on. With --server and a file, it signs in by itself, and again whenever the file changes.",
+			[]flag{{"server", "ADDRESS", "the server that the file is for"}, {"sign-in", "FILE", "a file with a sign-in, such as login --print writes"},
 				{"cache", "SIZE", "how much the copies may take, as with cache size"}, {"none", "", "begin with no library on"}, {"others", "", "let everybody on this computer read the folder"}}, (*app).foreground},
 		{"Drive", "folder", "[PATH]", "show or change where the libraries appear", "", nil, (*app).folder},
 		{"Drive", "cache", "[clear | size SIZE]", "show, limit or delete the copies on this disk",
 			"What was read once opens again without SharePoint. When the limit is reached, the least recently used copies are deleted first.\n\n  spoondrive cache size 10G\n  spoondrive cache clear", nil, (*app).cache},
 		{"Help", "log", "", "show recent events", "", []flag{{"f", "", "keep showing new lines until Ctrl-C"}, {"all", "", "show everything, not just the last 20 lines"}}, (*app).log},
 		{"Help", "doctor", "", "check this computer for problems", "", []flag{asJSON}, (*app).doctor},
-		{"Help", "help", "[COMMAND]", "show this list, or details of one command", "", nil, (*app).help},
+		{"Help", "help", "[COMMAND]", "show this list, or more about one command", "", nil, (*app).help},
 		{"Help", "version", "", "print the version", "", nil, (*app).version},
 		{"Help", "completion", "bash | zsh | fish", "print the completion script for a shell", "", nil, (*app).completion},
 		// Without a group they are not in the help: the first is run by systemd, the others at a
@@ -166,11 +168,11 @@ func (a *app) report(err error) int {
 		p.try = "spoondrive up"
 	}
 	if p.try == "" && errors.Is(err, drive.ErrOffline) {
-		p.text, p.try = "no answer from SharePoint", "spoondrive doctor"
+		p.text, p.try = away("", err), "spoondrive doctor"
 	}
-	fmt.Fprintf(a.err, "%s %s\n", a.mark(red, "spoondrive:"), clean(p.text))
+	fmt.Fprintf(a.err, "%s %s\n", a.mark(red, "spoondrive:"), a.fit(clean(p.text), 0, len("spoondrive: ")))
 	for _, line := range p.more {
-		fmt.Fprintf(a.err, "  %s\n", clean(line))
+		fmt.Fprintf(a.err, "  %s\n", a.fit(clean(line), 2, 0))
 	}
 	if p.try != "" {
 		fmt.Fprintf(a.err, "%s %s\n", a.mark(dim, "Try:"), clean(p.try))
@@ -257,7 +259,11 @@ func nearest(name string) string {
 	if c := others[strings.ToLower(name)]; c != "" {
 		return c
 	}
+	// Of a short word nothing would be left when two letters of it are wrong.
 	best, least := "", 3
+	if len(name) <= 3 {
+		least = 2
+	}
 	for _, c := range commands {
 		if c.group == "" {
 			continue
@@ -325,7 +331,7 @@ func (a *app) help(words []string) error {
 		}
 		return nil
 	}
-	a.say("%s  SharePoint as a folder, using your browser's sign-in", a.paint(bold, "spoondrive "+version.Version))
+	a.say("%s  SharePoint as a folder, signed in through your browser", a.paint(bold, "spoondrive "+version.Version))
 	a.say("\nUsage: spoondrive COMMAND")
 	wide := 0
 	for _, c := range commands {
@@ -342,9 +348,9 @@ func (a *app) help(words []string) error {
 			group = c.group
 			a.say("\n%s", a.paint(bold, group))
 		}
-		a.say("  %s %s%s  %s", c.name, a.paint(dim, c.args), strings.Repeat(" ", wide-len(c.name+" "+c.args)), c.what)
+		a.say("  %s %s%s  %s", c.name, a.paint(dim, c.args), strings.Repeat(" ", wide-len(c.name+" "+c.args)), a.wrap(c.what, wide+4))
 	}
-	a.say("\nspoondrive help COMMAND shows the details of one.")
+	a.say("\nspoondrive help COMMAND shows more about a command.")
 	return nil
 }
 

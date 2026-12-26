@@ -51,7 +51,7 @@ resources:
   requests:
     cpu: 20m
     memory: 64Mi
-  # Each library keeps up to 32 MiB of what was read last in memory.
+  # What was read last takes 64 MiB, and as much again what is fetched ahead.
   limits:
     memory: 512Mi
 
