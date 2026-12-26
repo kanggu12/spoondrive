@@ -28,7 +28,7 @@ const docs = "/sites/finance/Shared Documents"
 // TestMain is also the service that dies in TestAfterACrash.
 func TestMain(m *testing.M) {
 	if folder := os.Getenv("SPOONDRIVE_TEST_HOLD"); folder != "" {
-		if _, err := New(folder, func(string, string, error) {}); err != nil {
+		if _, err := New(folder, false, func(string, string, error) {}); err != nil {
 			panic(err)
 		}
 		os.Stdout.WriteString("on\n")
@@ -54,7 +54,7 @@ func setup(t *testing.T) (string, *Mount, *fakepoint.Server, []Library) {
 	was := sharepoint.Patience
 	sharepoint.Patience = 0
 	folder := filepath.Join(t.TempDir(), "Share Point")
-	m, err := New(folder, func(l, f string, err error) { t.Logf("trouble with %s in %s: %v", f, l, err) })
+	m, err := New(folder, false, func(l, f string, err error) { t.Logf("trouble with %s in %s: %v", f, l, err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestAfterACrash(t *testing.T) {
 	if _, err := os.ReadDir(folder); err == nil {
 		t.Fatal("the crash left nothing behind, so this shows nothing")
 	}
-	again, err := New(folder, func(string, string, error) {})
+	again, err := New(folder, false, func(string, string, error) {})
 	if err != nil {
 		t.Fatalf("after a crash: %v", err)
 	}

@@ -100,10 +100,15 @@ func init() {
 			"Nothing on SharePoint changes. Files that are open can be read to their end.", nil, (*app).off},
 		{"Libraries", "open", "[NAME]", "open the folder in the file manager", "", nil, (*app).open},
 		{"Drive", "status", "", "show what is on and what is being read",
-			"PARTS shows a file from its start to its end, filled where it was read.", []flag{asJSON}, (*app).status},
+			"PARTS shows a file from its start to its end, filled where it was read.", []flag{asJSON,
+				{"up", "", "print nothing, and end with 1 unless the drive is up"}, {"ready", "", "the same, unless every library can be read"}}, (*app).status},
 		{"Drive", "up", "", "start the drive", "It also comes up by itself when you sign in to this computer, until it is taken down.", nil, (*app).up},
 		{"Drive", "down", "", "stop the drive", "Libraries that are on come back at the next start.",
 			[]flag{{"now", "", "stop even while programs use the folder"}}, (*app).down},
+		{"Drive", "run", "[NAME...]", "keep the drive up here, until Ctrl-C",
+			"For a container, or a system without systemd. The other commands work beside it.\n\nWith names, these libraries are on and no others. With a file, it signs in by itself, and again when there is something new in the file.",
+			[]flag{{"server", "ADDRESS", "the server that the file is for"}, {"cookie", "FILE", "a file with the Cookie header of a sign-in"},
+				{"cache", "SIZE", "how much the copies may take, as with cache size"}, {"others", "", "let everybody on this computer read the folder"}}, (*app).foreground},
 		{"Drive", "folder", "[PATH]", "show or change where the libraries appear", "", nil, (*app).folder},
 		{"Drive", "cache", "[clear | size SIZE]", "show, limit or delete the copies on this disk",
 			"What was read once opens again without SharePoint. When the limit is reached, the least recently used copies are deleted first.\n\n  spoondrive cache size 10G\n  spoondrive cache clear", nil, (*app).cache},
@@ -365,7 +370,7 @@ func (a *app) version([]string) error {
 }
 
 func (a *app) serve([]string) error {
-	err := service.Run(a.ctx, a.places)
+	err := service.Run(a.ctx, a.places, service.Options{})
 	if errors.Is(err, service.ErrRunning) {
 		return &problem{code: service.RunningCode, text: err.Error()}
 	}

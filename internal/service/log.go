@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,8 @@ const logSize = 1 << 20
 // Log is the file that says what happened, one line for each thing.
 type Log struct {
 	path string
+	// Out gets every line too. It is for a service that somebody watches.
+	Out io.Writer
 
 	mu sync.Mutex
 	// said remembers when a line was written last, because a program that fails tries again and again.
@@ -55,6 +58,16 @@ func (l *Log) Again(format string, args ...any) {
 
 // write adds a line to the file. mu is held.
 func (l *Log) write(now time.Time, text string) {
+	// One line stays one line, and a file name with orders for a terminal in it gives none.
+	text = now.Format("2006-01-02 15:04:05") + "  " + strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, text) + "\n"
+	if l.Out != nil {
+		_, _ = io.WriteString(l.Out, text)
+	}
 	if err := os.MkdirAll(filepath.Dir(l.path), 0o700); err != nil {
 		return
 	}
@@ -67,12 +80,5 @@ func (l *Log) write(now time.Time, text string) {
 		return
 	}
 	defer f.Close()
-	// One line stays one line, and a file name with orders for a terminal in it gives none.
-	text = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, text)
-	fmt.Fprintf(f, "%s  %s\n", now.Format("2006-01-02 15:04:05"), text)
+	_, _ = f.WriteString(text)
 }

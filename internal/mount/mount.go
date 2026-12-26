@@ -32,8 +32,9 @@ type Mount struct {
 
 func atEnd(err error) bool { return errors.Is(err, io.EOF) }
 
-// New puts the folder on the system, with nothing in it.
-func New(folder string, trouble Trouble) (*Mount, error) {
+// New puts the folder on the system, with nothing in it. With others everybody on the system can
+// read it, and otherwise only who runs this.
+func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 	if err := Prepare(folder); err != nil {
 		return nil, err
 	}
@@ -49,8 +50,9 @@ func New(folder string, trouble Trouble) (*Mount, error) {
 		UID:             uint32(os.Getuid()),
 		GID:             uint32(os.Getgid()),
 		MountOptions: fuse.MountOptions{
-			FsName: "spoondrive",
-			Name:   strings.TrimPrefix(kind, "fuse."),
+			AllowOther: others,
+			FsName:     "spoondrive",
+			Name:       strings.TrimPrefix(kind, "fuse."),
 			// Larger reads mean fewer ways between the kernel and here.
 			MaxWrite:     1 << 20,
 			MaxReadAhead: 1 << 20,
@@ -70,20 +72,30 @@ func New(folder string, trouble Trouble) (*Mount, error) {
 	}
 	server, err := fs.Mount(folder, &shelf{tree: m.tree}, o)
 	if err != nil {
-		return nil, explain(err)
+		return nil, explain(err, others)
 	}
 	m.server = server
 	return m, nil
 }
 
 // explain says what a person can do about a mount that failed.
-func explain(err error) error {
+func explain(err error, others bool) error {
 	if _, missing := os.Stat("/dev/fuse"); missing != nil {
 		return errors.New("this system has no /dev/fuse, which every drive like this one needs")
 	}
 	if _, missing := exec.LookPath("fusermount3"); missing != nil && os.Geteuid() != 0 {
 		if _, missing := exec.LookPath("fusermount"); missing != nil {
 			return errors.New("fusermount3 is missing. It comes with the package fuse3")
+		}
+	}
+	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+		if os.Geteuid() == 0 {
+			return errors.New("this container may not mount. It needs --cap-add SYS_ADMIN and --device /dev/fuse, and on Debian and Ubuntu also --security-opt apparmor=unconfined")
+		}
+	}
+	if others && os.Geteuid() != 0 {
+		if conf, _ := os.ReadFile("/etc/fuse.conf"); !slices.ContainsFunc(strings.Split(string(conf), "\n"), func(l string) bool { return strings.TrimSpace(l) == "user_allow_other" }) {
+			return errors.New("only root may let others read the folder, unless /etc/fuse.conf has the line user_allow_other")
 		}
 	}
 	return fmt.Errorf("the folder cannot be put on this system: %w", err)

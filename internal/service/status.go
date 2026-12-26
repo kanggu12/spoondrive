@@ -23,15 +23,15 @@ const (
 type Status struct {
 	Version string `json:"version"`
 	// Commit tells two builds of one version apart.
-	Commit  string    `json:"commit,omitempty"`
-	Running bool      `json:"running"`
-	Since   time.Time `json:"since,omitzero"`
-	Folder  string    `json:"folder"`
-	// Trouble says why the folder is not there although the service runs.
-	Trouble   string    `json:"trouble,omitempty"`
+	Commit    string    `json:"commit,omitempty"`
+	Running   bool      `json:"running"`
+	Since     time.Time `json:"since,omitzero"`
+	Folder    string    `json:"folder"`
 	Accounts  []Account `json:"accounts"`
 	Libraries []Library `json:"libraries"`
 	Copies    Copies    `json:"copies"`
+	// Missing are the names that the service was started with and that are not on yet.
+	Missing []string `json:"missing,omitempty"`
 }
 
 // Older says whether the service runs another build than this program is.

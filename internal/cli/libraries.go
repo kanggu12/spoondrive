@@ -210,24 +210,7 @@ func (a *app) on(words []string) error {
 			want = append(want, l)
 		}
 	}
-	c, err := config.Change(a.places, func(c *config.Config) error {
-		for i, l := range want {
-			if at := slices.IndexFunc(c.On, func(o config.Library) bool { return o.ID() == l.ID() }); at >= 0 {
-				want[i] = c.On[at]
-				continue
-			}
-			// The folder can have a name only once.
-			for n := 2; slices.ContainsFunc(c.On, func(o config.Library) bool { return strings.EqualFold(o.Name, l.Name) }); n++ {
-				l.Name = fmt.Sprintf("%s (%d)", want[i].Name, n)
-			}
-			want[i] = l
-			c.On = append(c.On, l)
-		}
-		slices.SortFunc(c.On, func(x, y config.Library) int {
-			return strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name))
-		})
-		return nil
-	})
+	c, err := a.put(want, false)
 	if err != nil {
 		return err
 	}
@@ -257,15 +240,42 @@ func (a *app) on(words []string) error {
 	return nil
 }
 
+// put notes libraries as on, and with only also all others as off. Those that were on already keep
+// the names that they have in the folder, and want has these after it.
+func (a *app) put(want []config.Library, only bool) (config.Config, error) {
+	return config.Change(a.places, func(c *config.Config) error {
+		if only {
+			c.On = slices.DeleteFunc(c.On, func(o config.Library) bool {
+				return !slices.ContainsFunc(want, func(l config.Library) bool { return l.ID() == o.ID() })
+			})
+		}
+		for i, l := range want {
+			if at := slices.IndexFunc(c.On, func(o config.Library) bool { return o.ID() == l.ID() }); at >= 0 {
+				want[i] = c.On[at]
+				continue
+			}
+			// The folder can have a name only once.
+			for n := 2; slices.ContainsFunc(c.On, func(o config.Library) bool { return strings.EqualFold(o.Name, l.Name) }); n++ {
+				l.Name = fmt.Sprintf("%s (%d)", want[i].Name, n)
+			}
+			want[i] = l
+			c.On = append(c.On, l)
+		}
+		slices.SortFunc(c.On, func(x, y config.Library) int {
+			return strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name))
+		})
+		return nil
+	})
+}
+
 // screen says whether this computer can show windows.
 func screen() bool { return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "" }
 
-// start brings the drive up. What is most often in its way is found before, and said with what
-// helps against it.
-func (a *app) start() (service.Status, error) {
+// possible finds what is most often in the way of the drive before it starts, and says what helps.
+func (a *app) possible() error {
 	c, err := config.Load(a.places)
 	if err != nil {
-		return service.Status{}, err
+		return err
 	}
 	if err := mount.Usable(c.Folder); errors.Is(err, mount.ErrFiles) {
 		// One inside of it would be a surprise to nobody.
@@ -273,10 +283,18 @@ func (a *app) start() (service.Status, error) {
 		for n := 2; mount.Usable(to) != nil; n++ {
 			to = filepath.Join(c.Folder, fmt.Sprintf("Online %d", n))
 		}
-		return service.Status{}, wrong("spoondrive folder "+quoted(to), "%s has files in it, and the libraries need an empty folder", a.places.Short(c.Folder))
+		return wrong("spoondrive folder "+quoted(to), "%s has files in it, and the libraries need an empty folder", a.places.Short(c.Folder))
 	}
 	if fusermount() == "" && os.Geteuid() != 0 {
-		return service.Status{}, wrong(install("fuse3"), "the drive needs the package fuse3")
+		return wrong(install("fuse3"), "the drive needs the package fuse3")
+	}
+	return nil
+}
+
+// start brings the drive up.
+func (a *app) start() (service.Status, error) {
+	if err := a.possible(); err != nil {
+		return service.Status{}, err
 	}
 	a.wait("Drive", "starting")
 	defer a.erase()
@@ -301,7 +319,7 @@ func (a *app) resolve(word string) (config.Library, error) {
 		return config.Library{}, err
 	}
 	found := config.Match(all, word)
-	if len(found) == 0 {
+	if len(found) == 0 && a.now().Sub(config.LoadFound(a.places).At) > time.Minute {
 		// It may be new.
 		if all, err = a.known(true); err != nil {
 			return config.Library{}, err

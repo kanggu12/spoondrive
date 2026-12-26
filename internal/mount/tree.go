@@ -305,6 +305,9 @@ func (h *handle) Release(context.Context) syscall.Errno {
 	return 0
 }
 
+// unseen is how long a read goes on after a signal to a program that cannot be looked at.
+const unseen = 10 * time.Second
+
 // patient makes a context that ends when the program does. The kernel tells of every signal that a
 // program gets, also of one that only stops it for a moment, as Ctrl-Z does. No program expects a
 // local folder to give up on that, and find and cp -r would leave out whole folders.
@@ -315,7 +318,14 @@ func (t *tree) patient(ctx context.Context) (context.Context, func()) {
 	}
 	out, end := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, func() {
-		for out.Err() == nil && !t.ending.Load() && !dying(c.Pid) {
+		// A program in another container has no number here, and nothing can be learned about it. It
+		// gets a while, because most signals end nothing.
+		gone := dying
+		if c.Pid == 0 {
+			until := time.Now().Add(unseen)
+			gone = func(uint32) bool { return time.Now().After(until) }
+		}
+		for out.Err() == nil && !t.ending.Load() && !gone(c.Pid) {
 			time.Sleep(20 * time.Millisecond)
 		}
 		end()

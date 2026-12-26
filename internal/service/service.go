@@ -46,6 +46,8 @@ type service struct {
 	sessions *sharepoint.Sessions
 	copies   *drive.Copies
 	folder   *mount.Mount
+	missing  func() []string
+	ask      time.Duration
 	// stop ends the service, and stopping is set when a command wants that.
 	stop     context.CancelFunc
 	stopping atomic.Bool
@@ -66,8 +68,21 @@ type service struct {
 	probed map[string]time.Time
 }
 
+// Options are what a service in a container has, and one of a person mostly not.
+type Options struct {
+	// Log is where to say what happens, or nil for the usual file.
+	Log *Log
+	// Others lets everybody on this computer read the folder, and not only who runs the service.
+	Others bool
+	// Missing returns the names that should be on and are not.
+	Missing func() []string
+	// Ask is how often a server is asked whether the sign-in still holds, or 0 for not at all. A
+	// person finds out by reading, and what looks after a container cannot.
+	Ask time.Duration
+}
+
 // Run keeps the drive up until ctx ends or a command stops it.
-func Run(ctx context.Context, p place.Places) error {
+func Run(ctx context.Context, p place.Places, o Options) error {
 	if err := os.MkdirAll(p.State, 0o700); err != nil {
 		return err
 	}
@@ -83,13 +98,16 @@ func Run(ctx context.Context, p place.Places) error {
 		}
 		return err
 	}
-	log := OpenLog(p.Log())
+	log := o.Log
+	if log == nil {
+		log = OpenLog(p.Log())
+	}
 	// Two shells can have different runtime folders in their environment. This tells all of them
 	// where the socket is, and means nothing once the service is gone.
 	if err := errors.Join(lock.Truncate(0), writeAt(lock, p.Socket)); err != nil {
 		return err
 	}
-	if err := run(ctx, p, log); err != nil {
+	if err := run(ctx, p, log, o); err != nil {
 		log.Say("The drive did not start: %v", err)
 		return err
 	}
@@ -101,7 +119,7 @@ func writeAt(f *os.File, text string) error {
 	return err
 }
 
-func run(ctx context.Context, p place.Places, log *Log) error {
+func run(ctx context.Context, p place.Places, log *Log, o Options) error {
 	c, err := config.Load(p)
 	if err != nil {
 		return err
@@ -114,9 +132,9 @@ func run(ctx context.Context, p place.Places, log *Log) error {
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	s := &service{places: p, log: log, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, stop: stop,
+	s := &service{places: p, log: log, missing: o.Missing, ask: o.Ask, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, stop: stop,
 		servers: map[string]*sharepoint.Server{}, drives: map[string]*drive.Drive{}, states: map[string]string{}, probed: map[string]time.Time{}}
-	s.folder, err = mount.New(c.Folder, s.trouble)
+	s.folder, err = mount.New(c.Folder, o.Others, s.trouble)
 	if err != nil {
 		return err
 	}
@@ -284,8 +302,8 @@ func (s *service) watch(ctx context.Context) {
 	}
 	for host, c := range s.servers {
 		state, wait := s.state(host)
-		if state == Offline && time.Since(s.probed[host]) > 15*time.Second {
-			// Nobody may be reading, and then nothing else would find out that it is back.
+		// Nobody may be reading, and then nothing else would find out that it is back.
+		if ago := time.Since(s.probed[host]); state == Offline && ago > 15*time.Second || state == Good && s.ask > 0 && ago > s.ask {
 			s.probed[host] = time.Now()
 			go c.Me(ctx, "")
 		}
@@ -317,6 +335,9 @@ func (s *service) status() Status {
 	has, limit := s.copies.Size()
 	st := Status{Version: version.Version, Commit: version.Commit, Running: true, Since: s.since, Folder: s.config.Folder,
 		Copies: Copies{Folder: s.places.Copies, Bytes: has, Limit: limit}, Accounts: []Account{}, Libraries: []Library{}}
+	if s.missing != nil {
+		st.Missing = s.missing()
+	}
 	states := map[string]string{}
 	for _, a := range s.config.Accounts {
 		state, wait := s.state(a.Host)

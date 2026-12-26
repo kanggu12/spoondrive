@@ -94,19 +94,47 @@ put() { mkdir -p "$2" && install -m 0644 "$tmp/$name/share/$1" "$2/$3"; }
 put spoondrive.1.gz "$share/man/man1" spoondrive.1.gz || :
 put spoondrive.bash "$share/bash-completion/completions" spoondrive || :
 put spoondrive.fish "$share/fish/vendor_completions.d" spoondrive.fish || :
-say "installed $bin_dir/spoondrive, version ${version#v}"
+short=$bin_dir/spoondrive
+# With ~, as people write it.
+case "$short" in
+  "$HOME"/*) short="~${short#"$HOME"}" ;;
+esac
+say "installed $short, version ${version#v}"
 
-# Without this helper only root can mount.
-if ! command -v fusermount3 >/dev/null 2>&1 && ! command -v fusermount >/dev/null 2>&1 && [ "$(id -u)" != 0 ]; then
+# The command that installs a package here, or nothing.
+get() {
   for m in "apt-get:apt-get install" "dnf:dnf install" "zypper:zypper install" "pacman:pacman -S" "apk:apk add"; do
     if command -v "${m%%:*}" >/dev/null 2>&1; then
-      say "one more package is needed: sudo ${m#*:} fuse3"
-      break
+      echo "sudo ${m#*:} $1"
+      return
     fi
   done
+}
+# any says whether one of these programs is there.
+any() {
+  for c in "$@"; do
+    command -v "$c" >/dev/null 2>&1 && return
+  done
+  return 1
+}
+
+# Without this helper only root can mount.
+if ! any fusermount3 fusermount && [ "$(id -u)" != 0 ]; then
+  say "one more package is needed: $(get fuse3)"
+fi
+# The sign-in opens a window of one of these. Windows has one always, and a server has no screen.
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ ! -e /proc/sys/fs/binfmt_misc/WSLInterop ] && [ ! -e /proc/sys/fs/binfmt_misc/WSLInterop-late ] &&
+  ! any google-chrome-stable google-chrome microsoft-edge-stable microsoft-edge chromium chromium-browser brave-browser-stable brave-browser brave vivaldi-stable vivaldi; then
+  browser=$(get chromium)
+  # Ubuntu has it as a snap alone.
+  grep -qs '^ID=ubuntu' /etc/os-release && browser="sudo snap install chromium"
+  say "the sign-in needs Chrome, Edge, Chromium, Brave or Vivaldi: $browser"
 fi
 case ":$PATH:" in
-  *":$bin_dir:"*) ;;
-  *) say "add $bin_dir to your PATH to run spoondrive by name" ;;
+  *":$bin_dir:"*) say "next: spoondrive login" ;;
+  *)
+    say "this terminal does not find it by name yet. Run this once, or open a new session:"
+    say "  export PATH=\"$(printf %s "$bin_dir" | sed "s|^$HOME/|\$HOME/|"):\$PATH\""
+    say "next: $short login"
+    ;;
 esac
-say "next: spoondrive login"

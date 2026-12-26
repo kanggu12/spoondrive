@@ -200,18 +200,26 @@ func (a *app) signIn(host string) (string, error) {
 			return "", err
 		}
 	}
-	if err := a.sessions().Save(host, cookie); err != nil {
-		return "", err
-	}
-	if err := a.remember(host, who); err != nil {
+	if err := a.settle(host, cookie, who); err != nil {
 		return "", err
 	}
 	a.line("Sign-in", plain, person(who.Name, who.Email, host))
+	return host, nil
+}
+
+// settle keeps a sign-in that works.
+func (a *app) settle(host, cookie string, who sharepoint.Person) error {
+	if err := a.sessions().Save(host, cookie); err != nil {
+		return err
+	}
+	if err := a.remember(host, who); err != nil {
+		return err
+	}
 	// A drive that is up goes on with the new sign-in at once.
 	if _, err := a.client.SignedIn(); err != nil && !errors.Is(err, service.ErrDown) {
-		return "", err
+		return err
 	}
-	return host, nil
+	return nil
 }
 
 // person writes who somebody is, with what is known.

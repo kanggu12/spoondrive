@@ -41,7 +41,37 @@ func (a *app) home() error {
 var colours = map[string]string{service.Good: plain, service.On: green, service.Reading: green, service.SignedOut: red,
 	service.Offline: yellow, service.Resting: yellow, service.Down: dim}
 
+// check says whether the drive is up, and with ready also whether everything can be read. It is what
+// Docker and Kubernetes ask.
+func (a *app) check(ready bool) error {
+	st, err := a.client.Status()
+	if err != nil {
+		return err
+	}
+	if mount.On(st.Folder) == "" {
+		return errors.New("the folder is not on this system")
+	}
+	if !ready {
+		return nil
+	}
+	if len(st.Accounts) == 0 {
+		return &problem{code: failed, text: "nobody is signed in"}
+	}
+	for _, one := range st.Accounts {
+		if one.State == service.SignedOut || one.State == service.Offline {
+			return &problem{code: failed, text: bare(one.Host) + ": " + one.State}
+		}
+	}
+	if len(st.Missing) > 0 {
+		return &problem{code: failed, text: "not on yet: " + strings.Join(st.Missing, ", ")}
+	}
+	return nil
+}
+
 func (a *app) status([]string) error {
+	if a.has("up") || a.has("ready") {
+		return a.check(a.has("ready"))
+	}
 	st, err := a.client.Status()
 	if errors.Is(err, service.ErrDown) {
 		if st, err = a.resting(); err != nil {
@@ -101,6 +131,9 @@ func (a *app) status([]string) error {
 		if next == "" {
 			next = "spoondrive up"
 		}
+	}
+	if len(st.Missing) > 0 {
+		a.line("Missing", yellow, strings.Join(st.Missing, ", "))
 	}
 	if len(st.Libraries) == 0 {
 		a.say("\n  Nothing is on.")

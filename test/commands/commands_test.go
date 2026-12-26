@@ -675,3 +675,80 @@ func TestDownInItsOwnFolder(t *testing.T) {
 	}
 	p.want(0, "is down", "down")
 }
+
+// TestInTheForeground is what a container does: everything comes from the command and a file.
+func TestInTheForeground(t *testing.T) {
+	p := newPerson(t)
+	p.fake.Library("/sites/culture", "Culture", "/sites/culture/Shared Documents", "Documents")
+	secret := filepath.Join(p.home, "cookie")
+	p.want(1, "the drive is down", "status", "--up")
+	p.want(2, "go together", "run", "--server", p.host)
+	p.want(2, "a library name is empty", "run", "finance/doc", "")
+	p.want(2, "has no unit", "run", "--cache", "10")
+	begin := func(names ...string) (*exec.Cmd, func() string) {
+		c := p.command(append([]string{"run", "--server", p.host, "--cookie", secret, "--cache", "1G"}, names...)...)
+		out, err := os.Create(filepath.Join(p.home, "out"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Close()
+		c.Stdout, c.Stderr = out, out
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return c, func() string { said, _ := os.ReadFile(out.Name()); return string(said) }
+	}
+	end := func(c *exec.Cmd, out func() string) string {
+		c.Process.Signal(syscall.SIGTERM)
+		if err := c.Wait(); err != nil {
+			t.Errorf("%v: %s", err, out())
+		}
+		return out()
+	}
+	is := func(code int, args ...string) func() bool {
+		return func() bool { _, got := p.run(args...); return got == code }
+	}
+
+	// The file is not there yet, and nothing gives up on that.
+	c, out := begin("finance/doc", "people & culture", "nothing like it")
+	p.soon("it is up", is(0, "status", "--up"))
+	p.want(1, "nobody is signed in", "status", "--ready")
+	p.want(4, "up already", "run")
+	os.WriteFile(secret, []byte("Cookie: FedAuth="+p.fake.SignIn()+"\n"), 0o600)
+	p.soon("two are on", func() bool { return len(p.status().Libraries) == 2 })
+	// One that nobody knows does not keep the others from working, and is not forgotten.
+	p.want(1, "not on yet: nothing like it", "status", "--ready")
+	p.want(0, "nothing like it", "status")
+	if _, err := os.ReadFile(p.file("Finance/Documents/Notes.txt")); err != nil {
+		t.Error(err)
+	}
+	said := end(c, out)
+	for _, line := range []string{"No sign-in: open " + secret, "Signed in: Minji Kim", "Finance/Documents: on", `Not on yet: no library is called "nothing like it"`, "Down"} {
+		if strings.Count(said, line) != 1 {
+			t.Errorf("not once: %q in\n%s", line, said)
+		}
+	}
+	if left, err := os.ReadDir(p.file("")); err != nil || len(left) != 0 {
+		t.Errorf("%v %v", left, err)
+	}
+
+	// With other names those are on, and what was on before is not. The sign-in that is kept goes on.
+	c, out = begin("finance/rep")
+	p.soon("it is ready", is(0, "status", "--ready"))
+	if st := p.status(); len(st.Libraries) != 1 || !strings.HasPrefix(st.Libraries[0].Name, "Finance/Rep") || st.Copies.Limit != 1<<30 {
+		t.Errorf("%+v", st)
+	}
+	if strings.Contains(out(), "Signed in") {
+		t.Errorf("signed in twice: %s", out())
+	}
+	// It runs out. The file that it came from is no way back, and a new one is. Nobody has to read
+	// anything for that to show.
+	end(c, out)
+	p.fake.SignOut()
+	c, out = begin("finance/rep")
+	p.soon("it is up again", is(0, "status", "--up"))
+	p.soon("the sign-in is over", func() bool { said, _ := p.run("status", "--ready"); return strings.Contains(said, "signed out") })
+	os.WriteFile(secret, []byte("FedAuth="+p.fake.SignIn()), 0o600)
+	p.soon("it is ready again", is(0, "status", "--ready"))
+	end(c, out)
+}
