@@ -5,12 +5,14 @@
 # The base is pinned by digest, as the actions in the workflows are by commit.
 
 # No shell and no package manager: the program, CA certificates and time zones. It runs as root,
-# because nobody else may mount, and with that one right and no other:
+# because nobody else may mount, and with two rights and no other: that one, and to write into a folder
+# of the host that belongs to somebody else:
 #
 #   docker run -d --name spoondrive --restart unless-stopped \
-#     --device /dev/fuse --cap-drop ALL --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
+#     --device /dev/fuse --cap-drop ALL --cap-add SYS_ADMIN --cap-add DAC_OVERRIDE \
+#     --security-opt apparmor=unconfined \
 #     -v spoondrive:/data -v /srv/spoondrive:/mnt:rshared ghcr.io/kanggu12/spoondrive
-#   docker exec -it spoondrive spoondrive login contoso.sharepoint.com --stdin
+#   docker exec -it spoondrive spoondrive login
 #   docker exec spoondrive spoondrive on finance/documents
 #   ls /srv/spoondrive/SharePoint
 FROM gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
