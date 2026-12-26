@@ -432,7 +432,11 @@ func (s *service) handler() http.Handler {
 		s.stopping.Store(true)
 		if err := s.folder.Close(r.URL.Query().Get("now") == "1"); err != nil {
 			s.stopping.Store(false)
-			send(w, http.StatusConflict, map[string]any{"error": err.Error(), "programs": mount.Users(s.folder.Folder())})
+			if errors.Is(err, mount.ErrBusy) {
+				send(w, http.StatusConflict, map[string]any{"error": err.Error(), "programs": mount.Users(s.folder.Folder())})
+			} else {
+				send(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			}
 			return
 		}
 		send(w, http.StatusOK, map[string]string{})

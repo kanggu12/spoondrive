@@ -290,6 +290,31 @@ func TestCloseWaitsForPrograms(t *testing.T) {
 	}
 }
 
+// TestTheSystemKeepsTheFolder has a fusermount3 that may not take the folder off. That is not the fault of
+// a program that uses it, and nobody is sent to look for one.
+func TestTheSystemKeepsTheFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root does not need fusermount3")
+	}
+	_, m, _, _ := setup(t)
+	bin := t.TempDir()
+	const says = "fusermount3: failed to unmount /home/minji/SharePoint: Permission denied"
+	if err := os.WriteFile(bin+"/fusermount3", []byte("#!/bin/sh\necho '"+says+"' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	was := os.Getenv("PATH")
+	t.Setenv("PATH", bin+":"+was)
+	for _, now := range []bool{false, true} {
+		if err := m.Close(now); err == nil || err.Error() != says {
+			t.Errorf("now %t: %v", now, err)
+		}
+	}
+	t.Setenv("PATH", was)
+	if err := m.Close(false); err != nil {
+		t.Errorf("when it may again: %v", err)
+	}
+}
+
 func TestAfterACrash(t *testing.T) {
 	folder, m, _, _ := setup(t)
 	if err := m.Close(false); err != nil {

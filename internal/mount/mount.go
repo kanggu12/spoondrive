@@ -131,9 +131,22 @@ func (m *Mount) Close(now bool) error {
 	}
 	if err := m.server.Unmount(); err != nil {
 		m.tree.ending.Store(false)
-		return ErrBusy
+		return why(err)
 	}
 	return nil
+}
+
+// why tells a folder that a program uses from one that the system does not let go. Nearly always it is the
+// first, and so it is also the answer for what is not known.
+func why(err error) error {
+	said, _, _ := strings.Cut(strings.TrimSpace(err.Error()), "\n")
+	said, _, _ = strings.Cut(said, " (code ")
+	for _, no := range []error{syscall.EACCES, syscall.EPERM, exec.ErrNotFound} {
+		if errors.Is(err, no) || strings.Contains(strings.ToLower(said), no.Error()) {
+			return errors.New(said)
+		}
+	}
+	return ErrBusy
 }
 
 // Wait returns when the folder is off the system, whoever took it off.
