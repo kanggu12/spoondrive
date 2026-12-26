@@ -1,0 +1,115 @@
+package signin
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf16"
+)
+
+// powershell is on every Windows since 2016. The full path works also when the PATH of Windows
+// does not reach into this Linux.
+const powershell = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+
+// carrier starts the browser with two pipes of Windows and carries what goes through them to the
+// standard input and output, which are all that a program of Windows shares with this Linux.
+// %[1]s is the path of the browser, and %[2]s its flags with the page.
+const carrier = `$ErrorActionPreference = 'Stop'
+$to = New-Object IO.Pipes.AnonymousPipeServerStream('Out', 'Inheritable')
+$from = New-Object IO.Pipes.AnonymousPipeServerStream('In', 'Inheritable')
+$profiles = Join-Path $env:LOCALAPPDATA 'spoondrive\browser'
+$mine = Join-Path $profiles ([IO.Path]::GetFileNameWithoutExtension('%[1]s'))
+$null = New-Item -ItemType Directory -Force $mine
+$null = New-Item -ItemType File -Force (Join-Path $profiles '.spoondrive')
+$start = New-Object Diagnostics.ProcessStartInfo
+$start.FileName = '%[1]s'
+$start.UseShellExecute = $false
+$start.Arguments = '"--user-data-dir=' + $mine + '" --remote-debugging-io-pipes=' + $to.GetClientHandleAsString() + ',' + $from.GetClientHandleAsString() + ' %[2]s'
+$browser = [Diagnostics.Process]::Start($start)
+$to.DisposeLocalCopyOfClientHandle()
+$from.DisposeLocalCopyOfClientHandle()
+$null = [Console]::OpenStandardInput().CopyToAsync($to)
+$from.CopyTo([Console]::OpenStandardOutput())
+`
+
+// openOnWindows opens the window with a browser of Windows.
+func openOnWindows(b Browser, page string) (*Window, error) {
+	path, err := toWindows(b.Path)
+	if err != nil {
+		return nil, err
+	}
+	// A quote would end the text of the script. No address and no path of a browser has one.
+	if strings.ContainsAny(path+page, "'\"") {
+		return nil, errors.New("the address has a quote in it")
+	}
+	rest := []string{}
+	for _, f := range flags("") {
+		if !strings.HasPrefix(f, "--user-data-dir") {
+			rest = append(rest, f)
+		}
+	}
+	rest = append(rest, extra()...)
+	c := exec.Command(shell(), "-NoProfile", "-NonInteractive", "-EncodedCommand",
+		encoded(fmt.Sprintf(carrier, path, strings.Join(append(rest, page), " "))))
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// PowerShell warns about a folder that Windows cannot be in.
+	c.Dir = "/mnt/c"
+	said := &tail{}
+	c.Stderr = said
+	// A helper of the browser can hold on to this output after the browser is gone.
+	c.WaitDelay = 2 * time.Second
+	to, err := c.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	from, err := c.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := c.Start(); err != nil {
+		return nil, err
+	}
+	return run(c, to, from, said)
+}
+
+// extra are flags for a browser under test, such as the one that shows no window.
+func extra() []string { return strings.Fields(os.Getenv("SPOONDRIVE_BROWSER_FLAGS")) }
+
+func shell() string {
+	if _, err := os.Stat(powershell); err == nil {
+		return powershell
+	}
+	return "powershell.exe"
+}
+
+// encoded writes a script the way PowerShell takes it without any rules for quotes.
+func encoded(script string) string {
+	var b []byte
+	for _, u := range utf16.Encode([]rune(script)) {
+		b = append(b, byte(u), byte(u>>8))
+	}
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+// toWindows writes a path the way Windows does.
+func toWindows(p string) (string, error) {
+	out, err := exec.Command("wslpath", "-w", p).Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// windowsProfiles returns the folder of the profiles on Windows, as this Linux sees it.
+func windowsProfiles() (string, error) {
+	c := exec.Command(shell(), "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Join-Path $env:LOCALAPPDATA 'spoondrive\\browser'")
+	c.Dir = "/mnt/c"
+	out, err := c.Output()
+	if err != nil {
+		return "", err
+	}
+	at, err := exec.Command("wslpath", "-u", strings.TrimSpace(string(out))).Output()
+	return strings.TrimSpace(string(at)), err
+}

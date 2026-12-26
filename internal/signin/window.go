@@ -1,0 +1,328 @@
+// Package signin opens a browser window in which somebody signs in to SharePoint, and takes the
+// cookies of that sign-in. The password is typed into the browser and never comes here.
+package signin
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// Window is a browser window that this process opened.
+type Window struct {
+	command *exec.Cmd
+	// to carries questions to the browser and its answers come back in the order they are ready.
+	to io.WriteCloser
+
+	// mu guards the fields below.
+	mu      sync.Mutex
+	last    int
+	waiting map[int]chan reply
+	// gone is closed when the browser is.
+	gone chan struct{}
+}
+
+// reply is an answer of the browser.
+type reply struct {
+	ID     int             `json:"id"`
+	Result json.RawMessage `json:"result"`
+	Error  *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// ErrClosed means that the window was closed before the sign-in was done.
+var ErrClosed = errors.New("the window was closed before the sign-in was done")
+
+// Cookie is what the browser says about a cookie.
+type Cookie struct {
+	Name   string `json:"name"`
+	Value  string `json:"value"`
+	Domain string `json:"domain"`
+}
+
+// flags open the window as the first of a browser that knows nothing yet, without its welcome.
+// The pipe is the only way in: no port is opened, which any program on this machine could use.
+func flags(profile string) []string {
+	return []string{"--user-data-dir=" + profile, "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check",
+		"--disable-sync", "--disable-background-mode", "--disable-features=msEdgeFirstRunExperience", "--new-window", "--window-size=560,760"}
+}
+
+// Open opens a window with a page. The browser keeps a profile in the folder for the next time, so
+// that Microsoft knows it again. Each browser has its own there, since they do not read each other's.
+func Open(b Browser, profiles, page string) (*Window, error) {
+	if b.Windows {
+		return openOnWindows(b, page)
+	}
+	profile := filepath.Join(profiles, filepath.Base(b.Path))
+	if err := os.MkdirAll(profile, 0o700); err != nil {
+		return nil, err
+	}
+	if err := mark(profiles); err != nil {
+		return nil, err
+	}
+	// The browser reads questions from its file 3 and writes answers to its file 4.
+	theirIn, ourOut, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	ourIn, theirOut, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	c := exec.Command(b.Path, append(append(flags(profile), extra()...), page)...)
+	c.ExtraFiles = []*os.File{theirIn, theirOut}
+	// Ctrl-C in the terminal reaches this process alone, which then closes the window in order.
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	said := &tail{}
+	c.Stderr = said
+	// A helper of the browser can hold on to this output after the browser is gone.
+	c.WaitDelay = 2 * time.Second
+	err = c.Start()
+	// These ends are the browser's now. Ours have to be the only others, or its end is not noticed.
+	theirIn.Close()
+	theirOut.Close()
+	if err != nil {
+		return nil, err
+	}
+	return run(c, ourOut, ourIn, said)
+}
+
+// run starts to listen to a browser and waits until it answers.
+func run(c *exec.Cmd, to io.WriteCloser, from io.Reader, said *tail) (*Window, error) {
+	w := &Window{command: c, to: to, waiting: map[int]chan reply{}, gone: make(chan struct{})}
+	go w.listen(from)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	if err := w.ask(ctx, "Browser.getVersion", nil, nil); err != nil {
+		w.Close()
+		if line := said.last(); line != "" {
+			return nil, fmt.Errorf("the browser did not start: %s", line)
+		}
+		return nil, errors.New("the browser did not start")
+	}
+	return w, nil
+}
+
+// listen hands out the answers. Each ends with a zero byte.
+func (w *Window) listen(from io.Reader) {
+	defer func() {
+		_ = w.command.Wait()
+		close(w.gone)
+	}()
+	r := bufio.NewReader(from)
+	for {
+		line, err := r.ReadBytes(0)
+		if err != nil {
+			return
+		}
+		var a reply
+		// Events have no number, and nothing here needs them.
+		if json.Unmarshal(line[:len(line)-1], &a) != nil || a.ID == 0 {
+			continue
+		}
+		w.mu.Lock()
+		if to := w.waiting[a.ID]; to != nil {
+			to <- a
+			delete(w.waiting, a.ID)
+		}
+		w.mu.Unlock()
+	}
+}
+
+// ask asks the browser something.
+func (w *Window) ask(ctx context.Context, method string, params, into any) error {
+	answer := make(chan reply, 1)
+	w.mu.Lock()
+	w.last++
+	id := w.last
+	w.waiting[id] = answer
+	data, err := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
+	if err == nil {
+		_, err = w.to.Write(append(data, 0))
+	}
+	w.mu.Unlock()
+	if err != nil {
+		return ErrClosed
+	}
+	select {
+	case a := <-answer:
+		if a.Error != nil {
+			return errors.New(a.Error.Message)
+		}
+		if into == nil {
+			return nil
+		}
+		return json.Unmarshal(a.Result, into)
+	case <-w.gone:
+		return ErrClosed
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Cookies returns all cookies of the window.
+func (w *Window) Cookies(ctx context.Context) ([]Cookie, error) {
+	// A person who closes the last window leaves the browser running for a while, without a page.
+	var targets struct {
+		TargetInfos []struct {
+			Type string `json:"type"`
+		} `json:"targetInfos"`
+	}
+	if err := w.ask(ctx, "Target.getTargets", nil, &targets); err != nil {
+		return nil, err
+	}
+	open := false
+	for _, t := range targets.TargetInfos {
+		open = open || t.Type == "page"
+	}
+	if !open {
+		return nil, ErrClosed
+	}
+	var got struct {
+		Cookies []Cookie `json:"cookies"`
+	}
+	err := w.ask(ctx, "Storage.getCookies", nil, &got)
+	return got.Cookies, err
+}
+
+// Close closes the window and waits until the browser has saved its profile.
+func (w *Window) Close() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = w.ask(ctx, "Browser.close", nil, nil)
+	w.to.Close()
+	select {
+	case <-w.gone:
+	case <-ctx.Done():
+		// It hangs. This is the process that was started here, and no other.
+		_ = w.command.Process.Kill()
+	}
+}
+
+// SignIn waits until somebody has signed in, and returns the server and its cookies. host is the
+// server that is wanted, or "" for the one that the sign-in leads to. works finds out whether the
+// cookies of a server sign somebody in: a window can still have some from long ago.
+func (w *Window) SignIn(ctx context.Context, host string, works func(host, cookie string) bool) (string, string, error) {
+	tried := map[string]bool{}
+	for {
+		all, err := w.Cookies(ctx)
+		if err != nil {
+			return "", "", err
+		}
+		for at, cookie := range sessions(all, host) {
+			if tried[at+cookie] {
+				continue
+			}
+			tried[at+cookie] = true
+			if works(at, cookie) {
+				return at, cookie, nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return "", "", ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+// sessions picks the sign-ins to SharePoint out of all cookies, by server.
+func sessions(all []Cookie, host string) map[string]string {
+	want := ""
+	if u, err := url.Parse(host); err == nil {
+		want = u.Hostname()
+	}
+	found := map[string]string{}
+	for _, c := range all {
+		at := strings.TrimPrefix(c.Domain, ".")
+		if c.Name != "FedAuth" || c.Value == "" {
+			continue
+		}
+		server := "https://" + at
+		switch {
+		case want != "":
+			if at != want {
+				continue
+			}
+			server = host
+		// Without a name, only the server with the sites counts. OneDrive and the administration
+		// have servers of their own, with these endings.
+		case !strings.HasSuffix(at, ".sharepoint.com") || strings.Contains(at, "-my.") || strings.Contains(at, "-admin."):
+			continue
+		}
+		cookie := "FedAuth=" + c.Value
+		// rtFa counts for all servers of the company, and stands one level up.
+		for _, r := range all {
+			if above := strings.TrimPrefix(r.Domain, "."); r.Name == "rtFa" && (above == at || strings.HasSuffix(at, "."+above)) {
+				cookie += "; rtFa=" + r.Value
+				break
+			}
+		}
+		found[server] = cookie
+	}
+	return found
+}
+
+// Start is the page that a sign-in begins with.
+func Start(host string) string {
+	if host == "" {
+		// Leads to the SharePoint of whoever signs in, so that nobody has to know its address.
+		return "https://www.office.com/launch/sharepoint"
+	}
+	return host + "/_layouts/15/sharepoint.aspx"
+}
+
+// marker is in a folder of profiles that was made here.
+const marker = ".spoondrive"
+
+func mark(profiles string) error {
+	return os.WriteFile(filepath.Join(profiles, marker), nil, 0o600)
+}
+
+// Forget deletes a folder of profiles, with the sign-ins in them.
+func Forget(profiles string) error {
+	if _, err := os.Stat(profiles); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	// Only a folder that was made here is deleted, whatever the path says.
+	if _, err := os.Stat(filepath.Join(profiles, marker)); err != nil {
+		return fmt.Errorf("%s was not made by spoondrive, so it stays", profiles)
+	}
+	return os.RemoveAll(profiles)
+}
+
+// tail keeps the end of what a program says, for when it fails.
+type tail struct {
+	mu   sync.Mutex
+	text []byte
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.text = append(t.text, p...)
+	if extra := len(t.text) - 4096; extra > 0 {
+		t.text = t.text[extra:]
+	}
+	return len(p), nil
+}
+
+// last returns the last line.
+func (t *tail) last() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	lines := strings.Split(strings.TrimSpace(string(t.text)), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}

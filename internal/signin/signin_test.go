@@ -1,0 +1,137 @@
+package signin
+
+import (
+	"context"
+	"errors"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/fakepoint"
+	"github.com/kanggu12/spoondrive/internal/sharepoint"
+)
+
+func TestSessionsAreThoseOfTheWantedServer(t *testing.T) {
+	all := []Cookie{
+		{"FedAuth", "one", "contoso.sharepoint.com"},
+		{"FedAuth", "drive", "contoso-my.sharepoint.com"},
+		{"FedAuth", "admin", "contoso-admin.sharepoint.com"},
+		{"rtFa", "root", ".sharepoint.com"},
+		{"FedAuth", "bait", "sharepoint.com.example.org"},
+		{"other", "x", "contoso.sharepoint.com"},
+	}
+	got := sessions(all, "")
+	if len(got) != 1 || got["https://contoso.sharepoint.com"] != "FedAuth=one; rtFa=root" {
+		t.Errorf("without a name: %v", got)
+	}
+	got = sessions(all, "https://contoso-my.sharepoint.com")
+	if len(got) != 1 || got["https://contoso-my.sharepoint.com"] != "FedAuth=drive; rtFa=root" {
+		t.Errorf("by name: %v", got)
+	}
+	if got := sessions(all, "https://fabrikam.sharepoint.com"); len(got) != 0 {
+		t.Errorf("another company: %v", got)
+	}
+}
+
+func TestForgetDeletesOnlyItsOwn(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
+		t.Skip("deletes folders: scripts/throwaway.sh runs it")
+	}
+	dir := filepath.Join(t.TempDir(), "documents")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := Forget(dir); err == nil {
+		t.Error("a folder of somebody else was deleted")
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := mark(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := Forget(dir); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Error("the profile is still there")
+	}
+	if err := Forget(dir); err != nil {
+		t.Errorf("nothing to delete: %v", err)
+	}
+}
+
+// TestWindow signs in with a real browser. SPOONDRIVE_TEST_BROWSER is its path.
+func TestWindow(t *testing.T) {
+	path := os.Getenv("SPOONDRIVE_TEST_BROWSER")
+	if path == "" {
+		t.Skip("needs a browser")
+	}
+	b, err := Find(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := fakepoint.New().Sample()
+	web := httptest.NewServer(fake)
+	defer web.Close()
+	profile := filepath.Join(t.TempDir(), "browser")
+	works := func(host, cookie string) bool {
+		_, err := sharepoint.Try(context.Background(), host, cookie, "test")
+		return err == nil
+	}
+	in := func() time.Duration {
+		t.Helper()
+		begin := time.Now()
+		w, err := Open(b, profile, Start(web.URL))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		host, cookie, err := w.SignIn(ctx, web.URL, works)
+		if err != nil || host != web.URL || !works(host, cookie) {
+			t.Fatalf("%q %v", host, err)
+		}
+		return time.Since(begin)
+	}
+	t.Logf("signed in after %s", in())
+	// The cookie that the window still has is over, and it must not be taken for the new one.
+	fake.SignOut()
+	t.Logf("signed in again after %s", in())
+
+	// A person closes the window.
+	w, err := Open(b, profile, Start(web.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	go func() {
+		time.Sleep(time.Second)
+		var all struct {
+			TargetInfos []struct{ TargetID, Type string }
+		}
+		_ = w.ask(context.Background(), "Target.getTargets", nil, &all)
+		for _, x := range all.TargetInfos {
+			if x.Type == "page" {
+				_ = w.ask(context.Background(), "Target.closeTarget", map[string]any{"targetId": x.TargetID}, nil)
+			}
+		}
+	}()
+	if _, _, err := w.SignIn(context.Background(), web.URL, func(string, string) bool { return false }); !errors.Is(err, ErrClosed) {
+		t.Errorf("a closed window: %v", err)
+	}
+}
+
+func TestBrowserThatDoesNotStart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "broken")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\necho 'no library libfoo' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Open(Browser{Name: "broken", Path: path}, filepath.Join(t.TempDir(), "p"), "https://contoso.sharepoint.com")
+	if err == nil || err.Error() != "the browser did not start: no library libfoo" {
+		t.Errorf("got %v", err)
+	}
+}
