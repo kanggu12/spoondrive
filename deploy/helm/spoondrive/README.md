@@ -51,5 +51,5 @@ pod uses the claim, and what to do when the sign-in runs out.
 helm uninstall spoondrive --namespace spoondrive
 ```
 
-The libraries leave the nodes and the claims are deleted, each once no pod uses it any more. The Secret that you made stays, and so does `/var/lib/spoondrive` on every
-node, which has the renewed sign-in and the copies in it: delete both.
+The libraries leave the nodes and the claims are deleted, each once no pod uses it any more. The Secret that you made stays, and so
+does `/var/lib/spoondrive` on every node, which has the renewed sign-in and the copies in it: delete both.

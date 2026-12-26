@@ -172,21 +172,21 @@ func (d *Drive) step(p string, isFolder bool) {
 func (d *Drive) after(p string, isFolder bool, order int, f func(p string, e Entry) bool) {
 	// A folder can have very many files that do not count here, and this runs for each of them.
 	left := 500
-	var into func(p string, from int) bool
-	into = func(p string, from int) bool {
-		have := d.known(p)
+	// A listing is looked up once and handed on: a new one can come at any time, with less in it.
+	var into func(p string, have *folder, from int) bool
+	into = func(p string, have *folder, from int) bool {
 		if have == nil {
 			return true
 		}
 		for _, e := range d.row(p, have, order).entries[from:] {
 			q := path.Join(p, e.Name)
-			if left--; left < 0 || !f(q, e) || e.Folder && !into(q, 0) {
+			if left--; left < 0 || !f(q, e) || e.Folder && !into(q, d.known(q), 0) {
 				return false
 			}
 		}
 		return true
 	}
-	if isFolder && !into(p, 0) {
+	if isFolder && !into(p, d.known(p), 0) {
 		return
 	}
 	for ; p != ""; p = parent(p) {
@@ -194,7 +194,7 @@ func (d *Drive) after(p string, isFolder bool, order int, f func(p string, e Ent
 		if have == nil {
 			return
 		}
-		if at, found := d.row(parent(p), have, order).at[path.Base(p)]; !found || !into(parent(p), at+1) {
+		if at, found := d.row(parent(p), have, order).at[path.Base(p)]; !found || !into(parent(p), have, at+1) {
 			return
 		}
 	}

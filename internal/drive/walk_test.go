@@ -1,0 +1,91 @@
+package drive
+
+import (
+	"context"
+	"fmt"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+// many is a folder with a number of files that changes.
+type many struct{ n atomic.Int64 }
+
+func (m *many) List(context.Context, string) ([]Entry, error) {
+	var all []Entry
+	for i := range m.n.Load() {
+		all = append(all, Entry{Name: fmt.Sprintf("%06d.jpg", i), Size: blockSize, ETag: "1"})
+	}
+	return all, nil
+}
+
+func (m *many) Read(_ context.Context, _ string, _, n int64) ([]byte, Version, error) {
+	return make([]byte, n), Version{ETag: "1", Size: blockSize}, nil
+}
+
+// TestFilesGoWhileSomebodyWalks deletes half of a folder while a program is at its end.
+func TestFilesGoWhileSomebodyWalks(t *testing.T) {
+	m := &many{}
+	m.n.Store(200)
+	d := New(m, 1<<20, nil, "x")
+	if _, err := d.List(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	long := d.known("")
+	m.n.Store(100)
+	d.age("", time.Hour)
+	if _, err := d.List(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	short := d.known("")
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			d.mu.Lock()
+			d.folders[""] = []*folder{long, short}[i%2]
+			d.mu.Unlock()
+		}
+	}()
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); {
+		for i := 195; i < 200; i++ {
+			d.step(fmt.Sprintf("%06d.jpg", i), false)
+		}
+	}
+	close(stop)
+	<-stopped
+}
+
+// TestTheWalkLetsGo looks that what was fetched ahead leaves the memory when nobody comes for it.
+func TestTheWalkLetsGo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := &many{}
+		m.n.Store(100)
+		d := New(m, 32<<20, nil, "x")
+		for i := range 20 {
+			f, err := d.Open(t.Context(), fmt.Sprintf("%06d.jpg", i))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.ReadAt(t.Context(), make([]byte, 100), 0); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		synctest.Wait()
+		if len(d.walk.blocks) == 0 {
+			t.Fatal("nothing was fetched ahead, so this shows nothing")
+		}
+		time.Sleep(time.Hour)
+		d.Rest()
+		if n := len(d.walk.blocks); n != 0 {
+			t.Errorf("%d blocks are still held", n)
+		}
+	})
+}

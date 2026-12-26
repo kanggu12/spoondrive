@@ -111,7 +111,15 @@ func New(r Remote, memory int64, copies *Copies, id string) *Drive {
 }
 
 // Rest gives back the memory of parts that nobody reads any more. It is called now and then.
-func (d *Drive) Rest() { d.blocks.rest() }
+func (d *Drive) Rest() {
+	d.walk.mu.Lock()
+	// What was fetched ahead for a program that went on elsewhere. The walk would hold on to it.
+	if d.walk.last != nil && time.Since(d.walk.at) > apart {
+		d.walk.begin()
+	}
+	d.walk.mu.Unlock()
+	d.blocks.rest()
+}
 
 // Close forgets what is known of this library, and keeps no more copies. Files that are open can
 // still be read, and Reopen takes it into use again.
