@@ -30,11 +30,29 @@ other [commands](commands.md) work the same way, after `docker exec spoondrive`.
 
 The host has to be Linux. Docker Desktop runs containers in a machine of its own, and what they mount does not get out of it.
 
-With Compose, [compose.yaml](../compose.yaml) has all of this in it. Download it and run `docker compose up -d`.
+## Compose
 
-### Without typing anything
+[compose.yaml](../compose.yaml) has all of the above in it, and is the only file that it needs:
 
-The command can bring the sign-in and the libraries with it:
+```sh
+curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.1.0/compose.yaml
+docker compose up -d
+
+docker compose exec spoondrive spoondrive login contoso.sharepoint.com --stdin
+docker compose exec spoondrive spoondrive on finance/documents
+```
+
+| Variable, in the shell or in `.env` | What it sets |
+|:---|:---|
+| `SPOONDRIVE_VERSION` | the release, without a `v`; `latest` by default |
+| `SPOONDRIVE_FOLDER` | the folder of the host in which `SharePoint` appears; `/srv/spoondrive` by default |
+
+`docker compose pull && docker compose up -d` updates it. `docker compose down` takes the libraries off the host and keeps the sign-in,
+which `docker compose down --volumes` deletes too.
+
+## A sign-in from a file
+
+The command can bring the sign-in and the libraries with it, and then nobody has to type anything:
 
 ```sh
 docker run -d --name spoondrive --restart unless-stopped \
@@ -45,9 +63,10 @@ docker run -d --name spoondrive --restart unless-stopped \
 ```
 
 `/etc/spoondrive/cookie` has the Cookie header in it. When the sign-in runs out, put a new one into the file, and the drive takes
-it within seconds. [`spoondrive run`](commands.md#spoondrive-run) has all options.
+it within seconds. [`spoondrive run`](commands.md#spoondrive-run) has all options. In `compose.yaml` two lines with `#` in front do the
+same: take the `#` away, put in your server and libraries, and the file goes to `sign-in/cookie` beside it.
 
-### Other containers
+## Other containers
 
 One that starts after the drive needs nothing special: `-v /srv/spoondrive/SharePoint:/sharepoint:ro`. With the folder above it and
 `rslave`, it also gets the libraries back after the drive was restarted:
@@ -56,7 +75,18 @@ One that starts after the drive needs nothing special: `-v /srv/spoondrive/Share
 docker run --rm -v /srv/spoondrive:/mnt:ro,rslave debian ls /mnt/SharePoint
 ```
 
-### How it stands
+In the Compose file of another service:
+
+```yaml
+services:
+  report:
+    image: debian
+    command: [ls, /mnt/SharePoint/Finance/Documents]
+    volumes:
+      - /srv/spoondrive:/mnt:ro,rslave
+```
+
+## How it stands
 
 Docker shows the container as healthy when it is signed in and every library can be read. `docker logs spoondrive` says what
 happened, and `docker exec spoondrive spoondrive status` what is being read.

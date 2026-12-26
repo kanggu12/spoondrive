@@ -79,6 +79,7 @@ jobs:
         run: sh scripts/packages.sh dist
       - name: the image from the source, without the right to mount, says what it lacks
         run: |
+          docker compose config -q
           docker build -t spoondrive:ci .
           docker run --rm --device /dev/fuse spoondrive:ci 2>&1 | grep -F -- "--cap-add SYS_ADMIN"
       - name: the package installs, with its manual page and completions

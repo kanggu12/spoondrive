@@ -5,7 +5,12 @@
 #   docker compose exec spoondrive spoondrive on finance/documents
 #   ls /srv/spoondrive/SharePoint
 #
-# docs/containers.md has the rest, also how to sign in with a file.
+# These come from the shell or from a file named .env beside this one:
+#
+#   SPOONDRIVE_VERSION=0.1.0            the release, without a v; latest by default
+#   SPOONDRIVE_FOLDER=/srv/spoondrive   the folder on this machine in which SharePoint appears
+#
+# docs/containers.md has the rest.
 
 name: spoondrive
 
@@ -19,7 +24,11 @@ services:
     cap_add: [SYS_ADMIN]
     security_opt: ["apparmor=unconfined", "no-new-privileges:true"]
     read_only: true
+    # With these two lines nobody has to type anything: the sign-in is in the file cookie of the folder
+    # sign-in beside this file, and the libraries are those at the end.
+    # command: [run, --others, --server, contoso.sharepoint.com, --cookie, /sign-in/cookie, finance/documents]
     volumes:
+      # - ./sign-in:/sign-in:ro
       - data:/data
       # The folder on this machine. rshared lets what is mounted in the container show here too.
       - ${SPOONDRIVE_FOLDER:-/srv/spoondrive}:/mnt:rshared

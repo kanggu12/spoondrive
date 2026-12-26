@@ -51,9 +51,10 @@ There are packages for Debian, Ubuntu, Fedora, openSUSE, Alpine and Arch as well
 For a server or a cluster there is an image and a Helm chart: [Containers and Kubernetes](docs/containers.md).
 
 ```sh
-docker run -d --name spoondrive --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
-  -v spoondrive:/data -v /srv/spoondrive:/mnt:rshared ghcr.io/kanggu12/spoondrive
+# Docker Compose
+curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.1.0/compose.yaml && docker compose up -d
 
+# Kubernetes
 helm install spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version 0.1.0 -f values.yaml
 ```
 
@@ -127,7 +128,7 @@ where the company lets you open SharePoint in the browser of the computer you us
 | Guide | What it covers |
 |:---|:---|
 | [Install](docs/install.md) | each way to install, update and remove it, WSL, a server without a screen |
-| [Containers and Kubernetes](docs/containers.md) | the image, Compose and the Helm chart |
+| [Containers and Kubernetes](docs/containers.md) | Docker, Compose, a sign-in from a file, and the Helm chart |
 | [Commands](docs/commands.md) | every command and option, names and addresses, JSON, exit codes |
 | [Internals](docs/internals.md) | sign-in, reading, copies, versions, errors, where everything is kept, the tests |
 
