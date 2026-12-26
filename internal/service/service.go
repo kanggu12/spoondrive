@@ -245,6 +245,9 @@ func (s *service) state(host string) (string, time.Duration) {
 func (s *service) watch(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, d := range s.drives {
+		d.Rest()
+	}
 	for host, c := range s.servers {
 		state, wait := s.state(host)
 		if state == Offline && time.Since(s.probed[host]) > 15*time.Second {

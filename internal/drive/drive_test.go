@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -121,6 +122,43 @@ func TestTwoVersionsNeverMix(t *testing.T) {
 	if got, err := read(t, d, blockSize, 100); err != nil || !bytes.Equal(got, s.data[blockSize:blockSize+100]) {
 		t.Errorf("the new version: %v", err)
 	}
+}
+
+func TestMemoryIsGivenBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &shelf{data: content(5*blockSize, 1)}
+		d := New(s, 64<<20, nil, "x")
+		f, err := d.Open(t.Context(), "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := func(index int64) {
+			t.Helper()
+			buf := make([]byte, 100)
+			if _, err := f.ReadAt(t.Context(), buf, index*blockSize); err != nil || !bytes.Equal(buf, s.data[index*blockSize:][:100]) {
+				t.Errorf("block %d: %v", index, err)
+			}
+		}
+		read(4)
+		read(2)
+		time.Sleep(idle - time.Second)
+		read(2)
+		d.Rest()
+		if n := len(d.blocks.byKey); n != 2 {
+			t.Errorf("%d blocks before the time is over", n)
+		}
+		time.Sleep(2 * time.Second)
+		d.Rest()
+		if n := len(d.blocks.byKey); n != 1 || d.blocks.order.Len() != 1 {
+			t.Errorf("%d blocks, and one was used just now", n)
+		}
+		// An open file goes on, and only what is gone is fetched again.
+		read(2)
+		read(4)
+		if s.reads != 3 {
+			t.Errorf("%d requests", s.reads)
+		}
+	})
 }
 
 func TestOldListingWhileTheServerIsAway(t *testing.T) {

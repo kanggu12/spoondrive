@@ -90,6 +90,9 @@ func New(r Remote, memory int64, copies *Copies, id string) *Drive {
 	return &Drive{remote: r, blocks: newBlocks(r, memory, copies, id, a), Activity: a, folders: map[string]*folder{}, coming: map[string]*folder{}}
 }
 
+// Rest gives back the memory of parts that nobody reads any more. It is called now and then.
+func (d *Drive) Rest() { d.blocks.rest() }
+
 // Close ends the copies of this library. Files that are open can still be read.
 func (d *Drive) Close() { d.blocks.closed.Store(true) }
 

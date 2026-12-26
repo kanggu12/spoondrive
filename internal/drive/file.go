@@ -7,6 +7,7 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 const (
@@ -16,6 +17,9 @@ const (
 	blockSize = 2 << 20
 	// ahead is how many blocks are fetched before they are asked for when a file is read in order.
 	ahead = 3
+	// idle is how long a part stays in memory after it was used. With many libraries on, each would
+	// otherwise keep its share for days.
+	idle = time.Minute
 )
 
 // blockKey names a part of one version of a file. A changed file has other keys, so old parts are
@@ -36,6 +40,8 @@ type block struct {
 	data []byte
 	etag string
 	err  error
+	// used is when it was asked for last. The lock of the blocks guards it.
+	used time.Time
 }
 
 // blocks keeps the parts that were used last.
@@ -68,9 +74,11 @@ func (b *blocks) get(k blockKey) *block {
 	defer b.mu.Unlock()
 	if e := b.byKey[k]; e != nil {
 		b.order.MoveToFront(e)
-		return e.Value.(*block)
+		n := e.Value.(*block)
+		n.used = time.Now()
+		return n
 	}
-	n := &block{key: k, done: make(chan struct{})}
+	n := &block{key: k, done: make(chan struct{}), used: time.Now()}
 	b.byKey[k] = b.order.PushFront(n)
 	for b.order.Len() > b.room {
 		// A reader that still waits for this block has it in hand, so it can go from here.
@@ -78,6 +86,26 @@ func (b *blocks) get(k blockKey) *block {
 	}
 	go b.fetch(n)
 	return n
+}
+
+// rest lets go of what nobody asked for lately. The copies on the disk have it still.
+func (b *blocks) rest() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for e := b.order.Back(); e != nil; {
+		n := e.Value.(*block)
+		if time.Since(n.used) < idle {
+			return
+		}
+		// drop takes it out of the order, and with it the way to the next one.
+		e = e.Prev()
+		select {
+		case <-n.done:
+			b.drop(n)
+		default:
+			// Still on its way, over a slow line or after a new sign-in, and others can join.
+		}
+	}
 }
 
 // drop takes a block out. mu is held.
