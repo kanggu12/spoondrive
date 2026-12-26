@@ -13,6 +13,7 @@ import (
 
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
+	"github.com/kanggu12/spoondrive/internal/signin"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
 
@@ -48,20 +49,19 @@ func (a *app) byHand(host string) (at, cookie string, who sharepoint.Person, err
 		at, cookie, who, _, err = a.understand(host, string(text))
 		return at, cookie, who, err
 	}
-	yours := "your SharePoint"
-	if host != "" {
-		yours = bare(host)
-	}
 	a.finish()
 	fmt.Fprintf(a.err, `
 Sign in with the browser of any computer:
 
-  1. Open %s there, press F12 and choose Network.
-  2. Load the page again, and right-click the first line of the list.
-  3. Choose Copy, and then Copy as cURL.
+  1. Open this address there, and sign in when it asks:
+
+       %s
+
+  2. Press F12, choose Network, and load the page again.
+  3. Right-click the first line of the list, and choose Copy, Copy as cURL.
 
 Paste it here and press Enter. It does not show.
-`, yours)
+`, signin.Start(host))
 	for {
 		text, err := a.paste()
 		if err != nil {

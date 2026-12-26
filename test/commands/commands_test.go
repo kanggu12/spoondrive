@@ -983,7 +983,7 @@ func TestWithoutAScreen(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p.soon("it says how", func() bool { return strings.Contains(said.String(), "Copy as cURL") })
+	p.soon("it says how", func() bool { return strings.Contains(said.String(), "https://www.office.com/launch/sharepoint") })
 	enter("something else\n")
 	p.soon("it asks again", func() bool { return strings.Contains(said.String(), "Paste it again") })
 	enter("curl '" + p.host + "/sites/finance' \\\n  -H 'accept: text/html' \\\n")

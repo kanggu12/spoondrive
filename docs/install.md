@@ -81,9 +81,12 @@ $ spoondrive login
 
 Sign in with the browser of any computer:
 
-  1. Open your SharePoint there, press F12 and choose Network.
-  2. Load the page again, and right-click the first line of the list.
-  3. Choose Copy, and then Copy as cURL.
+  1. Open this address there, and sign in when it asks:
+
+       https://www.office.com/launch/sharepoint
+
+  2. Press F12, choose Network, and load the page again.
+  3. Right-click the first line of the list, and choose Copy, Copy as cURL.
 
 Paste it here and press Enter. It does not show.
 
