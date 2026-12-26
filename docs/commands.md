@@ -125,7 +125,7 @@ $ spoondrive status
 | `signed out` | the sign-in ran out. What was read before opens, and the rest waits for `spoondrive login` |
 | `offline` | SharePoint does not answer. What was read before opens, and the rest goes on when it does |
 | `waiting` | SharePoint asked for a pause, and all requests wait it out |
-| `off` | the drive is down |
+| `down` | the drive is down, and the library is there again after `spoondrive up` |
 
 The second table has the files that are open or were read in the last minute. PARTS is a file from its start to its end: `█` was
 read, `▒` in part, `░` not. BY names the programs that have it open. `--json` has the same and more; there `parts` has a 1 or a 0

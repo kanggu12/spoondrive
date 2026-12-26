@@ -39,7 +39,34 @@ func (s *Sessions) read() (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return all, json.Unmarshal(data, &all)
+	if json.Unmarshal(data, &all) != nil {
+		return nil, errDamaged
+	}
+	return all, nil
+}
+
+// errDamaged means that the file says nothing that can be read. The next sign-in makes a new one.
+var errDamaged = errors.New("the file with the sign-ins is damaged")
+
+// change reads the sign-ins, lets f change them, and writes them when f says so. A command and
+// the service may do this at the same time, and neither may undo what the other wrote.
+func (s *Sessions) change(f func(all map[string]string) bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	do := func() error {
+		all, err := s.read()
+		if errors.Is(err, errDamaged) {
+			all, err = map[string]string{}, nil
+		}
+		if err != nil || !f(all) {
+			return err
+		}
+		return s.write(all)
+	}
+	if s.Path == "" {
+		return do()
+	}
+	return place.Locked(s.Path+".lock", do)
 }
 
 // write keeps all cookies in place of those before. mu is held.
@@ -72,32 +99,18 @@ func (s *Sessions) Cookie(host string) (string, error) {
 
 // Save keeps the cookies for a server. An empty text forgets them.
 func (s *Sessions) Save(host, cookie string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	all, err := s.read()
-	if err != nil {
-		return err
-	}
-	if cookie == "" {
-		delete(all, host)
-	} else {
-		all[host] = cookie
-	}
-	return s.write(all)
+	return s.change(func(all map[string]string) bool {
+		if cookie == "" {
+			delete(all, host)
+		} else {
+			all[host] = cookie
+		}
+		return true
+	})
 }
 
 // renew puts in the cookies that the server sent in place of old ones, as a browser does.
 func (s *Sessions) renew(host, sent string, fresh map[string]string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	all, err := s.read()
-	if err != nil {
-		return err
-	}
-	// Someone signed in again while this request was under way, and that sign-in is newer.
-	if all[host] != sent {
-		return nil
-	}
 	parts := strings.Split(sent, "; ")
 	for i, part := range parts {
 		name, _, _ := strings.Cut(part, "=")
@@ -105,12 +118,19 @@ func (s *Sessions) renew(host, sent string, fresh map[string]string) error {
 			parts[i] = name + "=" + value
 		}
 	}
-	all[host] = strings.Join(parts, "; ")
+	now := strings.Join(parts, "; ")
 	// Most answers repeat the cookie they were sent, and then the file stays as it is.
-	if all[host] == sent {
+	if now == sent {
 		return nil
 	}
-	return s.write(all)
+	return s.change(func(all map[string]string) bool {
+		// Someone signed in again while this request was under way, and that sign-in is newer.
+		if all[host] != sent {
+			return false
+		}
+		all[host] = now
+		return true
+	})
 }
 
 var (

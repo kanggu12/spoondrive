@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,10 +62,11 @@ func Start(p place.Places) (Status, error) {
 		if err := place.Write(filepath.Join(p.Units, unit), []byte(definition(self))); err != nil {
 			return Status{}, err
 		}
+		// Started and not restarted: two commands at the same time would end each other's service.
 		// A service that failed a few times in a row would not be started again without this. It
 		// fails itself when there is nothing to forget.
 		_ = systemctl("reset-failed", unit)
-		if err := errors.Join(systemctl("daemon-reload"), systemctl("enable", unit), systemctl("restart", unit)); err != nil {
+		if err := errors.Join(systemctl("daemon-reload"), systemctl("enable", unit), systemctl("start", "--no-block", unit)); err != nil {
 			return Status{}, err
 		}
 	} else if ended, err = background(self); err != nil {
@@ -75,7 +77,7 @@ func Start(p place.Places) (Status, error) {
 			return st, nil
 		}
 		// The log says why it did not start, and there is no use in waiting any longer.
-		if why := failure(p.Log(), before); why != "" {
+		if why := failure(p.Log(), before); why != "" && why != ErrRunning.Error() {
 			if Installed(p) {
 				// It would try over and over.
 				_ = Uninstall(p)
@@ -84,6 +86,11 @@ func Start(p place.Places) (Status, error) {
 		}
 		select {
 		case err := <-ended:
+			// Somebody else brings it up at this moment, and that one will answer.
+			if left := new(exec.ExitError); errors.As(err, &left) && left.ExitCode() == RunningCode {
+				ended = nil
+				continue
+			}
 			return Status{}, fmt.Errorf("the drive ended at once: %v", err)
 		default:
 		}
@@ -101,13 +108,32 @@ Description=SharePoint as a folder
 ConditionFileIsExecutable=` + self + `
 
 [Service]
+Type=notify
 ExecStart="` + self + `" serve
 Restart=on-failure
 RestartSec=2
+# A service that says nothing for this long hangs, and a new one takes its place.
+WatchdogSec=60
+# Programs may still use the folder at a shutdown, and it goes from under them.
+TimeoutStopSec=15
 
 [Install]
 WantedBy=default.target
 `
+}
+
+// tell says something to systemd, when that started the service. The kernel takes it at once.
+func tell(what string) {
+	to := os.Getenv("NOTIFY_SOCKET")
+	if to == "" {
+		return
+	}
+	conn, err := net.Dial("unixgram", to)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	_, _ = conn.Write([]byte(what))
 }
 
 // background starts the service as a process of its own, which outlives the terminal.

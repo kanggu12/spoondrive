@@ -28,10 +28,7 @@ type finding struct {
 
 // doctor checks all that the drive stands on, from the system up to the server.
 func (a *app) doctor([]string) error {
-	c, err := config.Load(a.places)
-	if err != nil {
-		return err
-	}
+	c, damaged := config.Load(a.places)
 	var all []finding
 	add := func(name string, ok bool, note, fix string) {
 		f := finding{Name: name, OK: ok, Note: note}
@@ -56,6 +53,9 @@ func (a *app) doctor([]string) error {
 		a.say("%s", a.paint(bold, "spoondrive "+version.Version))
 	}
 
+	if damaged != nil {
+		add("Settings", false, damaged.Error(), "spoondrive login")
+	}
 	// What the system has to have.
 	if _, err := os.Stat("/dev/fuse"); err != nil {
 		add("FUSE", false, "this system has no /dev/fuse", "sudo modprobe fuse")
@@ -106,8 +106,8 @@ func (a *app) doctor([]string) error {
 		}
 	case err != nil:
 		add("Drive", false, err.Error(), "spoondrive down --now")
-	case st.Version != version.Version:
-		add("Drive", false, st.Version+" still runs", "spoondrive up")
+	case st.Older():
+		add("Drive", false, "another version still runs ("+st.Version+")", "spoondrive up")
 	default:
 		add("Drive", true, "up since "+a.day(st.Since), "")
 	}

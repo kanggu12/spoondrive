@@ -37,6 +37,8 @@ func New(folder string, trouble Trouble) (*Mount, error) {
 	if err := Prepare(folder); err != nil {
 		return nil, err
 	}
+	// The helper that mounts refuses a path that ends in a link.
+	folder = real(folder)
 	m := &Mount{folder: folder, tree: &tree{trouble: trouble, started: time.Now()}}
 	second, none := known, time.Duration(0)
 	o := &fs.Options{
@@ -105,18 +107,57 @@ func (m *Mount) Close(now bool) error {
 // Wait returns when the folder is off the system, whoever took it off.
 func (m *Mount) Wait() { m.server.Wait() }
 
-// Prepare makes sure that the folder is there and can be used.
+// Prepare makes sure that the folder is there and can be used. Only the one service that runs may
+// call it.
 func Prepare(folder string) error {
-	if On(folder) == kind {
-		// What is left of a service that died answers no more, and hides the folder.
-		if err := detach(folder); err != nil {
-			return fmt.Errorf("the folder of the last run is still there: %w", err)
-		}
+	if _, err := Clean(folder); err != nil {
+		return fmt.Errorf("the folder of the last run is still there: %w", err)
 	}
 	if err := Usable(folder); err != nil {
 		return err
 	}
-	return os.MkdirAll(folder, 0o755)
+	// The place that a link leads to, because a link to nothing is in the way of a new folder.
+	return os.MkdirAll(real(folder), 0o755)
+}
+
+// Clean takes off what a service left that died. It answers no more, and hides the folder. The
+// result says whether there was anything.
+func Clean(folder string) (bool, error) {
+	found := false
+	// Each service that died may have left its own on top of the one before.
+	for On(folder) == kind {
+		if err := detach(folder); err != nil {
+			return found, err
+		}
+		found = true
+	}
+	return found, nil
+}
+
+// real returns the path under which the system lists a folder, without any links. The folder
+// itself is not opened: one that a dead service left answers nothing.
+func real(folder string) string {
+	folder, err := filepath.Abs(folder)
+	if err != nil {
+		return folder
+	}
+	// Links can lead to links, and in a circle.
+	for range 20 {
+		above, err := filepath.EvalSymlinks(filepath.Dir(folder))
+		if err != nil {
+			return folder
+		}
+		folder = filepath.Join(above, filepath.Base(folder))
+		to, err := os.Readlink(folder)
+		if err != nil {
+			return folder
+		}
+		if !filepath.IsAbs(to) {
+			to = filepath.Join(above, to)
+		}
+		folder = to
+	}
+	return folder
 }
 
 // Usable finds out whether a folder can be used: it is not there yet, or empty, or ours already.
@@ -144,10 +185,7 @@ func Usable(folder string) error {
 
 // On returns the type of what is mounted on a folder, or "" when nothing is.
 func On(folder string) (kind string) {
-	folder, err := filepath.Abs(folder)
-	if err != nil {
-		return ""
-	}
+	folder = real(folder)
 	data, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
 		return ""
@@ -183,6 +221,7 @@ func unescape(s string) string {
 
 // detach takes a folder of ours off the system, whatever uses it.
 func detach(folder string) error {
+	folder = real(folder)
 	if at := On(folder); at != kind {
 		return fmt.Errorf("%s is not a drive of spoondrive", folder)
 	}
@@ -203,6 +242,7 @@ func detach(folder string) error {
 
 // Users returns the programs that use something in a folder: an open file, or the folder they are in.
 func Users(folder string) []string {
+	folder = real(folder)
 	var found []string
 	processes, _ := filepath.Glob("/proc/[0-9]*")
 	for _, p := range processes {

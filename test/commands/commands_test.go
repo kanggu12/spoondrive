@@ -7,6 +7,7 @@ package commands
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -288,6 +289,97 @@ func TestServiceIsKilled(t *testing.T) {
 	if _, err := os.ReadFile(p.file("Finance/Documents/Notes.txt")); err != nil {
 		t.Errorf("after coming back: %v", err)
 	}
+	// The other way out leaves no dead folder behind.
+	if err := syscall.Kill(p.services()[0], syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	p.soon("the folder is dead", func() bool { _, err := os.ReadDir(p.file("")); return err != nil })
+	p.want(0, "The drive is down.", "down")
+	if left, err := os.ReadDir(p.file("")); err != nil || len(left) != 0 {
+		t.Errorf("after down: %v %v", left, err)
+	}
+}
+
+func TestServiceHangs(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	for _, way := range []struct{ says, command string }{{"did not answer, and starts anew", "up"}, {"The drive is down.", "down --now"}} {
+		if err := syscall.Kill(p.services()[0], syscall.SIGSTOP); err != nil {
+			t.Fatal(err)
+		}
+		p.want(0, way.says, strings.Fields(way.command)...)
+	}
+	if left, err := os.ReadDir(p.file("")); err != nil || len(left) != 0 || len(p.services()) != 0 {
+		t.Errorf("after down: %v %v, services %v", left, err, p.services())
+	}
+}
+
+func TestHomeBehindALink(t *testing.T) {
+	p := newPerson(t)
+	link := t.TempDir() + "/link"
+	if err := os.Symlink(p.home, link); err != nil {
+		t.Fatal(err)
+	}
+	p.home = link
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	if err := syscall.Kill(p.services()[0], syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	p.soon("the folder is dead", func() bool { _, err := os.ReadDir(p.file("")); return err != nil })
+	p.want(0, "is up", "up")
+	if _, err := os.ReadFile(p.file("Finance/Documents/Notes.txt")); err != nil {
+		t.Errorf("after coming back: %v", err)
+	}
+	c := exec.Command("sleep", "60")
+	c.Dir = p.file("Finance")
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { c.Process.Kill(); c.Wait() }()
+	p.want(1, "sleep (", "down")
+	p.want(0, "is down", "down", "--now")
+	// The folder itself can be a link too, to a larger disk for example.
+	if err := errors.Join(os.Remove(p.file("")), os.Mkdir(link+"/disk", 0o700), os.Symlink("disk", p.file(""))); err != nil {
+		t.Fatal(err)
+	}
+	p.want(0, "is up", "up")
+	if _, err := os.ReadFile(link + "/disk/Finance/Documents/Notes.txt"); err != nil {
+		t.Errorf("through a link: %v", err)
+	}
+}
+
+func TestDamagedFiles(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	p.want(0, "is down", "down")
+	sessions, settings := p.home+"/.local/state/spoondrive/sessions.json", p.home+"/.config/spoondrive/config.json"
+	for _, half := range []string{"", `{"a`} {
+		if err := os.WriteFile(sessions, []byte(half), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p.want(0, "Next: spoondrive login", "status")
+		p.signIn()
+		p.want(0, "is up", "up")
+		if _, err := os.ReadFile(p.file("Finance/Documents/Notes.txt")); err != nil {
+			t.Errorf("after signing in again: %v", err)
+		}
+		p.want(0, "is down", "down")
+	}
+	if err := os.WriteFile(settings, []byte(`{"a`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []string{"status", "up", "ls", "doctor"} {
+		p.want(1, "the settings are damaged: ~/.config/spoondrive/config.json", c)
+	}
+	p.want(1, "Try: spoondrive login", "status")
+	p.signIn()
+	if kept, err := os.ReadFile(settings + ".damaged"); err != nil || string(kept) != `{"a` {
+		t.Errorf("the damaged settings: %q %v", kept, err)
+	}
+	p.want(0, "is on", "on", "finance/doc")
 }
 
 func TestDownWaitsForPrograms(t *testing.T) {

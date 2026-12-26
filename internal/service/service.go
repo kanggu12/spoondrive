@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -17,6 +18,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
@@ -32,6 +35,9 @@ const memory = 64 << 20
 // ErrRunning means that another service of the same person runs.
 var ErrRunning = errors.New("the drive is up already")
 
+// RunningCode is what the program ends with then, so that the one who started it can tell.
+const RunningCode = 4
+
 // service is the running one.
 type service struct {
 	places   place.Places
@@ -43,6 +49,9 @@ type service struct {
 	// stop ends the service, and stopping is set when a command wants that.
 	stop     context.CancelFunc
 	stopping atomic.Bool
+	// applying lets one change of the settings in at a time, so that the last one read is also the
+	// last one that counts.
+	applying sync.Mutex
 
 	// mu guards the fields below.
 	mu      sync.Mutex
@@ -68,7 +77,10 @@ func Run(ctx context.Context, p place.Places) error {
 	}
 	defer lock.Close()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return ErrRunning
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return ErrRunning
+		}
+		return err
 	}
 	log := OpenLog(p.Log())
 	if err := run(ctx, p, log); err != nil {
@@ -117,6 +129,7 @@ func run(ctx context.Context, p place.Places, log *Log) error {
 	go server.Serve(l)
 	defer server.Close()
 	log.Say("Up: %s with %d on, version %s", p.Short(c.Folder), len(c.On), version.Version)
+	tell("READY=1")
 
 	gone := make(chan struct{})
 	go func() { s.folder.Wait(); close(gone) }()
@@ -147,6 +160,9 @@ func run(ctx context.Context, p place.Places, log *Log) error {
 			return nil
 		case <-watch.C:
 			s.watch(ctx)
+			// systemd starts the service anew when it hears nothing for a minute. This is said here,
+			// after the locks were taken, because a service that hangs hangs there.
+			tell("WATCHDOG=1")
 		}
 	}
 }
@@ -298,6 +314,8 @@ func (s *service) handler() http.Handler {
 	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) { send(w, http.StatusOK, s.status()) })
 	// The settings changed, or with ?signed-in=1 somebody signed in.
 	m.HandleFunc("POST /api/reload", func(w http.ResponseWriter, r *http.Request) {
+		s.applying.Lock()
+		defer s.applying.Unlock()
 		c, err := config.Load(s.places)
 		if err != nil {
 			send(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -341,9 +359,13 @@ type Client struct {
 	http   *http.Client
 }
 
+// answers is how long the service has for an answer. All of them come out of memory, apart from
+// deleting copies, and that takes a second or two.
+const answers = 10 * time.Second
+
 // Dial makes the way to the service of a person.
 func Dial(p place.Places) *Client {
-	return &Client{socket: p.Socket, http: &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
+	return &Client{socket: p.Socket, http: &http.Client{Timeout: answers, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", p.Socket)
 		}}}}
@@ -351,6 +373,12 @@ func Dial(p place.Places) *Client {
 
 // ErrDown means that no service runs.
 var ErrDown = errors.New("the drive is down")
+
+// ErrSilent means that a service runs and does not answer.
+var ErrSilent = errors.New("the drive does not answer")
+
+// errLeft means that the service ended before it answered.
+var errLeft = errors.New("the drive went down meanwhile")
 
 // BusyError says which programs keep the folder from being taken off.
 type BusyError struct{ Programs []string }
@@ -366,6 +394,13 @@ func (c *Client) ask(method, path string, into any) error {
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
 			return ErrDown
+		}
+		var slow net.Error
+		if errors.As(err, &slow) && slow.Timeout() {
+			return ErrSilent
+		}
+		if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+			return errLeft
 		}
 		return err
 	}
@@ -417,5 +452,48 @@ func (c *Client) Stop(now bool) error {
 		path += "?now=1"
 	}
 	var none struct{}
-	return c.ask(http.MethodPost, path, &none)
+	// Another command took it down at the same time, which is what was wanted.
+	if err := c.ask(http.MethodPost, path, &none); !errors.Is(err, errLeft) {
+		return err
+	}
+	return nil
+}
+
+// Kill ends a service that does not answer, and takes its folder off the system.
+func (c *Client) Kill(folder string) error {
+	pid, err := c.process()
+	if err != nil {
+		return err
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	for end := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	_, err = mount.Clean(folder)
+	return err
+}
+
+// process returns the number of the process that listens on the socket. The system knows it, also
+// when that process does nothing any more.
+func (c *Client) process() (int, error) {
+	conn, err := net.DialTimeout("unix", c.socket, time.Second)
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close()
+	raw, err := conn.(*net.UnixConn).SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	var who *unix.Ucred
+	var asked error
+	if err := raw.Control(func(fd uintptr) { who, asked = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) }); err != nil {
+		return 0, err
+	}
+	if asked != nil {
+		return 0, asked
+	}
+	return int(who.Pid), nil
 }

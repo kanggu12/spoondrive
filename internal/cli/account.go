@@ -27,6 +27,14 @@ func (a *app) login(words []string) error {
 	if len(words) > 1 {
 		return &problem{code: misused, text: "login takes one address", try: "spoondrive help login"}
 	}
+	// This is also the way out when the settings are damaged, which every other command points to.
+	aside, err := config.SetAside(a.places)
+	if err != nil {
+		return err
+	}
+	if aside != "" {
+		a.line("Settings", yellow, "damaged, and now in "+a.places.Short(aside))
+	}
 	host := ""
 	if len(words) == 1 {
 		var err error
@@ -45,7 +53,7 @@ func (a *app) login(words []string) error {
 			}
 		}
 	}
-	host, err := a.signIn(host)
+	host, err = a.signIn(host)
 	if err != nil {
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // Places are the folders and files of one person.
@@ -90,6 +91,23 @@ func (p Places) Short(path string) string {
 	return path
 }
 
+// Locked runs f while nobody else holds the lock of this name, in this process or another one.
+func Locked(path string, f func() error) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	// Closing the file gives the lock back.
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	return f()
+}
+
 // Write replaces a file in one step, so that a reader finds the old one or the new one. Only its
 // owner can read it.
 func Write(path string, data []byte) error {
@@ -105,6 +123,11 @@ func Write(path string, data []byte) error {
 	// After the rename nothing is left under this name, and the error says only that.
 	defer os.Remove(f.Name())
 	if _, err = f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	// Without this a power cut can leave the new name with nothing in it.
+	if err := f.Sync(); err != nil {
 		f.Close()
 		return err
 	}

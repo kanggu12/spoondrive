@@ -16,7 +16,7 @@ const (
 	Resting   = "waiting"
 	On        = "on"
 	Reading   = "reading"
-	Off       = "off"
+	Down      = "down"
 )
 
 // Status is everything there is to say about the drive.

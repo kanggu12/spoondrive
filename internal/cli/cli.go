@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/version"
@@ -145,6 +146,13 @@ func (a *app) report(err error) int {
 	errors.As(err, &p)
 	if errors.Is(err, context.Canceled) {
 		p = &problem{code: failed, text: "stopped"}
+	}
+	// These two can come out of every command, and have one way out.
+	if p.try == "" && errors.Is(err, config.ErrDamaged) {
+		p.try = "spoondrive login"
+	}
+	if p.try == "" && errors.Is(err, service.ErrSilent) {
+		p.try = "spoondrive up"
 	}
 	fmt.Fprintf(a.err, "%s %s\n", a.paint(red, "spoondrive:"), clean(p.text))
 	for _, line := range p.more {
@@ -333,7 +341,11 @@ func (a *app) version([]string) error {
 }
 
 func (a *app) serve([]string) error {
-	return service.Run(a.ctx, a.places)
+	err := service.Run(a.ctx, a.places)
+	if errors.Is(err, service.ErrRunning) {
+		return &problem{code: service.RunningCode, text: err.Error()}
+	}
+	return err
 }
 
 // readAll reads what was piped in. A cookie is a few kilobytes, and more is a mistake.

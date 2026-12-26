@@ -12,6 +12,7 @@ import (
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/mount"
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
@@ -37,7 +38,7 @@ func (a *app) home() error {
 
 // colours of the states.
 var colours = map[string]string{service.Good: plain, service.On: green, service.Reading: green, service.SignedOut: red,
-	service.Offline: yellow, service.Resting: yellow, service.Off: dim}
+	service.Offline: yellow, service.Resting: yellow, service.Down: dim}
 
 func (a *app) status([]string) error {
 	st, err := a.client.Status()
@@ -134,7 +135,7 @@ func (a *app) resting() (service.Status, error) {
 		st.Accounts = append(st.Accounts, service.Account{Host: one.Host, Name: one.Name, Email: one.Email, State: state})
 	}
 	for _, l := range c.On {
-		st.Libraries = append(st.Libraries, service.Library{Name: l.Name, Folder: path.Join(c.Folder, l.Name), Host: l.Host, State: service.Off, Files: []drive.Reading{}})
+		st.Libraries = append(st.Libraries, service.Library{Name: l.Name, Folder: path.Join(c.Folder, l.Name), Host: l.Host, State: service.Down, Files: []drive.Reading{}})
 	}
 	return st, nil
 }
@@ -180,6 +181,17 @@ func (a *app) showFiles(st service.Status) {
 
 func (a *app) up([]string) error {
 	st, err := a.client.Status()
+	if errors.Is(err, service.ErrSilent) {
+		// Whoever wants it up does not want one that hangs.
+		c, err := config.Load(a.places)
+		if err != nil {
+			return err
+		}
+		if err := a.client.Kill(c.Folder); err != nil {
+			return err
+		}
+		a.say("The drive did not answer, and starts anew.")
+	}
 	was := err == nil
 	if was && st.Older() {
 		// Another version was installed, and the one before it still runs.
@@ -212,9 +224,41 @@ func (a *app) up([]string) error {
 }
 
 func (a *app) down([]string) error {
-	if _, err := a.client.Status(); errors.Is(err, service.ErrDown) {
-		a.say("The drive is down already.")
-		return service.Uninstall(a.places)
+	a.wait("Drive", "stopping")
+	_, err := a.client.Status()
+	a.erase()
+	if errors.Is(err, service.ErrSilent) {
+		// It would not hear that it should stop either.
+		if !a.has("now") {
+			return wrong("spoondrive down --now", "%v", err)
+		}
+		c, err := config.Load(a.places)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(a.client.Kill(c.Folder), service.Uninstall(a.places)); err != nil {
+			return err
+		}
+		a.say("The drive is down.")
+		return nil
+	}
+	if errors.Is(err, service.ErrDown) {
+		if err := service.Uninstall(a.places); err != nil {
+			return err
+		}
+		// A service that died leaves a folder behind that answers nothing.
+		left := false
+		if c, err := config.Load(a.places); err == nil {
+			if left, err = mount.Clean(c.Folder); err != nil {
+				return err
+			}
+		}
+		if left {
+			a.say("The drive is down.")
+		} else {
+			a.say("The drive is down already.")
+		}
+		return nil
 	}
 	if err := a.takeDown(a.has("now")); err != nil {
 		return err

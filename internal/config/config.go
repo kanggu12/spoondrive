@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/place"
@@ -74,39 +73,43 @@ func Load(p place.Places) (Config, error) {
 		return c, err
 	}
 	if err := json.Unmarshal(data, &c); err != nil {
-		// Starting over would lose what is on, so a person decides.
-		return c, fmt.Errorf("%s cannot be read: %w", p.Short(p.Config), err)
+		// Starting over would lose what is on, so a person decides: a sign-in starts over.
+		return c, fmt.Errorf("%w: %s", ErrDamaged, p.Short(p.Config))
 	}
 	return c, nil
+}
+
+// ErrDamaged means that the settings cannot be read.
+var ErrDamaged = errors.New("the settings are damaged")
+
+// SetAside puts damaged settings out of the way and returns where they are now. Settings that can
+// be read stay, and then it returns "".
+func SetAside(p place.Places) (string, error) {
+	if _, err := Load(p); !errors.Is(err, ErrDamaged) {
+		return "", err
+	}
+	to := p.Config + ".damaged"
+	return to, os.Rename(p.Config, to)
 }
 
 // Change reads the settings, lets f change them, and writes them. Two commands at the same time
 // wait for each other, so that neither undoes the other.
 func Change(p place.Places, f func(*Config) error) (Config, error) {
-	if err := os.MkdirAll(p.State, 0o700); err != nil {
-		return Config{}, err
-	}
-	lock, err := os.OpenFile(filepath.Join(p.State, "config.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return Config{}, err
-	}
-	// Closing the file gives the lock back.
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return Config{}, err
-	}
-	c, err := Load(p)
-	if err != nil {
-		return c, err
-	}
-	if err := f(&c); err != nil {
-		return c, err
-	}
-	data, err := json.MarshalIndent(c, "", "  ")
-	if err != nil {
-		return c, err
-	}
-	return c, place.Write(p.Config, append(data, '\n'))
+	var c Config
+	err := place.Locked(filepath.Join(p.State, "config.lock"), func() (err error) {
+		if c, err = Load(p); err != nil {
+			return err
+		}
+		if err := f(&c); err != nil {
+			return err
+		}
+		data, err := json.MarshalIndent(c, "", "  ")
+		if err != nil {
+			return err
+		}
+		return place.Write(p.Config, append(data, '\n'))
+	})
+	return c, err
 }
 
 // LoadFound reads what the last search brought. A file that cannot be read counts as none,
