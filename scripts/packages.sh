@@ -13,11 +13,15 @@ case "$(uname -m)" in
   *) machine=x64 ;;
 esac
 
+# See throwaway.sh. Fedora makes home folders that only their owner can enter.
+more=
+[ ! -e /etc/apparmor.d/fusermount3 ] || more=--cap-add=DAC_READ_SEARCH
+
 # try IMAGE ENDING INSTALL REMOVE
 try() {
   file=$(ls spoondrive-*-linux-"$machine"."$2")
   said=$work/$(echo "$1" | tr / -)
-  if tar -c "$file" | docker run --rm -i --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined "$1" sh -c '
+  if tar -c "$file" | docker run --rm -i --device /dev/fuse --cap-add SYS_ADMIN $more --security-opt apparmor=unconfined "$1" sh -c '
     set -eu
     cd /tmp && tar -x
     eval "$1" >/tmp/said 2>&1 || { tail -20 /tmp/said; exit 1; }
