@@ -203,6 +203,8 @@ func (a *app) logout([]string) error {
 		errs = append(errs, err)
 	}
 	errs = append(errs, signin.ForgetAll(a.places.Browser()))
+	// The list names all sites that this account can open.
+	errs = append(errs, config.SaveFound(a.places, config.Found{}))
 	// Other people's documents do not stay on the disk of somebody who left.
 	had, err := a.clearCopies()
 	errs = append(errs, err)

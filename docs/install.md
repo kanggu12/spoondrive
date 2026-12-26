@@ -79,7 +79,7 @@ spoondrive down
 spoondrive logout
 ```
 
-These stop the drive, take it from systemd, and delete the sign-ins, the browser profile and the copies. Then remove the package,
+These stop the drive, take it from systemd, and delete the sign-ins, the browser profile, the list of libraries and the copies. Then remove the package,
 or what the script installed:
 
 ```sh

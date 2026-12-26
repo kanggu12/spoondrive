@@ -67,7 +67,8 @@ Ctrl-C closes the window and leaves everything as it was.
 
 ## spoondrive logout
 
-Deletes the sign-ins, the browser profile that was made for them, and the copies on this disk. The libraries leave the folder.
+Deletes the sign-ins, the browser profile that was made for them, the list of libraries and the copies on this disk. The
+libraries leave the folder.
 Which ones were on stays noted, and the next sign-in brings them back.
 
 ## spoondrive ls

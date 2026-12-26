@@ -377,6 +377,8 @@ func TestLogoutLeavesNothing(t *testing.T) {
 		}
 		if data, _ := os.ReadFile(f); bytes.Contains(data, []byte(value)) {
 			t.Errorf("the sign-in is still in %s", f)
+		} else if bytes.Contains(data, []byte("Reports")) {
+			t.Errorf("a library that was not on is still named in %s", f)
 		}
 		return nil
 	})

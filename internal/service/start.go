@@ -97,6 +97,8 @@ func definition(self string) string {
 	self = strings.ReplaceAll(self, "%", "%%")
 	return `[Unit]
 Description=SharePoint as a folder
+# When the program was removed while the drive was up, nothing tries to start it again.
+ConditionFileIsExecutable=` + self + `
 
 [Service]
 ExecStart="` + self + `" serve
