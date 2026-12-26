@@ -197,6 +197,8 @@ func TestSignInRunsOutAndComesBack(t *testing.T) {
 	if _, err := os.ReadFile(p.file("Finance/Documents/Notes.txt")); err != nil {
 		t.Fatal(err)
 	}
+	// No browser is here, as on a server, and somebody who is signed in misses none.
+	p.want(0, "Everything is in place", "doctor")
 	p.fake.SignOut()
 	if _, err := os.ReadDir(p.file("Finance/Documents/Quarter 3")); err == nil || !strings.Contains(err.Error(), "key has expired") {
 		t.Errorf("signed out: %v", err)

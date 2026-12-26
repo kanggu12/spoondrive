@@ -76,8 +76,12 @@ func (a *app) doctor([]string) error {
 	} else {
 		add("Start", true, "without systemd: spoondrive up after each start of this computer", "")
 	}
+	// Without a browser the sign-in comes from another computer, and the help says how.
+	again := "spoondrive login"
 	if b, err := signin.Find(""); err != nil {
-		add("Browser", false, err.Error(), "spoondrive help login")
+		again = "spoondrive help login"
+		// Who is signed in already did it that way, and misses nothing.
+		add("Browser", len(c.Accounts) > 0, err.Error(), again)
 	} else {
 		add("Browser", true, b.Name, "")
 	}
@@ -108,7 +112,7 @@ func (a *app) doctor([]string) error {
 		add("Drive", true, "up since "+a.day(st.Since), "")
 	}
 	if len(c.Accounts) == 0 {
-		add("Account", false, "nobody is signed in", "spoondrive login")
+		add("Account", false, "nobody is signed in", again)
 	}
 	for _, one := range c.Accounts {
 		begin := time.Now()
@@ -118,7 +122,7 @@ func (a *app) doctor([]string) error {
 		case err == nil || errors.Is(err, drive.ErrDenied):
 			add("Account", true, fmt.Sprintf("%s, answered in %d ms", person("", who.Email, one.Host), took), "")
 		case errors.Is(err, drive.ErrSignedOut):
-			add("Account", false, "signed out of "+bare(one.Host), "spoondrive login")
+			add("Account", false, "signed out of "+bare(one.Host), again)
 		default:
 			add("Account", false, fmt.Sprintf("%s: %s", bare(one.Host), oneLine(err)), "")
 		}

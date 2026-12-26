@@ -8,6 +8,9 @@ import (
 )
 
 func TestLog(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
+		t.Skip("replaces files: scripts/throwaway.sh runs it")
+	}
 	p := filepath.Join(t.TempDir(), "state", "log")
 	l := OpenLog(p)
 	for range 5 {
