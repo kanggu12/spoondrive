@@ -1,0 +1,2 @@
+# Scripts and test data keep LF on a Windows checkout too.
+* text=auto eol=lf

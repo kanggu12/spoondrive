@@ -1,0 +1,115 @@
+// Package place says where spoondrive keeps what, as the desktop standard has it (XDG).
+package place
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Places are the folders and files of one person.
+type Places struct {
+	Home string
+	// Config is the settings file.
+	Config string
+	// State holds what has to survive but is nobody's setting: the sign-in, the log.
+	State string
+	// Copies holds the parts of files that were read. It can be deleted at any time.
+	Copies string
+	// Socket is where the service listens.
+	Socket string
+	// Units is where systemd looks for the services of one person.
+	Units string
+}
+
+// Find returns the places of the person who runs this.
+func Find() (Places, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return Places{}, err
+	}
+	// or takes a folder from the environment. The standard says that a relative one is no answer.
+	or := func(name, fallback string) string {
+		if v := os.Getenv(name); filepath.IsAbs(v) {
+			return v
+		}
+		return filepath.Join(home, fallback)
+	}
+	state := filepath.Join(or("XDG_STATE_HOME", ".local/state"), "spoondrive")
+	p := Places{
+		Home:   home,
+		Config: filepath.Join(or("XDG_CONFIG_HOME", ".config"), "spoondrive", "config.json"),
+		State:  state,
+		Copies: filepath.Join(or("XDG_CACHE_HOME", ".cache"), "spoondrive", "copies"),
+		Socket: filepath.Join(state, "socket"),
+		Units:  filepath.Join(or("XDG_CONFIG_HOME", ".config"), "systemd", "user"),
+	}
+	if run := Runtime(); run != "" {
+		p.Socket = filepath.Join(run, "spoondrive", "socket")
+	}
+	return p, nil
+}
+
+// Runtime returns the folder for sockets of this person, or "" when the system made none. su and
+// sudo drop the variable that names it, and the folder is there all the same.
+func Runtime() string {
+	if v := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(v) {
+		return v
+	}
+	run := fmt.Sprintf("/run/user/%d", os.Getuid())
+	if i, err := os.Stat(run); err == nil && i.IsDir() {
+		return run
+	}
+	return ""
+}
+
+// Sessions is the file with the sign-ins.
+func (p Places) Sessions() string { return filepath.Join(p.State, "sessions.json") }
+
+// Libraries is the file with the libraries that were found last.
+func (p Places) Libraries() string { return filepath.Join(p.State, "libraries.json") }
+
+// Log is the file that says what happened.
+func (p Places) Log() string { return filepath.Join(p.State, "log") }
+
+// Lock is held by the one service that runs.
+func (p Places) Lock() string { return filepath.Join(p.State, "lock") }
+
+// Browser is the browser profile of the sign-in window.
+func (p Places) Browser() string { return filepath.Join(p.State, "browser") }
+
+// Short writes a path the way people do, with ~ for the home folder.
+func (p Places) Short(path string) string {
+	if path == p.Home {
+		return "~"
+	}
+	if rest, below := strings.CutPrefix(path, p.Home+"/"); below {
+		return "~/" + rest
+	}
+	return path
+}
+
+// Write replaces a file in one step, so that a reader finds the old one or the new one. Only its
+// owner can read it.
+func Write(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	// CreateTemp makes the file for its owner alone, from its first byte on.
+	f, err := os.CreateTemp(dir, ".new-*")
+	if err != nil {
+		return err
+	}
+	// After the rename nothing is left under this name, and the error says only that.
+	defer os.Remove(f.Name())
+	if _, err = f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
