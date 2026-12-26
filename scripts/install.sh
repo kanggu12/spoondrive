@@ -69,7 +69,7 @@ trap 'rm -rf "$tmp"; rm -f "$new"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-say "downloading $archive"
+say "Downloading $archive"
 # shellcheck disable=SC2086 # the options are words of their own
 curl $from -fsSL "$base/$version/$archive" -o "$tmp/$archive" || fail "could not download $archive"
 # shellcheck disable=SC2086
