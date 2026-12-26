@@ -86,9 +86,10 @@ func init() {
 	asJSON := flag{"json", "", "print JSON, for programs"}
 	commands = []command{
 		{"Account", "login", "[ADDRESS]", "sign in, in a browser window",
-			"Without an address, the sign-in leads to the SharePoint of your company. For another one, give it: contoso.sharepoint.com, or contoso for short.\n\nOn a computer without a screen, it says how to bring the sign-in from the browser of another one. When that one has spoondrive too, this does it from there:\n\n  spoondrive login --print | ssh SERVER spoondrive login --stdin",
+			"Without an address, the sign-in leads to the SharePoint of your company. For another one, give it: contoso.sharepoint.com, or contoso for short.\n\nWhere no window can be shown, it says how to bring the sign-in from another computer. When that one has spoondrive too, either of these does it from there:\n\n  spoondrive login --copy\n  spoondrive login --print | ssh SERVER spoondrive login --stdin",
 			[]flag{{"browser", "PATH", "use this browser: Chrome, Edge, Chromium, Brave or Vivaldi"},
 				{"stdin", "", "sign in without a window, with what is pasted or piped in"},
+				{"copy", "", "put the sign-in on the clipboard, for another computer, and keep nothing here"},
 				{"print", "", "hand the sign-in to a pipe or a file, and keep nothing here"}}, (*app).login},
 		{"Account", "logout", "[ADDRESS]", "sign out on this computer",
 			"Deletes the sign-ins, the browser profile that was made for them, and the copies on this disk. With an address, only that server is signed out.", nil, (*app).logout},

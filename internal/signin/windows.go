@@ -82,6 +82,23 @@ func openOnWindows(b Browser, page string) (*Window, error) {
 	return run(c, to, from, said)
 }
 
+// copier puts what it reads on the clipboard of Windows, and keeps it out of the history that
+// Windows has of it and out of the person's other computers.
+const copier = `$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$data = New-Object Windows.Forms.DataObject
+$data.SetData('UnicodeText', [Console]::In.ReadToEnd())
+$data.SetData('ExcludeClipboardContentFromMonitorProcessing', (New-Object IO.MemoryStream(, [byte[]](1, 0, 0, 0))))
+[Windows.Forms.Clipboard]::SetDataObject($data, $true, 20, 100)
+`
+
+// WindowsClipboard is the program that puts what it reads on the clipboard of Windows.
+func WindowsClipboard() *exec.Cmd {
+	c := exec.Command(shell(), "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encoded(copier))
+	c.Dir = "/mnt/c"
+	return c
+}
+
 // extra are flags for a browser under test, such as the one that shows no window.
 func extra() []string { return strings.Fields(os.Getenv("SPOONDRIVE_BROWSER_FLAGS")) }
 

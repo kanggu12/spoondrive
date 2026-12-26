@@ -11,8 +11,8 @@ The first version: SharePoint as a folder on Linux, for reading, with the sign-i
 ### Added
 
 - `spoondrive login` signs in with a window of your default browser: Chrome, Edge, Chromium, Brave or Vivaldi, on WSL that of
-  Windows. No app has to be registered. On a server without a screen it takes the sign-in from the browser of another computer:
-  pasted, or from `spoondrive login --print` over SSH.
+  Windows. No app has to be registered. On a server without a screen it takes the sign-in from another computer: a line for
+  Windows, macOS or Linux opens a window there and leaves a code to paste, and `spoondrive login --print` sends it over SSH.
 - `spoondrive ls` finds the libraries of all sites, and `spoondrive on` and `off` show them in `~/SharePoint` and take them out.
   `on` also takes addresses out of the browser and links for sharing.
 - Files are read in pieces as programs ask for them, and copies stay on the disk up to a limit (`spoondrive cache`).

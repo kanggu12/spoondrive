@@ -121,10 +121,17 @@ func definition(self string, env func(string) string) string {
 	self = strings.ReplaceAll(self, "%", "%%")
 	// A shell can have other folders than systemd knows of, and the service has to look where the
 	// commands do.
-	folders := ""
+	given := ""
 	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
 		if v := env(name); filepath.IsAbs(v) && !strings.ContainsAny(v, "\"\\\n") {
-			folders += `Environment="` + name + "=" + strings.ReplaceAll(v, "%", "%%") + "\"\n"
+			given += `Environment="` + name + "=" + strings.ReplaceAll(v, "%", "%%") + "\"\n"
+		}
+	}
+	// Behind the proxy of a company, a sign-in from the shell works and the drive would reach
+	// nothing. The same goes for the certificates of a proxy that looks into the traffic.
+	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
+		if v := env(name); v != "" && !strings.ContainsAny(v, "\"\\\n") {
+			given += `Environment="` + name + "=" + strings.ReplaceAll(v, "%", "%%") + "\"\n"
 		}
 	}
 	return `[Unit]
@@ -137,7 +144,7 @@ StartLimitBurst=5
 
 [Service]
 Type=notify
-` + folders + `ExecStart="` + strings.ReplaceAll(self, "$", "$$") + `" serve
+` + given + `ExecStart="` + strings.ReplaceAll(self, "$", "$$") + `" serve
 Restart=on-failure
 RestartSec=2
 # A service that says nothing for this long hangs, and a new one takes its place.

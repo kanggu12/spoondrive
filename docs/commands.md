@@ -66,6 +66,7 @@ the middle of a file read on.
 |:---|:---|
 | `--browser PATH` | use this browser. It has to be Chrome, Edge, Chromium, Brave, Vivaldi or another one built on Chromium |
 | `--stdin` | sign in without a window, with what is pasted or piped in. Where no window can be shown, `login` does so by itself: [a server without a screen](install.md#a-server-without-a-screen) |
+| `--copy` | put the sign-in on the clipboard, as a code to paste where another computer waits for it, and keep it out of this drive |
 | `--print` | write the sign-in to a pipe or a file, for another computer or a container, and keep it out of this drive |
 
 Ctrl-C closes the window and leaves everything as it was.

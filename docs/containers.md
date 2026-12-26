@@ -18,8 +18,8 @@ docker exec spoondrive spoondrive on finance/documents
 ls /srv/spoondrive/SharePoint/Finance/Documents
 ```
 
-`login` says how to bring the sign-in from the browser of any computer, and waits for it. From a computer with spoondrive one line does
-it, also for a container on a server:
+`login` shows a line that opens a window on any computer with a browser and leaves a code on its clipboard, and waits for that code. From
+a computer with spoondrive one line does all of it, also for a container on a server:
 
 ```sh
 spoondrive login --print | docker exec -i spoondrive spoondrive login --stdin
@@ -78,9 +78,10 @@ docker run -d --name spoondrive --restart unless-stopped \
 spoondrive login --print > cookie
 ```
 
-Without spoondrive there, it is the request that [the browser copies](install.md#a-server-without-a-screen). When the sign-in runs out, put
-a new one into the file, and the drive takes it within seconds. [`spoondrive run`](commands.md#spoondrive-run) has all options. In `compose.yaml` two lines with `#` in front do the
-same: take the `#` away, put in your server and libraries, and the file goes to `sign-in/cookie` beside it.
+Without spoondrive there, [one of its scripts](install.md#a-server-without-a-screen) with `--print` writes the same. When the
+sign-in runs out, put a new one into the file, and the drive takes it within seconds. [`spoondrive run`](commands.md#spoondrive-run)
+has all options. In `compose.yaml` two lines with `#` in front do the same: take the `#` away, put in your server and libraries, and
+the file goes to `sign-in/cookie` beside it.
 
 ## Other containers
 
@@ -119,7 +120,7 @@ kubectl create namespace spoondrive
 spoondrive login --print | kubectl create secret generic sharepoint --namespace spoondrive --from-file=cookie=/dev/stdin
 ```
 
-   Without spoondrive on that computer, save the request that [the browser copies](install.md#a-server-without-a-screen) as `cookie`, and
+   Without spoondrive on that computer, have [one of its scripts](install.md#a-server-without-a-screen) write `cookie`, and
    end the second line with `--from-file=cookie`.
 
 2. Say what to show, and to which namespaces, in `values.yaml`. These namespaces have to be there:

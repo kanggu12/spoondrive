@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -223,5 +224,33 @@ func TestLinesAfterTheEnd(t *testing.T) {
 	l.end()
 	if _, err := l.Write([]byte("three")); err != nil || out.String() != "one two " {
 		t.Errorf("%q, %v", out.String(), err)
+	}
+}
+
+// TestStepsForAnotherComputer reads the lines that somebody copies to another computer.
+func TestStepsForAnotherComputer(t *testing.T) {
+	const at = "https://raw.githubusercontent.com/kanggu12/spoondrive/"
+	for _, one := range []struct{ host, version, line string }{
+		{"", "0.1.0", `powershell -c "irm ` + at + `v0.1.0/scripts/signin.ps1 | iex"`},
+		{"", "0.1.0", "curl -fsSL " + at + "v0.1.0/scripts/signin.sh | bash\n"},
+		{"", "0.1.0", "spoondrive login --copy\n"},
+		{"", "0.1.0", "https://www.office.com/launch/sharepoint\n"},
+		// What is not released has no tag of its own.
+		{"", "dev", at + "main/scripts/signin.sh"},
+		{"", "0.2.0-snapshot", at + "main/scripts/signin.sh"},
+		{"https://contoso.sharepoint.com", "0.1.0", at + `v0.1.0/scripts/signin.ps1))) contoso.sharepoint.com"`},
+		{"https://contoso.sharepoint.com", "0.1.0", "signin.sh | bash -s -- contoso.sharepoint.com\n"},
+		{"https://contoso.sharepoint.com", "0.1.0", "spoondrive login contoso.sharepoint.com --copy\n"},
+		{"https://contoso.sharepoint.com", "0.1.0", "https://contoso.sharepoint.com/_layouts/15/sharepoint.aspx\n"},
+	} {
+		if got := steps(one.host, one.version); !strings.Contains(got, one.line) {
+			t.Errorf("%q is not in %s", one.line, got)
+		}
+	}
+	// The addresses in it lead to files that are there.
+	for _, name := range []string{"signin.ps1", "signin.sh"} {
+		if _, err := os.Stat("../../scripts/" + name); err != nil {
+			t.Error(err)
+		}
 	}
 }

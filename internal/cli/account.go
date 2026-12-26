@@ -62,8 +62,13 @@ func (a *app) login(words []string) error {
 			}
 		}
 	}
-	if a.has("print") {
+	switch {
+	case a.has("print") && a.has("copy"):
+		return &problem{code: misused, text: "the sign-in goes to one place: --print or --copy", try: "spoondrive help login"}
+	case a.has("print"):
 		return a.handOver(host)
+	case a.has("copy"):
+		return a.copyOver(host)
 	}
 	host, err = a.signIn(host)
 	if err != nil {
@@ -133,7 +138,7 @@ func (a *app) handOver(host string) error {
 	to := a.out
 	if f, ok := to.(*os.File); ok && isTerminal(f) {
 		return &problem{code: misused, text: "the sign-in is as good as a password, and it would show here. Send it to a program or a file",
-			try: "spoondrive login --print | ssh SERVER spoondrive login --stdin"}
+			try: "spoondrive login --copy"}
 	}
 	a.out = a.err
 	host, cookie, who, err := a.obtain(host)
@@ -147,6 +152,26 @@ func (a *app) handOver(host string) error {
 	return nil
 }
 
+// copyOver signs in for another computer: the sign-in goes to the clipboard, as a code to paste there.
+func (a *app) copyOver(host string) error {
+	// First, so that nobody signs in for nothing.
+	to, err := clipboard()
+	if err != nil {
+		return err
+	}
+	host, cookie, who, err := a.obtain(host)
+	if err != nil {
+		return err
+	}
+	// Without the end of the line: pasted at a shell by mistake, it does not run.
+	if err := toClipboard(to, strings.TrimSpace(sharepoint.Written(host, cookie))); err != nil {
+		return err
+	}
+	a.line("Copied", plain, person(who.Name, who.Email, host))
+	a.next("paste it where spoondrive login waits")
+	return nil
+}
+
 // obtain gets a sign-in out of a window, or from whoever pastes one where no window can be shown.
 func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err error) {
 	if a.has("stdin") {
@@ -157,8 +182,12 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 	if errors.Is(err, signin.ErrNoScreen) {
 		return a.noScreen(host)
 	}
-	if errors.Is(err, signin.ErrNoBrowser) {
-		return "", "", who, &problem{code: failed, text: err.Error(), more: []string{withoutWindow}, try: installBrowser()}
+	if errors.Is(err, signin.ErrNoBrowser) || errors.Is(err, signin.ErrBarred) {
+		p := &problem{code: failed, text: err.Error(), more: []string{withoutWindow}, try: "spoondrive help login"}
+		if errors.Is(err, signin.ErrNoBrowser) {
+			p.try = installBrowser()
+		}
+		return a.noWindow(host, p)
 	}
 	if err != nil {
 		return "", "", who, err
@@ -172,13 +201,16 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 	if errors.Is(err, signin.ErrNoScreen) {
 		return a.noScreen(host)
 	}
+	if errors.Is(err, signin.ErrBarred) {
+		return a.noWindow(host, &problem{code: failed, text: err.Error(), more: []string{withoutWindow}, try: "spoondrive help login"})
+	}
 	if none := (*signin.NotStarted)(nil); errors.As(err, &none) {
 		// Started by hand it says all of it.
 		p := &problem{code: failed, text: b.Name + " did not start", more: []string{withoutWindow}, try: quoted(b.Path)}
 		if none.Said != "" {
 			p.more = []string{"It says: " + none.Said, withoutWindow}
 		}
-		return "", "", who, p
+		return a.noWindow(host, p)
 	}
 	if err != nil {
 		return "", "", who, err
@@ -207,7 +239,7 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 	case errors.Is(err, context.DeadlineExceeded) && silent != "":
 		err = wrong("spoondrive doctor", "the browser reaches %s and spoondrive does not", silent)
 	case errors.Is(err, context.DeadlineExceeded):
-		err = wrong(again, "nobody signed in for %d minutes", int(signInTime.Minutes()))
+		err = &problem{code: failed, text: fmt.Sprintf("nobody signed in for %d minutes", int(signInTime.Minutes())), more: []string{withoutWindow}, try: again}
 	case errors.Is(err, signin.ErrClosed):
 		err = wrong(again, "%v", err)
 	}

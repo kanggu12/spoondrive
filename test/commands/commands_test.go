@@ -1022,6 +1022,96 @@ func TestHandOver(t *testing.T) {
 	}
 }
 
+// TestCopy puts a sign-in on the clipboard, and brings it to another computer from there.
+func TestCopy(t *testing.T) {
+	p := newPerson(t)
+	copied := func(env ...string) (string, error) {
+		c := p.command("login", p.host, "--stdin", "--copy")
+		c.Env = append(c.Env, env...)
+		c.Stdin = strings.NewReader("FedAuth=" + p.fake.SignIn())
+		out, err := c.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := copied(); err == nil || !strings.Contains(out, "no clipboard") {
+		t.Errorf("without a screen: %v: %s", err, out)
+	}
+	if out, err := copied("DISPLAY=:0"); err == nil || !strings.Contains(out, "xclip") || !strings.Contains(out, "--print | ssh") {
+		t.Errorf("without a program for it: %v: %s", err, out)
+	}
+	programs, board := filepath.Join(p.home, "programs"), filepath.Join(p.home, "board")
+	if err := os.Mkdir(programs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// It stays behind to hand the text out, as the real one does.
+	if err := os.WriteFile(programs+"/xclip", []byte("#!/bin/sh\ncat > "+board+"\nsleep 30 &\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	out, err := copied("DISPLAY=:0", "PATH="+programs+":"+os.Getenv("PATH"))
+	if err != nil || !strings.Contains(out, "Copied") || !strings.Contains(out, "Next: paste it") || strings.Contains(out, "FedAuth") {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if took := time.Since(began); took > 10*time.Second {
+		t.Errorf("it waited %s for the program with the clipboard", took)
+	}
+	code, err := os.ReadFile(board)
+	if err != nil || strings.ContainsAny(string(code), "\r\n") {
+		t.Fatalf("%v: %q", err, code)
+	}
+	p.want(0, "Nobody is signed in.", "logout")
+	c := p.command("login", "--stdin")
+	c.Stdin = bytes.NewReader(code)
+	if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), fakepoint.Email) {
+		t.Errorf("%v: %s", err, out)
+	}
+	p.want(2, "one place", "login", "--copy", "--print")
+}
+
+// TestNoBrowserHere signs in at a computer with a screen and no browser for the window.
+func TestNoBrowserHere(t *testing.T) {
+	p := newPerson(t)
+	for name, one := range map[string]struct{ browser, says string }{
+		"none":           {"", "none of them is installed"},
+		"it ends":        {"echo Something is missing >&2; exit 1", "It says: Something is missing"},
+		"turned off":     {"echo DevTools remote debugging is disallowed by the system admin. >&2; sleep 30", "turned off what the sign-in needs"},
+		"without a word": {"exit 1", "did not start"},
+	} {
+		programs := t.TempDir()
+		if one.browser != "" {
+			if err := os.WriteFile(programs+"/chromium", []byte("#!/bin/sh\n"+one.browser+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c := p.command("login", p.host)
+		c.Env = append(c.Env, "DISPLAY=:0", "PATH="+programs+":"+os.Getenv("PATH"))
+		if out, err := c.CombinedOutput(); err == nil || !strings.Contains(string(out), one.says) || !strings.Contains(string(out), "--stdin") {
+			t.Errorf("%s, with nobody there: %v: %s", name, err, out)
+		}
+		s := exec.Command("script", "-qec", program+" login "+p.host, "/dev/null")
+		s.Env = c.Env
+		in, err := s.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := &lockedText{}
+		s.Stdout = said
+		if err := s.Start(); err != nil {
+			t.Fatal(err)
+		}
+		ends := ending(s)
+		p.soon("it says why and how: "+name, func() bool {
+			return strings.Contains(said.String(), one.says) && strings.Contains(said.String(), "Paste it here")
+		})
+		if _, err := in.Write([]byte(p.host + " FedAuth=" + p.fake.SignIn() + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		if !ends(20*time.Second) || !strings.Contains(said.String(), fakepoint.Email) {
+			_ = s.Process.Kill()
+			t.Errorf("%s: %s", name, said)
+		}
+	}
+}
+
 // on returns what the drive has on.
 func (p *person) on() string {
 	p.Helper()

@@ -38,9 +38,55 @@ jobs:
       - name: known vulnerabilities in the code the program reaches
         run: make vuln
 
+  # The scripts that sign in on a computer without spoondrive, with the browser and the clipboard
+  # that such a computer has.
+  signin:
+    name: sign-in script on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      SPOONDRIVE_BROWSER_FLAGS: --headless=new
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+      - run: go build -o fakepoint.exe ./internal/fakepoint/run
+      # Its own PowerShell 5.1 and not the newer one of the runner.
+      - name: Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fake = Start-Process .\fakepoint.exe 127.0.0.1:8900 -PassThru -WindowStyle Hidden
+          Start-Sleep 2
+          function Check([string]$code) {
+            $me = Invoke-RestMethod http://127.0.0.1:8900/_api/web/currentuser -Headers @{ Cookie = ($code -split ' ', 2)[1] }
+            if ($me.Title -ne 'Minji Kim') { throw 'the code does not sign in' }
+          }
+          powershell -c "& ([scriptblock]::Create((Get-Content -Raw scripts/signin.ps1))) http://127.0.0.1:8900"
+          Check (Get-Clipboard -Raw)
+          Set-Clipboard -Value 'none'
+          Check (powershell -c "& ([scriptblock]::Create((Get-Content -Raw scripts/signin.ps1))) http://127.0.0.1:8900 -Print")
+          Stop-Process $fake.Id
+      # The bash that macOS comes with.
+      - name: macOS
+        if: runner.os == 'macOS'
+        run: |
+          ./fakepoint.exe 127.0.0.1:8900 >/dev/null & sleep 2
+          check() { curl -fsS -H "Cookie: $(cut -d' ' -f2-)" http://127.0.0.1:8900/_api/web/currentuser | grep -q Minji; }
+          /bin/bash -s -- http://127.0.0.1:8900 < scripts/signin.sh
+          pbpaste | check
+          /bin/bash -s -- --print http://127.0.0.1:8900 < scripts/signin.sh | check
+          kill %1
+
   build:
     name: release build
-    needs: check
+    needs: [check, signin]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

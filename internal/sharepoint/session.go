@@ -1,6 +1,7 @@
 package sharepoint
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"unicode/utf16"
 
 	"github.com/kanggu12/spoondrive/internal/place"
 )
@@ -156,6 +158,7 @@ var (
 // so. It is a request that was copied out of a browser, a Cookie header, the value of FedAuth alone,
 // or what Written made.
 func CookieFrom(text string) (cookie, host string, err error) {
+	text = decoded(text)
 	// A request copied for the command line of Windows has these in front of every sign, and none of
 	// what is looked for here has one of its own.
 	text = strings.ReplaceAll(text, "^", "")
@@ -180,6 +183,25 @@ func CookieFrom(text string) (cookie, host string, err error) {
 		cookie += "; rtFa=" + found["rtFa"]
 	}
 	return cookie, host, nil
+}
+
+// decoded undoes what the PowerShell of Windows does to a text that it writes to a file: two bytes
+// for every letter, and a mark in front.
+func decoded(text string) string {
+	var order binary.ByteOrder
+	switch {
+	case strings.HasPrefix(text, "\xff\xfe"):
+		order = binary.LittleEndian
+	case strings.HasPrefix(text, "\xfe\xff"):
+		order = binary.BigEndian
+	default:
+		return strings.TrimPrefix(text, "\ufeff")
+	}
+	var units []uint16
+	for b := []byte(text[2:]); len(b) > 1; b = b[2:] {
+		units = append(units, order.Uint16(b))
+	}
+	return string(utf16.Decode(units))
 }
 
 // ErrNotInIt means that a text has no sign-in.

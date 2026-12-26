@@ -72,21 +72,31 @@ systemd=true
 
 ## A server without a screen
 
-`spoondrive login` needs neither a window nor a browser there. It says what to do in the browser of any other computer, also one with
-Windows or macOS, and waits for the sign-in:
+`spoondrive login` needs neither a window nor a browser there. It shows a line to run on any computer that has a browser, and waits. The
+line opens a window there, and once you are signed in it leaves a code on the clipboard. Paste that, and the server is signed in:
 
 ```
 $ spoondrive login
   Window     none, because this computer has no screen
 
-Sign in with the browser of any computer:
+Sign in on any computer with a browser. One line there opens a window, and puts
+a code on the clipboard once you are signed in.
 
-  1. Open this address there, and sign in when it asks:
+  On Windows:
 
-       https://www.office.com/launch/sharepoint
+    powershell -c "irm https://raw.githubusercontent.com/kanggu12/spoondrive/v0.1.0/scripts/signin.ps1 | iex"
 
-  2. Press F12, choose Network, and load the page again.
-  3. Right-click the first line of the list, and choose Copy, Copy as cURL.
+  On macOS or Linux:
+
+    curl -fsSL https://raw.githubusercontent.com/kanggu12/spoondrive/v0.1.0/scripts/signin.sh | bash
+
+  With spoondrive, also on WSL:
+
+    spoondrive login --copy
+
+Or with nothing but the browser: open https://www.office.com/launch/sharepoint
+there, press F12 (Cmd-Option-I on a Mac), choose Network, load the page again,
+right-click the first line, and choose Copy, Copy as cURL.
 
 Paste it here and press Enter. It does not show.
 
@@ -94,14 +104,22 @@ Paste it here and press Enter. It does not show.
   Libraries  14 in 6 sites
 ```
 
-Where the browser offers it for cmd and for bash, either will do. What is copied is as good as your password until it runs out.
-spoondrive takes the two cookies out of it that it needs, and keeps them in a file that only you can read.
+The code is the two cookies of the sign-in. It is as good as your password until it runs out, and the server keeps it in a file that
+only you can read. The two scripts install nothing: [signin.ps1](../scripts/signin.ps1) and [signin.sh](../scripts/signin.sh) open
+Chrome, Edge, Brave, Vivaldi or Chromium with a profile of its own, and the password stays in there. On Windows the code is kept out of the
+history of the clipboard.
 
-When the other computer has spoondrive too, one line there does all of it. Its window opens, and the sign-in goes to the server:
+| When | What brings the sign-in to the server |
+|:---|:---|
+| ssh reaches the server from there | `spoondrive login --print \| ssh server spoondrive login --stdin`, without a clipboard |
+| the same, without spoondrive on that computer | `curl -fsSL ADDRESS/signin.sh \| bash -s -- --print \| ssh server spoondrive login --stdin`, or `powershell -c "& ([scriptblock]::Create((irm ADDRESS/signin.ps1))) -Print" \| ssh server spoondrive login --stdin` |
+| the company allows no scripts, or has turned off remote debugging in the browser | Copy as cURL, which the scripts then explain too. Where the browser offers it for cmd and for bash, either will do |
+| the browser there is Firefox or Safari | Copy as cURL |
+| nothing can be pasted at the server, as on some consoles | a file: `spoondrive login --print > code` there, and `spoondrive login --stdin < code` on the server |
+| the server has a screen, but no browser for the window, or one that does not start | the same steps. `spoondrive login` says why, and goes on with them |
 
-```sh
-spoondrive login --print | ssh server spoondrive login --stdin
-```
+Behind the proxy of a company, `spoondrive login` and the drive use `HTTPS_PROXY` and `NO_PROXY` of the shell. The drive takes them over at
+`spoondrive up`.
 
 Without systemd, `spoondrive run` keeps the drive up under whatever starts services there, and takes the sign-in from a file:
 [`spoondrive run`](commands.md#spoondrive-run).

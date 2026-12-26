@@ -52,6 +52,12 @@ type NotStarted struct{ Said string }
 func (e *NotStarted) Error() string { return ErrNoStart.Error() }
 func (e *NotStarted) Unwrap() error { return ErrNoStart }
 
+// ErrBarred means that a company has turned off what this needs in the browser.
+var ErrBarred = errors.New("whoever runs this computer has turned off what the sign-in needs in the browser")
+
+// barred is what a browser says then. It opens its window all the same, and never answers.
+const barred = "disallowed by the system admin"
+
 // ErrClosed means that the window was closed before the sign-in was done.
 var ErrClosed = errors.New("the window was closed before the sign-in was done")
 
@@ -115,7 +121,19 @@ func run(c *exec.Cmd, to io.WriteCloser, from io.Reader, said *tail) (*Window, e
 	go w.listen(from)
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
+	go func() {
+		for ctx.Err() == nil && !said.has(barred) {
+			time.Sleep(100 * time.Millisecond)
+		}
+		cancel()
+	}()
 	if err := w.ask(ctx, "Browser.getVersion", nil, nil); err != nil {
+		if said.has(barred) {
+			// It does not hear that it should close.
+			_ = c.Process.Signal(syscall.SIGTERM)
+			w.Close()
+			return nil, ErrBarred
+		}
 		w.Close()
 		// An old terminal can name a screen that is gone. The browser says so among much else.
 		if said.has("Missing X server") || said.has("cannot open display") {

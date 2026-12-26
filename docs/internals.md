@@ -28,6 +28,11 @@ PowerShell start the browser with two pipes of Windows and carry what goes throu
 
 The profile stays, so that Microsoft knows the browser the next time.
 
+`scripts/signin.sh` and `scripts/signin.ps1` do the same on a computer without spoondrive, over the same two pipes. There the page
+itself asks SharePoint who is signed in, so that the question goes the way of the browser. What they hand on is one line: the server
+and its two cookies, as `login --print` writes it. A company can turn remote debugging off, in the policy `RemoteDebuggingAllowed`.
+The browser then opens its window and answers nothing, and spoondrive says so and goes on without a window.
+
 SharePoint answers with 403 both when a sign-in ran out and when a folder is closed to you. After a refusal spoondrive asks one
 question that everyone who is signed in gets an answer to. When that is refused too, the sign-in is over, and nothing more goes out
 with it until there is a new one, but for that question: it is asked again after a minute, because servers also refuse for a moment.

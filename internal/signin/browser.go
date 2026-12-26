@@ -75,20 +75,37 @@ func Find(given string) (Browser, error) {
 	if OnWSL() && os.Getenv("SSH_CONNECTION") == "" {
 		// The browsers of Windows know the account that Windows itself is signed in with, and
 		// their windows look like all others there. The default one comes first.
+		var all []Browser
 		if b, ok := windowsDefault(); ok {
-			return b, nil
+			all = append(all, b)
 		}
-		for _, b := range []Browser{
+		all = append(all, []Browser{
 			{"Microsoft Edge", "/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", true},
 			{"Microsoft Edge", "/mnt/c/Program Files/Microsoft/Edge/Application/msedge.exe", true},
 			{"Google Chrome", "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe", true},
 			{"Google Chrome", "/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe", true},
-		} {
-			if _, err := os.Stat(b.Path); err == nil {
+		}...)
+		off := false
+		for _, b := range all {
+			if _, err := os.Stat(b.Path); err != nil {
+				continue
+			}
+			if !barredOnWindows(b) {
 				return b, nil
 			}
+			off = true
 		}
+		// A browser of this Linux shows its window on Windows too, where there is one.
+		if b, err := here(); err == nil || !off {
+			return b, err
+		}
+		return Browser{}, ErrBarred
 	}
+	return here()
+}
+
+// here returns the browser to use on this Linux itself.
+func here() (Browser, error) {
 	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return Browser{}, ErrNoScreen
 	}
@@ -161,20 +178,46 @@ var onWindows = map[string]string{
 	"vivaldi.exe": "Vivaldi",
 }
 
+// rules are where Windows keeps what a company decided about these browsers.
+var rules = map[string]string{
+	"Microsoft Edge": `Microsoft\Edge`,
+	"Google Chrome":  `Google\Chrome`,
+	"Brave":          `BraveSoftware\Brave`,
+	"Vivaldi":        `Vivaldi`,
+}
+
+// barredOnWindows says whether a company has turned off what the sign-in needs in a browser. From
+// here nobody hears what a browser of Windows says about it.
+func barredOnWindows(b Browser) bool {
+	for _, root := range []string{"HKLM", "HKCU"} {
+		if off(registry(root+`\SOFTWARE\Policies\`+rules[b.Name], "/v", "RemoteDebuggingAllowed")) {
+			return true
+		}
+	}
+	return false
+}
+
+// off reads a switch out of what reg.exe says.
+func off(said string) bool {
+	_, v, found := strings.Cut(said, "REG_DWORD")
+	return found && strings.TrimSpace(v) == "0x0"
+}
+
+// registry asks Windows for a setting, and returns what its program for that says.
+func registry(args ...string) string {
+	c := exec.Command("/mnt/c/Windows/System32/reg.exe", append([]string{"query"}, args...)...)
+	c.Dir = "/mnt/c"
+	out, _ := c.Output()
+	return string(out)
+}
+
 // windowsDefault returns the browser that Windows opens web pages with, when it can be used here.
 func windowsDefault() (Browser, bool) {
-	const reg = "/mnt/c/Windows/System32/reg.exe"
-	ask := func(args ...string) string {
-		c := exec.Command(reg, append([]string{"query"}, args...)...)
-		c.Dir = "/mnt/c"
-		out, _ := c.Output()
-		return string(out)
-	}
-	kind := value(ask(`HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice`, "/v", "ProgId"))
+	kind := value(registry(`HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice`, "/v", "ProgId"))
 	if kind == "" {
 		return Browser{}, false
 	}
-	path := program(value(ask(`HKCR\`+kind+`\shell\open\command`, "/ve")))
+	path := program(value(registry(`HKCR\`+kind+`\shell\open\command`, "/ve")))
 	name := onWindows[strings.ToLower(path[strings.LastIndexByte(path, '\\')+1:])]
 	if name == "" {
 		return Browser{}, false

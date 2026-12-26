@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -38,6 +39,69 @@ func (a *app) noScreen(host string) (string, string, sharepoint.Person, error) {
 	return a.byHand(host)
 }
 
+// noWindow signs in where a window should open and does not. The problem says why.
+func (a *app) noWindow(host string, p *problem) (string, string, sharepoint.Person, error) {
+	// Whoever asked for one browser wants to hear about that one.
+	if !isTerminal(a.stdin) || a.has("browser") {
+		return "", "", sharepoint.Person{}, p
+	}
+	a.line("Window", plain, "none")
+	why := []string{strings.ToUpper(p.text[:1]) + p.text[1:] + "."}
+	for _, line := range p.more {
+		if line != withoutWindow {
+			why = append(why, line)
+		}
+	}
+	a.finish()
+	fmt.Fprintf(a.err, "\n%s\n", clean(strings.Join(why, "\n")))
+	if p.try != "spoondrive help login" {
+		fmt.Fprintf(a.err, "%s %s\n", a.mark(dim, "To have one:"), clean(p.try))
+	}
+	return a.byHand(host)
+}
+
+// released is a version that has its files on GitHub.
+var released = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// steps says how to bring a sign-in from another computer: with a line that opens a window there,
+// and with nothing but the browser.
+func steps(host, version string) string {
+	start := signin.Start(host)
+	from := "https://raw.githubusercontent.com/kanggu12/spoondrive/main/scripts/signin"
+	if released.MatchString(version) {
+		from = strings.Replace(from, "main", "v"+version, 1)
+	}
+	host = strings.TrimPrefix(host, "https://")
+	windows, others, own := "irm "+from+".ps1 | iex", " | bash", "spoondrive login --copy"
+	if host != "" {
+		windows = "& ([scriptblock]::Create((irm " + from + ".ps1))) " + host
+		others += " -s -- " + host
+		own = "spoondrive login " + host + " --copy"
+	}
+	return fmt.Sprintf(`
+Sign in on any computer with a browser. One line there opens a window, and puts
+a code on the clipboard once you are signed in.
+
+  On Windows:
+
+    powershell -c "%s"
+
+  On macOS or Linux:
+
+    curl -fsSL %s.sh%s
+
+  With spoondrive, also on WSL:
+
+    %s
+
+Or with nothing but the browser: open %s
+there, press F12 (Cmd-Option-I on a Mac), choose Network, load the page again,
+right-click the first line, and choose Copy, Copy as cURL.
+
+Paste it here and press Enter. It does not show.
+`, windows, from, others, own, start)
+}
+
 // byHand signs in with what somebody copied out of a browser. At a terminal it says how, and asks
 // again when that was something else.
 func (a *app) byHand(host string) (at, cookie string, who sharepoint.Person, err error) {
@@ -50,18 +114,7 @@ func (a *app) byHand(host string) (at, cookie string, who sharepoint.Person, err
 		return at, cookie, who, err
 	}
 	a.finish()
-	fmt.Fprintf(a.err, `
-Sign in with the browser of any computer:
-
-  1. Open this address there, and sign in when it asks:
-
-       %s
-
-  2. Press F12, choose Network, and load the page again.
-  3. Right-click the first line of the list, and choose Copy, Copy as cURL.
-
-Paste it here and press Enter. It does not show.
-`, signin.Start(host))
+	fmt.Fprint(a.err, steps(host, version.Version))
 	for {
 		text, err := a.paste()
 		if err != nil {
@@ -85,8 +138,10 @@ func (a *app) understand(host, text string) (at, cookie string, who sharepoint.P
 	}
 	cookie, at, err = sharepoint.CookieFrom(text)
 	switch {
-	case err != nil:
+	case err != nil && strings.HasPrefix(strings.TrimSpace(text), "curl"):
 		return bad("%v. The first line of the list has it, when the page was open and you were signed in", err)
+	case err != nil:
+		return bad("%v", err)
 	case host != "" && at != "" && at != host:
 		return bad("this is a request to %s, and not to %s", bare(at), bare(host))
 	case at == "" && host == "":
@@ -96,7 +151,7 @@ func (a *app) understand(host, text string) (at, cookie string, who sharepoint.P
 	}
 	who, err = sharepoint.Try(a.ctx, at, cookie, version.Version)
 	if errors.Is(err, drive.ErrSignedOut) {
-		return bad("%s does not accept this sign-in. It may have expired, so load the page again and copy a new one", bare(at))
+		return bad("%s does not accept this sign-in. It has expired, or your company lets it work only where it was made", bare(at))
 	}
 	if a.ctx.Err() != nil {
 		return "", "", who, false, a.ctx.Err()

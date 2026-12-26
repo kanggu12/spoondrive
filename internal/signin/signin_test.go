@@ -54,6 +54,20 @@ func TestWhatWindowsSaysAboutItsBrowser(t *testing.T) {
 	}
 }
 
+func TestWhatACompanyTurnedOff(t *testing.T) {
+	const said = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Edge\r\n    RemoteDebuggingAllowed    REG_DWORD    "
+	for text, want := range map[string]bool{
+		said + "0x0\r\n\r\n": true,
+		said + "0x1\r\n\r\n": false,
+		"ERROR: The system was unable to find the specified registry key or value.\r\n": false,
+		"": false,
+	} {
+		if got := off(text); got != want {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
+}
+
 func TestTheBrowserBehindAnEntry(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"microsoft-edge-stable", "brave-browser-stable", "chromium", "firefox", "flatpak"} {

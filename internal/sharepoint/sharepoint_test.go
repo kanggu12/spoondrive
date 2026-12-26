@@ -633,6 +633,16 @@ func TestCookieFrom(t *testing.T) {
 			t.Errorf("%s: the server is %q", name, host)
 		}
 	}
+	// A file that the PowerShell of Windows wrote.
+	wide := "\xff\xfe"
+	for _, c := range Written(at, want) {
+		wide += string([]byte{byte(c), 0})
+	}
+	for _, text := range []string{wide, "\ufeff" + Written(at, want)} {
+		if cookie, host, err := CookieFrom(text); err != nil || cookie != want || host != at {
+			t.Errorf("%q: %q for %q, %v", text[:8], cookie, host, err)
+		}
+	}
 	for _, text := range []string{"", "curl 'https://contoso.sharepoint.com/' -H 'accept: text/html'", "FedAuth", "77u/short"} {
 		if _, _, err := CookieFrom(text); !errors.Is(err, ErrNotInIt) {
 			t.Errorf("%q: %v", text, err)
