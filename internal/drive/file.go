@@ -144,9 +144,12 @@ func (b *blocks) fetch(n *block) {
 		b.drop(n)
 		b.mu.Unlock()
 	}
+	if err == nil {
+		// Before the reader goes on, so that the status is never behind what a program has.
+		b.activity.got(n.key, want, true)
+	}
 	close(n.done)
 	if err == nil {
-		b.activity.got(n.key, want, true)
 		// After the reader has its data: a slow disk then costs nobody any time.
 		b.copies.Put(name, v.ETag, data, func() bool { return !b.closed.Load() })
 	}
