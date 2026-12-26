@@ -99,7 +99,7 @@ short=$bin_dir/spoondrive
 case "$short" in
   "$HOME"/*) short="~${short#"$HOME"}" ;;
 esac
-say "installed $short, version ${version#v}"
+say "Installed $short, version ${version#v}"
 
 # The command that installs a package here, or nothing.
 get() {
@@ -120,7 +120,7 @@ any() {
 
 # Without this helper only root can mount.
 if ! any fusermount3 fusermount && [ "$(id -u)" != 0 ]; then
-  say "one more package is needed: $(get fuse3)"
+  say "It needs one more package: $(get fuse3)"
 fi
 # The sign-in opens a window of one of these. Windows has one always, and a server has no screen.
 if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ ! -e /proc/sys/fs/binfmt_misc/WSLInterop ] && [ ! -e /proc/sys/fs/binfmt_misc/WSLInterop-late ] &&
@@ -128,13 +128,15 @@ if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ ! -e /proc/sys/fs/binfmt_misc/
   browser=$(get chromium)
   # Ubuntu has it as a snap alone.
   grep -qs '^ID=ubuntu' /etc/os-release && browser="sudo snap install chromium"
-  say "the sign-in needs Chrome, Edge, Chromium, Brave or Vivaldi: $browser"
+  say "The sign-in needs Chrome, Edge, Chromium, Brave or Vivaldi: $browser"
 fi
 case ":$PATH:" in
-  *":$bin_dir:"*) say "next: spoondrive login" ;;
+  *":$bin_dir:"*) echo && say "Next: spoondrive login" ;;
   *)
-    say "this terminal does not find it by name yet. Run this once, or open a new session:"
+    echo
+    say "This terminal does not find it by name yet. Run this once, or open a new one:"
     say "  export PATH=\"$(printf %s "$bin_dir" | sed "s|^$HOME/|\$HOME/|"):\$PATH\""
-    say "next: $short login"
+    echo
+    say "Next: $short login"
     ;;
 esac

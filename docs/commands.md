@@ -2,7 +2,7 @@
 
 | Command | What it does |
 |:---|:---|
-| [`spoondrive`](#spoondrive-status) | the first steps for somebody new, and how everything stands for all others |
+| [`spoondrive`](#spoondrive-status) | the first steps, and once you are signed in the status |
 | [`spoondrive login`](#spoondrive-login) | sign in, in a browser window |
 | [`spoondrive logout`](#spoondrive-logout) | sign out on this computer |
 | [`spoondrive ls`](#spoondrive-ls) | list the libraries you can open |
@@ -10,7 +10,7 @@
 | [`spoondrive open`](#spoondrive-open) | open the folder in the file manager |
 | [`spoondrive status`](#spoondrive-status) | show what is on and what is being read |
 | [`spoondrive up`, `down`](#spoondrive-up-and-down) | start and stop the drive |
-| [`spoondrive run`](#spoondrive-run) | keep the drive up in the foreground, for containers |
+| [`spoondrive run`](#spoondrive-run) | run the drive in this terminal, or in a container |
 | [`spoondrive folder`](#spoondrive-folder) | show or change where the libraries appear |
 | [`spoondrive cache`](#spoondrive-cache) | show, limit or delete the copies on this disk |
 | [`spoondrive log`](#spoondrive-log) | show recent events |
@@ -43,6 +43,7 @@ An address works in place of a name:
 | of a library, as the browser shows it | that library |
 | of a folder in a library | that folder, as `Site/Folder`. It is in `spoondrive status`, and not in `ls`, which has whole libraries |
 | a link made with Share or Copy link | the library or folder that it opens |
+| of your own OneDrive for work, `https://contoso-my.sharepoint.com/...` | its files. It is a server of its own, so a window opens for it once |
 | of a site or a page in it | its library, or the list to pick from when it has several |
 
 Put an address in quotes. It has characters that the shell would read as its own.
@@ -60,7 +61,7 @@ Opens a window of your default browser, waits until you are signed in and closes
 Chromium, such as Firefox, it takes Chrome, Edge, Chromium, Brave or Vivaldi instead. Up to 20 libraries are listed at once.
 Without an address the sign-in leads to the SharePoint of your company. For another one give its address: `spoondrive login
 contoso.sharepoint.com`, or `contoso` for short. When a sign-in ran out, the same command renews it, and programs that wait in
-the middle of a file read on.
+the middle of a file read on. Your company decides how long a sign-in lasts.
 
 | Option | What it does |
 |:---|:---|
@@ -76,7 +77,7 @@ Ctrl-C closes the window and leaves everything as it was.
 Deletes the sign-ins, the browser profile that was made for them, the list of libraries and the copies on this disk. The
 libraries leave the folder. Which ones were on stays noted, and the next sign-in brings them back.
 
-Who is signed in to several servers can sign out of one: `spoondrive logout contoso`. Its libraries leave the folder for good, and
+With several servers, an address signs out of only that one: `spoondrive logout contoso`. Its libraries leave the folder for good, and
 the browser profile stays, because the others need it.
 
 ## spoondrive ls
@@ -102,7 +103,7 @@ Design/Assets is on: ~/SharePoint/Design/Assets
 ```
 
 `on` starts the drive when it is down. `off` takes libraries out of the folder. A file that is open then can still be read to
-its end. Several names are all found first, and one that is wrong leaves everything as it was.
+its end. With several names, nothing changes unless all of them are found.
 
 ## spoondrive open
 
@@ -139,7 +140,7 @@ for each 2 MB.
 
 In a narrow terminal long names lose their middle, and then the columns leave that matter least.
 
-Two options are for programs that look after the drive. They print nothing when all is well:
+Two options are for programs that look after the drive. They print nothing when all is well, and the reason when it is not:
 
 | Option | It ends with 1 unless |
 |:---|:---|
@@ -150,14 +151,14 @@ Two options are for programs that look after the drive. They print nothing when 
 
 `up` starts the drive. With systemd it then also comes up each time you sign in to the computer, and again after a crash.
 `down` stops it and undoes that. While programs use the folder, `down` names them and changes nothing; `down --now` stops it
-under them. That is mostly the terminal itself, when it stands in the folder.
+under them. Most often it is the terminal itself, after a `cd` into the folder.
 
-A drive that hangs is started anew by systemd after a minute. `up` does so at once, also without systemd.
+A drive that hangs is restarted by systemd after a minute. `up` does so at once, also without systemd.
 
 ## spoondrive run
 
 ```sh
-spoondrive run --others --server contoso.sharepoint.com --cookie /etc/spoondrive/cookie finance/documents design/assets
+spoondrive run --others --server contoso.sharepoint.com --sign-in /etc/spoondrive/cookie finance/documents design/assets
 ```
 
 Keeps the drive up until Ctrl-C or SIGTERM, and prints what happens. It is what [containers](containers.md) run, and also for a
@@ -170,7 +171,7 @@ could mean stays on. Without names it stays with what `on` and `off` say.
 
 | Option | What it does |
 |:---|:---|
-| `--server ADDRESS`, `--cookie FILE` | sign in to this server with what is in the file: the output of `spoondrive login --print`, a request copied as cURL, or a Cookie header. A new one in the file is taken within seconds. SharePoint renews a sign-in that is used, and after a restart the renewed one goes on. After `spoondrive logout` it takes only a new one |
+| `--server ADDRESS`, `--sign-in FILE` | sign in to this server with what is in the file: the output of `spoondrive login --print`, a request copied as cURL, or a Cookie header. A new one in the file is taken within seconds. SharePoint renews a sign-in that is used, and after a restart the renewed one goes on. After `spoondrive logout` it takes only a new one |
 | `--none` | begin with no library on |
 | `--cache SIZE` | how much the copies may take, as with `spoondrive cache size` |
 | `--others` | let everybody on this computer read the folder, and not only who runs it. Without root, `/etc/fuse.conf` needs the line `user_allow_other` |

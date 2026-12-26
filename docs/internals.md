@@ -69,7 +69,7 @@ that.
 ## Copies
 
 Each piece is a file in `~/.cache/spoondrive/copies`, with a checksum. One that was damaged is fetched again. They are written
-after the program has its data, so a slow disk costs no time. When the disk is full, half of them leave.
+after the program has its data, so a slow disk costs no time. When the disk is full, half of them are deleted.
 
 ## Errors
 
@@ -82,11 +82,11 @@ What programs show when something cannot be read:
 | Permission denied | this account has no access |
 | Stale file handle | the file changed while it was read; open it again |
 | Read-only file system | something tried to change a file |
-| Transport endpoint is not connected | the drive crashed, and nothing starts it anew here: `spoondrive up` |
+| Transport endpoint is not connected | the drive crashed, and nothing restarts it here: `spoondrive up` |
 
 ## The service
 
-systemd starts it with `Type=notify` and hears from it every 2 seconds. A service that is silent for a minute is started anew, and so
+systemd starts it with `Type=notify` and hears from it every 2 seconds. A service that is silent for a minute is restarted, and so
 is one that crashes, up to 5 times in a minute. Without systemd it runs in the background until the computer is turned off.
 
 The new one takes the folder of the old one off the system first, which no program could use any more. Only one service runs for each
@@ -108,7 +108,7 @@ leaves there would otherwise be in the way of Docker and Kubernetes, which look 
 | `~/.local/state/spoondrive/sessions.json` | the cookies |
 | `~/.local/state/spoondrive/browser` | the browser profile. On WSL it is `%LOCALAPPDATA%\spoondrive\browser` on Windows, and for the Chromium of Ubuntu `~/snap/chromium/common/spoondrive` |
 | `~/.local/state/spoondrive/libraries.json` | the libraries that were found last |
-| `~/.local/state/spoondrive/given` | a sum of what `run --cookie` took last, and the server it was for |
+| `~/.local/state/spoondrive/given` | a sum of what `run --sign-in` took last, and the server it was for |
 | `~/.local/state/spoondrive/log` | the log, 2 MB of it at the most |
 | `~/.local/state/spoondrive/*lock` | keep two commands from writing at once, and two services from running |
 | `$XDG_RUNTIME_DIR/spoondrive/` | the socket on which the service listens. Without that folder it is beside the log |

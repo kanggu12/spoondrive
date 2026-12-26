@@ -69,7 +69,7 @@ docker run -d --name spoondrive --restart unless-stopped \
   --device /dev/fuse --cap-drop ALL --cap-add SYS_ADMIN --cap-add DAC_OVERRIDE --security-opt apparmor=unconfined \
   -v spoondrive:/data -v /srv/spoondrive:/mnt:rshared -v /etc/spoondrive:/etc/spoondrive:ro \
   ghcr.io/kanggu12/spoondrive \
-  run --others --server contoso.sharepoint.com --cookie /etc/spoondrive/cookie finance/documents design/assets
+  run --others --server contoso.sharepoint.com --sign-in /etc/spoondrive/cookie finance/documents design/assets
 ```
 
 `/etc/spoondrive/cookie` has the sign-in in it. This makes the file on a computer with a browser:
@@ -85,7 +85,7 @@ the file goes to `sign-in/cookie` beside it.
 
 ## Other containers
 
-One that starts after the drive needs nothing special: `-v /srv/spoondrive/SharePoint:/sharepoint:ro`. With the folder above it and
+A container that starts after the drive needs nothing special: `-v /srv/spoondrive/SharePoint:/sharepoint:ro`. With the folder above it and
 `rslave`, it also gets the libraries back after the drive was restarted:
 
 ```sh
@@ -103,7 +103,7 @@ services:
       - /srv/spoondrive:/mnt:ro,rslave
 ```
 
-## How it stands
+## Health and logs
 
 Docker shows the container as healthy when it is signed in and none of its libraries is missing. `docker logs spoondrive` says what
 happened, and `docker exec spoondrive spoondrive status` what is being read.
@@ -115,58 +115,58 @@ libraries through a volume claim.
 
 1. Sign in, and put the sign-in into a Secret:
 
-```sh
-kubectl create namespace spoondrive
-spoondrive login --print | kubectl create secret generic sharepoint --namespace spoondrive --from-file=cookie=/dev/stdin
-```
+   ```sh
+   kubectl create namespace spoondrive
+   spoondrive login --print | kubectl create secret generic sharepoint --namespace spoondrive --from-file=cookie=/dev/stdin
+   ```
 
    Without spoondrive on that computer, have [one of its scripts](install.md#a-server-without-a-screen) write `cookie`, and
    end the second line with `--from-file=cookie`.
 
 2. Say what to show, and to which namespaces, in `values.yaml`. These namespaces have to be there:
 
-```yaml
-server: contoso.sharepoint.com
-cookie:
-  existingSecret: sharepoint
-libraries:
-  - finance/documents
-  - design/assets
-claims: [apps]
-```
+   ```yaml
+   server: contoso.sharepoint.com
+   cookie:
+     existingSecret: sharepoint
+   libraries:
+     - finance/documents
+     - design/assets
+   claims: [apps]
+   ```
 
 3. Install it, and wait until every node has the libraries:
 
-```sh
-helm install spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version 0.1.0 --namespace spoondrive -f values.yaml
-kubectl rollout status --namespace spoondrive daemonset/spoondrive
-```
+   ```sh
+   helm install spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version 0.1.0 --namespace spoondrive -f values.yaml
+   kubectl rollout status --namespace spoondrive daemonset/spoondrive
+   ```
 
 4. Give a pod in `apps` the claim:
 
-```yaml
-spec:
-  containers:
-    - name: report
-      image: debian
-      command: [ls, /mnt/SharePoint/Finance/Documents]
-      volumeMounts:
-        - name: sharepoint
-          mountPath: /mnt
-          readOnly: true
-          mountPropagation: HostToContainer
-  volumes:
-    - name: sharepoint
-      persistentVolumeClaim:
-        claimName: spoondrive
-        readOnly: true
-```
+   ```yaml
+   spec:
+     containers:
+       - name: report
+         image: debian
+         command: [ls, /mnt/SharePoint/Finance/Documents]
+         volumeMounts:
+           - name: sharepoint
+             mountPath: /mnt
+             readOnly: true
+             mountPropagation: HostToContainer
+     volumes:
+       - name: sharepoint
+         persistentVolumeClaim:
+           claimName: spoondrive
+           readOnly: true
+   ```
 
 `HostToContainer` gives a pod that is running the libraries back when the drive was updated or restarted. A file that was open
 meanwhile has to be opened again. Kubernetes lets a pod with root that leaves out `readOnly` write into the folder on the node, and a
 file there keeps the drive from its next start.
 
-### A new sign-in
+### When the sign-in runs out
 
 When the sign-in runs out, the pods of the drive are not ready any more, and their log says so. Put a new one into the Secret.
 The nodes take it within two minutes, and nothing restarts:
@@ -176,7 +176,7 @@ spoondrive login --print | kubectl create secret generic sharepoint --namespace 
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-### A new release
+### Update
 
 ```sh
 helm upgrade spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version X.Y.Z --namespace spoondrive -f values.yaml
@@ -184,7 +184,7 @@ helm upgrade spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version X.Y.Z
 
 The nodes change one after the other. Programs that read get an error for a moment, and the libraries are back within seconds.
 
-### What it may do
+### Permissions
 
 Kubernetes lets only a privileged container show the node what it mounts, so the pods of the drive are privileged. Their namespace
 needs the label `pod-security.kubernetes.io/enforce=privileged` where the cluster enforces another level. The pods that read need
