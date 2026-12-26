@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +18,9 @@ import (
 
 // signInTime is how long a window waits for somebody. A second factor can take a while.
 const signInTime = 10 * time.Minute
+
+// few is how many libraries fit under the lines of a sign-in.
+const few = 20
 
 // login signs in and shows what can be opened.
 func (a *app) login(words []string) error {
@@ -66,7 +70,10 @@ func (a *app) login(words []string) error {
 		}
 		return nil
 	}
-	if len(found) > 0 {
+	if len(found) > few {
+		// Hundreds of lines would push everything above out of sight.
+		a.next("spoondrive ls WORDS")
+	} else if len(found) > 0 {
 		a.say("")
 		a.list(found, c)
 		a.next("spoondrive on NAME")
@@ -234,7 +241,9 @@ func (a *app) server(host string) *sharepoint.Server {
 // sites did not answer it returns the others with the error.
 func (a *app) search(host string) ([]config.Known, error) {
 	s := a.server(host)
-	all, err := s.Discover(a.ctx)
+	all, err := s.Discover(a.ctx, func(done, of int) {
+		a.wait("Libraries", fmt.Sprintf("looking in site %d of %d", done, of))
+	})
 	if errors.Is(err, drive.ErrSignedOut) {
 		return nil, a.signedOut(host)
 	}

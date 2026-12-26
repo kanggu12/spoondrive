@@ -111,6 +111,9 @@ func (a *app) ls(words []string) error {
 		return wrong("spoondrive ls", "no library has %q in its name", strings.Join(words, " "))
 	}
 	a.list(all, c)
+	if len(words) == 0 && len(all) > few && a.live {
+		a.next("spoondrive ls WORDS")
+	}
 	return nil
 }
 

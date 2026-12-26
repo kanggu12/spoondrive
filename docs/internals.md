@@ -46,6 +46,9 @@ out with it until there is a new one.
 SharePoint sends names with `[`, `]` and letters outside ASCII as they are, against the standard, and strict readers drop them
 without a word. spoondrive reads the listing as text and keeps them.
 
+Every library has a folder `Forms` with its own pages. The server marks it as hidden, the web does not show it, and neither does
+spoondrive.
+
 ## Versions
 
 A file that changes on SharePoint gets another inode number, as if it had been replaced here. A program that has the old one open

@@ -54,7 +54,8 @@ $ spoondrive login
   Libraries  14 in 6 sites
 ```
 
-Opens a window, waits until you are signed in, closes it and lists the libraries. Without an address the sign-in leads to the
+Opens a window of your default browser, waits until you are signed in and closes it. When the default browser is not built on
+Chromium, such as Firefox, it takes Chrome, Edge, Chromium or Brave instead. Up to 20 libraries are listed at once. Without an address the sign-in leads to the
 SharePoint of your company. For another one give its address: `spoondrive login contoso.sharepoint.com`, or `contoso` for
 short. When a sign-in ran out, the same command renews it, and programs that wait in the middle of a file read on.
 
@@ -81,8 +82,9 @@ $ spoondrive ls finance
 ```
 
 With words, only libraries with all of them in their names. The list is up to 10 minutes old; `--refresh` asks SharePoint now.
-`--json` prints it for programs. A library that the search of SharePoint does not know is missing here, and `on` takes its
-address.
+`--json` prints it for programs. A large company has hundreds of sites, and asking all of them takes some seconds. Libraries that
+sites and Teams keep for themselves are left out. One that the search of SharePoint does not know is missing here too, and `on`
+takes its address.
 
 ## spoondrive on and off
 

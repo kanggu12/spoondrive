@@ -55,7 +55,7 @@ func newPerson(t *testing.T) *person {
 	t.Helper()
 	// Each has a home of its own, and most of the time is spent waiting.
 	t.Parallel()
-	fake := fakepoint.New().Sample()
+	fake := fakepoint.New().Sample().Abroad()
 	p := &person{T: t, home: t.TempDir(), fake: fake, web: httptest.NewServer(fake)}
 	p.host = p.web.URL
 	t.Cleanup(func() {

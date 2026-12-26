@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
@@ -20,7 +21,7 @@ const docs = "/sites/finance/Shared Documents"
 // start runs a fake server and signs in to it.
 func start(t *testing.T) (*fakepoint.Server, *Server, *Sessions) {
 	t.Helper()
-	fake := fakepoint.New().Sample()
+	fake := fakepoint.New().Sample().Abroad()
 	web := httptest.NewServer(fake)
 	t.Cleanup(web.Close)
 	s := &Sessions{Path: filepath.Join(t.TempDir(), "sessions.json")}
@@ -186,7 +187,13 @@ func TestFewRequestsAtOnce(t *testing.T) {
 func TestDiscover(t *testing.T) {
 	fake, c, _ := start(t)
 	fake.Close("/sites/hr", true)
-	all, err := c.Discover(context.Background())
+	last := 0
+	all, err := c.Discover(context.Background(), func(done, of int) {
+		if done != last+1 || of != 4 {
+			t.Errorf("%d of %d after %d", done, of, last)
+		}
+		last = done
+	})
 	// The closed site is told about, and does not hide the others.
 	if !errors.Is(err, drive.ErrDenied) {
 		t.Errorf("the closed site: %v", err)
@@ -201,6 +208,36 @@ func TestDiscover(t *testing.T) {
 	me, err := c.Me(context.Background(), "")
 	if err != nil || me.Name != fakepoint.Person || me.Email != fakepoint.Email {
 		t.Errorf("%+v %v", me, err)
+	}
+}
+
+func TestALargeCompany(t *testing.T) {
+	fake, c, _ := start(t)
+	for i := range 2*page + 7 {
+		web := fmt.Sprintf("/sites/s%04d", i)
+		fake.Library(web, web, web+"/Shared Documents", "Documents")
+	}
+	sites, err := c.Sites(context.Background())
+	if err != nil || len(sites) != 2*page+7+4 {
+		t.Errorf("%d sites, %v", len(sites), err)
+	}
+}
+
+func TestFormsStaysHidden(t *testing.T) {
+	fake, c, _ := start(t)
+	// Somebody's own folder of that name is not marked, but the fake marks by name. So only the
+	// one that every library has is looked at here.
+	fake.Put(docs+"/Formsheet/a.txt", fakepoint.File{Data: []byte("a")})
+	entries, err := c.Files(docs, "/sites/finance").List(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name)
+	}
+	if slices.Contains(names, "Forms") || !slices.Contains(names, "Formsheet") {
+		t.Errorf("got %q", names)
 	}
 }
 

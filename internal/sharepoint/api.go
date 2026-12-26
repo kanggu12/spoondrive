@@ -82,38 +82,50 @@ func Try(ctx context.Context, host, cookie, version string) (Person, error) {
 	return p, err
 }
 
+// page is how many sites the search sends at once, which is the most that it does.
+const page = 500
+
 // Sites returns the sites that the search knows, as their titles and paths on the server.
 func (c *Server) Sites(ctx context.Context) (map[string]string, error) {
-	var found struct {
-		PrimaryQueryResult struct {
-			RelevantResults struct {
-				Table struct {
-					Rows []struct {
-						Cells []struct{ Key, Value string }
+	sites := map[string]string{}
+	for start := 0; ; {
+		var found struct {
+			PrimaryQueryResult struct {
+				RelevantResults struct {
+					TotalRows int
+					Table     struct {
+						Rows []struct {
+							Cells []struct{ Key, Value string }
+						}
 					}
 				}
 			}
 		}
-	}
-	const q = "/_api/search/query?querytext='contentclass:STS_Site'&selectproperties='Title,Path'&rowlimit=500&trimduplicates=false"
-	if err := c.get(ctx, "", q, &found); err != nil {
-		return nil, err
-	}
-	sites := map[string]string{}
-	for _, row := range found.PrimaryQueryResult.RelevantResults.Table.Rows {
-		cell := map[string]string{}
-		for _, x := range row.Cells {
-			cell[x.Key] = x.Value
+		q := fmt.Sprintf("/_api/search/query?querytext='contentclass:STS_Site'&selectproperties='Title,Path'"+
+			"&rowlimit=%d&startrow=%d&trimduplicates=false", page, start)
+		if err := c.get(ctx, "", q, &found); err != nil {
+			return nil, err
 		}
-		u, err := url.Parse(cell["Path"])
-		// The search also finds the OneDrive of other people and sites on the server's other
-		// names, which this cookie does not open.
-		if err != nil || !strings.EqualFold(u.Scheme+"://"+u.Host, c.Host) || strings.HasPrefix(u.Path, "/personal/") {
-			continue
+		got := found.PrimaryQueryResult.RelevantResults
+		for _, row := range got.Table.Rows {
+			cell := map[string]string{}
+			for _, x := range row.Cells {
+				cell[x.Key] = x.Value
+			}
+			u, err := url.Parse(cell["Path"])
+			// The search also finds the OneDrive of other people and sites on the server's other
+			// names, which this cookie does not open.
+			if err != nil || !strings.EqualFold(u.Scheme+"://"+u.Host, c.Host) || strings.HasPrefix(u.Path, "/personal/") {
+				continue
+			}
+			sites[strings.TrimRight(u.Path, "/")] = cell["Title"]
 		}
-		sites[strings.TrimRight(u.Path, "/")] = cell["Title"]
+		// A large company has more than one page of them.
+		start += len(got.Table.Rows)
+		if len(got.Table.Rows) == 0 || start >= got.TotalRows {
+			return sites, nil
+		}
 	}
-	return sites, nil
 }
 
 // Libraries returns the document libraries of a site.
@@ -135,8 +147,8 @@ func (c *Server) Libraries(ctx context.Context, web, title string) ([]Found, err
 	var all []Found
 	for _, l := range lists.Value {
 		root := path.Clean("/" + l.RootFolder.ServerRelativeUrl)
-		// Every site has these for its own pages, and nobody keeps files in them.
-		if name := path.Base(root); name == "SiteAssets" || name == "Style Library" || name == "FormServerTemplates" {
+		// Sites and Teams have these for themselves, and nobody keeps files in them.
+		if slices.Contains([]string{"SiteAssets", "Style Library", "FormServerTemplates", "Teams Wiki Data"}, path.Base(root)) {
 			continue
 		}
 		all = append(all, Found{Site: title, Title: l.Title, Web: web, Root: root, Items: l.ItemCount, Changed: l.LastItemModifiedDate})
@@ -145,8 +157,9 @@ func (c *Server) Libraries(ctx context.Context, web, title string) ([]Found, err
 }
 
 // Discover returns the libraries of all sites that the search knows. A site that does not answer
-// is left out, and the error says so next to those that did.
-func (c *Server) Discover(ctx context.Context) ([]Found, error) {
+// is left out, and the error says so next to those that did. progress hears how many sites
+// answered, one call at a time.
+func (c *Server) Discover(ctx context.Context, progress func(done, of int)) ([]Found, error) {
 	sites, err := c.Sites(ctx)
 	if err != nil {
 		return nil, err
@@ -155,6 +168,7 @@ func (c *Server) Discover(ctx context.Context) ([]Found, error) {
 		mu   sync.Mutex
 		all  []Found
 		errs []error
+		done int
 		wait sync.WaitGroup
 	)
 	for web, title := range sites {
@@ -167,6 +181,8 @@ func (c *Server) Discover(ctx context.Context) ([]Found, error) {
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", title, err))
 			}
+			done++
+			progress(done, len(sites))
 		})
 	}
 	wait.Wait()

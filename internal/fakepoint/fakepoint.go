@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -79,7 +80,6 @@ func (s *Server) Sample() *Server {
 		{"/sites/design", "Design", "/sites/design/Shared Documents", "Documents"},
 		{"/sites/design", "Design", "/sites/design/Assets", "Assets"},
 		{"/sites/hr", "People & Culture", "/sites/hr/Shared Documents", "Documents"},
-		{"/sites/seoul", "서울 사무소", "/sites/seoul/Shared Documents", "문서"},
 	} {
 		s.Library(l.web, l.title, l.root, l.name)
 	}
@@ -87,13 +87,20 @@ func (s *Server) Sample() *Server {
 	s.Put(docs+"/2026 budget.xlsx", File{Size: 88 << 20, Modified: day})
 	s.Put(docs+"/Notes.txt", File{Data: []byte("The budget is due on Friday.\n"), Modified: day})
 	s.Put(docs+"/Quarter 3/[draft] plan #2 100%.docx", File{Size: 3<<20 + 17, Modified: day.AddDate(0, -2, 0)})
-	s.Put(docs+"/Quarter 3/보고서 최종.pdf", File{Size: 5<<20 + 1, Modified: day.AddDate(0, -1, 0)})
 	s.Put(docs+"/Quarter 4/empty.csv", File{Data: []byte{}, Modified: day})
 	s.Put("/sites/finance/Reports/2025.pdf", File{Size: 1 << 20, Modified: day.AddDate(-1, 0, 0)})
 	s.Put("/sites/design/Assets/film.mp4", File{Size: 240 << 20, Modified: day.AddDate(0, 0, -3)})
 	s.Put("/sites/design/Shared Documents/Logo.svg", File{Data: []byte("<svg/>"), Modified: day})
 	s.Put("/sites/hr/Shared Documents/Holidays.pdf", File{Size: 300 << 10, Modified: day})
+	return s
+}
+
+// Abroad adds names outside ASCII, for the tests.
+func (s *Server) Abroad() *Server {
+	day := time.Date(2026, 12, 19, 14, 2, 0, 0, time.UTC)
+	s.Library("/sites/seoul", "서울 사무소", "/sites/seoul/Shared Documents", "문서")
 	s.Put("/sites/seoul/Shared Documents/회의록.txt", File{Data: []byte("안녕하세요\n"), Modified: day})
+	s.Put("/sites/finance/Shared Documents/Quarter 3/보고서 최종.pdf", File{Size: 5<<20 + 1, Modified: day.AddDate(0, -1, 0)})
 	return s
 }
 
@@ -354,16 +361,28 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, p string) {
 			all = append(all, map[string]any{"Title": title, "ItemCount": n, "LastItemModifiedDate": last,
 				"RootFolder": map[string]any{"ServerRelativeUrl": root}})
 		}
-		all = append(all, map[string]any{"Title": "Site Assets", "RootFolder": map[string]any{"ServerRelativeUrl": web + "/SiteAssets"}})
+		// What every site has beside its own.
+		for _, name := range []string{"SiteAssets", "Teams Wiki Data"} {
+			all = append(all, map[string]any{"Title": name, "RootFolder": map[string]any{"ServerRelativeUrl": web + "/" + name}})
+		}
 		answer(map[string]any{"value": all})
 	case "search/query":
-		var rows []any
-		for web, title := range s.sites {
+		// Like the real one it sends no more than 500 at once, or fewer when asked for fewer.
+		limit, _ := strconv.Atoi(r.URL.Query().Get("rowlimit"))
+		start, _ := strconv.Atoi(r.URL.Query().Get("startrow"))
+		webs := slices.Sorted(maps.Keys(s.sites))
+		total := len(webs)
+		webs = webs[min(start, total):]
+		webs = webs[:min(limit, 500, len(webs))]
+		rows := []any{}
+		for _, web := range webs {
+			title := s.sites[web]
 			rows = append(rows, map[string]any{"Cells": []any{
 				map[string]any{"Key": "Title", "Value": title},
 				map[string]any{"Key": "Path", "Value": "http://" + r.Host + web}}})
 		}
-		answer(map[string]any{"PrimaryQueryResult": map[string]any{"RelevantResults": map[string]any{"Table": map[string]any{"Rows": rows}}}})
+		answer(map[string]any{"PrimaryQueryResult": map[string]any{"RelevantResults": map[string]any{
+			"TotalRows": total, "Table": map[string]any{"Rows": rows}}}})
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -403,11 +422,14 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, p string) {
 	slices.Sort(files)
 	w.Header().Set("Content-Type", "text/xml")
 	w.WriteHeader(http.StatusMultiStatus)
-	fmt.Fprint(w, `<?xml version="1.0" encoding="utf-8" ?><D:multistatus xmlns:D="DAV:">`)
+	fmt.Fprint(w, `<?xml version="1.0" encoding="utf-8" ?><D:multistatus xmlns:D="DAV:" xmlns:Z="urn:schemas-microsoft-com:">`)
 	one := func(at string, folder bool, f *File) {
 		fmt.Fprintf(w, `<D:response><D:href>http://%s%s</D:href><D:propstat><D:prop>`, r.Host, halfEscaped(at))
 		if folder {
 			fmt.Fprint(w, `<D:resourcetype><D:collection/></D:resourcetype>`)
+			if path.Base(at) == "Forms" {
+				fmt.Fprint(w, `<Z:Win32FileAttributes>00000012</Z:Win32FileAttributes>`)
+			}
 		} else {
 			fmt.Fprintf(w, `<D:resourcetype/><D:getcontentlength>%d</D:getcontentlength><D:getlastmodified>%s</D:getlastmodified><D:getetag>%s</D:getetag>`,
 				f.Size, f.Modified.UTC().Format(http.TimeFormat), strings.ReplaceAll(f.etag(at), `"`, "&quot;"))
@@ -415,6 +437,9 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, p string) {
 		fmt.Fprint(w, `</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`)
 	}
 	one(p, true, nil)
+	if _, is := s.libs[p]; is {
+		folders[p+"/Forms"] = true
+	}
 	for f := range folders {
 		one(f, true, nil)
 	}

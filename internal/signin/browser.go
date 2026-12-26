@@ -63,7 +63,10 @@ func Find(given string) (Browser, error) {
 	}
 	if OnWSL() {
 		// The browsers of Windows know the account that Windows itself is signed in with, and
-		// their windows look like all others there.
+		// their windows look like all others there. The default one comes first.
+		if b, ok := windowsDefault(); ok {
+			return b, nil
+		}
 		for _, b := range []Browser{
 			{"Microsoft Edge", "/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", true},
 			{"Microsoft Edge", "/mnt/c/Program Files/Microsoft/Edge/Application/msedge.exe", true},
@@ -90,11 +93,68 @@ func Find(given string) (Browser, error) {
 	// The one that a person uses every day comes first, if it is one of these.
 	if out, err := exec.Command("xdg-settings", "get", "default-web-browser").Output(); err == nil {
 		mine := strings.TrimSuffix(strings.TrimSpace(string(out)), ".desktop")
+		// A snap puts its own name in front: chromium_chromium.
+		mine = mine[strings.LastIndexByte(mine, '_')+1:]
 		if i := slices.IndexFunc(all, func(b Browser) bool { return filepath.Base(b.Path) == mine }); i > 0 {
 			return all[i], nil
 		}
 	}
 	return all[0], nil
+}
+
+// onWindows are the browsers by the names of their programs on Windows.
+var onWindows = map[string]string{
+	"msedge.exe":  "Microsoft Edge",
+	"chrome.exe":  "Google Chrome",
+	"brave.exe":   "Brave",
+	"vivaldi.exe": "Vivaldi",
+}
+
+// windowsDefault returns the browser that Windows opens web pages with, when it can be used here.
+func windowsDefault() (Browser, bool) {
+	const reg = "/mnt/c/Windows/System32/reg.exe"
+	ask := func(args ...string) string {
+		c := exec.Command(reg, append([]string{"query"}, args...)...)
+		c.Dir = "/mnt/c"
+		out, _ := c.Output()
+		return string(out)
+	}
+	kind := value(ask(`HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice`, "/v", "ProgId"))
+	if kind == "" {
+		return Browser{}, false
+	}
+	path := program(value(ask(`HKCR\`+kind+`\shell\open\command`, "/ve")))
+	name := onWindows[strings.ToLower(path[strings.LastIndexByte(path, '\\')+1:])]
+	if name == "" {
+		return Browser{}, false
+	}
+	at, err := exec.Command("wslpath", "-u", path).Output()
+	if err != nil {
+		return Browser{}, false
+	}
+	b := Browser{Name: name, Path: strings.TrimSpace(string(at)), Windows: true}
+	_, err = os.Stat(b.Path)
+	return b, err == nil
+}
+
+// value takes the value out of what reg.exe says: a line with a name, a type and the value.
+func value(said string) string {
+	for line := range strings.Lines(said) {
+		if _, v, found := strings.Cut(line, "REG_SZ"); found {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// program takes the path of the program out of a command: "C:\...\chrome.exe" --single-argument %1
+func program(command string) string {
+	if rest, quoted := strings.CutPrefix(command, `"`); quoted {
+		path, _, _ := strings.Cut(rest, `"`)
+		return path
+	}
+	path, _, _ := strings.Cut(command, " ")
+	return path
 }
 
 // Profiles returns the folder for the profile of a browser. want is where it goes by itself.

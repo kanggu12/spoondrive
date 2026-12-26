@@ -35,6 +35,24 @@ func TestSessionsAreThoseOfTheWantedServer(t *testing.T) {
 	}
 }
 
+func TestWhatWindowsSaysAboutItsBrowser(t *testing.T) {
+	// As reg.exe writes it.
+	kind := "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice\r\n    ProgId    REG_SZ    ChromeHTML\r\n\r\n"
+	if got := value(kind); got != "ChromeHTML" {
+		t.Errorf("%q", got)
+	}
+	command := "\r\nHKEY_CLASSES_ROOT\\ChromeHTML\\shell\\open\\command\r\n    (Default)    REG_SZ    \"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --single-argument %1\r\n\r\n"
+	if got := program(value(command)); got != `C:\Program Files\Google\Chrome\Application\chrome.exe` {
+		t.Errorf("%q", got)
+	}
+	if got := program(`C:\b\brave.exe --single-argument %1`); got != `C:\b\brave.exe` {
+		t.Errorf("%q", got)
+	}
+	if got := program(value("ERROR: The system was unable to find the specified registry key or value.\r\n")); got != "" {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestForgetDeletesOnlyItsOwn(t *testing.T) {
 	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
 		t.Skip("deletes folders: scripts/throwaway.sh runs it")

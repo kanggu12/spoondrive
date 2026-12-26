@@ -40,7 +40,7 @@ go install github.com/kanggu12/spoondrive/cmd/spoondrive@latest
 
 ## WSL
 
-On WSL 2 everything runs in Linux but the sign-in, which opens a window of Edge or Chrome on Windows. `spoondrive open` shows
+On WSL 2 everything runs in Linux but the sign-in, which opens a window of your default browser on Windows, or of Edge or Chrome when that one cannot be used. `spoondrive open` shows
 the folder in the Explorer, and other programs of Windows find it under `\\wsl.localhost\` with the name of the distribution.
 
 The drive comes up by itself when systemd is on, as it is in new installations of Ubuntu. Otherwise add this to `/etc/wsl.conf`

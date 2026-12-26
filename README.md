@@ -50,9 +50,9 @@ There are packages for Debian, Ubuntu, Fedora and their relatives as well: [Inst
 
 ## What it does
 
-- **Signs in like you do.** The window is your Chrome, Edge, Chromium or Brave with a profile of its own. Passwords, second
-  factors and company sign-in pages work as always, and spoondrive never sees what you type. On WSL it is a browser of
-  Windows.
+- **Signs in like you do.** The window is your default browser when that is Chrome, Edge, Chromium or Brave, and otherwise one
+  of these, with a profile of its own. Passwords, second factors and company sign-in pages work as always, and spoondrive never
+  sees what you type. On WSL it is the browser of Windows.
 - **Finds your libraries.** `spoondrive ls` lists every library of every site you can open, with the number of files and the
   last change. Links for sharing and addresses out of the browser work as names.
 - **One folder for all.** Everything is in `~/SharePoint/Site/Library`. `on` and `off` make a library appear and disappear

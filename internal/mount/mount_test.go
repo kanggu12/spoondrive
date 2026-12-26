@@ -43,7 +43,7 @@ func setup(t *testing.T) (string, *Mount, *fakepoint.Server, []Library) {
 	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
 		t.Skip("mounts a folder: scripts/throwaway.sh runs it")
 	}
-	fake := fakepoint.New().Sample()
+	fake := fakepoint.New().Sample().Abroad()
 	web := httptest.NewServer(fake)
 	t.Cleanup(web.Close)
 	s := &sharepoint.Sessions{}

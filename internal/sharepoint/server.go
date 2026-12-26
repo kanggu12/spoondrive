@@ -342,9 +342,13 @@ func (c *Server) Files(root, web string) *Files {
 	return &Files{server: c, root: root, web: escape(strings.TrimRight(web, "/"))}
 }
 
-// question asks for the four things a file manager shows, and no more.
+// question asks for the four things a file manager shows, and for what Windows would hide.
 const question = `<?xml version="1.0" encoding="utf-8"?><propfind xmlns="DAV:"><prop>` +
-	`<resourcetype/><getcontentlength/><getlastmodified/><getetag/></prop></propfind>`
+	`<resourcetype/><getcontentlength/><getlastmodified/><getetag/>` +
+	`<Win32FileAttributes xmlns="urn:schemas-microsoft-com:"/></prop></propfind>`
+
+// hidden is the bit of the attributes of Windows for what is not shown.
+const hidden = 0x2
 
 // multistatus is the part of a WebDAV listing that is used.
 type multistatus struct {
@@ -355,6 +359,9 @@ type multistatus struct {
 			Size     int64     `xml:"DAV: prop>getcontentlength"`
 			Modified string    `xml:"DAV: prop>getlastmodified"`
 			ETag     string    `xml:"DAV: prop>getetag"`
+			// Attributes is a number in hexadecimal digits. It has a namespace of its own, which a
+			// path like this one cannot say, so none is asked for.
+			Attributes string `xml:"prop>Win32FileAttributes"`
 		} `xml:"DAV: propstat"`
 	} `xml:"DAV: response"`
 }
@@ -381,7 +388,7 @@ func (l *Files) List(ctx context.Context, folder string) ([]drive.Entry, error) 
 		if !strings.EqualFold(path.Dir(p), at) {
 			continue
 		}
-		e := drive.Entry{Name: path.Base(p)}
+		e, attributes := drive.Entry{Name: path.Base(p)}, uint64(0)
 		// Found and missing properties come in blocks of their own, and the missing ones are empty.
 		for _, props := range r.Props {
 			e.Folder = e.Folder || props.Folder != nil
@@ -392,6 +399,14 @@ func (l *Files) List(ctx context.Context, folder string) ([]drive.Entry, error) 
 			if props.ETag != "" {
 				e.ETag = props.ETag
 			}
+			if n, err := strconv.ParseUint(props.Attributes, 16, 32); err == nil {
+				attributes |= n
+			}
+		}
+		// Every library has a folder "Forms" with its own pages, marked like this. The web does not
+		// show it, and most of what is in it cannot be read.
+		if e.Folder && attributes&hidden != 0 {
+			continue
 		}
 		entries = append(entries, e)
 	}
