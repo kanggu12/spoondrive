@@ -139,7 +139,8 @@ func (a *app) showLibraries(st service.Status) {
 	var rows [][]cell
 	for _, l := range st.Libraries {
 		speed := ""
-		if l.Pace.Speed > 0 {
+		// The average still has what came before a sign-in ran out, and would speak against the state.
+		if l.State == service.Reading {
 			speed = bytes(l.Pace.Speed) + "/s"
 		}
 		rows = append(rows, []cell{{l.Name, plain}, {l.State, colours[l.State]}, {speed, plain}})
