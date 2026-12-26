@@ -166,6 +166,9 @@ func real(folder string) string {
 	return folder
 }
 
+// ErrFiles means that a folder has something in it that the drive would hide.
+var ErrFiles = errors.New("the folder has files in it")
+
 // Usable finds out whether a folder can be used: it is not there yet, or empty, or ours already.
 func Usable(folder string) error {
 	switch at := On(folder); at {
@@ -184,7 +187,7 @@ func Usable(folder string) error {
 	}
 	// The files in it would be hidden for as long as the drive is on.
 	if len(entries) > 0 {
-		return fmt.Errorf("%s has files in it", folder)
+		return fmt.Errorf("%s: %w", folder, ErrFiles)
 	}
 	return nil
 }

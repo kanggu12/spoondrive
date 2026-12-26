@@ -446,7 +446,8 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, p string) {
 			files = append(files, f)
 		}
 	}
-	if _, is := s.libs[p]; !is && len(folders)+len(files) == 0 {
+	file := s.files[p]
+	if _, is := s.libs[p]; !is && file == nil && len(folders)+len(files) == 0 {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -467,7 +468,8 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, p string) {
 		}
 		fmt.Fprint(w, `</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`)
 	}
-	one(p, true, nil)
+	// A file is alone in its own listing.
+	one(p, file == nil, file)
 	if _, is := s.libs[p]; is {
 		folders[p+"/Forms"] = true
 	}

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -199,7 +200,7 @@ func TestSignInRunsOutAndComesBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	// No browser is here, as on a server, and somebody who is signed in misses none.
-	p.want(0, "Everything is in place", "doctor")
+	p.want(0, "No problems found", "doctor")
 	p.fake.SignOut()
 	if _, err := os.ReadDir(p.file("Finance/Documents/Quarter 3")); err == nil || !strings.Contains(err.Error(), "key has expired") {
 		t.Errorf("signed out: %v", err)
@@ -250,7 +251,7 @@ func TestNetworkGoesAndComesBack(t *testing.T) {
 		read <- len(got)
 	}()
 	p.soon("the status says that there is no answer", func() bool { return p.status().Accounts[0].State == service.Offline })
-	p.want(0, "What was read before opens", "status")
+	p.want(0, "Files already on this disk still open", "status")
 	if got, err := os.ReadFile(p.file("Finance/Documents/Quarter 3/보고서 최종.pdf")); err != nil || !bytes.Equal(got, want) {
 		t.Errorf("a file that was read before: %v", err)
 	}
@@ -331,7 +332,7 @@ func TestLogoutLeavesNothing(t *testing.T) {
 		os.WriteFile(state+"/.new-1", []byte("FedAuth"), 0o600), os.WriteFile(copies+"/00-is-mine", nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	p.want(0, "of copies are deleted", "logout")
+	p.want(0, "of copies from this disk", "logout")
 	data, err := os.ReadFile(state + "/sessions.json")
 	if err != nil || bytes.Contains(data, []byte("FedAuth")) {
 		t.Errorf("the sign-ins: %s %v", data, err)
@@ -517,7 +518,7 @@ func TestLogoutAfterSomethingWentWrong(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.soon("copies", func() bool { return p.status().Copies.Bytes >= 88<<20 })
-	p.want(0, "88 MB of copies are deleted", "logout")
+	p.want(0, "Deleted 88 MB of copies", "logout")
 	p.want(0, "signed out", "status")
 	if e, err := os.ReadDir(p.file("")); err != nil || len(e) != 0 {
 		t.Errorf("still in the folder: %v %v", e, err)
@@ -563,4 +564,114 @@ func TestOnlyOneService(t *testing.T) {
 	if n := len(p.services()); n != 1 {
 		t.Errorf("%d services", n)
 	}
+}
+
+func TestWordsWithoutQuotes(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.fake.Library("/sites/culture", "Culture", "/sites/culture/Shared Documents", "Documents")
+	p.want(0, "Culture/Documents", "ls", "--refresh")
+	// One name of several words, and not the site Culture as well.
+	p.want(0, "People & Culture/Documents is on", "on", "People", "&", "Culture")
+	if st := p.status(); len(st.Libraries) != 1 {
+		t.Errorf("%+v", st.Libraries)
+	}
+	p.want(0, "is on", "on", "finance/doc", "finance/rep", "culture/doc")
+	if st := p.status(); len(st.Libraries) != 4 {
+		t.Errorf("%+v", st.Libraries)
+	}
+	p.want(0, "People & Culture/Documents is off", "off", "people", "&", "culture")
+	p.want(0, "Finance/Documents is off", "off", p.host+"/sites/finance/Shared%20Documents")
+	if st := p.status(); len(st.Libraries) != 2 {
+		t.Errorf("%+v", st.Libraries)
+	}
+}
+
+// TestWaysOut follows what the commands say to do next, until it works.
+func TestWaysOut(t *testing.T) {
+	p := newPerson(t)
+	p.want(2, "Try: spoondrive login\n", "login", "minji@contoso.com")
+	p.want(2, "Try: spoondrive on finance/doc", "login", "finance/doc")
+	p.want(1, "Firefox cannot be used", "login", p.host, "--browser", "/usr/bin/firefox")
+	p.want(2, "Try: spoondrive help on", "help", "mount")
+	p.signIn()
+	// An older tool had its files in the same place.
+	os.MkdirAll(p.file(""), 0o755)
+	os.WriteFile(p.file("mine.txt"), []byte("x"), 0o600)
+	out := p.want(1, "Finance/Documents is on, but ~/SharePoint has files in it", "on", "finance/doc")
+	_, try, _ := strings.Cut(out, "Try: spoondrive folder ")
+	p.want(0, "is now", "folder", strings.TrimSpace(try))
+	p.want(0, "is up", "up")
+	if _, err := os.ReadFile(p.file("Online/Finance/Documents/Notes.txt")); err != nil {
+		t.Error(err)
+	}
+	if data, err := os.ReadFile(p.file("mine.txt")); string(data) != "x" {
+		t.Errorf("a file of the person: %q %v", data, err)
+	}
+	p.want(2, "has no unit. Write 10G or 10M", "cache", "size", "10")
+	p.want(0, "up to 20 GB", "cache", "size", "20", "G")
+	// The page of a library with a file open in it means the folder that the file is in.
+	p.want(0, "Finance/Quarter 4 is on", "on", p.host+"/sites/finance/Shared%20Documents/Forms/AllItems.aspx?id=%2Fsites%2Ffinance%2FShared%20Documents%2FQuarter%204%2Fempty.csv&parent=x")
+	p.want(1, "no library is called", "on", "zzz")
+	// Nobody has to sign in anew because the network is gone.
+	cookie := p.fake.SignIn()
+	p.web.Close()
+	c := p.command("login", p.host, "--stdin")
+	c.Stdin = strings.NewReader("FedAuth=" + cookie)
+	if out, err := c.CombinedOutput(); err == nil || c.ProcessState.ExitCode() != 1 || !strings.Contains(string(out), "does not answer") {
+		t.Errorf("%v %s", err, out)
+	}
+}
+
+func TestTwoCompanies(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	first := p.host
+	other := fakepoint.New().Sample()
+	web := httptest.NewServer(other)
+	t.Cleanup(web.Close)
+	p.host, p.fake = web.URL, other
+	p.signIn()
+	p.want(0, "is on", "on", web.URL+"/sites/design/Assets")
+	p.want(1, "nobody is signed in to", "logout", "contoso")
+	p.want(0, "Signed out of", "logout", web.URL)
+	st := p.status()
+	if len(st.Accounts) != 1 || st.Accounts[0].Host != first || st.Accounts[0].State != service.Good || len(st.Libraries) != 1 {
+		t.Errorf("%+v", st)
+	}
+	if _, err := os.ReadFile(p.file("Finance/Documents/Notes.txt")); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestTwoShells has one with folders of its own in the environment, and one without them.
+func TestTwoShells(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	c := p.command("status")
+	c.Env = slices.DeleteFunc(c.Env, func(v string) bool { return strings.HasPrefix(v, "XDG_RUNTIME_DIR=") })
+	if out, err := c.CombinedOutput(); err != nil || strings.Contains(string(out), "down") {
+		t.Errorf("%v %s", err, out)
+	}
+	c = p.command("down")
+	c.Env = slices.DeleteFunc(c.Env, func(v string) bool { return strings.HasPrefix(v, "XDG_RUNTIME_DIR=") })
+	if out, err := c.CombinedOutput(); err != nil || len(p.services()) != 0 {
+		t.Errorf("%v %s", err, out)
+	}
+}
+
+// TestDownInItsOwnFolder is typed in a shell that stands in the folder.
+func TestDownInItsOwnFolder(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	c := exec.Command("sh", "-c", program+" down; echo ended")
+	c.Dir, c.Env = p.file("Finance/Documents"), p.command().Env
+	out, _ := c.CombinedOutput()
+	if !strings.Contains(string(out), ", this terminal") || !strings.Contains(string(out), "Try: cd && spoondrive down") || strings.Contains(string(out), "spoondrive (") {
+		t.Errorf("%s", out)
+	}
+	p.want(0, "is down", "down")
 }

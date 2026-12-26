@@ -90,6 +90,17 @@ func (b *blocks) get(k blockKey, wanted bool) *block {
 	return n
 }
 
+// arrived counts the time of a block from now on. It may have been on its way for longer than all
+// others are here, and would be the first to go before anybody has read it.
+func (b *blocks) arrived(n *block) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if e := b.byKey[n.key]; e != nil && e.Value.(*block) == n {
+		n.used = time.Now()
+		b.order.MoveToFront(e)
+	}
+}
+
 // makeRoom drops what was used longest ago. mu is held.
 func (b *blocks) makeRoom() {
 	used := b.order.Len() - b.early()
@@ -191,6 +202,7 @@ func (b *blocks) fetch(n *block) {
 	if err == nil {
 		// Before the reader goes on, so that the status is never behind what a program has.
 		b.activity.got(n.key, want, true)
+		b.arrived(n)
 	}
 	close(n.done)
 	if err == nil {

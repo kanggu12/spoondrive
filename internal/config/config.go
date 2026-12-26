@@ -53,8 +53,9 @@ type Config struct {
 // Known is a library as the last search described it.
 type Known struct {
 	Library
-	Files   int       `json:"files"`
-	Changed time.Time `json:"changed"`
+	// Items are its files and folders.
+	Items   int       `json:"items"`
+	Changed time.Time `json:"changed,omitzero"`
 }
 
 // Found is what the last search brought.
@@ -162,7 +163,7 @@ func Named(host string, all []sharepoint.Found) []Known {
 				n = site + "/" + title + " (" + path.Base(l.Root) + ")"
 			}
 		}
-		known = append(known, Known{Library: Library{Name: n, Host: host, Web: l.Web, Root: l.Root}, Files: l.Items, Changed: l.Changed})
+		known = append(known, Known{Library: Library{Name: n, Host: host, Web: l.Web, Root: l.Root}, Items: l.Items, Changed: l.Changed})
 	}
 	slices.SortFunc(known, func(a, b Known) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 	return known

@@ -42,6 +42,9 @@ type reply struct {
 	} `json:"error"`
 }
 
+// ErrNoStart means that a browser ended or said nothing.
+var ErrNoStart = errors.New("the browser did not start")
+
 // ErrClosed means that the window was closed before the sign-in was done.
 var ErrClosed = errors.New("the window was closed before the sign-in was done")
 
@@ -107,10 +110,11 @@ func run(c *exec.Cmd, to io.WriteCloser, from io.Reader, said *tail) (*Window, e
 	defer cancel()
 	if err := w.ask(ctx, "Browser.getVersion", nil, nil); err != nil {
 		w.Close()
-		if line := said.last(); line != "" {
-			return nil, fmt.Errorf("the browser did not start: %s", line)
+		// An old terminal can name a screen that is gone. The browser says so among much else.
+		if said.has("Missing X server") || said.has("cannot open display") {
+			return nil, ErrNoScreen
 		}
-		return nil, errors.New("the browser did not start")
+		return nil, ErrNoStart
 	}
 	return w, nil
 }
@@ -213,21 +217,29 @@ func (w *Window) Close() {
 
 // SignIn waits until somebody has signed in, and returns the server and its cookies. host is the
 // server that is wanted, or "" for the one that the sign-in leads to. works finds out whether the
-// cookies of a server sign somebody in: a window can still have some from long ago.
-func (w *Window) SignIn(ctx context.Context, host string, works func(host, cookie string) bool) (string, string, error) {
-	tried := map[string]bool{}
+// cookies of a server sign somebody in: a window can still have some from long ago. An error of it
+// means that the server gave no answer, and then the same ones are tried again.
+func (w *Window) SignIn(ctx context.Context, host string, works func(host, cookie string) (bool, error)) (string, string, error) {
+	refused := map[string]bool{}
+	// after is when a sign-in that got no answer is tried again.
+	after := map[string]time.Time{}
 	for {
 		all, err := w.Cookies(ctx)
 		if err != nil {
 			return "", "", err
 		}
 		for at, cookie := range sessions(all, host) {
-			if tried[at+cookie] {
+			one := at + cookie
+			if refused[one] || time.Now().Before(after[one]) {
 				continue
 			}
-			tried[at+cookie] = true
-			if works(at, cookie) {
+			switch good, err := works(at, cookie); {
+			case good:
 				return at, cookie, nil
+			case err != nil:
+				after[one] = time.Now().Add(3 * time.Second)
+			default:
+				refused[one] = true
 			}
 		}
 		select {
@@ -313,16 +325,15 @@ func (t *tail) Write(p []byte) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.text = append(t.text, p...)
-	if extra := len(t.text) - 4096; extra > 0 {
+	if extra := len(t.text) - 64<<10; extra > 0 {
 		t.text = t.text[extra:]
 	}
 	return len(p), nil
 }
 
-// last returns the last line.
-func (t *tail) last() string {
+// has says whether a text is in it.
+func (t *tail) has(text string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	lines := strings.Split(strings.TrimSpace(string(t.text)), "\n")
-	return strings.TrimSpace(lines[len(lines)-1])
+	return strings.Contains(string(t.text), text)
 }

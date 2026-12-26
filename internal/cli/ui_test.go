@@ -17,7 +17,7 @@ func TestWidth(t *testing.T) {
 func TestShorten(t *testing.T) {
 	for _, s := range []string{"Finance/2026 budget.xlsx", "서울 사무소/회의록 최종.docx", "a", ""} {
 		for room := range 30 {
-			got := shorten(s, room)
+			got := (&ui{blocks: true}).shorten(s, room)
 			if width(got) > room || width(s) <= room && got != s {
 				t.Errorf("%q in %d: %q", s, room, got)
 			}
@@ -146,10 +146,21 @@ func TestEveryCommandIsExplained(t *testing.T) {
 		if c.what == "" || strings.HasSuffix(c.what, ".") {
 			t.Errorf("%s: %q", c.name, c.what)
 		}
-		// On a terminal of the usual width no line breaks.
-		for _, line := range strings.Split(c.more, "\n") {
-			if len(line) > 100 {
-				t.Errorf("%s has a line of %d letters", c.name, len(line))
+	}
+	// On a terminal of the usual width no line breaks, in any of the helps.
+	for _, c := range append([]command{{}}, commands...) {
+		var out strings.Builder
+		a := &app{ui: &ui{out: &out, width: 80, blocks: true}}
+		var words []string
+		if c.group != "" {
+			words = []string{c.name}
+		}
+		if err := a.help(words); err != nil {
+			t.Fatal(err)
+		}
+		for line := range strings.Lines(out.String()) {
+			if line = strings.TrimSuffix(line, "\n"); width(line) > 80 || strings.HasSuffix(line, " ") {
+				t.Errorf("help %s: %q", c.name, line)
 			}
 		}
 	}

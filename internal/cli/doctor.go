@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -67,23 +69,29 @@ func (a *app) doctor([]string) error {
 		add("FUSE", true, "/dev/fuse and "+helper, "")
 	}
 	if err := mount.Usable(c.Folder); err != nil {
-		add("Folder", false, err.Error(), "spoondrive folder PATH")
+		add("Folder", false, oneLine(err), "spoondrive folder "+quoted(filepath.Join(c.Folder, "Online")))
 	} else {
 		add("Folder", true, a.places.Short(c.Folder), "")
 	}
 	if service.Systemd() {
 		add("Start", true, "systemd keeps the drive up", "")
 	} else {
-		add("Start", true, "without systemd: spoondrive up after each start of this computer", "")
+		add("Start", true, "no systemd here. Run spoondrive up after each restart", "")
 	}
 	// Without a browser the sign-in comes from another computer, and the help says how.
 	again := "spoondrive login"
-	if b, err := signin.Find(""); err != nil {
-		again = "spoondrive help login"
-		// Who is signed in already did it that way, and misses nothing.
-		add("Browser", len(c.Accounts) > 0, err.Error(), again)
-	} else {
+	in := slices.ContainsFunc(c.Accounts, func(one config.Account) bool { return !a.server(one.Host).SignedOut() })
+	switch b, err := signin.Find(""); {
+	case err == nil:
 		add("Browser", true, b.Name, "")
+	case in:
+		add("Browser", true, "none, and none is needed while you are signed in", "")
+	case errors.Is(err, signin.ErrNoBrowser):
+		again = installBrowser()
+		add("Browser", false, oneLine(err), again)
+	default:
+		again = "spoondrive help login"
+		add("Browser", false, oneLine(err), again)
 	}
 	free, err := space(a.places.Copies)
 	has := a.copied(c)
@@ -124,7 +132,7 @@ func (a *app) doctor([]string) error {
 		case errors.Is(err, drive.ErrSignedOut):
 			add("Account", false, "signed out of "+bare(one.Host), again)
 		default:
-			add("Account", false, fmt.Sprintf("%s: %s", bare(one.Host), oneLine(err)), "")
+			add("Account", false, bare(one.Host)+" does not answer", "")
 		}
 	}
 
@@ -139,10 +147,10 @@ func (a *app) doctor([]string) error {
 			return err
 		}
 	} else if bad == 0 {
-		a.say("Everything is in place.")
+		a.say("No problems found.")
 	}
 	if bad > 0 {
-		return &problem{code: failed, text: plural(bad, "thing is", "things are") + " not in order"}
+		return &problem{code: failed, text: plural(bad, "problem", "problems") + " found"}
 	}
 	return nil
 }
@@ -165,6 +173,15 @@ func install(pkg string) string {
 		}
 	}
 	return "install the package " + pkg
+}
+
+// installBrowser is the command that installs a browser for the sign-in.
+func installBrowser() string {
+	// Ubuntu has it as a snap alone.
+	if data, _ := os.ReadFile("/etc/os-release"); strings.Contains(string(data), "\nID=ubuntu") || strings.HasPrefix(string(data), "ID=ubuntu") {
+		return "sudo snap install chromium"
+	}
+	return install("chromium")
 }
 
 // copied is how many bytes the copies have.

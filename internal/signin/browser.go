@@ -2,6 +2,7 @@ package signin
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,7 +19,10 @@ type Browser struct {
 }
 
 // ErrNoBrowser means that there is none that can be used.
-var ErrNoBrowser = errors.New("there is no Chrome, Edge, Chromium, Brave or Vivaldi on this computer")
+var ErrNoBrowser = errors.New("the sign-in needs Chrome, Edge, Chromium, Brave or Vivaldi, and none of them is installed")
+
+// ErrFirefox means that somebody named one that cannot be used.
+var ErrFirefox = errors.New("Firefox cannot be used for the sign-in. It has to be Chrome, Edge, Chromium, Brave or Vivaldi")
 
 // ErrNoScreen means that no window can be shown.
 var ErrNoScreen = errors.New("this computer has no screen for a browser window")
@@ -52,9 +56,12 @@ func OnWSL() bool {
 // Find returns the browser to use. given is the path of one that somebody wants, or "".
 func Find(given string) (Browser, error) {
 	if given != "" {
+		if strings.Contains(strings.ToLower(filepath.Base(given)), "firefox") {
+			return Browser{}, ErrFirefox
+		}
 		p, err := exec.LookPath(given)
 		if err != nil {
-			return Browser{}, err
+			return Browser{}, fmt.Errorf("there is no program %s", given)
 		}
 		b := Browser{Name: strings.TrimSuffix(filepath.Base(p), ".exe"), Path: p, Windows: strings.HasSuffix(p, ".exe")}
 		for _, c := range commands {

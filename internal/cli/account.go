@@ -40,7 +40,13 @@ func (a *app) login(words []string) error {
 	if len(words) == 1 {
 		var err error
 		if host, err = sharepoint.ParseHost(words[0]); err != nil {
-			return &problem{code: misused, text: err.Error(), try: "spoondrive login contoso.sharepoint.com"}
+			p := &problem{code: misused, text: err.Error(), try: "spoondrive login contoso.sharepoint.com"}
+			if strings.Contains(words[0], "@") {
+				p.try = "spoondrive login"
+			} else if strings.Contains(words[0], "/") {
+				p.try = "spoondrive on " + quoted(words[0])
+			}
+			return p
 		}
 	} else if c, err := config.Load(a.places); err != nil {
 		return err
@@ -67,12 +73,18 @@ func (a *app) login(words []string) error {
 	for _, k := range found {
 		sites[k.Web] = true
 	}
+	if len(found) == 0 {
+		// The search of SharePoint leaves some out, and there it is all that is known.
+		a.line("Libraries", yellow, "none found")
+		a.next("spoondrive on 'ADDRESS'      with the address of a library, copied from the browser")
+		return nil
+	}
 	a.line("Libraries", plain, count(len(found))+" in "+plural(len(sites), "site", "sites"))
 	c, err := config.Load(a.places)
 	if err != nil {
 		return err
 	}
-	if len(c.On) > 0 {
+	if slices.ContainsFunc(c.On, func(l config.Library) bool { return l.Host == host }) {
 		// Signed in again: what was on goes on.
 		if _, err := a.client.Status(); errors.Is(err, service.ErrDown) {
 			a.next("spoondrive up")
@@ -81,13 +93,19 @@ func (a *app) login(words []string) error {
 	}
 	if len(found) > few {
 		// Hundreds of lines would push everything above out of sight.
-		a.next("spoondrive ls WORDS")
-	} else if len(found) > 0 {
+		a.findNext()
+	} else {
 		a.say("")
 		a.list(found, c)
 		a.next("spoondrive on NAME")
 	}
 	return nil
+}
+
+// findNext says how to get from many libraries to one.
+func (a *app) findNext() {
+	a.next("spoondrive ls WORD      find libraries by a word in their names")
+	a.say("      spoondrive on NAME      show one of them in your folder")
 }
 
 // signIn signs somebody in to a server, or to the one that the sign-in leads to when it is "",
@@ -97,34 +115,46 @@ func (a *app) signIn(host string) (string, error) {
 		cookie string
 		who    sharepoint.Person
 	)
-	works := func(at, k string) bool {
+	// silent is a server that the browser reaches and this program does not.
+	silent := ""
+	works := func(at, k string) (bool, error) {
 		p, err := sharepoint.Try(a.ctx, at, k, version.Version)
 		if err == nil {
 			who = p
+			return true, nil
 		}
-		return err == nil
+		if errors.Is(err, drive.ErrSignedOut) {
+			return false, nil
+		}
+		silent = bare(at)
+		return false, err
 	}
 	if a.has("stdin") {
-		text, err := a.paste()
-		if err != nil {
-			return "", err
-		}
 		if host == "" {
 			return "", &problem{code: misused, text: "with --stdin the address is needed", try: "spoondrive login contoso.sharepoint.com --stdin"}
 		}
-		if cookie, err = sharepoint.CookieFrom(text); err != nil {
+		text, err := a.paste(host)
+		if err != nil {
 			return "", err
 		}
-		if !works(host, cookie) {
-			return "", &problem{code: needLogin, text: "the server does not take this cookie. It may be over already"}
+		if cookie, err = sharepoint.CookieFrom(text); err != nil {
+			return "", wrong("spoondrive help login", "%v", err)
+		}
+		good, err := works(host, cookie)
+		if err != nil {
+			return "", wrong("spoondrive doctor", "%s does not answer", bare(host))
+		}
+		if !good {
+			return "", &problem{code: needLogin, text: bare(host) + " does not accept this sign-in. It may have expired, so copy a new one", try: "spoondrive help login"}
 		}
 	} else {
+		again := strings.TrimSpace("spoondrive login " + strings.TrimSuffix(bare(host), ".sharepoint.com"))
 		b, err := signin.Find(a.flags["browser"])
 		if errors.Is(err, signin.ErrNoScreen) {
 			return "", wrong("spoondrive help login", "%v", err)
 		}
 		if errors.Is(err, signin.ErrNoBrowser) {
-			return "", wrong("spoondrive login --browser PATH", "%v", err)
+			return "", wrong(installBrowser(), "%v", err)
 		}
 		if err != nil {
 			return "", err
@@ -135,6 +165,13 @@ func (a *app) signIn(host string) (string, error) {
 		}
 		a.wait("Window", "opening "+b.Name)
 		w, err := signin.Open(b, profiles, signin.Start(host))
+		if errors.Is(err, signin.ErrNoScreen) {
+			return "", wrong("spoondrive help login", "%v", err)
+		}
+		if errors.Is(err, signin.ErrNoStart) {
+			// Started by hand it says why.
+			return "", wrong(quoted(b.Path), "%s did not start", b.Name)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -143,12 +180,21 @@ func (a *app) signIn(host string) (string, error) {
 		a.wait("Sign-in", "waiting for you in the window")
 		ctx, cancel := context.WithTimeout(a.ctx, signInTime)
 		defer cancel()
-		host, cookie, err = w.SignIn(ctx, host, works)
+		host, cookie, err = w.SignIn(ctx, host, func(at, k string) (bool, error) {
+			good, err := works(at, k)
+			if err != nil {
+				a.wait("Sign-in", "you are in, but "+silent+" does not answer this program. Trying again")
+			}
+			return good, err
+		})
+		if errors.Is(err, context.DeadlineExceeded) && silent != "" {
+			return "", wrong("spoondrive doctor", "the browser reaches %s and spoondrive does not", silent)
+		}
 		if errors.Is(err, context.DeadlineExceeded) {
-			return "", wrong("spoondrive login", "nobody signed in for %d minutes", int(signInTime.Minutes()))
+			return "", wrong(again, "nobody signed in for %d minutes", int(signInTime.Minutes()))
 		}
 		if errors.Is(err, signin.ErrClosed) {
-			return "", wrong("spoondrive login", "%v", err)
+			return "", wrong(again, "%v", err)
 		}
 		if err != nil {
 			return "", err
@@ -201,11 +247,23 @@ func (a *app) remember(host string, who sharepoint.Person) error {
 }
 
 // logout forgets the sign-ins and all that came with them.
-func (a *app) logout([]string) error {
+func (a *app) logout(words []string) error {
 	c, err := config.Load(a.places)
 	// Damaged settings name nobody, and everything goes all the same.
 	if err != nil && !errors.Is(err, config.ErrDamaged) {
 		return err
+	}
+	if len(words) > 0 {
+		host, err := sharepoint.ParseHost(strings.Join(words, " "))
+		if err != nil {
+			return &problem{code: misused, text: err.Error(), try: "spoondrive logout"}
+		}
+		if !slices.ContainsFunc(c.Accounts, func(one config.Account) bool { return one.Host == host }) {
+			return wrong("spoondrive status", "nobody is signed in to %s", bare(host))
+		}
+		if len(c.Accounts) > 1 {
+			return a.leave(host)
+		}
 	}
 	// All of it goes, whatever the settings say: a window that was closed too early or settings that
 	// were deleted leave a sign-in without an account.
@@ -235,8 +293,32 @@ func (a *app) logout([]string) error {
 		a.say("Signed out of %s.", strings.Join(hosts, " and "))
 	}
 	if had > 0 {
-		a.say("%s of copies are deleted from this disk.", bytes(had))
+		a.say("Deleted %s of copies from this disk.", bytes(had))
 	}
+	return nil
+}
+
+// leave signs out of one server of several. The browser profile belongs to all of them and stays.
+func (a *app) leave(host string) error {
+	errs := []error{a.sessions().Save(host, "")}
+	_, err := config.Change(a.places, func(c *config.Config) error {
+		c.Accounts = slices.DeleteFunc(c.Accounts, func(one config.Account) bool { return one.Host == host })
+		c.On = slices.DeleteFunc(c.On, func(l config.Library) bool { return l.Host == host })
+		return nil
+	})
+	errs = append(errs, err)
+	if _, err := a.client.Reload(); err != nil && !errors.Is(err, service.ErrDown) {
+		errs = append(errs, err)
+	}
+	found := config.LoadFound(a.places)
+	found.Libraries = slices.DeleteFunc(found.Libraries, func(k config.Known) bool { return k.Host == host })
+	errs = append(errs, config.SaveFound(a.places, found))
+	// Nothing on a copy says which server it came from, so all of them go.
+	_, err = a.clearCopies()
+	if err := errors.Join(append(errs, err)...); err != nil {
+		return err
+	}
+	a.say("Signed out of %s.", bare(host))
 	return nil
 }
 

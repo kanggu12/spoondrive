@@ -26,8 +26,8 @@ type ui struct {
 	out, err io.Writer
 	// live is whether somebody watches, so that a line can be written over.
 	live bool
-	// colour is whether colours are wanted.
-	colour bool
+	// colour is whether colours are wanted, and errColour the same for errors, which can go elsewhere.
+	colour, errColour bool
 	// blocks is whether the terminal can show more than ASCII.
 	blocks bool
 	// width is how many columns there are, or 0 for no limit.
@@ -44,7 +44,11 @@ func newUI(stdout, stderr *os.File) *ui {
 		u.live = os.Getenv("TERM") != "dumb"
 		u.width = int(size.Col)
 	}
-	u.colour = u.live && os.Getenv("NO_COLOR") == ""
+	wanted := os.Getenv("TERM") != "dumb" && os.Getenv("NO_COLOR") == ""
+	u.colour = u.live && wanted
+	if _, err := unix.IoctlGetWinsize(int(stderr.Fd()), unix.TIOCGWINSZ); err == nil {
+		u.errColour = wanted
+	}
 	// The first of these that is set decides, as in the C library.
 	for _, name := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
 		if v := strings.ToLower(os.Getenv(name)); v != "" {
@@ -58,6 +62,14 @@ func newUI(stdout, stderr *os.File) *ui {
 // paint colours a text.
 func (u *ui) paint(colour, text string) string {
 	if !u.colour || colour == plain || text == "" {
+		return text
+	}
+	return "\x1b[" + colour + "m" + text + "\x1b[0m"
+}
+
+// mark colours a text among the errors.
+func (u *ui) mark(colour, text string) string {
+	if !u.errColour {
 		return text
 	}
 	return "\x1b[" + colour + "m" + text + "\x1b[0m"
@@ -99,10 +111,35 @@ func (u *ui) wait(name, text string) {
 	}
 	// A line longer than the terminal would break in two, and only one of them would go away.
 	if u.width > 0 {
-		text = shorten(text, u.width-labels-3)
+		text = u.shorten(text, u.width-labels-3)
 	}
 	fmt.Fprintf(u.out, "  %s%s%s", u.paint(dim, name), strings.Repeat(" ", max(1, labels-width(name))), u.paint(yellow, text))
 	u.open = true
+}
+
+// wrap breaks a text into lines that fit the terminal, or a usual one when there is none.
+func (u *ui) wrap(text string, indent int) string {
+	room := 80
+	if u.width > 0 {
+		room = min(u.width, 100)
+	}
+	room = max(20, room-indent)
+	var lines []string
+	for paragraph := range strings.SplitSeq(text, "\n") {
+		line := ""
+		for _, word := range strings.Fields(paragraph) {
+			if line != "" && width(line)+1+width(word) > room {
+				lines = append(lines, line)
+				line = ""
+			}
+			if line != "" {
+				line += " "
+			}
+			line += word
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n"+strings.Repeat(" ", indent))
 }
 
 // next says what to type now.
@@ -125,6 +162,9 @@ type cell struct{ text, colour string }
 // clean takes out what a terminal would read as an order. Names of files come from other people.
 func clean(s string) string {
 	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return ' '
+		}
 		if unicode.IsControl(r) {
 			return -1
 		}
@@ -189,7 +229,7 @@ func (u *ui) table(columns []column, rows [][]cell) {
 			if widths[i] == 0 {
 				continue
 			}
-			text := shorten(row[i].text, widths[i])
+			text := u.shorten(row[i].text, widths[i])
 			gap := strings.Repeat(" ", widths[i]-width(text))
 			b.WriteString("  ")
 			if c.right {
@@ -233,7 +273,7 @@ func runeWidth(r rune) int {
 }
 
 // shorten takes the middle out of a text, because names mostly differ at their ends.
-func shorten(s string, room int) string {
+func (u *ui) shorten(s string, room int) string {
 	if width(s) <= room {
 		return s
 	}
@@ -241,6 +281,10 @@ func shorten(s string, room int) string {
 		return strings.Repeat(".", max(0, room))
 	}
 	runes := []rune(s)
+	gap := "…"
+	if !u.blocks {
+		gap = "~"
+	}
 	head, tail, used := 0, len(runes), 1
 	// One from the end, one from the start, until there is no more room.
 	for {
@@ -257,7 +301,7 @@ func shorten(s string, room int) string {
 			break
 		}
 	}
-	return string(runes[:head]) + "…" + string(runes[tail:])
+	return string(runes[:head]) + gap + string(runes[tail:])
 }
 
 // units are the sizes that people know.

@@ -34,12 +34,18 @@ func ParseLibrary(raw string) (Library, error) {
 		return Library{}, errors.New("the address names no server")
 	}
 	root := u.Path
+	isPage := strings.HasSuffix(strings.ToLower(root), ".aspx")
 	// The browser shows a library as .../Shared Documents/Forms/AllItems.aspx.
-	if at := strings.Index(root, "/Forms/"); at > 0 && strings.HasSuffix(root, ".aspx") {
+	if at := strings.Index(root, "/Forms/"); at > 0 && isPage {
 		root = root[:at]
-		// The folder that was open is in the query, as a path from the server's root.
-		if id := u.Query().Get("id"); id == root || strings.HasPrefix(id, root+"/") {
-			root = id
+	}
+	// The folder that was open is in the query, as a path from the server's root. Newer pages call it
+	// id and older ones RootFolder, and the own OneDrive is at /my.
+	if isPage || strings.TrimSuffix(root, "/") == "/my" {
+		for name, values := range u.Query() {
+			if name = strings.ToLower(name); (name == "id" || name == "rootfolder") && strings.HasPrefix(values[0], "/") {
+				root = values[0]
+			}
 		}
 	}
 	// Clean also drops the slash at the end and any "..", so that Root compares as text.
@@ -58,8 +64,17 @@ func ParseHost(raw string) (string, error) {
 		raw = "https://" + raw
 	}
 	u, err := url.Parse(raw)
+	// What people type for a sign-in elsewhere. As an address it would be a name for the server
+	// contoso.com, and the window would open there.
+	if err == nil && u.User != nil {
+		return "", fmt.Errorf("%s is an e-mail address, and that is typed in the window", strings.TrimPrefix(raw, "https://"))
+	}
 	if err != nil || !isServer(u.Host) {
 		return "", errors.New("the address names no server")
+	}
+	// "finance/doc" is a library, and not the company Finance.
+	if short := !strings.ContainsAny(u.Host, ".:") && u.Host != "localhost"; short && strings.Trim(u.Path, "/") != "" {
+		return "", fmt.Errorf("%q is no server", strings.TrimPrefix(raw, "https://"))
 	}
 	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname())) {
 		return "", errors.New("the address must start with https://")
@@ -70,6 +85,22 @@ func ParseHost(raw string) (string, error) {
 		host += ".sharepoint.com"
 	}
 	return u.Scheme + "://" + host, nil
+}
+
+// IsAddress says whether a text is an address and not the name of a library. People also copy it
+// without the https://, which some browsers do not show.
+func IsAddress(text string) bool {
+	host, _, below := strings.Cut(strings.ToLower(strings.TrimSpace(text)), "/")
+	return strings.Contains(text, "://") || below && strings.Contains(host, ".sharepoint.")
+}
+
+// Full returns an address with the https:// that it may lack.
+func Full(address string) string {
+	address = strings.TrimSpace(address)
+	if !strings.Contains(address, "://") {
+		address = "https://" + address
+	}
+	return address
 }
 
 // SharedLink returns the address when it is a link that SharePoint made for sharing, else nil.

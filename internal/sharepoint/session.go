@@ -161,7 +161,7 @@ func CookieFrom(text string) (string, error) {
 		found["FedAuth"] = value
 	}
 	if found["FedAuth"] == "" {
-		return "", errors.New("there is no FedAuth cookie in the text")
+		return "", errors.New("the text has no FedAuth in it. Copy the whole value of Cookie, from a request to SharePoint")
 	}
 	cookie := "FedAuth=" + found["FedAuth"]
 	if found["rtFa"] != "" {

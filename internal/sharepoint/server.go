@@ -562,6 +562,16 @@ func (l *Files) List(ctx context.Context, folder string) ([]drive.Entry, error) 
 		// The folder itself is in its own listing. SharePoint takes names without regard to case
 		// and answers in the case it stores, so the address given by hand may differ in it.
 		if !strings.EqualFold(path.Dir(p), at) {
+			// A file is alone in its own listing, and is no folder.
+			if own := len(list.Responses) == 1 && strings.EqualFold(p, at); own {
+				isFolder := false
+				for _, props := range r.Props {
+					isFolder = isFolder || props.Folder != nil
+				}
+				if !isFolder {
+					return nil, drive.ErrNotFolder
+				}
+			}
 			continue
 		}
 		e, attributes := drive.Entry{Name: path.Base(p)}, uint64(0)

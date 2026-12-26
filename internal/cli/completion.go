@@ -14,6 +14,11 @@ import (
 var scripts = map[string]string{
 	"bash": `_spoondrive() {
   local IFS=$'\n'
+  if [[ ${COMP_WORDS[1]} == folder || ${COMP_WORDS[COMP_CWORD-1]} == --browser ]]; then
+    compopt -o filenames
+    COMPREPLY=($(compgen -f -- "${COMP_WORDS[COMP_CWORD]}"))
+    return
+  fi
   # Line by line, because the names have spaces. They come as they have to be typed.
   COMPREPLY=($(spoondrive __complete bash "${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null))
 }
@@ -22,6 +27,10 @@ complete -F _spoondrive spoondrive
 	"zsh": `#compdef spoondrive
 _spoondrive() {
   local -a found
+  if [[ "$words[2]" == folder || "$words[CURRENT-1]" == --browser ]]; then
+    _files
+    return
+  fi
   found=("${(@f)$(spoondrive __complete zsh "${(@)words[2,CURRENT]}" 2>/dev/null)}")
   # -U also takes names that do not start with what was typed.
   [[ -n "$found" ]] && compadd -U -a found
@@ -32,6 +41,8 @@ compdef _spoondrive spoondrive
 return 0
 `,
 	"fish": `complete -c spoondrive -f -a '(spoondrive __complete fish (commandline -opc)[2..] (commandline -ct))'
+complete -c spoondrive -n '__fish_seen_subcommand_from folder' -F
+complete -c spoondrive -n '__fish_seen_subcommand_from login' -l browser -r -F
 `,
 }
 
@@ -51,6 +62,8 @@ func (a *app) complete(words []string) error {
 	}
 	shell, typed := words[0], words[1:]
 	last := typed[len(typed)-1]
+	// Within quotes the marks of the shell would be a part of the name.
+	quotes := strings.HasPrefix(last, `"`) || strings.HasPrefix(last, "'")
 	// What bash hands over still has the marks of the shell in it.
 	last = strings.NewReplacer(`\`, "", `"`, "", `'`, "").Replace(last)
 	var all []string
@@ -64,7 +77,7 @@ func (a *app) complete(words []string) error {
 		all = a.candidates(c, typed[1:len(typed)-1], last)
 	}
 	for _, s := range all {
-		if shell == "bash" {
+		if shell == "bash" && !quotes {
 			s = escaped(s)
 		}
 		fmt.Fprintln(a.out, s)
@@ -154,7 +167,7 @@ func (a *app) man([]string) error {
 	}
 	w := func(format string, args ...any) { fmt.Fprintf(a.out, format+"\n", args...) }
 	w(`.TH SPOONDRIVE 1 "%s" "spoondrive %s" "User Commands"`, version.Date, version.Version)
-	w(".SH NAME\nspoondrive %s SharePoint as a folder, with the sign\\-in of your browser", `\-`)
+	w(".SH NAME\nspoondrive %s SharePoint as a folder, using your browser's sign\\-in", `\-`)
 	w(".SH SYNOPSIS\n.B spoondrive\n.RI [ COMMAND ]")
 	w(".SH DESCRIPTION\n%s", text("Shows document libraries of SharePoint Online as a folder of this computer. All that is needed is to be able to sign in with a browser: no app has to be registered and nobody has to approve one.\nWithout a command it says how everything stands."))
 	group := ""
@@ -175,7 +188,7 @@ func (a *app) man([]string) error {
 			w(".RS\n.TP\n.B %s\n%s\n.RE", text(dashed(f)), text(f.what))
 		}
 	}
-	w(".SH EXIT STATUS\n.TP\n.B 0\nIt worked.\n.TP\n.B 1\nIt did not.\n.TP\n.B 2\nThe command was not understood.\n.TP\n.B 3\nSomebody has to sign in first.")
+	w(".SH EXIT STATUS\n.TP\n.B 0\nIt worked.\n.TP\n.B 1\nThe command failed.\n.TP\n.B 2\nThe command was not understood.\n.TP\n.B 3\nSomebody has to sign in first.")
 	w(".SH FILES\n.TP\n.I ~/SharePoint\nThe folder.\n.TP\n.I ~/.config/spoondrive/config.json\nThe settings.\n.TP\n.I ~/.local/state/spoondrive\nThe sign\\-ins, which only their owner can read, and the log.\n.TP\n.I ~/.cache/spoondrive\nThe copies.")
 	w(".SH ENVIRONMENT\n.TP\n.B NO_COLOR\nWrites without colours.")
 	return nil

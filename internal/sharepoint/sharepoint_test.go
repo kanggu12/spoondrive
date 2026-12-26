@@ -355,6 +355,9 @@ func TestAddresses(t *testing.T) {
 		"https://contoso.sharepoint.com’;calc;’/sites": "",
 		"https://contoso$(id).sharepoint.com":          "",
 		"https://contoso;id":                           "",
+		"minji@contoso.com":                            "",
+		"finance/doc":                                  "",
+		"contoso.sharepoint.com/sites/finance":         "https://contoso.sharepoint.com",
 		"--help":                                       "",
 		"":                                             "",
 	} {
@@ -364,11 +367,15 @@ func TestAddresses(t *testing.T) {
 	}
 	id := url.QueryEscape("/sites/finance/Shared Documents/Quarter 3")
 	for raw, want := range map[string]string{
-		"https://contoso.sharepoint.com/sites/finance/Shared%20Documents/Forms/AllItems.aspx?id=" + id: "/sites/finance/Shared Documents/Quarter 3",
-		"https://contoso.sharepoint.com/sites/finance/Shared%20Documents/":                             "/sites/finance/Shared Documents",
-		"https://contoso.sharepoint.com/sites/a/../b/Docs":                                             "/sites/b/Docs",
-		"https://contoso.sharepoint.com/":                                                              "",
-		"https://contoso.sharepoint.com’;calc;’/sites/a/Docs":                                          "",
+		"https://contoso.sharepoint.com/sites/finance/Shared%20Documents/Forms/AllItems.aspx?id=" + id:         "/sites/finance/Shared Documents/Quarter 3",
+		"https://contoso.sharepoint.com/sites/finance/Shared%20Documents/":                                     "/sites/finance/Shared Documents",
+		"https://contoso.sharepoint.com/sites/finance/shared%20documents/forms/allitems.aspx?ID=" + id:         "/sites/finance/Shared Documents/Quarter 3",
+		"https://contoso.sharepoint.com/sites/finance/Shared%20Documents/Forms/AllItems.aspx?RootFolder=" + id: "/sites/finance/Shared Documents/Quarter 3",
+		"https://contoso-my.sharepoint.com/my?id=" + id:                                                        "/sites/finance/Shared Documents/Quarter 3",
+		"https://contoso-my.sharepoint.com/personal/minji/_layouts/15/onedrive.aspx?id=" + id:                  "/sites/finance/Shared Documents/Quarter 3",
+		"https://contoso.sharepoint.com/sites/a/../b/Docs":                                                     "/sites/b/Docs",
+		"https://contoso.sharepoint.com/":                                                                      "",
+		"https://contoso.sharepoint.com’;calc;’/sites/a/Docs":                                                  "",
 	} {
 		l, err := ParseLibrary(raw)
 		if l.Root != want || (err == nil) != (want != "") {

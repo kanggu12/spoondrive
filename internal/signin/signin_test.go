@@ -122,9 +122,9 @@ func TestWindow(t *testing.T) {
 	web := httptest.NewServer(fake)
 	defer web.Close()
 	profile := filepath.Join(t.TempDir(), "browser")
-	works := func(host, cookie string) bool {
+	works := func(host, cookie string) (bool, error) {
 		_, err := sharepoint.Try(context.Background(), host, cookie, "test")
-		return err == nil
+		return err == nil, nil
 	}
 	in := func() time.Duration {
 		t.Helper()
@@ -137,7 +137,7 @@ func TestWindow(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		host, cookie, err := w.SignIn(ctx, web.URL, works)
-		if err != nil || host != web.URL || !works(host, cookie) {
+		if good, _ := works(host, cookie); err != nil || host != web.URL || !good {
 			t.Fatalf("%q %v", host, err)
 		}
 		return time.Since(begin)
@@ -165,7 +165,7 @@ func TestWindow(t *testing.T) {
 			}
 		}
 	}()
-	if _, _, err := w.SignIn(context.Background(), web.URL, func(string, string) bool { return false }); !errors.Is(err, ErrClosed) {
+	if _, _, err := w.SignIn(context.Background(), web.URL, func(string, string) (bool, error) { return false, nil }); !errors.Is(err, ErrClosed) {
 		t.Errorf("a closed window: %v", err)
 	}
 }
@@ -176,7 +176,7 @@ func TestBrowserThatDoesNotStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := Open(Browser{Name: "broken", Path: path}, filepath.Join(t.TempDir(), "p"), "https://contoso.sharepoint.com")
-	if err == nil || err.Error() != "the browser did not start: no library libfoo" {
+	if !errors.Is(err, ErrNoStart) {
 		t.Errorf("got %v", err)
 	}
 }

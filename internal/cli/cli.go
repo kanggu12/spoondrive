@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/kanggu12/spoondrive/internal/config"
+	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/version"
@@ -84,33 +85,33 @@ var commands []command
 func init() {
 	asJSON := flag{"json", "", "print JSON, for programs"}
 	commands = []command{
-		{"Account", "login", "[ADDRESS]", "sign in, in a window of your browser",
-			"Without an address the sign-in leads to the SharePoint of your company. For another one, give it:\ncontoso.sharepoint.com, or contoso for short.\n\nOn a computer without a screen, sign in on another one. Copy the Cookie header of a request to\nSharePoint out of its browser (F12, Network), and pipe it in here with --stdin.",
+		{"Account", "login", "[ADDRESS]", "sign in, in a browser window",
+			"Without an address, the sign-in leads to the SharePoint of your company. For another one, give it: contoso.sharepoint.com, or contoso for short.\n\nOn a computer without a screen, sign in to SharePoint on another one, and copy the Cookie header of a request out of the browser (F12, Network). Then run this here and paste it:\n\n  spoondrive login contoso.sharepoint.com --stdin",
 			[]flag{{"browser", "PATH", "use this browser: Chrome, Edge, Chromium, Brave or Vivaldi"},
-				{"stdin", "", "read a Cookie header from the standard input"}}, (*app).login},
-		{"Account", "logout", "", "sign out on this computer",
-			"Deletes the sign-ins, the browser profile that was made for them, and the copies on this disk.", nil, (*app).logout},
-		{"Libraries", "ls", "[WORDS]", "the libraries that you can open",
-			"With words, only those that have all of them in their names.",
+				{"stdin", "", "read a Cookie header from the terminal or a pipe"}}, (*app).login},
+		{"Account", "logout", "[ADDRESS]", "sign out on this computer",
+			"Deletes the sign-ins, the browser profile that was made for them, and the copies on this disk. With an address, only that server is signed out.", nil, (*app).logout},
+		{"Libraries", "ls", "[WORDS]", "list the libraries you can open",
+			"With WORDS, only libraries whose names contain all of them.",
 			[]flag{{"refresh", "", "ask SharePoint again; otherwise the list is up to 10 minutes old"}, asJSON}, (*app).ls},
 		{"Libraries", "on", "NAME...", "show libraries in your folder",
-			"A part of the name is enough when it fits only one. An address copied from the browser works too,\nof a library, a folder in one, or a link for sharing.", nil, (*app).on},
-		{"Libraries", "off", "NAME...", "take them out of your folder",
-			"Files that are open can be read to their end.", nil, (*app).off},
+			"Part of the name is enough if only one library matches. An address copied from the browser works too: of a library, of a folder in one, or a link for sharing.", nil, (*app).on},
+		{"Libraries", "off", "NAME...", "remove libraries from your folder",
+			"Nothing on SharePoint changes. Files that are open can be read to their end.", nil, (*app).off},
 		{"Libraries", "open", "[NAME]", "open the folder in the file manager", "", nil, (*app).open},
-		{"Drive", "status", "", "what is on, and what is being read",
+		{"Drive", "status", "", "show what is on and what is being read",
 			"PARTS shows a file from its start to its end, filled where it was read.", []flag{asJSON}, (*app).status},
 		{"Drive", "up", "", "start the drive", "It also comes up by itself when you sign in to this computer, until it is taken down.", nil, (*app).up},
-		{"Drive", "down", "", "stop it", "What is on stays noted for the next start.",
-			[]flag{{"now", "", "also while programs use the folder"}}, (*app).down},
-		{"Drive", "folder", "[PATH]", "where the libraries show up, or another place for them", "", nil, (*app).folder},
-		{"Drive", "cache", "[clear | size SIZE]", "the copies of what was read, on this disk",
-			"What was read once opens again without SharePoint. The copies used longest ago leave first.\nspoondrive cache size 10G sets how much they may take.", nil, (*app).cache},
-		{"Help", "log", "", "what happened", "", []flag{{"f", "", "go on with new lines"}, {"all", "", "from the beginning, and not the last 20 lines"}}, (*app).log},
-		{"Help", "doctor", "", "check that everything is in place", "", []flag{asJSON}, (*app).doctor},
-		{"Help", "help", "[COMMAND]", "this list, or more about one command", "", nil, (*app).help},
-		{"Help", "version", "", "the version", "", nil, (*app).version},
-		{"Help", "completion", "bash | zsh | fish", "the script that completes commands and names", "", nil, (*app).completion},
+		{"Drive", "down", "", "stop the drive", "Libraries that are on come back at the next start.",
+			[]flag{{"now", "", "stop even while programs use the folder"}}, (*app).down},
+		{"Drive", "folder", "[PATH]", "show or change where the libraries appear", "", nil, (*app).folder},
+		{"Drive", "cache", "[clear | size SIZE]", "show, limit or delete the copies on this disk",
+			"What was read once opens again without SharePoint. When the limit is reached, the least recently used copies are deleted first.\n\n  spoondrive cache size 10G\n  spoondrive cache clear", nil, (*app).cache},
+		{"Help", "log", "", "show recent events", "", []flag{{"f", "", "keep showing new lines until Ctrl-C"}, {"all", "", "show everything, not just the last 20 lines"}}, (*app).log},
+		{"Help", "doctor", "", "check this computer for problems", "", []flag{asJSON}, (*app).doctor},
+		{"Help", "help", "[COMMAND]", "show this list, or details of one command", "", nil, (*app).help},
+		{"Help", "version", "", "print the version", "", nil, (*app).version},
+		{"Help", "completion", "bash | zsh | fish", "print the completion script for a shell", "", nil, (*app).completion},
 		// Without a group they are not in the help: the first is run by systemd, the others at a
 		// press of Tab and when a release is made.
 		{"", "serve", "", "", "", nil, (*app).serve},
@@ -157,12 +158,15 @@ func (a *app) report(err error) int {
 	if p.try == "" && errors.Is(err, service.ErrSilent) {
 		p.try = "spoondrive up"
 	}
-	fmt.Fprintf(a.err, "%s %s\n", a.paint(red, "spoondrive:"), clean(p.text))
+	if p.try == "" && errors.Is(err, drive.ErrOffline) {
+		p.text, p.try = "no answer from SharePoint", "spoondrive doctor"
+	}
+	fmt.Fprintf(a.err, "%s %s\n", a.mark(red, "spoondrive:"), clean(p.text))
 	for _, line := range p.more {
 		fmt.Fprintf(a.err, "  %s\n", clean(line))
 	}
 	if p.try != "" {
-		fmt.Fprintf(a.err, "%s %s\n", a.paint(dim, "Try:"), clean(p.try))
+		fmt.Fprintf(a.err, "%s %s\n", a.mark(dim, "Try:"), clean(p.try))
 	}
 	return p.code
 }
@@ -175,7 +179,7 @@ func (a *app) dispatch(args []string) error {
 	switch name {
 	case "-h", "--help":
 		name = "help"
-	case "-V", "--version":
+	case "-v", "-V", "--version":
 		name = "version"
 	}
 	c := find(name)
@@ -199,7 +203,7 @@ func (a *app) dispatch(args []string) error {
 	}
 	// A command without arguments does not guess what one could mean.
 	if c.args == "" && len(words) > 0 {
-		return &problem{code: misused, text: fmt.Sprintf("%s takes no names", c.name), try: "spoondrive help " + c.name}
+		return &problem{code: misused, text: fmt.Sprintf("%s takes no arguments", c.name), try: "spoondrive help " + c.name}
 	}
 	return c.run(a, words)
 }
@@ -283,22 +287,34 @@ func (a *app) help(words []string) error {
 	if len(words) > 0 {
 		c := find(words[0])
 		if c == nil || c.group == "" {
-			return &problem{code: misused, text: fmt.Sprintf("there is no command %q", words[0]), try: "spoondrive help"}
+			p := &problem{code: misused, text: fmt.Sprintf("there is no command %q", words[0]), try: "spoondrive help"}
+			if near := nearest(words[0]); near != "" {
+				p.try += " " + near
+			}
+			return p
 		}
-		a.say("%s %s", a.paint(bold, "spoondrive "+c.name), c.args)
+		a.say("%s", strings.TrimSpace(a.paint(bold, "spoondrive "+c.name)+" "+c.args))
 		a.say("%s", upper(c.what)+".")
 		if c.more != "" {
-			a.say("\n%s", c.more)
+			a.say("")
+			for paragraph := range strings.SplitSeq(c.more, "\n") {
+				// A command to copy stays on its line.
+				if strings.HasPrefix(paragraph, " ") {
+					a.say("%s", paragraph)
+				} else {
+					a.say("%s", a.wrap(paragraph, 0))
+				}
+			}
 		}
 		if len(c.flags) > 0 {
 			a.say("")
 			for _, f := range c.flags {
-				a.say("  %-16s%s", dashed(f), f.what)
+				a.say("  %-16s%s", dashed(f), a.wrap(f.what, 18))
 			}
 		}
 		return nil
 	}
-	a.say("%s  SharePoint as a folder, with the sign-in of your browser", a.paint(bold, "spoondrive "+version.Version))
+	a.say("%s  SharePoint as a folder, using your browser's sign-in", a.paint(bold, "spoondrive "+version.Version))
 	a.say("\nUsage: spoondrive COMMAND")
 	wide := 0
 	for _, c := range commands {
@@ -317,7 +333,7 @@ func (a *app) help(words []string) error {
 		}
 		a.say("  %s %s%s  %s", c.name, a.paint(dim, c.args), strings.Repeat(" ", wide-len(c.name+" "+c.args)), c.what)
 	}
-	a.say("\nspoondrive help COMMAND says more about one of them.")
+	a.say("\nspoondrive help COMMAND shows the details of one.")
 	return nil
 }
 
@@ -357,7 +373,7 @@ func (a *app) serve([]string) error {
 }
 
 // paste reads a sign-in from the standard input: all that was piped in, or what somebody pastes.
-func (a *app) paste() (string, error) {
+func (a *app) paste(host string) (string, error) {
 	fd := int(a.stdin.Fd())
 	was, err := unix.IoctlGetTermios(fd, unix.TCGETS)
 	if err != nil {
@@ -374,7 +390,7 @@ func (a *app) paste() (string, error) {
 		return "", err
 	}
 	defer unix.IoctlSetTermios(fd, unix.TCSETS, was)
-	fmt.Fprintln(a.err, "Paste the Cookie header and press Enter. It does not show here.")
+	fmt.Fprintf(a.err, "Paste the Cookie header of %s and press Enter. It is not shown.\n", bare(host))
 	pieces := make(chan string)
 	go func() {
 		defer close(pieces)

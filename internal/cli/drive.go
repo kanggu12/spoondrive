@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,9 +27,9 @@ func (a *app) home() error {
 	if len(c.Accounts) > 0 {
 		return a.status(nil)
 	}
-	a.say("%s  SharePoint as a folder, with the sign-in of your browser", a.paint(bold, "spoondrive "+version.Version))
+	a.say("%s  SharePoint as a folder, using your browser's sign-in", a.paint(bold, "spoondrive "+version.Version))
 	a.say("")
-	for i, step := range [][2]string{{"spoondrive login", "sign in, in a window of your browser"},
+	for i, step := range [][2]string{{"spoondrive login", "sign in, in a browser window"},
 		{"spoondrive on NAME", "show a library in " + a.places.Short(c.Folder)}, {"spoondrive open", "open the folder"}} {
 		a.say("  %s  %-20s%s", a.paint(dim, fmt.Sprint(i+1)), step[0], a.paint(dim, step[1]))
 	}
@@ -70,9 +71,9 @@ func (a *app) status([]string) error {
 				next += " " + strings.TrimSuffix(bare(one.Host), ".sharepoint.com")
 			}
 		case service.Offline:
-			a.line("Account", plain, who+a.paint(yellow, "  no answer. What was read before opens"))
+			a.line("Account", plain, who+a.paint(yellow, "  not responding. Files already on this disk still open"))
 		case service.Resting:
-			a.line("Account", plain, who+a.paint(yellow, fmt.Sprintf("  asked for a pause of %d s. Reading goes on after it", one.Wait)))
+			a.line("Account", plain, who+a.paint(yellow, fmt.Sprintf("  asked for a pause. Reading continues in %d s", one.Wait)))
 		default:
 			a.line("Account", plain, who)
 		}
@@ -81,7 +82,8 @@ func (a *app) status([]string) error {
 		a.line("Account", red, "nobody is signed in")
 		next = "spoondrive login"
 	}
-	if st.Running {
+	// Without a library the drive has nothing to do, and that it is down is no fault.
+	if st.Running || len(st.Libraries) == 0 {
 		a.line("Folder", plain, a.places.Short(st.Folder))
 	} else {
 		a.line("Folder", plain, a.places.Short(st.Folder)+a.paint(yellow, "  the drive is down"))
@@ -103,7 +105,7 @@ func (a *app) status([]string) error {
 	if len(st.Libraries) == 0 {
 		a.say("\n  Nothing is on.")
 		if next == "" {
-			next = "spoondrive ls"
+			next = "spoondrive on NAME"
 		}
 	} else {
 		a.say("")
@@ -164,8 +166,8 @@ func (a *app) showFiles(st service.Status) {
 				more++
 				continue
 			}
-			// The site is in the table above. The library tells two files of the same name apart.
-			name := l.Name[strings.IndexByte(l.Name, '/')+1:] + "/" + f.Path
+			// Whole, because most libraries are called Documents. The table shortens it.
+			name := l.Name + "/" + f.Path
 			rows = append(rows, []cell{{name, plain}, {a.band(f.Parts, 16), plain}, {of(f.Have, f.Size), plain}, {strings.Join(f.Programs, ", "), plain}})
 		}
 	}
@@ -201,11 +203,8 @@ func (a *app) up([]string) error {
 		was = false
 	}
 	if !was {
-		a.wait("Drive", "starting")
-		st, err = service.Start(a.places)
-		a.erase()
-		if err != nil {
-			return wrong("spoondrive doctor", "the drive did not start: %v", err)
+		if st, err = a.start(); err != nil {
+			return err
 		}
 	}
 	a.say("The drive is %s: %s", a.paint(green, "up"), a.places.Short(st.Folder))
@@ -267,6 +266,26 @@ func (a *app) down([]string) error {
 	return nil
 }
 
+// above returns the numbers of the programs that this one was started from.
+func above() (all []string) {
+	for pid := os.Getppid(); pid > 1; {
+		all = append(all, strconv.Itoa(pid))
+		data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			break
+		}
+		// "507 (bash) S 506 ...", and the name can have a bracket in it.
+		fields := strings.Fields(string(data[strings.LastIndexByte(string(data), ')')+1:]))
+		if len(fields) < 2 {
+			break
+		}
+		if pid, err = strconv.Atoi(fields[1]); err != nil {
+			break
+		}
+	}
+	return all
+}
+
 // takeDown stops the service and waits until it is gone.
 func (a *app) takeDown(now bool) error {
 	// This program would itself be in the way when it was typed in the folder.
@@ -274,7 +293,20 @@ func (a *app) takeDown(now bool) error {
 	err := a.client.Stop(now)
 	var busy *service.BusyError
 	if errors.As(err, &busy) {
-		p := &problem{code: failed, text: "programs still use the folder", more: busy.Programs, try: "spoondrive down --now"}
+		p := &problem{code: failed, text: "programs still use the folder", try: "spoondrive down --now"}
+		// Few people see that the shell they type in is one of them.
+		mine, others := above(), 0
+		for _, name := range busy.Programs {
+			if at := strings.LastIndexByte(name, '('); at >= 0 && slices.Contains(mine, strings.Trim(name[at:], "()")) {
+				name += ", this terminal"
+			} else {
+				others++
+			}
+			p.more = append(p.more, name)
+		}
+		if others == 0 && len(p.more) > 0 {
+			p.try = "cd && spoondrive down"
+		}
 		if len(p.more) == 0 {
 			p.more = []string{"a program that cannot be named, perhaps one of the file manager"}
 		}
@@ -309,10 +341,17 @@ func (a *app) cache(words []string) error {
 		if err != nil {
 			return err
 		}
-		a.say("%s of copies are deleted from this disk. SharePoint still has everything.", bytes(had))
+		if had == 0 {
+			a.say("There are no copies on this disk.")
+			return nil
+		}
+		a.say("Deleted %s of copies from this disk. Nothing on SharePoint was changed.", bytes(had))
 		return nil
-	case len(words) == 2 && words[0] == "size":
-		limit, err := parseSize(words[1])
+	case words[0] == "size" && len(words) == 1:
+		return &problem{code: misused, text: "cache size needs a size, such as 10G", try: "spoondrive cache size 10G"}
+	case words[0] == "size":
+		// "20 G" is one size too.
+		limit, err := parseSize(strings.Join(words[1:], " "))
 		if err != nil {
 			return &problem{code: misused, text: err.Error(), try: "spoondrive cache size 10G"}
 		}
@@ -322,10 +361,10 @@ func (a *app) cache(words []string) error {
 		if _, err := a.client.Reload(); err != nil && !errors.Is(err, service.ErrDown) {
 			return err
 		}
-		a.say("The copies may take %s.", bytes(limit))
+		a.say("Copies can now use up to %s.", bytes(limit))
 		return nil
 	}
-	return &problem{code: misused, text: "cache knows clear and size", try: "spoondrive help cache"}
+	return &problem{code: misused, text: fmt.Sprintf("cache has no %q, only clear and size", words[0]), try: "spoondrive help cache"}
 }
 
 // clearCopies deletes the copies, through the service when it runs.
@@ -352,8 +391,11 @@ func parseSize(text string) (int64, error) {
 		}
 	}
 	n, err := strconv.ParseFloat(s, 64)
-	// A number without a unit is most likely one that was meant in gigabytes, and not 10 bytes.
-	if err != nil || unit == 1 || n <= 0 || n > 1<<20 {
+	// Most likely it was meant in gigabytes, and not in bytes.
+	if err == nil && unit == 1 && n > 0 {
+		return 0, fmt.Errorf("%q has no unit. Write %sG or %sM", text, s, s)
+	}
+	if err != nil || n <= 0 || n > 1<<20 {
 		return 0, fmt.Errorf("%q is no size", text)
 	}
 	return int64(n * float64(unit)), nil

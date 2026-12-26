@@ -21,6 +21,7 @@ var (
 	ErrOffline   = errors.New("no answer from the server")
 	ErrChanged   = errors.New("the file changed on the server while it was read")
 	ErrNotFile   = errors.New("not a file")
+	ErrNotFolder = errors.New("not a folder")
 )
 
 // Entry is a file or a folder as its listing describes it.
