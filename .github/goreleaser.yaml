@@ -1,0 +1,102 @@
+# Release build: static binaries for Linux, their archives, packages and checksums.
+version: 2
+
+project_name: spoondrive
+
+# Every file of a release is named spoondrive-X.Y.Z-..., the version without its v. The archives
+# and packages go on with the system and the machine, x64 or arm64.
+
+# A snapshot (make snapshot) is named as the next minor release would be.
+snapshot:
+  version_template: "{{ incminor .Version }}-snapshot"
+
+before:
+  hooks:
+    # The install script with the release written in: it installs the release it came with.
+    - sh scripts/installers.sh v{{ .Version }} build/installers
+    # The manual page and the completions, written by the program itself.
+    - sh scripts/extras.sh {{ .Version }} {{ .CommitDate }} build/extras
+
+builds:
+  - main: ./cmd/spoondrive
+    binary: spoondrive
+    env:
+      - CGO_ENABLED=0
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/kanggu12/spoondrive/internal/version.Version={{ .Version }}
+      - -X github.com/kanggu12/spoondrive/internal/version.Commit={{ .ShortCommit }}
+      - -X github.com/kanggu12/spoondrive/internal/version.Date={{ slice .CommitDate 0 10 }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - formats: [tar.gz]
+    # scripts/install.sh downloads this exact name, and takes the files out of the folder of the
+    # same name that the archive holds.
+    name_template: >-
+      {{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ if eq .Arch "amd64" }}x64{{ else }}{{ .Arch }}{{ end }}
+    wrap_in_directory: true
+    files:
+      - LICENSE
+      - README.md
+      - CHANGELOG.md
+      # Next to LICENSE in the archive, where people look for it.
+      - src: docs/THIRD_PARTY_NOTICES.md
+        dst: THIRD_PARTY_NOTICES.md
+      - src: build/extras/*
+        dst: share
+        strip_parent: true
+
+nfpms:
+  - formats: [deb, rpm]
+    file_name_template: >-
+      {{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ if eq .Arch "amd64" }}x64{{ else }}{{ .Arch }}{{ end }}
+    maintainer: J.-G. Kang <kanggu12@users.noreply.github.com>
+    homepage: https://github.com/kanggu12/spoondrive
+    description: |-
+      SharePoint as a folder, with the sign-in of your browser
+      Shows document libraries of SharePoint Online as a folder of this computer.
+      All it needs is a sign-in in a browser: no app to register, nobody to ask.
+    license: MIT
+    section: net
+    # Has fusermount3, with which people who are not root mount.
+    dependencies: [fuse3]
+    contents:
+      - src: build/extras/spoondrive.1.gz
+        dst: /usr/share/man/man1/spoondrive.1.gz
+      - src: build/extras/spoondrive.bash
+        dst: /usr/share/bash-completion/completions/spoondrive
+      - src: build/extras/spoondrive.fish
+        dst: /usr/share/fish/vendor_completions.d/spoondrive.fish
+      # Debian and the others have different folders for what packages add to zsh.
+      - src: build/extras/_spoondrive
+        dst: /usr/share/zsh/vendor-completions/_spoondrive
+        packager: deb
+      - src: build/extras/_spoondrive
+        dst: /usr/share/zsh/site-functions/_spoondrive
+        packager: rpm
+      - src: LICENSE
+        dst: /usr/share/doc/spoondrive/copyright
+      - src: docs/THIRD_PARTY_NOTICES.md
+        dst: /usr/share/doc/spoondrive/THIRD_PARTY_NOTICES.md
+
+checksum:
+  name_template: "{{ .ProjectName }}-{{ .Version }}-checksums.txt"
+  # The install script too: people pipe it into a shell.
+  extra_files:
+    - glob: build/installers/linux-installer.sh
+      name_template: "{{ .ProjectName }}-{{ .Version }}-linux-installer.sh"
+
+# The release notes are the CHANGELOG.md section that the release workflow passes with
+# --release-notes.
+release:
+  github:
+    owner: kanggu12
+    name: spoondrive
+  mode: replace
+  extra_files:
+    - glob: build/installers/linux-installer.sh
+      name_template: "{{ .ProjectName }}-{{ .Version }}-linux-installer.sh"
