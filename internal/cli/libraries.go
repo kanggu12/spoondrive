@@ -1,0 +1,475 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/config"
+	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/mount"
+	"github.com/kanggu12/spoondrive/internal/service"
+	"github.com/kanggu12/spoondrive/internal/sharepoint"
+	"github.com/kanggu12/spoondrive/internal/signin"
+)
+
+// current is how old the list of libraries may be before SharePoint is asked again.
+const current = 10 * time.Minute
+
+// known returns the libraries of all accounts. An old list is asked for again, or any with anew.
+func (a *app) known(anew bool) ([]config.Known, error) {
+	c, err := config.Load(a.places)
+	if err != nil {
+		return nil, err
+	}
+	if len(c.Accounts) == 0 {
+		return nil, &problem{code: needLogin, text: "nobody is signed in", try: "spoondrive login"}
+	}
+	have := config.LoadFound(a.places)
+	if !anew && len(have.Libraries) > 0 && a.now().Sub(have.At) < current {
+		return have.Libraries, nil
+	}
+	a.wait("Libraries", "asking SharePoint")
+	var problems []error
+	for _, one := range c.Accounts {
+		if _, err := a.search(one.Host); err != nil {
+			problems = append(problems, err)
+		}
+	}
+	a.erase()
+	have = config.LoadFound(a.places)
+	if len(problems) == 0 {
+		return have.Libraries, nil
+	}
+	if len(have.Libraries) == 0 {
+		return nil, problems[0]
+	}
+	// An old list is better than none, as long as it says that it is old.
+	a.note("%s. This is the list from %s.", upper(oneLine(problems[0])), a.day(have.At))
+	var p *problem
+	if errors.As(problems[0], &p) && p.try != "" {
+		fmt.Fprintf(a.err, "%s %s\n\n", a.paint(dim, "Try:"), p.try)
+	}
+	return have.Libraries, nil
+}
+
+// oneLine is the first line of an error.
+func oneLine(err error) string {
+	line, _, _ := strings.Cut(err.Error(), "\n")
+	return line
+}
+
+// erase takes away the line about what is going on.
+func (a *app) erase() {
+	if a.ui.open {
+		fmt.Fprint(a.out, "\r\x1b[K")
+		a.ui.open = false
+	}
+}
+
+// note writes something beside the answer, where a program that reads the answer does not see it.
+func (a *app) note(format string, args ...any) {
+	a.finish()
+	fmt.Fprintf(a.err, "%s\n", a.paint(yellow, fmt.Sprintf(format, args...)))
+}
+
+func (a *app) ls(words []string) error {
+	all, err := a.known(a.has("refresh"))
+	if err != nil {
+		return err
+	}
+	c, err := config.Load(a.places)
+	if err != nil {
+		return err
+	}
+	total := len(all)
+	if len(words) > 0 {
+		all = containing(all, words)
+	}
+	if a.has("json") {
+		type one struct {
+			config.Known
+			On bool `json:"on"`
+		}
+		out := make([]one, 0, len(all))
+		for _, k := range all {
+			out = append(out, one{k, isOn(c, k.Library)})
+		}
+		return a.json(out)
+	}
+	if len(all) == 0 {
+		if total == 0 {
+			return wrong("spoondrive ls --refresh", "there is no library that you can open")
+		}
+		return wrong("spoondrive ls", "no library has %q in its name", strings.Join(words, " "))
+	}
+	a.list(all, c)
+	return nil
+}
+
+// containing returns the libraries that have all words in their names.
+func containing(all []config.Known, words []string) (some []config.Known) {
+	for _, k := range all {
+		if !slices.ContainsFunc(strings.Fields(strings.Join(words, " ")), func(w string) bool {
+			return !strings.Contains(strings.ToLower(k.Name), strings.ToLower(w))
+		}) {
+			some = append(some, k)
+		}
+	}
+	return some
+}
+
+func isOn(c config.Config, l config.Library) bool {
+	return slices.ContainsFunc(c.On, func(o config.Library) bool { return o.ID() == l.ID() })
+}
+
+// list writes libraries as a table.
+func (a *app) list(all []config.Known, c config.Config) {
+	var rows [][]cell
+	for _, k := range all {
+		state := cell{}
+		if isOn(c, k.Library) {
+			state = cell{"on", green}
+		}
+		rows = append(rows, []cell{{k.Name, plain}, {count(k.Files), plain}, {a.day(k.Changed), plain}, state})
+	}
+	a.table([]column{{title: "LIBRARY", shrink: true}, {title: "FILES", right: true, drop: 1}, {title: "CHANGED", drop: 2}, {title: "STATE"}}, rows)
+}
+
+func (a *app) json(v any) error {
+	e := json.NewEncoder(a.out)
+	e.SetIndent("", "  ")
+	// Names have '&' in them, and this is not for a web page.
+	e.SetEscapeHTML(false)
+	return e.Encode(v)
+}
+
+// filled makes sure that every name has something in it. An empty one is mostly a variable that
+// a script did not set, and it must not be taken for all of them.
+func filled(command string, words []string) error {
+	if len(words) == 0 {
+		return &problem{code: misused, text: command + " needs the name of a library", try: "spoondrive ls"}
+	}
+	for _, w := range words {
+		if strings.Trim(w, " /\t\n") == "" {
+			return &problem{code: misused, text: "one of the names is empty", try: "spoondrive ls"}
+		}
+	}
+	return nil
+}
+
+func (a *app) on(words []string) error {
+	if err := filled("on", words); err != nil {
+		return err
+	}
+	// All names first: one that is wrong then leaves everything as it was.
+	var want []config.Library
+	for _, w := range words {
+		l, err := a.resolve(w)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(want, l) {
+			want = append(want, l)
+		}
+	}
+	c, err := config.Change(a.places, func(c *config.Config) error {
+		for i, l := range want {
+			if at := slices.IndexFunc(c.On, func(o config.Library) bool { return o.ID() == l.ID() }); at >= 0 {
+				want[i] = c.On[at]
+				continue
+			}
+			// The folder can have a name only once.
+			for n := 2; slices.ContainsFunc(c.On, func(o config.Library) bool { return strings.EqualFold(o.Name, l.Name) }); n++ {
+				l.Name = fmt.Sprintf("%s (%d)", want[i].Name, n)
+			}
+			want[i] = l
+			c.On = append(c.On, l)
+		}
+		slices.SortFunc(c.On, func(x, y config.Library) int {
+			return strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name))
+		})
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	st, err := a.client.Reload()
+	if errors.Is(err, service.ErrDown) {
+		a.wait("Drive", "starting")
+		st, err = service.Start(a.places)
+		a.erase()
+	}
+	if err != nil {
+		return wrong("spoondrive doctor", "%s is noted, but the drive did not start: %v", want[0].Name, err)
+	}
+	for _, l := range want {
+		a.say("%s is %s: %s", a.paint(bold, l.Name), a.paint(green, "on"), a.places.Short(filepath.Join(c.Folder, l.Name)))
+	}
+	for _, one := range st.Accounts {
+		if one.State == service.SignedOut && slices.ContainsFunc(want, func(l config.Library) bool { return l.Host == one.Host }) {
+			return a.signedOut(one.Host)
+		}
+	}
+	return nil
+}
+
+// resolve finds the one library that a name or an address means.
+func (a *app) resolve(word string) (config.Library, error) {
+	if strings.Contains(word, "://") {
+		return a.address(word)
+	}
+	// The list on this disk will do when it has the answer, however old it is.
+	if found := config.Match(config.LoadFound(a.places).Libraries, word); len(found) == 1 {
+		return found[0].Library, nil
+	}
+	all, err := a.known(false)
+	if err != nil {
+		return config.Library{}, err
+	}
+	found := config.Match(all, word)
+	if len(found) == 0 {
+		// It may be new.
+		if all, err = a.known(true); err != nil {
+			return config.Library{}, err
+		}
+		found = config.Match(all, word)
+	}
+	return one(word, found, "on")
+}
+
+// one returns the only library of some, or says which there are.
+func one(word string, found []config.Known, command string) (config.Library, error) {
+	switch len(found) {
+	case 0:
+		return config.Library{}, wrong("spoondrive ls", "no library is called %q", word)
+	case 1:
+		return found[0].Library, nil
+	}
+	p := &problem{code: failed, text: fmt.Sprintf("%d libraries match %q", len(found), word), try: "spoondrive " + command + " " + quoted(found[0].Name)}
+	for i, k := range found {
+		if i == 10 {
+			p.more = append(p.more, fmt.Sprintf("and %d more", len(found)-i))
+			break
+		}
+		p.more = append(p.more, k.Name)
+	}
+	return config.Library{}, p
+}
+
+// address finds the library that an address from the browser leads to. When nobody is signed in
+// to its server, this is the moment for it.
+func (a *app) address(raw string) (config.Library, error) {
+	none := config.Library{}
+	bad := func(err error) (config.Library, error) {
+		return none, &problem{code: misused, text: err.Error(), try: "spoondrive ls"}
+	}
+	host, err := sharepoint.ParseHost(raw)
+	if err != nil {
+		return bad(err)
+	}
+	s := a.server(host)
+	if s.SignedOut() {
+		if _, err := a.signIn(host); err != nil {
+			return none, err
+		}
+		s = a.server(host)
+	}
+	a.wait("Address", "looking it up")
+	defer a.erase()
+	if link := sharepoint.SharedLink(raw); link != nil {
+		to, err := s.Resolve(a.ctx, link)
+		if err != nil {
+			return none, wrong("spoondrive ls", "the link leads to nothing that you can open: %v", oneLine(err))
+		}
+		raw = to
+	}
+	l, err := sharepoint.ParseLibrary(raw)
+	if err != nil {
+		return bad(err)
+	}
+	// The address of a site, or of a page in it, means its libraries.
+	if web := sharepoint.WebOf(l.Root); web != "" && (strings.EqualFold(web, l.Root) || strings.HasSuffix(strings.ToLower(l.Root), ".aspx")) {
+		all, err := a.known(true)
+		if err != nil {
+			return none, err
+		}
+		in := slices.DeleteFunc(slices.Clone(all), func(k config.Known) bool { return k.Host != host || !strings.EqualFold(k.Web, web) })
+		if len(in) != 1 {
+			p := &problem{code: failed, text: fmt.Sprintf("that is a site, and it has %s", plural(len(in), "library", "libraries")), try: "spoondrive ls"}
+			for _, k := range in {
+				p.more = append(p.more, k.Name)
+				p.try = "spoondrive on " + quoted(in[0].Name)
+			}
+			return none, p
+		}
+		return in[0].Library, nil
+	}
+	// The list has the name that people see on the web, which the address does not.
+	for _, k := range config.LoadFound(a.places).Libraries {
+		if k.Host == host && strings.EqualFold(k.Root, l.Root) {
+			return k.Library, nil
+		}
+	}
+	found, err := s.Look(a.ctx, l)
+	if errors.Is(err, drive.ErrSignedOut) {
+		return none, a.signedOut(host)
+	}
+	if errors.Is(err, drive.ErrNotFound) || errors.Is(err, drive.ErrDenied) {
+		return none, wrong("spoondrive ls", "there is no folder that you can open at %s", l.Root)
+	}
+	if err != nil {
+		return none, err
+	}
+	return config.Named(host, []sharepoint.Found{found})[0].Library, nil
+}
+
+func (a *app) off(words []string) error {
+	if err := filled("off", words); err != nil {
+		return err
+	}
+	c, err := config.Load(a.places)
+	if err != nil {
+		return err
+	}
+	var gone []config.Library
+	for _, w := range words {
+		found := config.Match(asKnown(c.On), w)
+		if len(found) == 0 {
+			// Taking out what is not in there is done already.
+			if m := config.Match(config.LoadFound(a.places).Libraries, w); len(m) > 0 {
+				a.say("%s was not on.", m[0].Name)
+				continue
+			}
+			return wrong("spoondrive status", "nothing that is on is called %q", w)
+		}
+		l, err := one(w, found, "off")
+		if err != nil {
+			return err
+		}
+		gone = append(gone, l)
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	if _, err = config.Change(a.places, func(c *config.Config) error {
+		c.On = slices.DeleteFunc(c.On, func(o config.Library) bool { return slices.Contains(gone, o) })
+		return nil
+	}); err != nil {
+		return err
+	}
+	if _, err := a.client.Reload(); err != nil && !errors.Is(err, service.ErrDown) {
+		return err
+	}
+	for _, l := range gone {
+		a.say("%s is off.", a.paint(bold, l.Name))
+	}
+	return nil
+}
+
+func asKnown(all []config.Library) (known []config.Known) {
+	for _, l := range all {
+		known = append(known, config.Known{Library: l})
+	}
+	return known
+}
+
+func (a *app) open(words []string) error {
+	c, err := config.Load(a.places)
+	if err != nil {
+		return err
+	}
+	folder := c.Folder
+	if len(words) > 0 {
+		if err := filled("open", words); err != nil {
+			return err
+		}
+		word := strings.Join(words, " ")
+		found := config.Match(asKnown(c.On), word)
+		if len(found) == 0 && len(config.Match(config.LoadFound(a.places).Libraries, word)) > 0 {
+			return wrong("spoondrive on "+quoted(word), "%q is not on", word)
+		}
+		l, err := one(word, found, "open")
+		if err != nil {
+			return err
+		}
+		folder = filepath.Join(folder, l.Name)
+	}
+	if _, err := a.client.Status(); errors.Is(err, service.ErrDown) {
+		return wrong("spoondrive up", "the drive is down")
+	} else if err != nil {
+		return err
+	}
+	if signin.OnWSL() {
+		// The Explorer of Windows wants the path as Windows sees it, and always ends with 1.
+		at, err := exec.Command("wslpath", "-w", folder).Output()
+		if err != nil {
+			return err
+		}
+		x := exec.Command("/mnt/c/Windows/explorer.exe", strings.TrimSpace(string(at)))
+		if err := x.Run(); err != nil && x.ProcessState == nil {
+			return err
+		}
+	} else {
+		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+			return wrong("cd "+quoted(folder), "this computer has no screen for a file manager")
+		}
+		if out, err := exec.Command("xdg-open", folder).CombinedOutput(); err != nil {
+			return wrong("cd "+quoted(folder), "no file manager opened: %s", strings.TrimSpace(string(out)+" "+err.Error()))
+		}
+	}
+	a.say("Opened %s", a.places.Short(folder))
+	return nil
+}
+
+// folder shows where the libraries are, or moves them.
+func (a *app) folder(words []string) error {
+	c, err := config.Load(a.places)
+	if err != nil {
+		return err
+	}
+	if len(words) == 0 {
+		a.say("%s", c.Folder)
+		return nil
+	}
+	if len(words) > 1 || strings.TrimSpace(words[0]) == "" {
+		return &problem{code: misused, text: "folder takes one path", try: "spoondrive help folder"}
+	}
+	to, err := filepath.Abs(words[0])
+	if err != nil {
+		return err
+	}
+	if to == c.Folder {
+		a.say("The folder is %s already.", a.places.Short(to))
+		return nil
+	}
+	if err := mount.Usable(to); err != nil {
+		return wrong("spoondrive folder "+quoted(path.Join(to, "SharePoint")), "%v", err)
+	}
+	_, err = a.client.Status()
+	up := err == nil
+	if up {
+		if err := a.takeDown(false); err != nil {
+			return err
+		}
+	}
+	if _, err := config.Change(a.places, func(c *config.Config) error { c.Folder = to; return nil }); err != nil {
+		return err
+	}
+	if up {
+		if _, err := service.Start(a.places); err != nil {
+			return wrong("spoondrive doctor", "the drive did not start again: %v", err)
+		}
+	}
+	// The old folder was made here and is empty now. With anything in it, this does nothing.
+	_ = os.Remove(c.Folder)
+	a.say("The folder is now %s", a.places.Short(to))
+	return nil
+}

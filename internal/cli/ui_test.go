@@ -1,0 +1,156 @@
+package cli
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestWidth(t *testing.T) {
+	for s, want := range map[string]int{"abc": 3, "문서": 4, "é": 1, "e\u0301": 1, "가": 2, "\u1100\u1161": 2, "🙂": 2} {
+		if got := width(s); got != want {
+			t.Errorf("%q is %d wide, want %d", s, got, want)
+		}
+	}
+}
+
+func TestShorten(t *testing.T) {
+	for _, s := range []string{"Finance/2026 budget.xlsx", "서울 사무소/회의록 최종.docx", "a", ""} {
+		for room := range 30 {
+			got := shorten(s, room)
+			if width(got) > room || width(s) <= room && got != s {
+				t.Errorf("%q in %d: %q", s, room, got)
+			}
+		}
+	}
+}
+
+func TestSizes(t *testing.T) {
+	for n, want := range map[int64]string{0: "0 B", 1023: "1023 B", 300 << 10: "300 KB", 5 << 30: "5 GB", 118 << 20: "118 MB", 1<<30 + 1<<29: "1.5 GB", 1<<20 - 1: "1024 KB"} {
+		if got := bytes(n); got != want {
+			t.Errorf("%d: %q, want %q", n, got, want)
+		}
+	}
+	for _, c := range []struct {
+		part, whole int64
+		want        string
+	}{{41 << 20, 88 << 20, "41 of 88 MB"}, {0, 5 << 30, "0 of 5 GB"}, {118 << 20, 5 << 30, "118 MB of 5 GB"}, {28, 28, "28 of 28 B"}} {
+		if got := of(c.part, c.whole); got != c.want {
+			t.Errorf("got %q, want %q", got, c.want)
+		}
+	}
+	for text, want := range map[string]int64{"10G": 10 << 30, "500m": 500 << 20, "1.5 GB": 3 << 29, "2TiB": 2 << 40, "10": 0, "": 0, "-1G": 0, "0G": 0, "x": 0} {
+		if got, err := parseSize(text); got != want || (err == nil) != (want > 0) {
+			t.Errorf("%q: %d %v", text, got, err)
+		}
+	}
+}
+
+func TestDay(t *testing.T) {
+	now := time.Date(2026, 1, 2, 9, 0, 0, 0, time.Local)
+	u := &ui{now: func() time.Time { return now }}
+	for at, want := range map[time.Time]string{
+		now.Add(-time.Hour):      "today 08:00",
+		now.Add(-10 * time.Hour): "yesterday",
+		now.Add(-30 * time.Hour): "yesterday",
+		now.Add(-40 * time.Hour): "2025-12-31",
+		now.AddDate(0, 0, 3):     "Jan 5",
+		{}:                       "",
+	} {
+		if got := u.day(at); got != want {
+			t.Errorf("%s: %q, want %q", at, got, want)
+		}
+	}
+}
+
+func TestBand(t *testing.T) {
+	u := &ui{}
+	parts := make([]bool, 44)
+	for i := 10; i < 25; i++ {
+		parts[i] = true
+	}
+	if got := u.band(parts, 16); got != "...+#####+......" {
+		t.Errorf("a part in the middle: %q", got)
+	}
+	// One read part of many still shows.
+	parts = make([]bool, 1000)
+	parts[999] = true
+	if got := u.band(parts, 16); got != "...............+" {
+		t.Errorf("the last part: %q", got)
+	}
+	for n := range 60 {
+		all := make([]bool, n+1)
+		if got := u.band(all, 16); got != strings.Repeat(".", 16) {
+			t.Errorf("%d parts: %q", n+1, got)
+		}
+		for i := range all {
+			all[i] = true
+		}
+		if got := u.band(all, 16); got != strings.Repeat("#", 16) {
+			t.Errorf("%d parts: %q", n+1, got)
+		}
+	}
+}
+
+func TestTableFits(t *testing.T) {
+	rows := [][]cell{
+		{{"Documents/2026/a very long name of a file that nobody can read.xlsx", ""}, {"0123456789abcdef", ""}, {"41 of 88 MB", ""}, {"soffice.bin", ""}},
+		{{"문서/서울 사무소 2026년 4분기 회의록 최종 수정본.docx", ""}, {"0123456789abcdef", ""}, {"5 of 5 MB", ""}, {"", ""}},
+	}
+	columns := []column{{title: "FILE", shrink: true}, {title: "PARTS", drop: 1}, {title: "READ", right: true, drop: 2}, {title: "BY", drop: 3}}
+	for w := 24; w < 140; w++ {
+		var out strings.Builder
+		u := &ui{out: &out, width: w}
+		u.table(columns, rows)
+		for line := range strings.Lines(out.String()) {
+			if n := width(strings.TrimRight(line, "\n")); n > w {
+				t.Fatalf("%d columns in a terminal of %d: %q", n, w, line)
+			}
+		}
+		if !strings.Contains(out.String(), "FILE") {
+			t.Errorf("%d: the names are gone", w)
+		}
+	}
+}
+
+func TestNamesGiveNoOrders(t *testing.T) {
+	var out strings.Builder
+	u := &ui{out: &out}
+	u.table([]column{{title: "FILE"}}, [][]cell{{{"a\x1b[2Jb\r\n\u009b31mc", ""}}})
+	if got := out.String(); strings.ContainsAny(got, "\x1b\r\u009b") || strings.Count(got, "\n") != 2 {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestQuoted(t *testing.T) {
+	for s, want := range map[string]string{"Finance/Documents": "Finance/Documents", "서울/문서": "서울/문서", "People & Culture/x": `"People & Culture/x"`, "a$b `c`": "\"a\\$b \\`c\\`\"", "": `""`} {
+		if got := quoted(s); got != want {
+			t.Errorf("%q: %s, want %s", s, got, want)
+		}
+	}
+}
+
+func TestNearest(t *testing.T) {
+	for typed, want := range map[string]string{"mount": "on", "umount": "off", "stauts": "status", "logni": "login", "LS": "ls", "xyzzy": "", "serv": ""} {
+		if got := nearest(typed); got != want {
+			t.Errorf("%q: %q, want %q", typed, got, want)
+		}
+	}
+}
+
+func TestEveryCommandIsExplained(t *testing.T) {
+	for _, c := range commands {
+		if c.group == "" {
+			continue
+		}
+		if c.what == "" || strings.HasSuffix(c.what, ".") {
+			t.Errorf("%s: %q", c.name, c.what)
+		}
+		// On a terminal of the usual width no line breaks.
+		for _, line := range strings.Split(c.more, "\n") {
+			if len(line) > 100 {
+				t.Errorf("%s has a line of %d letters", c.name, len(line))
+			}
+		}
+	}
+}

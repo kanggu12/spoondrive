@@ -1,0 +1,59 @@
+package service
+
+import (
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/drive"
+)
+
+// States of an account and of a library. A library has the state of its account, unless that is
+// Good, and then it is On or Reading.
+const (
+	Good      = "ok"
+	SignedOut = "signed out"
+	Offline   = "offline"
+	Resting   = "waiting"
+	On        = "on"
+	Reading   = "reading"
+	Off       = "off"
+)
+
+// Status is everything there is to say about the drive.
+type Status struct {
+	Version string    `json:"version"`
+	Running bool      `json:"running"`
+	Since   time.Time `json:"since,omitzero"`
+	Folder  string    `json:"folder"`
+	// Trouble says why the folder is not there although the service runs.
+	Trouble   string    `json:"trouble,omitempty"`
+	Accounts  []Account `json:"accounts"`
+	Libraries []Library `json:"libraries"`
+	Copies    Copies    `json:"copies"`
+}
+
+// Account is a server and who is signed in to it.
+type Account struct {
+	Host  string `json:"host"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	State string `json:"state"`
+	// Wait is how many seconds the server wants no requests, when the state is Resting.
+	Wait int `json:"wait,omitempty"`
+}
+
+// Library is a library in the folder.
+type Library struct {
+	Name   string          `json:"name"`
+	Folder string          `json:"folder"`
+	Host   string          `json:"host"`
+	State  string          `json:"state"`
+	Pace   drive.Pace      `json:"pace"`
+	Files  []drive.Reading `json:"files"`
+}
+
+// Copies are the parts of files on the disk.
+type Copies struct {
+	Folder string `json:"folder"`
+	Bytes  int64  `json:"bytes"`
+	Limit  int64  `json:"limit"`
+}

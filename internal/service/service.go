@@ -1,0 +1,421 @@
+// Package service is the part that stays: it keeps the folder on the system and answers the
+// commands. It reads the settings and never writes them.
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/config"
+	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/mount"
+	"github.com/kanggu12/spoondrive/internal/place"
+	"github.com/kanggu12/spoondrive/internal/sharepoint"
+	"github.com/kanggu12/spoondrive/internal/version"
+)
+
+// memory is how much of what was read last each library keeps at hand. The rest is on the disk.
+const memory = 64 << 20
+
+// ErrRunning means that another service of the same person runs.
+var ErrRunning = errors.New("the drive is up already")
+
+// service is the running one.
+type service struct {
+	places   place.Places
+	log      *Log
+	since    time.Time
+	sessions *sharepoint.Sessions
+	copies   *drive.Copies
+	folder   *mount.Mount
+	// stop ends the service, and stopping is set when a command wants that.
+	stop     context.CancelFunc
+	stopping atomic.Bool
+
+	// mu guards the fields below.
+	mu      sync.Mutex
+	config  config.Config
+	up      bool // after the settings were read for the first time
+	servers map[string]*sharepoint.Server
+	drives  map[string]*drive.Drive
+	// states are those that the log has already told about.
+	states map[string]string
+	// probed is when a server that was away was asked last.
+	probed map[string]time.Time
+}
+
+// Run keeps the drive up until ctx ends or a command stops it.
+func Run(ctx context.Context, p place.Places) error {
+	if err := os.MkdirAll(p.State, 0o700); err != nil {
+		return err
+	}
+	// The lock is gone with the process that has it, however that ends.
+	lock, err := os.OpenFile(p.Lock(), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return ErrRunning
+	}
+	log := OpenLog(p.Log())
+	if err := run(ctx, p, log); err != nil {
+		log.Say("The drive did not start: %v", err)
+		return err
+	}
+	return nil
+}
+
+func run(ctx context.Context, p place.Places, log *Log) error {
+	c, err := config.Load(p)
+	if err != nil {
+		return err
+	}
+	copies, err := drive.OpenCopies(p.Copies, c.Copies)
+	if err != nil {
+		// Without copies everything works, and only more slowly the second time.
+		log.Say("No copies are kept: %v", err)
+		copies = nil
+	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	s := &service{places: p, log: log, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, stop: stop,
+		servers: map[string]*sharepoint.Server{}, drives: map[string]*drive.Drive{}, states: map[string]string{}, probed: map[string]time.Time{}}
+	s.folder, err = mount.New(c.Folder, s.trouble)
+	if err != nil {
+		return err
+	}
+	s.apply(c)
+
+	// The folder first and then the socket: a command that finds the socket finds the folder too.
+	if err := os.MkdirAll(filepath.Dir(p.Socket), 0o700); err != nil {
+		return errors.Join(err, s.folder.Close(true))
+	}
+	// What the last service left. This one has the lock, so nobody listens there.
+	os.Remove(p.Socket)
+	l, err := net.Listen("unix", p.Socket)
+	if err != nil {
+		return errors.Join(err, s.folder.Close(true))
+	}
+	// The folder keeps others out already. This says so on the socket too.
+	if err := os.Chmod(p.Socket, 0o600); err != nil {
+		return errors.Join(err, l.Close(), s.folder.Close(true))
+	}
+	server := &http.Server{Handler: s.handler()}
+	go server.Serve(l)
+	defer server.Close()
+	log.Say("Up: %s with %d on, version %s", p.Short(c.Folder), len(c.On), version.Version)
+
+	gone := make(chan struct{})
+	go func() { s.folder.Wait(); close(gone) }()
+	watch := time.NewTicker(2 * time.Second)
+	defer watch.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			// The system shuts down or a command asked for it, and the programs were told before.
+			if mount.On(c.Folder) != "" {
+				if err := s.folder.Close(false); err != nil {
+					err = s.folder.Close(true)
+					if err != nil {
+						log.Say("The folder stays: %v", err)
+					}
+				}
+			}
+			log.Say("Down")
+			return nil
+		case <-gone:
+			if s.stopping.Load() {
+				// The command still gets its answer, and then ctx ends.
+				gone = nil
+				continue
+			}
+			// Somebody took it off with another tool. The service has nothing left to do.
+			log.Say("Down: the folder was taken off the system")
+			return nil
+		case <-watch.C:
+			s.watch(ctx)
+		}
+	}
+}
+
+// trouble writes a read that failed into the log.
+func (s *service) trouble(library, file string, err error) {
+	if file == "" {
+		s.log.Again("%s: %v", library, err)
+		return
+	}
+	s.log.Again("%s/%s: %v", library, file, err)
+}
+
+// apply makes the folder what the settings say.
+func (s *service) apply(c config.Config) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	was := s.config.On
+	s.config = c
+	if s.copies != nil {
+		s.copies.Limit(c.Copies)
+	}
+	var all []mount.Library
+	keep := map[string]bool{}
+	for _, l := range c.On {
+		id := l.ID()
+		// Somebody signed out on purpose. An expired sign-in is another thing: it leaves the folder
+		// as it is, for programs in the middle of a file.
+		if _, err := s.sessions.Cookie(l.Host); errors.Is(err, sharepoint.ErrNoSession) {
+			continue
+		}
+		keep[id] = true
+		if s.drives[id] == nil {
+			s.drives[id] = drive.New(s.server(l.Host).Files(l.Root, l.Web), memory, s.copies, id)
+		}
+		all = append(all, mount.Library{Name: l.Name, ID: id, Drive: s.drives[id]})
+		// At the start all of them are new, and one line for the drive is enough.
+		if s.up && !slices.Contains(was, l) {
+			s.log.Say("%s: on", l.Name)
+		}
+	}
+	for _, l := range was {
+		if !slices.Contains(c.On, l) {
+			s.log.Say("%s: off", l.Name)
+		}
+	}
+	for id, d := range s.drives {
+		if !keep[id] {
+			// What is still on its way for it is not written to the disk any more.
+			d.Close()
+			delete(s.drives, id)
+		}
+	}
+	s.folder.Set(all)
+	s.up = true
+}
+
+// server returns the way to a server. All libraries on it share one. mu is held.
+func (s *service) server(host string) *sharepoint.Server {
+	if s.servers[host] == nil {
+		s.servers[host] = sharepoint.NewServer(host, s.sessions, version.Version)
+	}
+	return s.servers[host]
+}
+
+// state says how it stands with a server. mu is held.
+func (s *service) state(host string) (string, time.Duration) {
+	switch c := s.server(host); {
+	case c.SignedOut():
+		return SignedOut, 0
+	case c.Resting() > 0:
+		return Resting, c.Resting()
+	case c.Offline():
+		return Offline, 0
+	}
+	return Good, 0
+}
+
+// watch tells the log when a server comes or goes.
+func (s *service) watch(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for host, c := range s.servers {
+		state, wait := s.state(host)
+		if state == Offline && time.Since(s.probed[host]) > 15*time.Second {
+			// Nobody may be reading, and then nothing else would find out that it is back.
+			s.probed[host] = time.Now()
+			go c.Me(ctx, "")
+		}
+		was, known := s.states[host]
+		if was == state || !known && state == Good {
+			continue
+		}
+		s.states[host] = state
+		switch state {
+		case SignedOut:
+			s.log.Say("Signed out of %s", bare(host))
+		case Offline:
+			s.log.Say("No answer from %s", bare(host))
+		case Resting:
+			s.log.Say("%s asked for a pause of %d s", bare(host), int(wait.Seconds())+1)
+		case Good:
+			s.log.Say("%s is back", bare(host))
+		}
+	}
+}
+
+// bare is a server without the https://.
+func bare(host string) string { return host[strings.LastIndexByte(host, '/')+1:] }
+
+// status says how everything stands.
+func (s *service) status() Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	has, limit := s.copies.Size()
+	st := Status{Version: version.Version, Running: true, Since: s.since, Folder: s.config.Folder,
+		Copies: Copies{Folder: s.places.Copies, Bytes: has, Limit: limit}, Accounts: []Account{}, Libraries: []Library{}}
+	states := map[string]string{}
+	for _, a := range s.config.Accounts {
+		state, wait := s.state(a.Host)
+		states[a.Host] = state
+		st.Accounts = append(st.Accounts, Account{Host: a.Host, Name: a.Name, Email: a.Email, State: state, Wait: int(wait.Seconds())})
+	}
+	for _, l := range s.config.On {
+		// Programs that read this want a list of files, also an empty one.
+		one := Library{Name: l.Name, Folder: filepath.Join(s.config.Folder, l.Name), Host: l.Host, State: states[l.Host], Files: []drive.Reading{}}
+		if d := s.drives[l.ID()]; d != nil {
+			one.Pace, one.Files = d.Pace(), append(one.Files, d.Readings()...)
+		}
+		if one.State == Good || one.State == "" {
+			one.State = On
+			if one.Pace.Speed > 0 {
+				one.State = Reading
+			}
+		}
+		st.Libraries = append(st.Libraries, one)
+	}
+	return st
+}
+
+// handler answers the commands. The socket stands in a folder that only its owner can enter.
+func (s *service) handler() http.Handler {
+	m := http.NewServeMux()
+	send := func(w http.ResponseWriter, code int, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		json.NewEncoder(w).Encode(v)
+	}
+	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) { send(w, http.StatusOK, s.status()) })
+	// The settings changed, or with ?signed-in=1 somebody signed in.
+	m.HandleFunc("POST /api/reload", func(w http.ResponseWriter, r *http.Request) {
+		c, err := config.Load(s.places)
+		if err != nil {
+			send(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if r.URL.Query().Get("signed-in") == "1" {
+			s.mu.Lock()
+			for _, server := range s.servers {
+				server.SignedIn()
+			}
+			s.mu.Unlock()
+		}
+		s.apply(c)
+		send(w, http.StatusOK, s.status())
+	})
+	m.HandleFunc("DELETE /api/copies", func(w http.ResponseWriter, r *http.Request) {
+		had := int64(0)
+		if s.copies != nil {
+			had = s.copies.Clear()
+		}
+		send(w, http.StatusOK, map[string]int64{"bytes": had})
+	})
+	// Takes the folder off. With ?now=1 also under programs that use it.
+	m.HandleFunc("POST /api/stop", func(w http.ResponseWriter, r *http.Request) {
+		s.stopping.Store(true)
+		if err := s.folder.Close(r.URL.Query().Get("now") == "1"); err != nil {
+			s.stopping.Store(false)
+			send(w, http.StatusConflict, map[string]any{"error": err.Error(), "programs": mount.Users(s.folder.Folder())})
+			return
+		}
+		send(w, http.StatusOK, map[string]string{})
+		// The answer has to be out before this process goes.
+		go func() { time.Sleep(50 * time.Millisecond); s.stop() }()
+	})
+	return m
+}
+
+// Client talks to the running service.
+type Client struct {
+	socket string
+	http   *http.Client
+}
+
+// Dial makes the way to the service of a person.
+func Dial(p place.Places) *Client {
+	return &Client{socket: p.Socket, http: &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", p.Socket)
+		}}}}
+}
+
+// ErrDown means that no service runs.
+var ErrDown = errors.New("the drive is down")
+
+// BusyError says which programs keep the folder from being taken off.
+type BusyError struct{ Programs []string }
+
+func (e *BusyError) Error() string { return "the folder is in use" }
+
+func (c *Client) ask(method, path string, into any) error {
+	req, err := http.NewRequest(method, "http://spoondrive"+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
+			return ErrDown
+		}
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		var said struct {
+			Error    string
+			Programs []string
+		}
+		if json.NewDecoder(resp.Body).Decode(&said) != nil || said.Error == "" {
+			return fmt.Errorf("the drive answered HTTP %d", resp.StatusCode)
+		}
+		if resp.StatusCode == http.StatusConflict {
+			return &BusyError{said.Programs}
+		}
+		return errors.New(said.Error)
+	}
+	return json.NewDecoder(resp.Body).Decode(into)
+}
+
+// Status asks how everything stands.
+func (c *Client) Status() (Status, error) {
+	var s Status
+	return s, c.ask(http.MethodGet, "/api/status", &s)
+}
+
+// Reload tells the service that the settings changed.
+func (c *Client) Reload() (Status, error) {
+	var s Status
+	return s, c.ask(http.MethodPost, "/api/reload", &s)
+}
+
+// SignedIn tells the service that somebody signed in.
+func (c *Client) SignedIn() (Status, error) {
+	var s Status
+	return s, c.ask(http.MethodPost, "/api/reload?signed-in=1", &s)
+}
+
+// ClearCopies deletes the copies and returns how many bytes they had.
+func (c *Client) ClearCopies() (int64, error) {
+	var had struct{ Bytes int64 }
+	return had.Bytes, c.ask(http.MethodDelete, "/api/copies", &had)
+}
+
+// Stop takes the folder off the system and ends the service.
+func (c *Client) Stop(now bool) error {
+	path := "/api/stop"
+	if now {
+		path += "?now=1"
+	}
+	var none struct{}
+	return c.ask(http.MethodPost, path, &none)
+}

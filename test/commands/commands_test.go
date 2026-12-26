@@ -1,0 +1,406 @@
+// Package commands runs the program as a person does, against a fake SharePoint. It mounts folders,
+// deletes copies and kills services, so it runs only where nothing else can be hit:
+//
+//	scripts/throwaway.sh go test ./test/...
+package commands
+
+import (
+	"bytes"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/fakepoint"
+	"github.com/kanggu12/spoondrive/internal/service"
+)
+
+var program string
+
+func TestMain(m *testing.M) {
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
+		return
+	}
+	dir, err := os.MkdirTemp("", "spoondrive")
+	if err != nil {
+		panic(err)
+	}
+	program = filepath.Join(dir, "spoondrive")
+	if out, err := exec.Command("go", "build", "-race", "-ldflags", "-X github.com/kanggu12/spoondrive/internal/version.Version=1.2.3", "-o", program, "../../cmd/spoondrive").CombinedOutput(); err != nil {
+		panic(string(out))
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// person is somebody with a home folder and a SharePoint.
+type person struct {
+	*testing.T
+	home string
+	fake *fakepoint.Server
+	web  *httptest.Server
+	host string
+}
+
+func newPerson(t *testing.T) *person {
+	t.Helper()
+	// Each has a home of its own, and most of the time is spent waiting.
+	t.Parallel()
+	fake := fakepoint.New().Sample()
+	p := &person{T: t, home: t.TempDir(), fake: fake, web: httptest.NewServer(fake)}
+	p.host = p.web.URL
+	t.Cleanup(func() {
+		p.run("down", "--now")
+		p.web.Close()
+	})
+	return p
+}
+
+func (p *person) command(args ...string) *exec.Cmd {
+	c := exec.Command(program, args...)
+	c.Env = []string{"HOME=" + p.home, "PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8", "XDG_RUNTIME_DIR=" + p.home + "/run"}
+	return c
+}
+
+// run runs a command and returns all that it wrote, and what it ended with.
+func (p *person) run(args ...string) (string, int) {
+	out, err := p.command(args...).CombinedOutput()
+	if err != nil {
+		if e, ended := err.(*exec.ExitError); ended {
+			return string(out), e.ExitCode()
+		}
+		p.Fatal(err)
+	}
+	return string(out), 0
+}
+
+// want runs a command that has to end in a way and say something.
+func (p *person) want(code int, says string, args ...string) string {
+	p.Helper()
+	out, got := p.run(args...)
+	if got != code || !strings.Contains(out, says) {
+		p.Errorf("spoondrive %s ended with %d, want %d with %q in it:\n%s", strings.Join(args, " "), got, code, says, out)
+	}
+	return out
+}
+
+func (p *person) signIn() {
+	p.Helper()
+	c := p.command("login", p.host, "--stdin")
+	c.Stdin = strings.NewReader("Cookie: FedAuth=" + p.fake.SignIn() + "\n")
+	if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), fakepoint.Email) {
+		p.Fatalf("%v: %s", err, out)
+	}
+}
+
+func (p *person) status() (st service.Status) {
+	p.Helper()
+	out, code := p.run("status", "--json")
+	if err := json.Unmarshal([]byte(out), &st); err != nil || code != 0 {
+		p.Fatalf("%d %v: %s", code, err, out)
+	}
+	return st
+}
+
+// soon waits until something is true.
+func (p *person) soon(what string, is func() bool) {
+	p.Helper()
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		if is() {
+			return
+		}
+	}
+	p.Errorf("not in 20 s: %s", what)
+}
+
+func (p *person) file(name string) string { return filepath.Join(p.home, "SharePoint", name) }
+
+// services returns the processes that keep the drive of this person up.
+func (p *person) services() (pids []int) {
+	all, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, f := range all {
+		line, _ := os.ReadFile(f)
+		env, _ := os.ReadFile(filepath.Join(filepath.Dir(f), "environ"))
+		if string(line) == program+"\x00serve\x00" && bytes.Contains(env, []byte("HOME="+p.home+"\x00")) {
+			pid, _ := strconv.Atoi(filepath.Base(filepath.Dir(f)))
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+func TestFromNothingToAFile(t *testing.T) {
+	p := newPerson(t)
+	p.want(0, "spoondrive login")
+	p.want(3, "nobody is signed in", "ls")
+	p.want(3, "Try: spoondrive login", "on", "finance")
+	p.signIn()
+	p.want(0, "Finance/Documents", "ls")
+	p.want(0, "Finance/Documents is on: ~/SharePoint/Finance/Documents", "on", "finance/doc")
+	got, err := os.ReadFile(p.file("Finance/Documents/Notes.txt"))
+	if err != nil || string(got) != "The budget is due on Friday.\n" {
+		t.Errorf("%q %v", got, err)
+	}
+	// The same again changes nothing.
+	p.want(0, "is on", "on", "finance/documents")
+	if st := p.status(); len(st.Libraries) != 1 || st.Version != "1.2.3" || !st.Running {
+		t.Errorf("%+v", st)
+	}
+	p.want(0, "is off", "off", "finance")
+	p.want(0, "was not on", "off", "finance/doc")
+	p.soon("the folder is empty", func() bool {
+		e, err := os.ReadDir(p.file(""))
+		return err == nil && len(e) == 0
+	})
+	p.want(0, "is down", "down")
+	p.want(0, "down already", "down")
+	if n := len(p.services()); n != 0 {
+		t.Errorf("%d services are left", n)
+	}
+	if n := p.fake.Counts()["write"]; n != 0 {
+		t.Errorf("%d requests that change something", n)
+	}
+}
+
+func TestEmptyNamesAreNeverAll(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc", "design/assets")
+	for _, c := range []string{"on", "off"} {
+		p.want(2, "needs the name", c)
+		p.want(2, "is empty", c, "")
+		p.want(2, "is empty", c, "finance/doc", " ")
+		p.want(2, "is empty", c, "/")
+	}
+	p.want(2, "is empty", "open", "")
+	p.want(2, "one path", "folder", "")
+	// One wrong name leaves the others as they are, too.
+	p.want(1, "nothing that is on", "off", "finance/doc", "nothing")
+	if n := len(p.status().Libraries); n != 2 {
+		t.Errorf("%d are on", n)
+	}
+}
+
+func TestSignInRunsOutAndComesBack(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	if _, err := os.ReadFile(p.file("Finance/Documents/Notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	p.fake.SignOut()
+	if _, err := os.ReadDir(p.file("Finance/Documents/Quarter 3")); err == nil || !strings.Contains(err.Error(), "key has expired") {
+		t.Errorf("signed out: %v", err)
+	}
+	// What was read stays readable, and the status says what to do.
+	if _, err := os.ReadFile(p.file("Finance/Documents/Notes.txt")); err != nil {
+		t.Errorf("a copy: %v", err)
+	}
+	p.want(0, "Next: spoondrive login", "status")
+	p.want(1, "signed out", "doctor")
+	p.want(3, "signed out", "on", "finance/reports")
+
+	// A program waits in the middle of a file and goes on after the sign-in.
+	read := make(chan error, 1)
+	go func() {
+		_, err := os.ReadFile(p.file("Finance/Documents/2026 budget.xlsx"))
+		read <- err
+	}()
+	time.Sleep(time.Second)
+	p.signIn()
+	select {
+	case err := <-read:
+		if err != nil {
+			t.Errorf("the waiting program: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("the program still waits")
+	}
+	if st := p.status(); st.Accounts[0].State != service.Good {
+		t.Errorf("%+v", st.Accounts)
+	}
+}
+
+func TestNetworkGoesAndComesBack(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "design/assets", "finance/doc")
+	want, err := os.ReadFile(p.file("Finance/Documents/Quarter 3/보고서 최종.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := p.web.Listener.Addr().String()
+	p.web.CloseClientConnections()
+	p.web.Close()
+	read := make(chan int, 1)
+	go func() {
+		got, _ := os.ReadFile(p.file("Design/Assets/film.mp4"))
+		read <- len(got)
+	}()
+	p.soon("the status says that there is no answer", func() bool { return p.status().Accounts[0].State == service.Offline })
+	p.want(0, "What was read before opens", "status")
+	if got, err := os.ReadFile(p.file("Finance/Documents/Quarter 3/보고서 최종.pdf")); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("a file that was read before: %v", err)
+	}
+	// The same server at the same place.
+	l, err := net.Listen("tcp", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.web = &httptest.Server{Listener: l, Config: &http.Server{Handler: p.fake}}
+	p.web.Start()
+	select {
+	case n := <-read:
+		if n != 240<<20 {
+			t.Errorf("the waiting program got %d bytes", n)
+		}
+	case <-time.After(30 * time.Second):
+		t.Error("the program still waits")
+	}
+	p.soon("all is well", func() bool { return p.status().Accounts[0].State == service.Good })
+}
+
+func TestServiceIsKilled(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	pids := p.services()
+	if len(pids) != 1 {
+		t.Fatalf("%v", pids)
+	}
+	if err := syscall.Kill(pids[0], syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	p.soon("the folder is dead", func() bool { _, err := os.ReadDir(p.file("")); return err != nil })
+	p.want(0, "the drive is down", "status")
+	p.want(0, "is up", "up")
+	if _, err := os.ReadFile(p.file("Finance/Documents/Notes.txt")); err != nil {
+		t.Errorf("after coming back: %v", err)
+	}
+}
+
+func TestDownWaitsForPrograms(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	c := exec.Command("tail", "-f", p.file("Finance/Documents/Notes.txt"))
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { c.Process.Kill(); c.Wait() }()
+	p.soon("tail has the file", func() bool { out, _ := p.run("status"); return strings.Contains(out, "tail") })
+	p.want(1, "tail ("+strconv.Itoa(c.Process.Pid)+")", "down")
+	// It stays up, whole.
+	if _, err := os.ReadFile(p.file("Finance/Documents/Notes.txt")); err != nil {
+		t.Error(err)
+	}
+	p.want(1, "tail", "folder", p.home+"/Elsewhere")
+	if out, _ := p.run("folder"); strings.TrimSpace(out) != p.home+"/SharePoint" {
+		t.Errorf("the folder moved: %s", out)
+	}
+	p.want(0, "is down", "down", "--now")
+	if n := len(p.services()); n != 0 {
+		t.Errorf("%d services are left", n)
+	}
+}
+
+func TestAnotherFolder(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	full := p.home + "/Mine"
+	os.MkdirAll(full, 0o700)
+	os.WriteFile(full+"/letter.txt", []byte("x"), 0o600)
+	p.want(1, "has files in it", "folder", full)
+	p.want(0, "is now ~/Company files", "folder", p.home+"/Company files")
+	if _, err := os.ReadFile(p.home + "/Company files/Finance/Documents/Notes.txt"); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(p.file("")); err == nil {
+		t.Error("the old folder is still there")
+	}
+	if data, _ := os.ReadFile(full + "/letter.txt"); string(data) != "x" {
+		t.Error("a file of the person is gone")
+	}
+}
+
+func TestAddresses(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "People & Culture/Documents is on", "on", p.host+"/:f:/s/hr/EhT0c")
+	p.want(0, "Finance/Quarter 3 is on", "on", p.host+"/sites/finance/Shared%20Documents/Forms/AllItems.aspx?id=%2Fsites%2Ffinance%2FShared%20Documents%2FQuarter%203")
+	p.want(0, "서울 사무소/문서 is on", "on", p.host+"/sites/seoul/SitePages/Home.aspx")
+	p.want(1, "a site, and it has 2 libraries", "on", p.host+"/sites/finance")
+	p.want(1, "no folder that you can open", "on", p.host+"/sites/finance/Shared%20Documents/nothing")
+	p.want(2, "must start with https://", "on", "http://contoso.sharepoint.com/sites/x/y")
+	if e, err := os.ReadDir(p.file("Finance/Quarter 3")); err != nil || len(e) != 2 {
+		t.Errorf("%v %v", e, err)
+	}
+}
+
+func TestLogoutLeavesNothing(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	secret, _ := os.ReadFile(p.home + "/.local/state/spoondrive/sessions.json")
+	if !strings.Contains(string(secret), "FedAuth") {
+		t.Fatalf("%q", secret)
+	}
+	if _, err := os.ReadFile(p.file("Finance/Documents/2026 budget.xlsx")); err != nil {
+		t.Fatal(err)
+	}
+	p.soon("copies", func() bool { return p.status().Copies.Bytes >= 88<<20 })
+	p.want(0, "88 MB of copies are deleted", "logout")
+	p.want(0, "signed out", "status")
+	if e, err := os.ReadDir(p.file("")); err != nil || len(e) != 0 {
+		t.Errorf("still in the folder: %v %v", e, err)
+	}
+	value := strings.Split(string(secret), "FedAuth=")[1][:8]
+	err := filepath.Walk(p.home, func(f string, i os.FileInfo, err error) error {
+		if err != nil || i.IsDir() {
+			// The folder itself has nothing to show any more.
+			return nil
+		}
+		if i.Mode().Perm()&0o077 != 0 {
+			t.Errorf("others can read %s", f)
+		}
+		if data, _ := os.ReadFile(f); bytes.Contains(data, []byte(value)) {
+			t.Errorf("the sign-in is still in %s", f)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Error(err)
+	}
+	// What was on is there again with the next sign-in.
+	p.signIn()
+	if _, err := os.ReadFile(p.file("Finance/Documents/Notes.txt")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestOnlyOneService(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	done := make(chan string)
+	for range 6 {
+		go func() { out, _ := p.run("up"); done <- out }()
+	}
+	for range 6 {
+		if out := <-done; !strings.Contains(out, "The drive is up") {
+			t.Errorf("%s", out)
+		}
+	}
+	if n := len(p.services()); n != 1 {
+		t.Errorf("%d services", n)
+	}
+}

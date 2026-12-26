@@ -1,0 +1,182 @@
+package cli
+
+import (
+	"fmt"
+	"strings"
+	"unicode"
+
+	"github.com/kanggu12/spoondrive/internal/config"
+	"github.com/kanggu12/spoondrive/internal/version"
+)
+
+// The scripts ask the program for everything. Names in the middle can be completed that way: fin
+// becomes Finance/Documents.
+var scripts = map[string]string{
+	"bash": `_spoondrive() {
+  local IFS=$'\n'
+  # Line by line, because the names have spaces. They come as they have to be typed.
+  COMPREPLY=($(spoondrive __complete bash "${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null))
+}
+complete -F _spoondrive spoondrive
+`,
+	"zsh": `#compdef spoondrive
+_spoondrive() {
+  local -a found
+  found=("${(@f)$(spoondrive __complete zsh "${(@)words[2,CURRENT]}" 2>/dev/null)}")
+  # -U also takes names that do not start with what was typed.
+  [[ -n "$found" ]] && compadd -U -a found
+}
+compdef _spoondrive spoondrive
+# As a file that zsh loads by itself, this is the first call and has to answer.
+[[ "$funcstack[1]" == _spoondrive ]] && _spoondrive
+return 0
+`,
+	"fish": `complete -c spoondrive -f -a '(spoondrive __complete fish (commandline -opc)[2..] (commandline -ct))'
+`,
+}
+
+func (a *app) completion(words []string) error {
+	if len(words) != 1 || scripts[words[0]] == "" {
+		return &problem{code: misused, text: "completion needs one of bash, zsh and fish", try: "spoondrive completion bash"}
+	}
+	fmt.Fprint(a.out, scripts[words[0]])
+	return nil
+}
+
+// complete writes what the last word can become. The first word is the shell, and the rest is what
+// was typed after spoondrive.
+func (a *app) complete(words []string) error {
+	if len(words) < 2 {
+		return nil
+	}
+	shell, typed := words[0], words[1:]
+	last := typed[len(typed)-1]
+	// What bash hands over still has the marks of the shell in it.
+	last = strings.NewReplacer(`\`, "", `"`, "", `'`, "").Replace(last)
+	var all []string
+	if len(typed) == 1 {
+		for _, c := range commands {
+			if c.group != "" && strings.HasPrefix(c.name, last) {
+				all = append(all, c.name)
+			}
+		}
+	} else if c := find(typed[0]); c != nil {
+		all = a.candidates(c, typed[1:len(typed)-1], last)
+	}
+	for _, s := range all {
+		if shell == "bash" {
+			s = escaped(s)
+		}
+		fmt.Fprintln(a.out, s)
+	}
+	return nil
+}
+
+// candidates are what can follow a command.
+func (a *app) candidates(c *command, before []string, last string) (all []string) {
+	if strings.HasPrefix(last, "-") {
+		for _, f := range c.flags {
+			if name, _, _ := strings.Cut(dashed(f), " "); strings.HasPrefix(name, last) {
+				all = append(all, name)
+			}
+		}
+		return all
+	}
+	from := func(names ...string) {
+		for _, n := range names {
+			if strings.HasPrefix(n, last) {
+				all = append(all, n)
+			}
+		}
+	}
+	switch c.name {
+	case "on", "off", "open":
+		// Out of the files on this disk alone: nobody waits for a server at a press of Tab.
+		s, err := config.Load(a.places)
+		if err != nil {
+			return nil
+		}
+		libraries := asKnown(s.On)
+		if c.name == "on" {
+			libraries = nil
+			for _, k := range config.LoadFound(a.places).Libraries {
+				if !isOn(s, k.Library) {
+					libraries = append(libraries, k)
+				}
+			}
+		}
+		if last != "" {
+			libraries = config.Match(libraries, last)
+		}
+		for _, k := range libraries {
+			all = append(all, k.Name)
+		}
+	case "cache":
+		if len(before) == 0 {
+			from("clear", "size")
+		}
+	case "completion":
+		from("bash", "zsh", "fish")
+	case "help":
+		for _, c := range commands {
+			if c.group != "" {
+				from(c.name)
+			}
+		}
+	}
+	return all
+}
+
+// escaped writes a name for bash, with a backslash before all that it would read as its own.
+func escaped(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("/._-+,:@%=", r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// man writes the manual page. It comes out of the list of commands, so that it cannot be behind.
+func (a *app) man([]string) error {
+	// A point or a quote at the start of a line is a command to the reader of these pages.
+	text := func(s string) string {
+		s = strings.NewReplacer(`\`, `\e`, "-", `\-`).Replace(s)
+		lines := strings.Split(s, "\n")
+		for i, l := range lines {
+			if strings.HasPrefix(l, ".") || strings.HasPrefix(l, "'") {
+				lines[i] = `\&` + l
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+	w := func(format string, args ...any) { fmt.Fprintf(a.out, format+"\n", args...) }
+	w(`.TH SPOONDRIVE 1 "%s" "spoondrive %s" "User Commands"`, version.Date, version.Version)
+	w(".SH NAME\nspoondrive %s SharePoint as a folder, with the sign\\-in of your browser", `\-`)
+	w(".SH SYNOPSIS\n.B spoondrive\n.RI [ COMMAND ]")
+	w(".SH DESCRIPTION\n%s", text("Shows document libraries of SharePoint Online as a folder of this computer. All that is needed is to be able to sign in with a browser: no app has to be registered and nobody has to approve one.\nWithout a command it says how everything stands."))
+	group := ""
+	for _, c := range commands {
+		if c.group == "" {
+			continue
+		}
+		if c.group != group {
+			group = c.group
+			w(".SH %s", strings.ToUpper(group))
+		}
+		w(".TP\n.B %s", strings.TrimSpace(text(c.name+" "+c.args)))
+		w("%s.", text(upper(c.what)))
+		if c.more != "" {
+			w("%s", text(c.more))
+		}
+		for _, f := range c.flags {
+			w(".RS\n.TP\n.B %s\n%s\n.RE", text(dashed(f)), text(f.what))
+		}
+	}
+	w(".SH EXIT STATUS\n.TP\n.B 0\nIt worked.\n.TP\n.B 1\nIt did not.\n.TP\n.B 2\nThe command was not understood.\n.TP\n.B 3\nSomebody has to sign in first.")
+	w(".SH FILES\n.TP\n.I ~/SharePoint\nThe folder.\n.TP\n.I ~/.config/spoondrive/config.json\nThe settings.\n.TP\n.I ~/.local/state/spoondrive\nThe sign\\-ins, which only their owner can read, and the log.\n.TP\n.I ~/.cache/spoondrive\nThe copies.")
+	w(".SH ENVIRONMENT\n.TP\n.B NO_COLOR\nWrites without colours.")
+	return nil
+}

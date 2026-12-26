@@ -1,0 +1,219 @@
+// Package config keeps the settings, and the libraries that were found last. The commands write
+// them and the service reads them.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/place"
+	"github.com/kanggu12/spoondrive/internal/sharepoint"
+)
+
+// Account is a server that somebody signed in to.
+type Account struct {
+	Host  string `json:"host"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+// Library is a document library under the name it has in the folder.
+type Library struct {
+	// Name is Site/Library, and also the path in the folder.
+	Name string `json:"name"`
+	Host string `json:"host"`
+	// Web and Root are the decoded paths of the site and of the library on the server.
+	Web  string `json:"web"`
+	Root string `json:"root"`
+}
+
+// ID tells a library from all others, also after its name changed.
+func (l Library) ID() string { return l.Host + l.Root }
+
+// Config is what a person set.
+type Config struct {
+	// Folder is where the libraries show up.
+	Folder string `json:"folder"`
+	// Copies is how many bytes the copies on the disk may have.
+	Copies   int64     `json:"copies"`
+	Accounts []Account `json:"accounts"`
+	// On are the libraries in the folder.
+	On []Library `json:"on"`
+}
+
+// Known is a library as the last search described it.
+type Known struct {
+	Library
+	Files   int       `json:"files"`
+	Changed time.Time `json:"changed"`
+}
+
+// Found is what the last search brought.
+type Found struct {
+	At        time.Time `json:"at"`
+	Libraries []Known   `json:"libraries"`
+}
+
+// Load reads the settings. Without a file they are what a new installation has.
+func Load(p place.Places) (Config, error) {
+	c := Config{Folder: filepath.Join(p.Home, "SharePoint"), Copies: 5 << 30}
+	data, err := os.ReadFile(p.Config)
+	if errors.Is(err, fs.ErrNotExist) {
+		return c, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	if err := json.Unmarshal(data, &c); err != nil {
+		// Starting over would lose what is on, so a person decides.
+		return c, fmt.Errorf("%s cannot be read: %w", p.Short(p.Config), err)
+	}
+	return c, nil
+}
+
+// Change reads the settings, lets f change them, and writes them. Two commands at the same time
+// wait for each other, so that neither undoes the other.
+func Change(p place.Places, f func(*Config) error) (Config, error) {
+	if err := os.MkdirAll(p.State, 0o700); err != nil {
+		return Config{}, err
+	}
+	lock, err := os.OpenFile(filepath.Join(p.State, "config.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return Config{}, err
+	}
+	// Closing the file gives the lock back.
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return Config{}, err
+	}
+	c, err := Load(p)
+	if err != nil {
+		return c, err
+	}
+	if err := f(&c); err != nil {
+		return c, err
+	}
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return c, err
+	}
+	return c, place.Write(p.Config, append(data, '\n'))
+}
+
+// LoadFound reads what the last search brought. A file that cannot be read counts as none,
+// because the next search writes it anew.
+func LoadFound(p place.Places) Found {
+	var f Found
+	if data, err := os.ReadFile(p.Libraries()); err != nil || json.Unmarshal(data, &f) != nil {
+		return Found{}
+	}
+	return f
+}
+
+// SaveFound keeps what a search brought.
+func SaveFound(p place.Places, f Found) error {
+	data, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	return place.Write(p.Libraries(), data)
+}
+
+// Named gives the libraries of one server the names that they have in the folder. Two of the same
+// name are told apart by the last part of their address.
+func Named(host string, all []sharepoint.Found) []Known {
+	count := map[string]int{}
+	name := func(l sharepoint.Found) string {
+		site := folderName(l.Site)
+		if site == "" {
+			site = folderName(path.Base(l.Web))
+		}
+		return site + "/" + folderName(l.Title)
+	}
+	for _, l := range all {
+		// Two names that differ only in case are two folders on Linux, and one to people.
+		count[strings.ToLower(name(l))]++
+	}
+	known := make([]Known, 0, len(all))
+	for _, l := range all {
+		n := name(l)
+		if count[strings.ToLower(n)] > 1 {
+			site, title, _ := strings.Cut(n, "/")
+			if address := path.Base(l.Web); !strings.EqualFold(address, site) && address != "." && address != "/" {
+				n = site + " (" + address + ")/" + title
+			} else {
+				n = site + "/" + title + " (" + path.Base(l.Root) + ")"
+			}
+		}
+		known = append(known, Known{Library: Library{Name: n, Host: host, Web: l.Web, Root: l.Root}, Files: l.Items, Changed: l.Changed})
+	}
+	slices.SortFunc(known, func(a, b Known) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
+	return known
+}
+
+// folderName makes a title from the web into the name of a folder.
+func folderName(title string) string {
+	title = strings.Map(func(r rune) rune {
+		switch {
+		case r == '/' || r == '\\':
+			return '-'
+		case r < ' ' || r == 0x7f:
+			// Line breaks and terminal codes have no place in a name.
+			return -1
+		}
+		return r
+	}, title)
+	title = strings.TrimSpace(title)
+	if title == "." || title == ".." {
+		return ""
+	}
+	return title
+}
+
+// Match returns the libraries that a person can mean with a text. One that has exactly this name
+// is the only answer, also when others contain it.
+func Match(all []Known, text string) []Known {
+	want := strings.ToLower(strings.Trim(strings.TrimSpace(text), "/"))
+	// An empty text is in every name, and a script with an empty variable would mean all of them.
+	if want == "" {
+		return nil
+	}
+	pick := func(fits func(name, site, title string) bool) (found []Known) {
+		for _, k := range all {
+			name := strings.ToLower(k.Name)
+			site, title, _ := strings.Cut(name, "/")
+			if fits(name, site, title) {
+				found = append(found, k)
+			}
+		}
+		return found
+	}
+	// From the strictest reading to the loosest. The first that finds something counts.
+	for _, fits := range []func(name, site, title string) bool{
+		func(name, _, _ string) bool { return name == want },
+		func(_, site, title string) bool { return site == want || title == want },
+		func(name, _, _ string) bool { return strings.HasPrefix(name, want) },
+		func(name, _, _ string) bool {
+			for _, word := range strings.FieldsFunc(want, func(r rune) bool { return r == ' ' || r == '/' }) {
+				if !strings.Contains(name, word) {
+					return false
+				}
+			}
+			return true
+		},
+	} {
+		if found := pick(fits); len(found) > 0 {
+			return found
+		}
+	}
+	return nil
+}

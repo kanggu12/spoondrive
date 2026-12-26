@@ -1,0 +1,361 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/config"
+	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/service"
+	"github.com/kanggu12/spoondrive/internal/version"
+)
+
+// home is what the name alone does: the first step for somebody new, and how it stands for all others.
+func (a *app) home() error {
+	c, err := config.Load(a.places)
+	if err != nil {
+		return err
+	}
+	if len(c.Accounts) > 0 {
+		return a.status(nil)
+	}
+	a.say("%s  SharePoint as a folder, with the sign-in of your browser", a.paint(bold, "spoondrive "+version.Version))
+	a.say("")
+	for i, step := range [][2]string{{"spoondrive login", "sign in, in a window of your browser"},
+		{"spoondrive on NAME", "show a library in " + a.places.Short(c.Folder)}, {"spoondrive open", "open the folder"}} {
+		a.say("  %s  %-20s%s", a.paint(dim, fmt.Sprint(i+1)), step[0], a.paint(dim, step[1]))
+	}
+	a.say("\nspoondrive help lists all commands.")
+	return nil
+}
+
+// colours of the states.
+var colours = map[string]string{service.Good: plain, service.On: green, service.Reading: green, service.SignedOut: red,
+	service.Offline: yellow, service.Resting: yellow, service.Off: dim}
+
+func (a *app) status([]string) error {
+	st, err := a.client.Status()
+	if errors.Is(err, service.ErrDown) {
+		if st, err = a.resting(); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	if a.has("json") {
+		return a.json(st)
+	}
+	next := ""
+	for _, one := range st.Accounts {
+		who := one.Email
+		if who == "" {
+			who = one.Name
+		}
+		if who != "" {
+			who += ", "
+		}
+		who += bare(one.Host)
+		switch one.State {
+		case service.SignedOut:
+			a.line("Account", red, "signed out of "+bare(one.Host))
+			next = "spoondrive login"
+			if len(st.Accounts) > 1 {
+				next += " " + strings.TrimSuffix(bare(one.Host), ".sharepoint.com")
+			}
+		case service.Offline:
+			a.line("Account", plain, who+a.paint(yellow, "  no answer. What was read before opens"))
+		case service.Resting:
+			a.line("Account", plain, who+a.paint(yellow, fmt.Sprintf("  asked for a pause of %d s. Reading goes on after it", one.Wait)))
+		default:
+			a.line("Account", plain, who)
+		}
+	}
+	if len(st.Accounts) == 0 {
+		a.line("Account", red, "nobody is signed in")
+		next = "spoondrive login"
+	}
+	if st.Running {
+		a.line("Folder", plain, a.places.Short(st.Folder))
+	} else {
+		a.line("Folder", plain, a.places.Short(st.Folder)+a.paint(yellow, "  the drive is down"))
+		if next == "" {
+			next = "spoondrive up"
+		}
+	}
+	a.line("Copies", plain, of(st.Copies.Bytes, st.Copies.Limit))
+	if st.Version != version.Version {
+		a.line("Version", yellow, fmt.Sprintf("%s runs, and %s is installed", st.Version, version.Version))
+		if next == "" {
+			next = "spoondrive up"
+		}
+	}
+	if len(st.Libraries) == 0 {
+		a.say("\n  Nothing is on.")
+		if next == "" {
+			next = "spoondrive ls"
+		}
+	} else {
+		a.say("")
+		a.showLibraries(st)
+	}
+	a.showFiles(st)
+	if next != "" {
+		a.next(next)
+	}
+	return nil
+}
+
+// resting is the status while no service runs.
+func (a *app) resting() (service.Status, error) {
+	c, err := config.Load(a.places)
+	if err != nil {
+		return service.Status{}, err
+	}
+	st := service.Status{Version: version.Version, Folder: c.Folder, Accounts: []service.Account{}, Libraries: []service.Library{},
+		Copies: service.Copies{Folder: a.places.Copies, Limit: c.Copies}}
+	if copies, err := drive.OpenCopies(a.places.Copies, c.Copies); err == nil {
+		st.Copies.Bytes, _ = copies.Size()
+	}
+	for _, one := range c.Accounts {
+		state := service.Good
+		if a.server(one.Host).SignedOut() {
+			state = service.SignedOut
+		}
+		st.Accounts = append(st.Accounts, service.Account{Host: one.Host, Name: one.Name, Email: one.Email, State: state})
+	}
+	for _, l := range c.On {
+		st.Libraries = append(st.Libraries, service.Library{Name: l.Name, Folder: path.Join(c.Folder, l.Name), Host: l.Host, State: service.Off, Files: []drive.Reading{}})
+	}
+	return st, nil
+}
+
+func (a *app) showLibraries(st service.Status) {
+	var rows [][]cell
+	for _, l := range st.Libraries {
+		speed := ""
+		if l.Pace.Speed > 0 {
+			speed = bytes(l.Pace.Speed) + "/s"
+		}
+		rows = append(rows, []cell{{l.Name, plain}, {l.State, colours[l.State]}, {speed, plain}})
+	}
+	a.table([]column{{title: "LIBRARY", shrink: true}, {title: "STATE"}, {title: "SPEED", right: true}}, rows)
+}
+
+// showFiles writes what is being read, the newest first.
+func (a *app) showFiles(st service.Status) {
+	const most = 8
+	var rows [][]cell
+	more := 0
+	for _, l := range st.Libraries {
+		for _, f := range l.Files {
+			if len(rows) == most {
+				more++
+				continue
+			}
+			// The site is in the table above. The library tells two files of the same name apart.
+			name := l.Name[strings.IndexByte(l.Name, '/')+1:] + "/" + f.Path
+			rows = append(rows, []cell{{name, plain}, {a.band(f.Parts, 16), plain}, {of(f.Have, f.Size), plain}, {strings.Join(f.Programs, ", "), plain}})
+		}
+	}
+	if len(rows) == 0 {
+		return
+	}
+	a.say("")
+	a.table([]column{{title: "FILE", shrink: true}, {title: "PARTS", drop: 1}, {title: "READ", right: true, drop: 2}, {title: "BY", drop: 3}}, rows)
+	if more > 0 {
+		a.say("  and %d more", more)
+	}
+}
+
+func (a *app) up([]string) error {
+	st, err := a.client.Status()
+	was := err == nil
+	if was && st.Version != version.Version {
+		// A new version was installed, and the old one still runs.
+		if err := a.takeDown(false); err != nil {
+			return err
+		}
+		was = false
+	}
+	if !was {
+		a.wait("Drive", "starting")
+		st, err = service.Start(a.places)
+		a.erase()
+		if err != nil {
+			return wrong("spoondrive doctor", "the drive did not start: %v", err)
+		}
+	}
+	a.say("The drive is %s: %s", a.paint(green, "up"), a.places.Short(st.Folder))
+	switch {
+	case len(st.Accounts) == 0:
+		a.next("spoondrive login")
+	case len(st.Libraries) == 0:
+		a.next("spoondrive on NAME")
+	}
+	for _, one := range st.Accounts {
+		if one.State == service.SignedOut {
+			return a.signedOut(one.Host)
+		}
+	}
+	return nil
+}
+
+func (a *app) down([]string) error {
+	if _, err := a.client.Status(); errors.Is(err, service.ErrDown) {
+		a.say("The drive is down already.")
+		return service.Uninstall(a.places)
+	}
+	if err := a.takeDown(a.has("now")); err != nil {
+		return err
+	}
+	a.say("The drive is down.")
+	return nil
+}
+
+// takeDown stops the service and waits until it is gone.
+func (a *app) takeDown(now bool) error {
+	err := a.client.Stop(now)
+	var busy *service.BusyError
+	if errors.As(err, &busy) {
+		p := &problem{code: failed, text: "programs still use the folder", more: busy.Programs, try: "spoondrive down --now"}
+		if len(p.more) == 0 {
+			p.more = []string{"a program that cannot be named, perhaps one of the file manager"}
+		}
+		return p
+	}
+	if err != nil && !errors.Is(err, service.ErrDown) {
+		return err
+	}
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(30 * time.Millisecond) {
+		if _, err := a.client.Status(); errors.Is(err, service.ErrDown) {
+			return service.Uninstall(a.places)
+		}
+	}
+	return errors.New("the drive does not stop")
+}
+
+func (a *app) cache(words []string) error {
+	switch {
+	case len(words) == 0:
+		st, err := a.client.Status()
+		if errors.Is(err, service.ErrDown) {
+			st, err = a.resting()
+		}
+		if err != nil {
+			return err
+		}
+		a.line("Copies", plain, of(st.Copies.Bytes, st.Copies.Limit))
+		a.line("Folder", plain, a.places.Short(st.Copies.Folder))
+		return nil
+	case len(words) == 1 && words[0] == "clear":
+		had, err := a.clearCopies()
+		if err != nil {
+			return err
+		}
+		a.say("%s of copies are deleted from this disk. SharePoint still has everything.", bytes(had))
+		return nil
+	case len(words) == 2 && words[0] == "size":
+		limit, err := parseSize(words[1])
+		if err != nil {
+			return &problem{code: misused, text: err.Error(), try: "spoondrive cache size 10G"}
+		}
+		if _, err := config.Change(a.places, func(c *config.Config) error { c.Copies = limit; return nil }); err != nil {
+			return err
+		}
+		if _, err := a.client.Reload(); err != nil && !errors.Is(err, service.ErrDown) {
+			return err
+		}
+		a.say("The copies may take %s.", bytes(limit))
+		return nil
+	}
+	return &problem{code: misused, text: "cache knows clear and size", try: "spoondrive help cache"}
+}
+
+// clearCopies deletes the copies, through the service when it runs.
+func (a *app) clearCopies() (int64, error) {
+	had, err := a.client.ClearCopies()
+	if !errors.Is(err, service.ErrDown) {
+		return had, err
+	}
+	copies, err := drive.OpenCopies(a.places.Copies, 1<<62)
+	if err != nil {
+		return 0, err
+	}
+	return copies.Clear(), nil
+}
+
+// parseSize reads 10G, 500M or 2 TB.
+func parseSize(text string) (int64, error) {
+	s := strings.ToUpper(strings.TrimSpace(text))
+	s = strings.TrimSuffix(strings.TrimSuffix(s, "B"), "I")
+	unit := int64(1)
+	for i, letter := range []string{"K", "M", "G", "T"} {
+		if rest, found := strings.CutSuffix(s, letter); found {
+			s, unit = strings.TrimSpace(rest), 1<<(10*(i+1))
+		}
+	}
+	n, err := strconv.ParseFloat(s, 64)
+	// A number without a unit is most likely one that was meant in gigabytes, and not 10 bytes.
+	if err != nil || unit == 1 || n <= 0 || n > 1<<20 {
+		return 0, fmt.Errorf("%q is no size", text)
+	}
+	return int64(n * float64(unit)), nil
+}
+
+func (a *app) log([]string) error {
+	text := func(p string) string {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return ""
+		}
+		return string(data)
+	}
+	all := text(a.places.Log()+".1") + text(a.places.Log())
+	lines := strings.SplitAfter(all, "\n")
+	// The last line ends with a line break, so the last piece is empty.
+	lines = lines[:len(lines)-1]
+	if !a.has("all") && len(lines) > 20 {
+		lines = lines[len(lines)-20:]
+	}
+	if len(lines) == 0 && !a.has("f") {
+		a.say("Nothing happened yet.")
+		return nil
+	}
+	fmt.Fprint(a.out, strings.Join(lines, ""))
+	if !a.has("f") {
+		return nil
+	}
+	var f *os.File
+	defer func() { f.Close() }()
+	for {
+		// The log starts anew when it is large, and then the open file is the old one.
+		now, err := os.Stat(a.places.Log())
+		if err == nil {
+			if f == nil {
+				if f, err = os.Open(a.places.Log()); err == nil {
+					f.Seek(0, io.SeekEnd)
+				}
+			} else if was, _ := f.Stat(); !os.SameFile(was, now) {
+				io.Copy(a.out, f)
+				f.Close()
+				if f, err = os.Open(a.places.Log()); err != nil {
+					f = nil
+				}
+			}
+		}
+		if f != nil {
+			io.Copy(a.out, f)
+		}
+		select {
+		case <-a.ctx.Done():
+			return nil
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+}

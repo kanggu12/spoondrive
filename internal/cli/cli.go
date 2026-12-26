@@ -1,0 +1,343 @@
+// Package cli has the commands. Each does one thing, says in one line what came of it, and when
+// something went wrong also what to type next.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/kanggu12/spoondrive/internal/place"
+	"github.com/kanggu12/spoondrive/internal/service"
+	"github.com/kanggu12/spoondrive/internal/version"
+)
+
+// What a command ends with.
+const (
+	done      = 0
+	failed    = 1
+	misused   = 2
+	needLogin = 3 // somebody has to sign in first
+)
+
+// problem is an error with what to do about it.
+type problem struct {
+	code int
+	text string
+	// more are lines under it, such as the names that were meant.
+	more []string
+	// try is a command that helps.
+	try string
+}
+
+func (p *problem) Error() string { return p.text }
+
+func wrong(try, format string, args ...any) error {
+	return &problem{code: failed, text: fmt.Sprintf(format, args...), try: try}
+}
+
+// command is one of the commands, as the help, the manual and the completion have it too.
+type command struct {
+	group, name string
+	// args is what follows it.
+	args string
+	// what says what it does, in one line.
+	what string
+	// more is what its own help adds.
+	more  string
+	flags []flag
+	run   func(*app, []string) error
+}
+
+// flag is an option of a command.
+type flag struct {
+	name string
+	// value is the name of what follows, or "" when nothing does.
+	value string
+	what  string
+}
+
+// app is what a command works with.
+type app struct {
+	*ui
+	ctx    context.Context
+	places place.Places
+	client *service.Client
+	stdin  *os.File
+	flags  map[string]string
+}
+
+// has says whether an option was given.
+func (a *app) has(name string) bool { _, ok := a.flags[name]; return ok }
+
+var commands []command
+
+// The list is made here because help looks into it, and Go does not allow such a circle.
+func init() {
+	asJSON := flag{"json", "", "print JSON, for programs"}
+	commands = []command{
+		{"Account", "login", "[ADDRESS]", "sign in, in a window of your browser",
+			"Without an address the sign-in leads to the SharePoint of your company. For another one, give it:\ncontoso.sharepoint.com, or contoso for short.\n\nOn a computer without a screen, sign in on another one. Copy the Cookie header of a request to\nSharePoint out of its browser (F12, Network), and pipe it in here with --stdin.",
+			[]flag{{"browser", "PATH", "use this browser: Chrome, Edge, Chromium or Brave"},
+				{"stdin", "", "read a Cookie header from the standard input"}}, (*app).login},
+		{"Account", "logout", "", "sign out on this computer",
+			"Deletes the sign-ins, the browser profile that was made for them, and the copies on this disk.", nil, (*app).logout},
+		{"Libraries", "ls", "[WORDS]", "the libraries that you can open",
+			"With words, only those that have all of them in their names.",
+			[]flag{{"refresh", "", "ask SharePoint again; otherwise the list is up to 10 minutes old"}, asJSON}, (*app).ls},
+		{"Libraries", "on", "NAME...", "show libraries in your folder",
+			"A part of the name is enough when it fits only one. An address copied from the browser works too,\nof a library, a folder in one, or a link for sharing.", nil, (*app).on},
+		{"Libraries", "off", "NAME...", "take them out of your folder",
+			"Files that are open can be read to their end.", nil, (*app).off},
+		{"Libraries", "open", "[NAME]", "open the folder in the file manager", "", nil, (*app).open},
+		{"Drive", "status", "", "what is on, and what is being read",
+			"PARTS shows a file from its start to its end, filled where it was read.", []flag{asJSON}, (*app).status},
+		{"Drive", "up", "", "start the drive", "It also comes up by itself when you sign in to this computer, until it is taken down.", nil, (*app).up},
+		{"Drive", "down", "", "stop it", "What is on stays noted for the next start.",
+			[]flag{{"now", "", "also while programs use the folder"}}, (*app).down},
+		{"Drive", "folder", "[PATH]", "where the libraries show up, or another place for them", "", nil, (*app).folder},
+		{"Drive", "cache", "[clear | size SIZE]", "the copies of what was read, on this disk",
+			"What was read once opens again without SharePoint. The copies used longest ago leave first.\nspoondrive cache size 10G sets how much they may take.", nil, (*app).cache},
+		{"Help", "log", "", "what happened", "", []flag{{"f", "", "go on with new lines"}, {"all", "", "from the beginning, and not the last 20 lines"}}, (*app).log},
+		{"Help", "doctor", "", "check that everything is in place", "", []flag{asJSON}, (*app).doctor},
+		{"Help", "help", "[COMMAND]", "this list, or more about one command", "", nil, (*app).help},
+		{"Help", "version", "", "the version", "", nil, (*app).version},
+		{"Help", "completion", "bash | zsh | fish", "the script that completes commands and names", "", nil, (*app).completion},
+		// Without a group they are not in the help: the first is run by systemd, the others at a
+		// press of Tab and when a release is made.
+		{"", "serve", "", "", "", nil, (*app).serve},
+		{"", "__complete", "", "", "", nil, (*app).complete},
+		{"", "__man", "", "", "", nil, (*app).man},
+	}
+}
+
+func find(name string) *command {
+	if i := slices.IndexFunc(commands, func(c command) bool { return c.name == name }); i >= 0 {
+		return &commands[i]
+	}
+	return nil
+}
+
+// Main runs a command and returns what the program ends with.
+func Main(ctx context.Context, args []string, stdin, stdout, stderr *os.File) int {
+	u := newUI(stdout, stderr)
+	p, err := place.Find()
+	if err != nil {
+		fmt.Fprintln(stderr, "spoondrive:", err)
+		return failed
+	}
+	a := &app{ui: u, ctx: ctx, places: p, client: service.Dial(p), stdin: stdin, flags: map[string]string{}}
+	err = a.dispatch(args)
+	u.finish()
+	if err == nil {
+		return done
+	}
+	return a.report(err)
+}
+
+// report writes an error: what is wrong, and what to type.
+func (a *app) report(err error) int {
+	p := &problem{code: failed, text: err.Error()}
+	errors.As(err, &p)
+	if errors.Is(err, context.Canceled) {
+		p = &problem{code: failed, text: "stopped"}
+	}
+	fmt.Fprintf(a.err, "%s %s\n", a.paint(red, "spoondrive:"), clean(p.text))
+	for _, line := range p.more {
+		fmt.Fprintf(a.err, "  %s\n", clean(line))
+	}
+	if p.try != "" {
+		fmt.Fprintf(a.err, "%s %s\n", a.paint(dim, "Try:"), clean(p.try))
+	}
+	return p.code
+}
+
+func (a *app) dispatch(args []string) error {
+	if len(args) == 0 {
+		return a.home()
+	}
+	name, rest := args[0], args[1:]
+	switch name {
+	case "-h", "--help":
+		name = "help"
+	case "-V", "--version":
+		name = "version"
+	}
+	c := find(name)
+	if c == nil {
+		p := &problem{code: misused, text: fmt.Sprintf("there is no command %q", name), try: "spoondrive help"}
+		if near := nearest(name); near != "" {
+			p.try = "spoondrive " + strings.Join(append([]string{near}, rest...), " ")
+		}
+		return p
+	}
+	if c.name == "__complete" {
+		// What is being typed can look like an option.
+		return c.run(a, rest)
+	}
+	words, err := a.parse(c, rest)
+	if err != nil {
+		return err
+	}
+	if a.has("help") {
+		return a.help([]string{c.name})
+	}
+	// A command without arguments does not guess what one could mean.
+	if c.args == "" && len(words) > 0 {
+		return &problem{code: misused, text: fmt.Sprintf("%s takes no names", c.name), try: "spoondrive help " + c.name}
+	}
+	return c.run(a, words)
+}
+
+// parse takes the options out of the words. They can stand anywhere.
+func (a *app) parse(c *command, args []string) (words []string, err error) {
+	for i := 0; i < len(args); i++ {
+		word := args[i]
+		if word == "--" {
+			return append(words, args[i+1:]...), nil
+		}
+		if !strings.HasPrefix(word, "-") || word == "-" {
+			words = append(words, word)
+			continue
+		}
+		name, value, given := strings.Cut(strings.TrimLeft(word, "-"), "=")
+		if name == "h" || name == "help" {
+			a.flags["help"] = ""
+			continue
+		}
+		at := slices.IndexFunc(c.flags, func(f flag) bool { return f.name == name })
+		if at < 0 {
+			return nil, &problem{code: misused, text: fmt.Sprintf("%s has no option %s", c.name, word), try: "spoondrive help " + c.name}
+		}
+		if c.flags[at].value != "" && !given {
+			if i++; i == len(args) {
+				return nil, &problem{code: misused, text: fmt.Sprintf("%s needs a %s after it", word, c.flags[at].value), try: "spoondrive help " + c.name}
+			}
+			value = args[i]
+		}
+		a.flags[name] = value
+	}
+	return words, nil
+}
+
+// others are words that people know from elsewhere.
+var others = map[string]string{
+	"mount": "on", "add": "on", "umount": "off", "unmount": "off", "remove": "off", "rm": "off", "list": "ls", "libraries": "ls",
+	"start": "up", "stop": "down", "signin": "login", "sign-in": "login", "signout": "logout", "logs": "log", "info": "status", "check": "doctor",
+}
+
+// nearest returns the command that somebody meant, or "".
+func nearest(name string) string {
+	if c := others[strings.ToLower(name)]; c != "" {
+		return c
+	}
+	best, least := "", 3
+	for _, c := range commands {
+		if c.group == "" {
+			continue
+		}
+		if d := distance(strings.ToLower(name), c.name); d < least && d < len(c.name) {
+			best, least = c.name, d
+		}
+	}
+	return best
+}
+
+// distance is how many letters have to change to get from one word to another.
+func distance(a, b string) int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := range a {
+		last := row[0]
+		row[0] = i + 1
+		for j := range b {
+			cost := last
+			if a[i] != b[j] {
+				cost++
+			}
+			last = row[j+1]
+			row[j+1] = min(cost, row[j]+1, row[j+1]+1)
+		}
+	}
+	return row[len(b)]
+}
+
+func (a *app) help(words []string) error {
+	if len(words) > 0 {
+		c := find(words[0])
+		if c == nil || c.group == "" {
+			return &problem{code: misused, text: fmt.Sprintf("there is no command %q", words[0]), try: "spoondrive help"}
+		}
+		a.say("%s %s", a.paint(bold, "spoondrive "+c.name), c.args)
+		a.say("%s", upper(c.what)+".")
+		if c.more != "" {
+			a.say("\n%s", c.more)
+		}
+		if len(c.flags) > 0 {
+			a.say("")
+			for _, f := range c.flags {
+				a.say("  %-16s%s", dashed(f), f.what)
+			}
+		}
+		return nil
+	}
+	a.say("%s  SharePoint as a folder, with the sign-in of your browser", a.paint(bold, "spoondrive "+version.Version))
+	a.say("\nUsage: spoondrive COMMAND")
+	wide := 0
+	for _, c := range commands {
+		if c.group != "" {
+			wide = max(wide, len(c.name+" "+c.args))
+		}
+	}
+	group := ""
+	for _, c := range commands {
+		if c.group == "" {
+			continue
+		}
+		if c.group != group {
+			group = c.group
+			a.say("\n%s", a.paint(bold, group))
+		}
+		a.say("  %s %s%s  %s", c.name, a.paint(dim, c.args), strings.Repeat(" ", wide-len(c.name+" "+c.args)), c.what)
+	}
+	a.say("\nspoondrive help COMMAND says more about one of them.")
+	return nil
+}
+
+func dashed(f flag) string {
+	s := "--" + f.name
+	if len(f.name) == 1 {
+		s = "-" + f.name
+	}
+	if f.value != "" {
+		s += " " + f.value
+	}
+	return s
+}
+
+func upper(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
+
+func (a *app) version([]string) error {
+	line := "spoondrive " + version.Version
+	if version.Commit != "" {
+		line += fmt.Sprintf(" (%s, %s)", version.Commit, version.Date)
+	}
+	a.say("%s", line)
+	return nil
+}
+
+func (a *app) serve([]string) error {
+	return service.Run(a.ctx, a.places)
+}
+
+// readAll reads what was piped in. A cookie is a few kilobytes, and more is a mistake.
+func readAll(r io.Reader) (string, error) {
+	data, err := io.ReadAll(io.LimitReader(r, 1<<20))
+	return string(data), err
+}
