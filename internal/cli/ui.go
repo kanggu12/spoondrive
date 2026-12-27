@@ -164,6 +164,16 @@ func (u *ui) fit(text string, indent, first int) string {
 	return strings.TrimPrefix(broken, strings.Repeat("x", first-1)+" ")
 }
 
+// isOn says where a library is. A path that does not fit beside the name gets a line of its own, so that
+// the terminal does not break it in the middle.
+func (u *ui) isOn(name, at string) {
+	between := " "
+	if u.width > 0 && width(name+" is on: "+at) > u.width {
+		between = "\n  "
+	}
+	u.say("%s is %s:%s%s", u.paint(bold, name), u.paint(green, "on"), between, at)
+}
+
 // next says what to type now.
 func (u *ui) next(command string) { u.say("\n%s %s", u.paint(dim, "Next:"), command) }
 

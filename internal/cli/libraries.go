@@ -305,7 +305,7 @@ func (a *app) show(want []config.Library) (config.Config, error) {
 	}
 	a.answer = inFolder(c.Folder, want)
 	for _, l := range want {
-		a.say("%s is %s: %s", a.paint(bold, l.Name), a.paint(green, "on"), a.places.Short(filepath.Join(c.Folder, l.Name)))
+		a.isOn(l.Name, a.places.Short(filepath.Join(c.Folder, l.Name)))
 	}
 	for _, one := range st.Accounts {
 		if one.State == service.SignedOut && slices.ContainsFunc(want, func(l config.Library) bool { return l.Host == one.Host }) {

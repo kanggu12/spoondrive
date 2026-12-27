@@ -276,3 +276,16 @@ func TestTheContainerHasAName(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// TestALongPathHasALineOfItsOwn holds for a terminal. In a file it stays one line, for the programs that read it.
+func TestALongPathHasALineOfItsOwn(t *testing.T) {
+	const name, at = "Finance/Documents", "~/SharePoint/Finance/Documents"
+	one, two := name+" is on: "+at+"\n", name+" is on:\n  "+at+"\n"
+	for columns, want := range map[int]string{0: one, len(one) - 1: one, len(one) - 2: two} {
+		var out strings.Builder
+		(&ui{out: &out, width: columns}).isOn(name, at)
+		if out.String() != want {
+			t.Errorf("%d columns: %q", columns, out.String())
+		}
+	}
+}

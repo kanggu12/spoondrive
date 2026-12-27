@@ -10,6 +10,7 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 - In a container with the network of the host, the log names the container in the command that sets it up, and not the
   host.
+- A path that is too long for the line of the terminal gets a line of its own when a library is turned on.
 
 ## [0.3.0] - 2026-12-27
 
