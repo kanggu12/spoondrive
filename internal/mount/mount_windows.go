@@ -28,6 +28,9 @@ var ErrNoWinFsp = errors.New("WinFsp is missing. It comes with the installer of 
 // ErrLetter means that the letter belongs to another drive.
 var ErrLetter = errors.New("another drive has this letter")
 
+// threads is how many questions of Windows are answered at the same time.
+const threads = 128
+
 // starting is how long the letter may take to appear.
 const starting = 10 * time.Second
 
@@ -52,19 +55,26 @@ func ForOthers() error { return ErrOnlyRoot }
 
 // Driver finds out whether the system can show a drive to this person, and what is missing otherwise.
 func Driver() error {
+	_, err := library()
+	return err
+}
+
+// library returns the DLL of the driver.
+func library() (string, error) {
 	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\WinFsp`, registry.QUERY_VALUE|registry.WOW64_32KEY)
 	if err != nil {
-		return ErrNoWinFsp
+		return "", ErrNoWinFsp
 	}
 	defer k.Close()
 	dir, _, err := k.GetStringValue("InstallDir")
 	if err != nil {
-		return ErrNoWinFsp
+		return "", ErrNoWinFsp
 	}
-	if _, err := os.Stat(filepath.Join(dir, "bin", "winfsp-"+map[string]string{"amd64": "x64", "arm64": "a64", "386": "x86"}[runtime.GOARCH]+".dll")); err != nil {
-		return ErrNoWinFsp
+	at := filepath.Join(dir, "bin", "winfsp-"+map[string]string{"amd64": "x64", "arm64": "a64", "386": "x86"}[runtime.GOARCH]+".dll")
+	if _, err := os.Stat(at); err != nil {
+		return "", ErrNoWinFsp
 	}
-	return nil
+	return at, nil
 }
 
 // On returns the kind of the drive that has a letter, or "" when none has it.
@@ -123,8 +133,14 @@ func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 	if others {
 		return nil, ErrOnlyRoot
 	}
-	if err := Driver(); err != nil {
+	dll, err := library()
+	if err != nil {
 		return nil, err
+	}
+	// cgofuse asks for it by its name alone, and Windows then looks into the folder that somebody happens to be in. One that
+	// is loaded already is taken before any other.
+	if _, err := windows.LoadLibraryEx(dll, 0, windows.LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|windows.LOAD_LIBRARY_SEARCH_SYSTEM32); err != nil {
+		return nil, fmt.Errorf("WinFsp does not load: %w", err)
 	}
 	letter, err := Letter(folder)
 	if err != nil {
@@ -165,6 +181,9 @@ func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 			"-o", "uid=-1", "-o", "gid=-1",
 			// How long Windows uses a size and a listing again before it asks, in thousandths of a second.
 			"-o", "FileInfoTimeout=1000", "-o", "DirInfoTimeout=1000",
+			// A read that waits for the server has a thread for itself, for up to two minutes. By itself WinFsp has as many
+			// as there are processors, and with all of them waiting not even a folder would open.
+			"-o", "ThreadCount=" + strconv.Itoa(threads),
 		}) {
 			failed <- errors.New("WinFsp gave the drive no letter")
 		}
@@ -181,6 +200,12 @@ func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 	}
 	// The driver says that it is up a moment before the letter is there for programs.
 	for until := time.Now().Add(starting); slices.Contains(Free(), letter); time.Sleep(10 * time.Millisecond) {
+		select {
+		case err := <-failed:
+			end()
+			return nil, err
+		default:
+		}
 		if time.Now().After(until) {
 			m.host.Unmount()
 			end()
@@ -192,8 +217,14 @@ func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 }
 
 // share returns the name of the drive in the network of this computer alone. Two people who are signed in at the same time
-// need two.
-func share() string { return `\spoondrive\` + cmp.Or(os.Getenv("USERNAME"), strconv.Itoa(os.Getpid())) }
+// need two, also when both have the same name, one on this computer and one in the company.
+func share() string {
+	name := cmp.Or(os.Getenv("USERNAME"), strconv.Itoa(os.Getpid()))
+	if of := os.Getenv("USERDOMAIN"); of != "" && !strings.EqualFold(of, os.Getenv("COMPUTERNAME")) {
+		name += "." + of
+	}
+	return `\spoondrive\` + name
+}
 
 // Where Explorer has the picture of a drive, and its name in the place of that of a computer.
 const (
@@ -294,6 +325,7 @@ type reading struct {
 	library string
 	path    string
 	entry   drive.Entry
+	number  uint64
 	file    *drive.File
 	seen    drive.Seen
 	closed  func()
@@ -423,7 +455,7 @@ func (l *letters) Access(_ string, want uint32) int {
 
 func (l *letters) Getattr(p string, s *fuse.Stat_t, fh uint64) int {
 	if r := l.reading(fh); r != nil {
-		l.fill(s, r.entry)
+		l.fill(s, r.entry, r.number)
 		return 0
 	}
 	lib, rest, ours, no := l.find(p)
@@ -431,17 +463,24 @@ func (l *letters) Getattr(p string, s *fuse.Stat_t, fh uint64) int {
 	case no != 0:
 		return no
 	case ours:
-		l.fill(s, drive.Entry{Folder: true})
+		l.fill(s, drive.Entry{Folder: true}, drive.Number("site", strings.ToLower(rest)))
 		return 0
 	}
-	e, _, no := l.entry(lib, rest)
+	e, rest, no := l.entry(lib, rest)
 	if no == 0 {
-		l.fill(s, e)
+		l.fill(s, e, number(lib, rest, e))
 	}
 	return no
 }
 
-func (l *letters) fill(s *fuse.Stat_t, e drive.Entry) {
+// number is the same for a file however somebody writes the folders before it.
+func number(lib Library, p string, e drive.Entry) uint64 {
+	return lib.Drive.Number(strings.ToLower(p), e)
+}
+
+// fill tells what an entry is. number is the same for the same file, and programs compare files by it.
+func (l *letters) fill(s *fuse.Stat_t, e drive.Entry, number uint64) {
+	s.Ino = number
 	// Others on this computer reach the drive under its name in the network, and may not read it.
 	s.Mode, s.Nlink, s.Size = fuse.S_IFREG|0o600, 1, e.Size
 	if e.Folder {
@@ -478,8 +517,19 @@ func (l *letters) Readdir(p string, put func(string, *fuse.Stat_t, int64) bool, 
 		}
 	}
 	for _, e := range all {
+		var n uint64
+		switch {
+		case !ours:
+			n = number(lib, path.Join(rest, e.Name), e)
+		case rest == "":
+			n = drive.Number("site", strings.ToLower(e.Name))
+		default:
+			if in, found := l.tree.library(rest, e.Name); found {
+				n = number(in, "", e)
+			}
+		}
 		var s fuse.Stat_t
-		l.fill(&s, e)
+		l.fill(&s, e, n)
 		if !put(e.Name, &s, 0) {
 			break
 		}
@@ -510,7 +560,7 @@ func (l *letters) Open(p string, how int) (int, uint64) {
 	if no != 0 {
 		return no, ^uint64(0)
 	}
-	r := &reading{library: lib.Name, path: rest, entry: e}
+	r := &reading{library: lib.Name, path: rest, entry: e, number: number(lib, rest, e)}
 	if _, _, pid := fuse.Getcontext(); pid > 0 {
 		r.program, r.pid = programOf(uint32(pid)), pid
 	}
@@ -579,7 +629,7 @@ func (l *letters) failed(lib Library, p string, err error) int {
 	switch {
 	case errors.Is(err, context.Canceled):
 		return -fuse.EINTR
-	case errors.Is(err, drive.ErrNotFound):
+	case errors.Is(err, drive.ErrNotFound), errors.Is(err, drive.ErrNotFolder):
 		return -fuse.ENOENT
 	case errors.Is(err, drive.ErrDenied):
 		number = -fuse.EACCES

@@ -229,6 +229,8 @@ service as on Linux, with the same pieces, copies and sign-in, and has no limit 
 - **Only you can read it.** The files carry the permissions of the person who started the drive, so that others on the
   same computer find the name in the network and are refused.
 - **Names work in any case**, as everywhere on Windows, and show up as SharePoint writes them.
+- **A program that waits holds up no other.** Up to 128 questions of Windows are answered at the same time, so that folders
+  still open while many reads wait for SharePoint.
 - **Changes are refused**, also deleting and renaming, with "Access is denied".
 
 Measured on a Windows Server 2025 of GitHub, with a fake SharePoint on the same computer: the letter appears after 12 ms,

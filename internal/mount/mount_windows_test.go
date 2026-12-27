@@ -275,6 +275,67 @@ func TestInUse(t *testing.T) {
 	}
 }
 
+// TestWaitingReads has more reads wait for the server than the computer has processors. A folder that is known opens all
+// the same.
+func TestWaitingReads(t *testing.T) {
+	m, fake := lettered(t)
+	folder := filepath.Join(m.Folder(), "Finance", "Documents")
+	if _, err := os.ReadDir(folder); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(filepath.Join(folder, "Recording.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.Break(fakepoint.Faults{Slow: 15 * time.Second})
+	for i := range 40 {
+		go func() { _, _ = f.ReadAt(make([]byte, 1000), int64(i)*100<<20) }()
+	}
+	time.Sleep(2 * time.Second)
+	began := time.Now()
+	if all, err := os.ReadDir(folder); err != nil || len(all) == 0 {
+		t.Errorf("%d %v", len(all), err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "Notes.txt")); err != nil {
+		t.Error(err)
+	}
+	took := time.Since(began)
+	t.Logf("a folder beside 40 reads that wait: %s", took.Round(time.Millisecond))
+	if took > time.Second {
+		t.Error("it waits for them")
+	}
+	// The reads end with the drive, and the file could not be closed before.
+	if err := m.Close(true); err != nil {
+		t.Error(err)
+	}
+	f.Close()
+}
+
+// TestSameFile compares files as programs do that ask whether two names are one file.
+func TestSameFile(t *testing.T) {
+	m, _ := lettered(t)
+	stat := func(name string) os.FileInfo {
+		t.Helper()
+		i, err := os.Stat(filepath.Join(m.Folder(), "Finance", "Documents", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return i
+	}
+	notes, again, other := stat("Notes.txt"), stat("NOTES.txt"), stat("Recording.bin")
+	below, shouted := stat(`Quarter 4\empty.csv`), stat(`QUARTER 4\empty.csv`)
+	if !os.SameFile(below, shouted) {
+		t.Error("the folder in another case makes another file")
+	}
+	if !os.SameFile(notes, again) || os.SameFile(notes, other) || os.SameFile(notes, stat(".")) {
+		t.Errorf("%t %t", os.SameFile(notes, again), os.SameFile(notes, other))
+	}
+	// Something below a file is not there, as on any other disk.
+	if _, err := os.Stat(filepath.Join(m.Folder(), "Finance", "Documents", "Notes.txt", "x")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("below a file: %v", err)
+	}
+}
+
 // TestHold is no test. TestKilled runs it as a process of its own.
 func TestHold(t *testing.T) {
 	if os.Getenv("SPOONDRIVE_HOLD") == "" {
