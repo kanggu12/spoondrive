@@ -45,7 +45,7 @@ var packed = map[string]func(*zip.Reader, *writer) error{
 
 // without are kinds with no text of their own or none that is read here. Everything else is looked into.
 var without = map[string]bool{
-	"pdf": true, "doc": true, "xls": true, "ppt": true, "msg": true, "one": true, "vsd": true, "vsdx": true, "hwp": true, "hwpx": true, "xlsb": true,
+	"doc": true, "xls": true, "ppt": true, "msg": true, "one": true, "vsd": true, "vsdx": true, "hwp": true, "hwpx": true, "xlsb": true,
 	"png": true, "jpg": true, "jpeg": true, "gif": true, "bmp": true, "tif": true, "tiff": true, "webp": true, "heic": true, "ico": true, "psd": true, "ai": true,
 	"mp4": true, "mov": true, "avi": true, "mkv": true, "wmv": true, "webm": true, "mp3": true, "wav": true, "m4a": true, "flac": true,
 	"zip": true, "7z": true, "rar": true, "gz": true, "tgz": true, "tar": true, "xz": true, "zst": true, "iso": true, "img": true, "vmdk": true, "qcow2": true,
@@ -60,6 +60,9 @@ func Of(name string, r io.ReaderAt, size int64) (text string, cut bool, err erro
 	kind := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
 	if without[kind] {
 		return "", false, ErrNone
+	}
+	if kind == "pdf" {
+		return ofPDF(r, size)
 	}
 	read := packed[kind]
 	if read == nil {

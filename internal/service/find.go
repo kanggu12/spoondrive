@@ -584,7 +584,7 @@ func (s *service) read(ctx context.Context, place, about string, offset, most in
 	switch {
 	case errors.Is(err, drive.ErrNotFound):
 		return Text{}, notThere(t)
-	case errors.Is(err, text.ErrNone), errors.Is(err, text.ErrLocked), errors.Is(err, text.ErrDamaged):
+	case errors.Is(err, text.ErrNone), errors.Is(err, text.ErrLocked), errors.Is(err, text.ErrDamaged), errors.Is(err, text.ErrPictures):
 		return Text{}, &Refusal{Text: t.name(p) + ": " + err.Error(), Kind: "failed", err: err,
 			More: []string{"The file itself is " + filepath.Join(s.folder.Folder(), filepath.FromSlash(t.name(p)))}}
 	case err != nil:
