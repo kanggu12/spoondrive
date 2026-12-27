@@ -93,6 +93,40 @@ func TestSmallFilesThatAreLargeInside(t *testing.T) {
 			return document([]string{"<</Type /Catalog /Pages 2 0 R>>"}, []string{"<</Kids [3 0 R]>>"}, []string{"<</Contents 4 0 R /Resources <<" + plain + ">>>>"},
 				flat(many("["+many("[]", 1<<20)+"] ", 8)+"TJ"), helvetica)
 		}, false, ErrPictures},
+		"a word that stands for a book": {"a.pdf", func() *bytes.Reader {
+			return page("BT /F 10 Tf "+many("/S /P BDC (a) Tj EMC ", 10_000)+"ET", plain+" /Properties 6 0 R", helvetica, []string{"<</P <</ActualText (" + many("a", 1<<20) + ")>>>>"})
+		}, true, nil},
+		"the same book for nothing": {"a.pdf", func() *bytes.Reader {
+			return document([]string{"<</Type /Catalog /Pages 2 0 R>>"}, []string{"<</Kids [3 0 R]>>"}, []string{"<</Contents 4 0 R /Resources <<" + plain + " /Properties 6 0 R>>>>"},
+				flat(many("/S /P BDC ", 6<<20)), helvetica, []string{"<</P <</ActualText (" + many("a", 1<<20) + ")>>>>"})
+		}, true, nil},
+		"fonts with the same long list of widths": {"a.pdf", func() *bytes.Reader {
+			fonts, use, objects := "/Font <<", "", [][]string{{"[" + many("0 0 1 ", 170_000) + "]"}}
+			for i := range 480 {
+				objects = append(objects, []string{"<</Subtype /Type0 /Encoding /Identity-H /DescendantFonts [<</W 5 0 R>>]>>"})
+				fonts += fmt.Sprintf("/F%d %d 0 R ", i, i+6)
+				use += fmt.Sprintf("/F%d 1 Tf ", i)
+			}
+			return page(use, fonts+">>", objects...)
+		}, true, nil},
+		"fonts that stand where they are used": {"a.pdf", func() *bytes.Reader {
+			var fonts, use strings.Builder
+			for i := range 250_000 {
+				fmt.Fprintf(&fonts, "/%x<<>>", i)
+				fmt.Fprintf(&use, "/%x 1 Tf ", i)
+			}
+			return page(use.String(), "/Font <<"+fonts.String()+">>")
+		}, true, nil},
+		"what is packed twice, and wrong the second time": {"a.pdf", func() *bytes.Reader {
+			packed := flat(many("a", 63<<20))
+			packed[0] = "/Filter [/FlateDecode /FlateDecode]"
+			return document([]string{"<</Type /Catalog /Pages 2 0 R>>"}, []string{"<</Kids [3 0 R]>>"}, []string{"<</Contents [" + many("4 0 R ", 100_000) + "]>>"}, packed)
+		}, true, nil},
+		"pictures without an end": {"a.pdf", func() *bytes.Reader { return page(many("BI/F/A85 ID EI ", 250_000), plain, helvetica) }, false, nil},
+		"cells without anything":  {"a.docx", func() *bytes.Reader { return word("<w:p><w:t>x</w:t></w:p>" + many("<tc/>", 20<<20)) }, false, nil},
+		"boxes in a long line": {"a.docx", func() *bytes.Reader {
+			return word("<w:p><w:t>" + many("a", 7<<20) + "</w:t>" + many("<txbxContent/>", 10<<20) + "</w:p>")
+		}, false, nil},
 		"one word of a hundred megabytes": {"a.docx", func() *bytes.Reader { return word("<w:p><w:t>" + many("a", 100<<20) + "</w:t></w:p>") }, true, nil},
 		"nothing at all, very often":      {"a.docx", func() *bytes.Reader { return word(many("<a/>", 70<<20)) }, true, nil},
 		"a row of long cells": {"a.xlsx", func() *bytes.Reader {

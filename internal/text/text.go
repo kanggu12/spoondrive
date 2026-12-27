@@ -83,8 +83,13 @@ func (w *watched) ReadAt(b []byte, off int64) (int, error) {
 		// Only a damaged document asks for this.
 		return 0, ErrDamaged
 	}
+	if w.went != nil {
+		// There will be no answer, and nobody waits for the next one.
+		return 0, w.went
+	}
 	n, err := w.ReaderAt.ReadAt(b, off)
-	if err != nil && !errors.Is(err, io.EOF) && w.went == nil {
+	// Compared as it is: a line that was cut is an io.EOF too, with something around it, and no end of the file.
+	if err != nil && err != io.EOF {
 		w.went = err
 	}
 	return n, err
@@ -133,7 +138,7 @@ func words(name string, r *watched, size int64) (text string, cut bool, err erro
 func locked(r io.ReaderAt, size int64) error {
 	head := make([]byte, 8)
 	if size >= 8 {
-		if _, err := r.ReadAt(head, 0); err != nil && !errors.Is(err, io.EOF) {
+		if _, err := r.ReadAt(head, 0); err != nil && err != io.EOF {
 			return err
 		}
 	}
@@ -245,7 +250,7 @@ func decoded(data []byte, cut bool) (string, bool) {
 func part(r io.ReaderAt, off, n int64) ([]byte, error) {
 	data := make([]byte, n)
 	got, err := r.ReadAt(data, off)
-	if errors.Is(err, io.EOF) {
+	if err == io.EOF {
 		err = nil
 	}
 	return data[:got], err
@@ -317,27 +322,33 @@ func (a *archive) open(name string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &unpacking{r, a, 0}, nil
+	return &unpacking{ReadCloser: r, from: a}, nil
 }
 
 // unpacking is a part of a packed file that is being read. It ends when more comes out than can be meant.
 type unpacking struct {
 	io.ReadCloser
 	from *archive
-	// run is how much came since the last mark of XML began. It all stays in memory until the next one.
-	run int
+	// run is how much came since the last mark of XML began, and inside whether the mark has not ended. It all
+	// stays in memory until the next one, and a mark takes far more room there.
+	run    int
+	inside bool
 }
 
 func (u *unpacking) Read(b []byte) (int, error) {
-	if u.from.left <= 0 || u.run > 2*Most {
+	if u.from.left <= 0 || u.run > Most || u.inside && u.run > 1<<20 {
 		return 0, errFull
 	}
 	n, err := u.ReadCloser.Read(b[:min(int64(len(b)), u.from.left)])
 	u.from.left -= int64(n)
-	if i := bytes.LastIndexByte(b[:n], '<'); i >= 0 {
+	i, j := bytes.LastIndexByte(b[:n], '<'), bytes.LastIndexByte(b[:n], '>')
+	if i >= 0 {
 		u.run = n - i
 	} else {
 		u.run += n
+	}
+	if i >= 0 || j >= 0 {
+		u.inside = i > j
 	}
 	return n, err
 }

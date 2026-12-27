@@ -346,7 +346,10 @@ func (d *pdf) rebuild() error {
 	for _, n := range slices.Backward(packs) {
 		if p := d.pack(n); p != nil {
 			for i, number := range p.numbers {
-				d.add(number, where{in: n, index: i})
+				// What stands later in the file is newer.
+				if old, there := d.places[number]; !there || old.in == 0 && old.at < d.places[n].at {
+					d.places[number] = where{in: n, index: i}
+				}
 			}
 		}
 	}
@@ -372,7 +375,8 @@ func (d *pdf) object(off int64, number int) *streamed {
 	}
 	l := d.at(off)
 	// Something is counted for the smallest too.
-	defer func() { d.work += int(l.read) + 1000 }()
+	// To take it apart is more work than to unpack as much.
+	defer func() { d.work += 4*int(l.read) + 1000 }()
 	n, is := l.next().(float64)
 	g, also := l.next().(float64)
 	if !is || !also || l.next() != token("obj") || number != 0 && int(n) != number {
@@ -493,6 +497,10 @@ func (d *pdf) pack(n int) *bundle {
 			break
 		}
 	}
+	if d.kept += 16 * len(p.numbers); d.kept > mostKept {
+		d.short = true
+		return nil
+	}
 	d.packs[n] = p
 	return p
 }
@@ -519,6 +527,7 @@ func (d *pdf) data(s *streamed) (out []byte) {
 	default:
 		raw, _ = part(d.r, s.from, length)
 	}
+	d.work += len(raw)
 	if d.lock != nil && s.dict["Type"] != name("XRef") {
 		raw = d.lock.data(raw, s.of, s.dict)
 	}
@@ -530,7 +539,11 @@ func (d *pdf) data(s *streamed) (out []byte) {
 	}
 	params := d.get(s.dict["DecodeParms"])
 	for i, f := range filters {
-		if i >= 8 {
+		if i > 0 {
+			// What comes out at the end is counted there, and may be nothing.
+			d.work += len(raw)
+		}
+		if i >= 8 || d.tired() {
 			return nil
 		}
 		p := params
@@ -565,6 +578,7 @@ func (d *pdf) data(s *streamed) (out []byte) {
 func (d *pdf) until(from int64) []byte {
 	for n := int64(64 << 10); ; n *= 4 {
 		raw, _ := part(d.r, from, min(n, d.size-from))
+		d.work += len(raw)
 		if i := bytes.Index(raw, []byte("endstream")); i >= 0 {
 			return raw[:i]
 		}
@@ -612,7 +626,8 @@ func un85(raw []byte) []byte {
 	if i := bytes.Index(raw, []byte("~")); i >= 0 {
 		raw = raw[:i]
 	}
-	out := make([]byte, 4*len(raw)+4)
+	// A z alone is four bytes. Decode ends when there is no more room.
+	out := make([]byte, min(mostStream, 4*(bytes.Count(raw, []byte("z"))+len(raw)/5+2)))
 	n, _, _ := ascii85.Decode(out, raw, true)
 	return out[:n]
 }

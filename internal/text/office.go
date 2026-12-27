@@ -1,6 +1,7 @@
 package text
 
 import (
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -94,14 +95,14 @@ func paragraphs(z *archive, name string, w *writer) error {
 	}
 	// around is a paragraph with a text box in it, which has paragraphs of its own.
 	type around struct {
-		line  string
+		line  *bytes.Buffer
 		cells int
 	}
 	var (
 		inText, number bool
 		// cells is how many tables are around, and skip how many elements whose text is no part of the document.
 		cells, skip int
-		line        strings.Builder
+		line        = &bytes.Buffer{}
 		// boxes is how many text boxes are around, and outside what is around the first of them.
 		boxes   int
 		outside []around
@@ -124,9 +125,8 @@ func paragraphs(z *archive, name string, w *writer) error {
 				skip++
 			case "txbxContent":
 				if boxes++; len(outside) < 20 {
-					outside = append(outside, around{line.String(), cells})
-					line.Reset()
-					cells = 0
+					outside = append(outside, around{line, cells})
+					line, cells = &bytes.Buffer{}, 0
 				}
 			case "fld":
 				// The number of the slide, which stands on each of them and on the notes too.
@@ -158,8 +158,7 @@ func paragraphs(z *archive, name string, w *writer) error {
 			case "txbxContent":
 				if boxes--; boxes >= 0 && boxes < len(outside) {
 					err := end()
-					line.WriteString(outside[boxes].line)
-					cells, outside = outside[boxes].cells, outside[:boxes]
+					line, cells, outside = outside[boxes].line, outside[boxes].cells, outside[:boxes]
 					return err
 				}
 				boxes = max(boxes, 0)
@@ -179,9 +178,8 @@ func paragraphs(z *archive, name string, w *writer) error {
 				}
 				line.WriteByte(' ')
 			case "tc":
-				text := strings.TrimRight(line.String(), " ")
-				line.Reset()
-				line.WriteString(text + "\t")
+				line.Truncate(len(bytes.TrimRight(line.Bytes(), " ")))
+				line.WriteByte('\t')
 			case "tr":
 				return end()
 			case "tbl":
@@ -189,10 +187,11 @@ func paragraphs(z *archive, name string, w *writer) error {
 			}
 		case xml.CharData:
 			if inText {
-				if line.Write(t); line.Len() > Most {
-					return end()
-				}
+				line.Write(t)
 			}
+		}
+		if line.Len() > Most {
+			return end()
 		}
 		return nil
 	})
@@ -420,7 +419,7 @@ func dateStyles(z *archive, part string) (styles []int, err error) {
 			case "cellXfs":
 				inCells = true
 			case "xf":
-				if !inCells {
+				if !inCells || len(styles) >= 65_536 {
 					break
 				}
 				id := attr(t, "numFmtId")

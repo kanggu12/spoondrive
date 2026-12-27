@@ -365,7 +365,7 @@ func (p *painter) run(data []byte, resources dict, at matrix, deep int) {
 		}
 		return all
 	}
-	for !l.over && p.out.Len() < Most {
+	for !l.over && p.out.Len() < Most && !p.tired() {
 		t := l.object()
 		op, is := t.(token)
 		if !is {
@@ -483,7 +483,9 @@ func (p *painter) run(data []byte, resources dict, at matrix, deep int) {
 					about = p.dict(among("Properties")[n])
 				}
 				if s, is := p.get(about["ActualText"]).(string); is {
-					s = readable(beside(s))
+					// It is a word or a line, and the same one can stand on a page very often.
+					s = readable(beside(s[:min(len(s), 4096)]))
+					p.work += len(s)
 					now = &s
 				}
 			}
@@ -531,7 +533,10 @@ func (l *lexer) picture(all []byte) {
 	}
 	switch how {
 	case name("A85"), name("ASCII85Decode"):
-		from = max(0, bytes.Index(rest, []byte("~>")))
+		if from = bytes.Index(rest, []byte("~>")); from < 0 {
+			l.over = true
+			return
+		}
 	case nil:
 		// It is as it is, and its size says how long.
 		colours := map[any]float64{name("G"): 1, name("DeviceGray"): 1, name("RGB"): 3, name("DeviceRGB"): 3, name("CMYK"): 4, name("DeviceCMYK"): 4}[plainly(either("CS", "ColorSpace"))]
@@ -572,6 +577,8 @@ func plainly(v any) any {
 // ends of lines but go to another place.
 func (p *painter) show(text string, s *state, now matrix) matrix {
 	s.font.each(text, func(code int, bytes int, said string) bool {
+		// A letter costs more than the byte that it is.
+		p.work += 20
 		if p.instead != nil {
 			// The first letter stands for all of them.
 			said, *p.instead = *p.instead, ""
@@ -629,7 +636,7 @@ func (p *painter) show(text string, s *state, now matrix) matrix {
 				p.x = x + size
 			}
 		}
-		return p.out.Len() < Most
+		return p.out.Len() < Most && !p.tired()
 	})
 	return now
 }

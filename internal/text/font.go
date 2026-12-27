@@ -128,9 +128,10 @@ func (p *painter) font(v any) *font {
 		}
 	}
 	d := p.dict(v)
-	if d == nil {
+	if d == nil || p.tired() {
 		return nil
 	}
+	p.work += 20_000
 	f := &font{said: map[int]string{}, widths: map[int]float64{}, usual: 0.5}
 	if is && len(p.fonts) < 1000 {
 		p.fonts[r] = f
@@ -312,6 +313,9 @@ func (p *painter) composite(f *font, d dict) {
 		if i+2 >= len(all) {
 			break
 		}
+		if !p.more() {
+			return
+		}
 		f.wide = append(f.wide, span{from: first, to: int(p.number(all[i+1], 0)), width: p.number(all[i+2], 0) / 1000})
 		i += 3
 	}
@@ -348,7 +352,7 @@ func (p *painter) unicode(f *font, data []byte) {
 					break
 				}
 				to, _, _ := code(l.next())
-				if n >= 1 && n <= 4 && len(f.ranges) < 100 && !f.fixed {
+				if n >= 1 && n <= 4 && len(f.ranges) < 16 && !f.fixed {
 					f.ranges = append(f.ranges, codes{uint32(from), uint32(to), n})
 				}
 			}
@@ -429,8 +433,14 @@ func beside(s string) string {
 	return plain
 }
 
+// joined are letters that are drawn as one. Nobody looks for them that way.
+var joined = strings.NewReplacer("\ufb00", "ff", "\ufb01", "fi", "\ufb02", "fl", "\ufb03", "ffi", "\ufb04", "ffl", "\ufb05", "st", "\ufb06", "st")
+
 // readable leaves out what has no meaning as a letter.
 func readable(s string) string {
+	if strings.Contains(s, "\xef\xac") {
+		s = joined.Replace(s)
+	}
 	return strings.Map(func(r rune) rune {
 		if r == 0 || r == utf8.RuneError || unicode.IsControl(r) && r != '\t' && r != '\n' || r == 0xad || r == 0xfeff {
 			return -1

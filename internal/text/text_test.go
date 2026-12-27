@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -204,6 +205,42 @@ func TestNoWords(t *testing.T) {
 	if _, _, err := Of("a.docx", away{r}, r.Size()); !errors.Is(err, errAway) {
 		t.Errorf("without a line: %v", err)
 	}
+	// It can go away at any place, and what came before is never taken for all of it. Go says so with an io.EOF
+	// that has something around it.
+	for name, r := range map[string]*bytes.Reader{
+		"a.txt": bytes.NewReader([]byte(strings.Repeat("a line of text\n", 10_000))), "a.docx": r,
+		"a.xlsx": pack(t, "xl/workbook.xml", `<workbook><sheets><sheet name="A" r:id="r1"/></sheets></workbook>`, "xl/_rels/workbook.xml.rels", relations("r1", "worksheet", "worksheets/sheet1.xml"),
+			"xl/worksheets/sheet1.xml", "<worksheet><sheetData><row><c><v>1</v></c></row></sheetData></worksheet>"),
+		"a.pdf": page("BT /F 10 Tf (one) Tj ET", plain, helvetica),
+	} {
+		whole := &leaving{ReaderAt: r, after: 1 << 30}
+		if _, _, err := Of(name, whole, r.Size()); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for after := range whole.reads {
+			l := &leaving{ReaderAt: r, after: after}
+			if text, _, err := Of(name, l, r.Size()); !errors.Is(err, errCut) || text != "" {
+				t.Errorf("%s with %d of %d reads: %q, %v", name, after, whole.reads, text, err)
+			} else if l.reads > after+1 {
+				t.Errorf("%s asks %d times more", name, l.reads-after-1)
+			}
+		}
+	}
+}
+
+// leaving is a file whose line is cut after some reads.
+type leaving struct {
+	io.ReaderAt
+	reads, after int
+}
+
+var errCut error = &url.Error{Op: "Get", URL: "https://contoso.sharepoint.com", Err: io.EOF}
+
+func (l *leaving) ReadAt(b []byte, off int64) (int, error) {
+	if l.reads++; l.reads > l.after {
+		return 0, errCut
+	}
+	return l.ReaderAt.ReadAt(b, off)
 }
 
 var errAway = errors.New("away")
