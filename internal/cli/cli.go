@@ -134,6 +134,20 @@ func init() {
 		{"Libraries", "off", "NAME...", "remove libraries from your folder",
 			"Nothing on SharePoint changes. Files that are open can be read to their end.", forPrograms, (*app).off},
 		{"Libraries", "open", "[NAME]", "open the folder in the file manager", "", forPrograms, (*app).open},
+		{"Files", "find", "[WORDS]", "find files by name, kind, age and size",
+			"All WORDS have to be in the name or in the folders above it, and one of them in the name. *.docx stands for a whole name. Without any, the newest files come first.\n\nThe names in a library are read once and kept on this disk, so that no folder is opened for it. Times are days such as 2026-12-19, or 7d, 2w, 3m and 1y ago.\n\n  spoondrive find budget 2026\n  spoondrive find --type xlsx,pptx --newer 7d\n  spoondrive find --in finance/documents --count-by folder",
+			[]flag{{"in", "PLACE", "only in this library or folder"}, {"type", "TYPES", "only these endings, such as docx,pdf; or folder, or file"},
+				{"newer", "TIME", "changed since then"}, {"older", "TIME", "not changed since then"},
+				{"larger", "SIZE", "at least so large, such as 10M"}, {"smaller", "SIZE", "at most so large"},
+				{"sort", "ORDER", "best, newest, oldest, largest, smallest or name"}, {"n", "COUNT", "show so many, and not the first 50"}, {"offset", "COUNT", "pass over so many"},
+				{"count-by", "WHAT", "count them by type, folder, month or year"}, {"here", "", "list what is in one folder now"},
+				{"wait", "SECONDS", "wait so long for the names in a library that are not here yet"}, asJSON}, (*app).find},
+		{"Files", "search", "WORDS", "find files by what is in them",
+			"SharePoint searches what it has read of all files, also in PDFs. Nothing is downloaded. What was saved a few minutes ago may not be in there yet.\n\n  spoondrive search budget 2026\n  spoondrive search '\"exact words\"' --in finance/documents",
+			[]flag{{"in", "PLACE", "only in this library or folder"}, {"type", "TYPES", "only these endings, such as docx,pdf"}, {"n", "COUNT", "show so many, and not the first 50"}, {"offset", "COUNT", "pass over so many"}, asJSON}, (*app).contents},
+		{"Files", "read", "FILE", "print the text of a document",
+			"Of Word, Excel and PowerPoint files, and of all that is text already. Only the parts of the file with text in them are downloaded. FILE is a path as find prints it, or one on this computer.\n\n  spoondrive read 'Finance/Documents/2026 budget.xlsx'\n  spoondrive read Finance/Documents/Plan.docx --about 'dates and costs'",
+			[]flag{{"about", "WORDS", "only the passages that say the most about these words"}, {"n", "BYTES", "print so much"}, {"offset", "BYTES", "begin there"}, asJSON}, (*app).read},
 		{"Drive", "status", "", "show what is on and what is being read",
 			"PARTS shows a file from its start to its end, filled where it was read.", []flag{asJSON,
 				{"up", "", "end with 1 unless the drive is up"}, {"ready", "", "end with 1 unless it is up, everybody is signed in and no library is missing"}}, (*app).status},
@@ -146,7 +160,7 @@ func init() {
 				{"cache", "SIZE", "how much the copies may take, as with cache size"}, {"none", "", "begin with no library on"}, {"others", "", "let everybody on this computer read the folder"}}, (*app).foreground},
 		{"Drive", "folder", "[PATH]", "show or change where the libraries appear", "", forPrograms, (*app).folder},
 		{"Drive", "cache", "[clear | size SIZE]", "show, limit or delete the copies on this disk",
-			"What was read once opens again without SharePoint. When the limit is reached, the least recently used copies are deleted first.\n\n  spoondrive cache size 10G\n  spoondrive cache clear", forPrograms, (*app).cache},
+			"What was read once opens again without SharePoint. When the limit is reached, copies that were read only once are deleted first.\n\n  spoondrive cache size 10G\n  spoondrive cache clear", forPrograms, (*app).cache},
 		{"Programs", "mcp", "", "let agents and editors use spoondrive (MCP)",
 			"The client starts it and talks to it over standard input and output. Most take this:\n\n  {\"mcpServers\": {\"spoondrive\": {\"command\": \"spoondrive\", \"args\": [\"mcp\"]}}}",
 			[]flag{{"read-only", "", "offer only the tools that change nothing"}}, (*app).mcp},
@@ -167,7 +181,7 @@ func init() {
 	here()
 }
 
-func find(name string) *command {
+func named(name string) *command {
 	if name == "letter" {
 		// What it is on Windows.
 		name = "folder"
@@ -292,7 +306,7 @@ func (a *app) dispatch(args []string) error {
 	case "-v", "-V", "--version":
 		name = "version"
 	}
-	c := find(name)
+	c := named(name)
 	if c == nil {
 		p := &problem{code: misused, text: fmt.Sprintf("there is no command %q", name), try: "spoondrive help"}
 		if near := nearest(name); near != "" {
@@ -412,7 +426,7 @@ func (a *app) help(words []string) error {
 		a.answer = all
 	}
 	if len(words) > 0 {
-		c := find(words[0])
+		c := named(words[0])
 		if c == nil || c.group == "" {
 			p := &problem{code: misused, text: fmt.Sprintf("there is no command %q", words[0]), try: "spoondrive help"}
 			if near := nearest(words[0]); near != "" {

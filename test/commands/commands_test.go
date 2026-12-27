@@ -134,12 +134,17 @@ func (p *person) status() (st service.Status) {
 // soon waits until something is true.
 func (p *person) soon(what string, is func() bool) {
 	p.Helper()
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+	p.within(20*time.Second, what, is)
+}
+
+func (p *person) within(most time.Duration, what string, is func() bool) {
+	p.Helper()
+	for end := time.Now().Add(most); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		if is() {
 			return
 		}
 	}
-	p.Errorf("not in 20 s: %s", what)
+	p.Errorf("not in %v: %s", most, what)
 }
 
 func (p *person) file(name string) string { return filepath.Join(p.home, "SharePoint", name) }

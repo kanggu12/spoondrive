@@ -483,7 +483,7 @@ func (a *app) cache(words []string) error {
 	case words[0] == "size":
 		// "20 G" is one size too.
 		text := strings.Join(words[1:], " ")
-		limit, err := parseSize(text)
+		limit, err := service.Size(text)
 		if err != nil {
 			try := "10G"
 			if _, err := strconv.ParseUint(text, 10, 16); err == nil && text != "0" {
@@ -519,28 +519,6 @@ func (a *app) clearCopies() (int64, error) {
 		return 0, err
 	}
 	return copies.Clear(), nil
-}
-
-// parseSize reads 10G, 500M or 2 TB.
-func parseSize(text string) (int64, error) {
-	s := strings.ToUpper(strings.TrimSpace(text))
-	s = strings.TrimSuffix(strings.TrimSuffix(s, "B"), "I")
-	unit := int64(1)
-	for i, letter := range []string{"K", "M", "G", "T"} {
-		if rest, found := strings.CutSuffix(s, letter); found {
-			s, unit = strings.TrimSpace(rest), 1<<(10*(i+1))
-		}
-	}
-	n, err := strconv.ParseFloat(s, 64)
-	// Most likely it was meant in gigabytes, and not in bytes.
-	if err == nil && unit == 1 && n > 0 {
-		return 0, fmt.Errorf("%q has no unit. Write %sG or %sM", text, s, s)
-	}
-	// Written so that it also refuses what is no number at all, which ParseFloat knows by name.
-	if err != nil || !(n > 0 && n <= 1<<20) {
-		return 0, fmt.Errorf("%q is not a size. Write 10G or 500M", text)
-	}
-	return int64(n * float64(unit)), nil
 }
 
 // event is a line of the log, for a program.

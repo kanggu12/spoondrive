@@ -206,9 +206,31 @@ func meant(k Kind, v any) (any, bool) {
 // most is how many bytes an answer has at most. A model reads all of it.
 const most = 40_000
 
+// Long is an answer that can be made shorter, and then says itself how to get the rest.
+type Long interface {
+	// Len is how many rows it has, or bytes of text, and First returns it with the first n of them only.
+	Len() int
+	First(n int) any
+}
+
+// fit writes a long answer with as much of it as there is room for.
+func fit(v Long) string {
+	all := v.Len()
+	said := encode(v)
+	for n := all; len(said) > most && n > 1; {
+		// What it takes is about in proportion. A little less each time, so that it ends.
+		n = max(1, min(n-1, n*most/len(said)*95/100))
+		said = encode(v.First(n))
+	}
+	return string(said)
+}
+
 // short writes a value as JSON of at most that size, or so. What is too long loses the ends of its
 // lists, the longest ones first, and says how many are left out.
 func short(v any) string {
+	if v, is := v.(Long); is {
+		return fit(v)
+	}
 	said := encode(v)
 	if len(said) <= most {
 		return string(said)

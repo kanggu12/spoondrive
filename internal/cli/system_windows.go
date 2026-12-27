@@ -41,11 +41,11 @@ func seen() error {
 
 // here changes the commands where they are other ones on this system.
 func here() {
-	c := find("folder")
+	c := named("folder")
 	c.args, c.what = "[LETTER]", "show or change the letter of the drive"
 	c.more = "The drive is S: unless something else had that letter the first time.\n\n  spoondrive folder T:"
-	find("run").flags = slices.DeleteFunc(find("run").flags, func(f flag) bool { return f.name == "others" })
-	find("run").more = strings.Replace(find("run").more, "For a container, or a system without systemd.", "For another program that starts the drive and keeps it up.", 1)
+	named("run").flags = slices.DeleteFunc(named("run").flags, func(f flag) bool { return f.name == "others" })
+	named("run").more = strings.Replace(named("run").more, "For a container, or a system without systemd.", "For another program that starts the drive and keeps it up.", 1)
 }
 
 // driver is the line of the doctor about what the system has to have.

@@ -121,7 +121,7 @@ func (u *ui) withCommands(rest, text string) string {
 	done := 0
 	for _, at := range aCommand.FindAllStringSubmatchIndex(text, -1) {
 		// "When that one has spoondrive too" is none.
-		if at[2] >= 0 && find(text[at[2]:at[3]]) == nil {
+		if at[2] >= 0 && named(text[at[2]:at[3]]) == nil {
 			continue
 		}
 		write(rest, text[done:at[0]])

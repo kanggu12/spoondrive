@@ -483,14 +483,14 @@ func yes(w http.ResponseWriter, r *http.Request, name string) (is, ok bool) {
 	return is, true
 }
 
-// only reads what came with a request, and refuses it when there is more than the one parameter.
-func only(w http.ResponseWriter, r *http.Request, name string) bool {
+// only reads what came with a request, and refuses it when there is more than these parameters.
+func only(w http.ResponseWriter, r *http.Request, names ...string) bool {
 	if err := Form(r); err != nil {
 		refuse(w, err.Error())
 		return false
 	}
 	for given := range r.Form {
-		if given != name {
+		if !slices.Contains(names, given) {
 			refuse(w, fmt.Sprintf("%s %s has no parameter %q", r.Method, r.URL.Path, given))
 			return false
 		}
@@ -513,6 +513,7 @@ func (s *service) handler() http.Handler {
 	if s.routes != nil {
 		s.routes(m)
 	}
+	s.answering(m)
 	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := yes(w, r, ""); ok {
 			send(w, http.StatusOK, s.status())
@@ -619,7 +620,12 @@ type BusyError struct{ Programs []string }
 func (e *BusyError) Error() string { return "the folder is in use" }
 
 func (c *Client) ask(method, path string, into any) error {
-	req, err := http.NewRequest(method, "http://spoondrive"+path, nil)
+	return c.wait(context.Background(), method, path, into)
+}
+
+// wait is ask for somebody who can change their mind.
+func (c *Client) wait(ctx context.Context, method, path string, into any) error {
+	req, err := http.NewRequestWithContext(ctx, method, "http://spoondrive"+path, nil)
 	if err != nil {
 		return err
 	}
@@ -641,16 +647,22 @@ func (c *Client) ask(method, path string, into any) error {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		var said struct {
-			Error    string
+			Refusal
 			Programs []string
 		}
-		if json.NewDecoder(resp.Body).Decode(&said) != nil || said.Error == "" {
+		if json.NewDecoder(resp.Body).Decode(&said) != nil || said.Text == "" {
 			return fmt.Errorf("the drive answered HTTP %d", resp.StatusCode)
 		}
 		if resp.StatusCode == http.StatusConflict {
 			return &BusyError{said.Programs}
 		}
-		return errors.New(said.Error)
+		// What it could not get from the server is the same here as there.
+		for _, known := range []error{drive.ErrSignedOut, drive.ErrOffline, drive.ErrDenied} {
+			if said.Text == known.Error() {
+				said.err = known
+			}
+		}
+		return &said.Refusal
 	}
 	return json.NewDecoder(resp.Body).Decode(into)
 }
@@ -688,6 +700,17 @@ func (c *Client) ClearCopies() (int64, error) {
 	var had struct{ Bytes int64 }
 	err := patient.ask(http.MethodDelete, "/api/copies", &had)
 	return had.Bytes, err
+}
+
+// Ask asks about files: at is files, folder, count, text or search. SharePoint is asked for some of it, and
+// somebody may have to sign in first, so it can take a while.
+func (c *Client) Ask(ctx context.Context, at string, q url.Values, into any) error {
+	patient := &Client{places: c.places, http: &http.Client{Timeout: longest + time.Minute, Transport: c.http.Transport}}
+	err := patient.wait(ctx, http.MethodGet, "/api/"+at+"?"+q.Encode(), into)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
 }
 
 // Stop takes the folder off the system and ends the service.

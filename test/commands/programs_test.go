@@ -374,7 +374,7 @@ func TestMCPThatOnlyReads(t *testing.T) {
 			t.Errorf("%v", one)
 		}
 	}
-	if want := []string{"get_status", "list_libraries", "get_log", "check_computer"}; !slices.Equal(names, want) {
+	if want := []string{"get_status", "list_libraries", "find_files", "list_folder", "count_files", "search_text", "read_file", "get_log", "check_computer"}; !slices.Equal(names, want) {
 		t.Errorf("%v, want %v", names, want)
 	}
 	if _, err := c.in.Write([]byte(`{"jsonrpc":"2.0","id":"x","method":"tools/call","params":{"name":"sign_out"}}` + "\n")); err != nil {

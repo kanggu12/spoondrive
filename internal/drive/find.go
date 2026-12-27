@@ -57,6 +57,24 @@ func (e Entry) Kind() string {
 	return ""
 }
 
+// Folder returns the path of a folder as the server writes it, and whether there is one. Large and small letters do
+// not have to fit.
+func (x *Index) Folder(p string) (string, bool) {
+	if _, there := x.at[p]; there {
+		return p, true
+	}
+	want, found := Fold(p), ""
+	for _, f := range x.folders {
+		if len(f) > 0 && Fold(f) == want {
+			if found != "" {
+				return "", false
+			}
+			found = f
+		}
+	}
+	return found, found != ""
+}
+
 // Find calls hit for everything that fits. It ends early when hit says so.
 func (x *Index) Find(q Query, hit func(Hit) bool) {
 	from, there := int32(0), true

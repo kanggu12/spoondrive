@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kanggu12/spoondrive/internal/service"
 )
 
 func TestWidth(t *testing.T) {
@@ -43,7 +45,7 @@ func TestSizes(t *testing.T) {
 		}
 	}
 	for text, want := range map[string]int64{"10G": 10 << 30, "500m": 500 << 20, "1.5 GB": 3 << 29, "2TiB": 2 << 40, "10": 0, "": 0, "-1G": 0, "0G": 0, "x": 0, "NaN": 0, "NaNG": 0, "InfG": 0, "1e300G": 0} {
-		if got, err := parseSize(text); got != want || (err == nil) != (want > 0) {
+		if got, err := service.Size(text); got != want || (err == nil) != (want > 0) {
 			t.Errorf("%q: %d %v", text, got, err)
 		}
 	}

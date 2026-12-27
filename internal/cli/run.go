@@ -65,7 +65,7 @@ func (a *app) foreground(words []string) error {
 	size := int64(0)
 	if a.has("cache") {
 		var err error
-		if size, err = parseSize(a.flags["cache"]); err != nil {
+		if size, err = service.Size(a.flags["cache"]); err != nil {
 			return &problem{code: misused, text: err.Error(), try: "spoondrive help run"}
 		}
 	}

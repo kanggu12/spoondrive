@@ -15,7 +15,7 @@ import (
 var scripts = map[string]string{
 	"bash": `_spoondrive() {
   local IFS=$'\n'
-  if [[ ${COMP_WORDS[1]} == folder || ${COMP_WORDS[COMP_CWORD-1]} == --browser ]]; then
+  if [[ ${COMP_WORDS[1]} == folder || ${COMP_WORDS[1]} == read && ${COMP_WORDS[COMP_CWORD]} != -* || ${COMP_WORDS[COMP_CWORD-1]} == --browser ]]; then
     compopt -o filenames
     COMPREPLY=($(compgen -f -- "${COMP_WORDS[COMP_CWORD]}"))
     return
@@ -28,7 +28,7 @@ complete -F _spoondrive spoondrive
 	"zsh": `#compdef spoondrive
 _spoondrive() {
   local -a found
-  if [[ "$words[2]" == folder || "$words[CURRENT-1]" == --browser ]]; then
+  if [[ "$words[2]" == folder || "$words[2]" == read && "$words[CURRENT]" != -* || "$words[CURRENT-1]" == --browser ]]; then
     _files
     return
   fi
@@ -42,7 +42,7 @@ compdef _spoondrive spoondrive
 return 0
 `,
 	"fish": `complete -c spoondrive -f -a '(spoondrive __complete fish (commandline -opc)[2..] (commandline -ct))'
-complete -c spoondrive -n '__fish_seen_subcommand_from folder' -F
+complete -c spoondrive -n '__fish_seen_subcommand_from folder read' -F
 complete -c spoondrive -n '__fish_seen_subcommand_from login' -l browser -r -F
 `,
 	"powershell": `Register-ArgumentCompleter -Native -CommandName spoondrive -ScriptBlock {
@@ -90,7 +90,7 @@ func (a *app) complete(words []string) error {
 				all = append(all, c.name)
 			}
 		}
-	} else if c := find(typed[0]); c != nil {
+	} else if c := named(typed[0]); c != nil {
 		all = a.candidates(c, typed[1:len(typed)-1], last)
 	}
 	for _, s := range all {
@@ -188,7 +188,7 @@ func (a *app) man([]string) error {
 		var b strings.Builder
 		done := 0
 		for _, at := range aCommand.FindAllStringSubmatchIndex(s, -1) {
-			if at[2] >= 0 && find(s[at[2]:at[3]]) == nil {
+			if at[2] >= 0 && named(s[at[2]:at[3]]) == nil {
 				continue
 			}
 			b.WriteString(s[done:at[0]] + "\x01" + s[at[0]:at[1]] + "\x02")

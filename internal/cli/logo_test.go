@@ -88,7 +88,7 @@ func TestTheManualHasEveryCommand(t *testing.T) {
 		}
 	}
 	for _, one := range examples {
-		if words := strings.Fields(one[0]); len(words) > 1 && find(words[1]) == nil {
+		if words := strings.Fields(one[0]); len(words) > 1 && named(words[1]) == nil {
 			t.Errorf("there is no %q", one[0])
 		}
 	}

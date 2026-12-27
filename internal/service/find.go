@@ -1,0 +1,818 @@
+package service
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"path"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/config"
+	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/sharepoint"
+	"github.com/kanggu12/spoondrive/internal/text"
+)
+
+const (
+	// usual is how many files one answer has, and mostRows how many it can have.
+	usual, mostRows = 50, 5000
+	// mostGroups is how many groups a count has.
+	mostGroups = 1000
+	// ofText is how many bytes of a document one answer has when nobody says how many, and aboutText how many of
+	// passages.
+	ofText, aboutText = 30_000, 8_000
+	// longest is how long an answer may wait for the names in a library.
+	longest = 10 * time.Minute
+)
+
+// File is a file or a folder in an answer.
+type File struct {
+	// Path begins with the name of the library. All that takes a path takes this one.
+	Path string `json:"path"`
+	// Type is the ending of the name in small letters, or "folder".
+	Type     string    `json:"type,omitempty"`
+	Size     int64     `json:"size,omitempty"`
+	Modified time.Time `json:"modified,omitzero"`
+	// Summary has the places with the words, in an answer of the search.
+	Summary string `json:"summary,omitempty"`
+}
+
+// Gap is a library that an answer does not have everything of.
+type Gap struct {
+	Library string `json:"library"`
+	Why     string `json:"why"`
+	// AsOf is when that was true what the answer has of it, if it has something.
+	AsOf time.Time `json:"as_of,omitzero"`
+	// Done and Of say how many names are here of a library that is being read.
+	Done int `json:"done,omitempty"`
+	Of   int `json:"of,omitempty"`
+}
+
+// Files is an answer with files: Total are there, and Files are those from Offset on.
+type Files struct {
+	// Folder is where the libraries are on this computer. With a path behind it, a program opens the file.
+	Folder string `json:"folder"`
+	Total  int    `json:"total"`
+	Offset int    `json:"offset,omitempty"`
+	Files  []File `json:"files"`
+	// Next is the offset for the rest, if there is one.
+	Next int   `json:"next,omitempty"`
+	Gaps []Gap `json:"gaps,omitempty"`
+}
+
+// Len and First are for those who cannot take a long answer.
+func (f Files) Len() int { return len(f.Files) }
+
+// First returns the answer with its first n files only.
+func (f Files) First(n int) any {
+	if n < len(f.Files) {
+		f.Files, f.Next = f.Files[:n], f.Offset+n
+	}
+	return f
+}
+
+// Group is a number of files that have something in common.
+type Group struct {
+	Name  string `json:"name"`
+	Files int    `json:"files"`
+	Bytes int64  `json:"bytes"`
+}
+
+// Counts is an answer with numbers.
+type Counts struct {
+	Files   int     `json:"files"`
+	Folders int     `json:"folders"`
+	Bytes   int64   `json:"bytes"`
+	Groups  []Group `json:"groups,omitempty"`
+	Gaps    []Gap   `json:"gaps,omitempty"`
+}
+
+// Text is an answer with the words of a document.
+type Text struct {
+	File
+	// Length is how many bytes of words there are, and Text are those from Offset on.
+	Length int    `json:"length"`
+	Offset int    `json:"offset,omitempty"`
+	Text   string `json:"text,omitempty"`
+	Next   int    `json:"next,omitempty"`
+	// Passages are there in place of the text for somebody who asked about something.
+	Passages []text.Passage `json:"passages,omitempty"`
+	// Cut is a document with more words than are taken out.
+	Cut bool `json:"cut,omitempty"`
+}
+
+// Len and First are for those who cannot take a long answer.
+func (t Text) Len() int { return len(t.Text) }
+
+// First returns the answer with the first n bytes of its text only.
+func (t Text) First(n int) any {
+	if n < len(t.Text) {
+		n = text.Break(t.Text, 0, n)
+		t.Text, t.Next = t.Text[:n], t.Offset+n
+	}
+	return t
+}
+
+// Refusal is an answer that says why there is none.
+type Refusal struct {
+	Text string   `json:"error"`
+	Kind string   `json:"kind"`
+	More []string `json:"more,omitempty"`
+	Try  string   `json:"try,omitempty"`
+	// err is the reason, for those who know it.
+	err error
+}
+
+func (r *Refusal) Error() string { return r.Text }
+
+// Unwrap returns the reason.
+func (r *Refusal) Unwrap() error { return r.err }
+
+func usage(format string, args ...any) error {
+	return &Refusal{Text: fmt.Sprintf(format, args...), Kind: "usage"}
+}
+
+// target is a library, or a folder or a file in it.
+type target struct {
+	config.Library
+	drive *drive.Drive
+	path  string
+}
+
+// name is a path as answers have it.
+func (t target) name(p string) string {
+	if p == "" {
+		return t.Name
+	}
+	return t.Name + "/" + p
+}
+
+// on returns the libraries that are on and that somebody is signed in to.
+func (s *service) on() (all []target, folder string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.config.On {
+		if _, err := s.sessions.Cookie(l.Host); errors.Is(err, sharepoint.ErrNoSession) {
+			continue
+		}
+		if d := s.drives[l.ID()]; d != nil {
+			all = append(all, target{l, d, ""})
+		}
+	}
+	return all, s.config.Folder
+}
+
+// targets finds what somebody means with a place: a path that an answer had, a path on this computer, the name of a
+// library or an address. Without one it is all that is on.
+func (s *service) targets(place string) ([]target, error) {
+	all, folder := s.on()
+	if len(all) == 0 {
+		return nil, &Refusal{Text: "no library is on", Kind: "failed", Try: "spoondrive on"}
+	}
+	given := place
+	if place = strings.TrimSpace(place); place == "" {
+		return all, nil
+	}
+	if sharepoint.IsAddress(place) {
+		l, err := sharepoint.ParseLibrary(sharepoint.Full(place))
+		if err != nil {
+			return nil, usage("%v", err)
+		}
+		for _, t := range all {
+			if rest, in := below(l.Root, t.Root); in && t.Host == l.Host {
+				t.path = rest
+				return []target{t}, nil
+			}
+		}
+		return nil, &Refusal{Text: "that library is not on", Kind: "failed", Try: "spoondrive on '" + place + "'"}
+	}
+	if runtime.GOOS == "windows" {
+		place, folder = filepath.ToSlash(place), filepath.ToSlash(folder)
+	}
+	if rest, home := strings.CutPrefix(place, "~/"); home {
+		place = path.Join(filepath.ToSlash(s.places.Home), rest)
+	}
+	// Clean takes out "..", which leads nowhere here.
+	clean := path.Clean("/" + strings.TrimPrefix(place, "/"))
+	if runtime.GOOS == "windows" {
+		clean = path.Clean(place)
+	}
+	if rest, in := below(clean, strings.TrimSuffix(folder, "/")); in {
+		clean = rest
+	}
+	if clean = strings.Trim(clean, "/"); clean == "" || clean == "." {
+		return all, nil
+	}
+	for _, t := range all {
+		if rest, in := below(clean, t.Name); in {
+			t.path = rest
+			return []target{t}, nil
+		}
+	}
+	known := make([]config.Known, len(all))
+	for i, t := range all {
+		known[i].Library = t.Library
+	}
+	found := config.Match(known, clean)
+	if len(found) == 1 {
+		return []target{all[slices.IndexFunc(all, func(t target) bool { return t.Library == found[0].Library })]}, nil
+	}
+	r := &Refusal{Text: fmt.Sprintf("nothing that is on is called %q", given), Kind: "failed", Try: "spoondrive status"}
+	if len(found) > 1 {
+		r.Text = fmt.Sprintf("%d libraries match %q", len(found), given)
+		for _, k := range found[:min(10, len(found))] {
+			r.More = append(r.More, k.Name)
+		}
+	}
+	return nil, r
+}
+
+// below returns what of a path comes after a folder. SharePoint knows no difference between large and small
+// letters, and neither do people.
+func below(p, folder string) (rest string, in bool) {
+	n := len(folder)
+	if len(p) < n || drive.Fold(p[:n]) != drive.Fold(folder) {
+		// An accent can take more room in the one than in the other.
+		if p, folder = drive.Fold(p), drive.Fold(folder); len(p) < len(folder) || p[:len(folder)] != folder {
+			return "", false
+		}
+		n = len(folder)
+	}
+	if rest = p[n:]; rest != "" && rest[0] != '/' {
+		return "", false
+	}
+	return strings.Trim(rest, "/"), true
+}
+
+// indexed is a target with its index.
+type indexed struct {
+	target
+	*drive.Index
+}
+
+// indexes gets the names in some libraries, all at the same time, and says of which ones they are not here or not
+// new. Without any there is an error.
+func (s *service) indexes(ctx context.Context, all []target, wait time.Duration) (have []indexed, gaps []Gap, err error) {
+	type one struct {
+		index *drive.Index
+		at    time.Time
+		err   error
+	}
+	got := make([]one, len(all))
+	var each sync.WaitGroup
+	for i, t := range all {
+		each.Go(func() { got[i].index, got[i].at, got[i].err = t.drive.Index(ctx, wait) })
+	}
+	each.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	unfinished := false
+	for i, t := range all {
+		g := got[i]
+		if g.err != nil && err == nil {
+			err = g.err
+		}
+		if g.index != nil {
+			// The path is one that somebody typed.
+			p, there := g.index.Folder(t.path)
+			if !there {
+				err = notThere(t)
+				if len(all) == 1 {
+					return nil, nil, err
+				}
+				continue
+			}
+			t.path = p
+			have = append(have, indexed{t, g.index})
+		}
+		switch {
+		case g.err != nil && g.index != nil:
+			gaps = append(gaps, Gap{Library: t.Name, Why: g.err.Error(), AsOf: seconds(g.at)})
+		case g.err != nil:
+			gaps = append(gaps, Gap{Library: t.Name, Why: g.err.Error()})
+		case g.index == nil:
+			unfinished = true
+			done, of := t.drive.Making()
+			gaps = append(gaps, Gap{Library: t.Name, Why: Unfinished, Done: done, Of: of})
+		}
+	}
+	if len(have) > 0 || unfinished {
+		err = nil
+	}
+	return have, gaps, err
+}
+
+// Unfinished is why a gap is there when the names in a library are still on their way.
+const Unfinished = "still reading the names"
+
+func notThere(t target) error {
+	return &Refusal{Text: fmt.Sprintf("there is no %q in %s", t.path, t.Name), Kind: "failed", err: drive.ErrNotFound}
+}
+
+// question is what somebody asks for, out of the parameters of a request.
+type question struct {
+	drive.Query
+	in          string
+	sort        string
+	by          string
+	offset, max int
+	wait        time.Duration
+}
+
+// filters are the parameters that say which files are meant.
+var filters = []string{"words", "in", "types", "newer", "older", "larger", "smaller", "wait_seconds"}
+
+// questionOf reads a question.
+func questionOf(f url.Values, now time.Time) (q question, err error) {
+	number := func(name string, otherwise, most int) int {
+		if !f.Has(name) {
+			return otherwise
+		}
+		n, wrong := strconv.ParseUint(f.Get(name), 10, 31)
+		if wrong != nil && err == nil {
+			err = usage("%s has to be a whole number from 0", name)
+		}
+		return min(int(n), most)
+	}
+	q.in, q.sort, q.by = f.Get("in"), f.Get("sort"), f.Get("by")
+	q.Words = strings.Fields(f.Get("words"))
+	for _, t := range f["types"] {
+		q.Kinds = append(q.Kinds, strings.FieldsFunc(t, func(r rune) bool { return r == ',' || r == ' ' })...)
+	}
+	for i, k := range q.Kinds {
+		q.Kinds[i] = strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(k, "*"), "."))
+	}
+	q.offset, q.max = number("offset", 0, 1<<30), number("limit", usual, mostRows)
+	q.wait = min(time.Duration(number("wait_seconds", 50, 1<<20))*time.Second, longest)
+	for name, to := range map[string]*time.Time{"newer": &q.After, "older": &q.Before} {
+		if t := f.Get(name); t != "" && err == nil {
+			*to, err = When(t, now)
+		}
+	}
+	for name, to := range map[string]*int64{"larger": &q.Least, "smaller": &q.Most} {
+		if t := f.Get(name); t != "" && err == nil {
+			*to, err = Size(t)
+			if err != nil {
+				err = usage("%v", err)
+			}
+		}
+	}
+	return q, err
+}
+
+// orders are the ways to sort files.
+var orders = map[string]func(a, b *row) int{
+	"best":     func(a, b *row) int { return cmp.Or(b.Rank-a.Rank, b.Modified.Compare(a.Modified)) },
+	"newest":   func(a, b *row) int { return b.Modified.Compare(a.Modified) },
+	"oldest":   func(a, b *row) int { return a.Modified.Compare(b.Modified) },
+	"largest":  func(a, b *row) int { return cmp.Compare(b.Size, a.Size) },
+	"smallest": func(a, b *row) int { return cmp.Compare(a.Size, b.Size) },
+	"name":     func(a, b *row) int { return strings.Compare(drive.Fold(a.Path), drive.Fold(b.Path)) },
+}
+
+// row is a file that was found, with the place of its library.
+type row struct {
+	drive.Hit
+	of int
+}
+
+// find answers which files fit a question.
+func (s *service) find(ctx context.Context, q question) (Files, error) {
+	if q.sort == "" {
+		if q.sort = "newest"; len(q.Words) > 0 {
+			q.sort = "best"
+		}
+	}
+	order := orders[q.sort]
+	if order == nil {
+		return Files{}, usage("%q is no order. There are best, newest, oldest, largest, smallest and name", q.sort)
+	}
+	all, err := s.targets(q.in)
+	if err != nil {
+		return Files{}, err
+	}
+	have, gaps, err := s.indexes(ctx, all, q.wait)
+	if err != nil {
+		return Files{}, err
+	}
+	compare := func(a, b row) int {
+		return cmp.Or(order(&a, &b), cmp.Compare(a.of, b.of), strings.Compare(a.Path, b.Path))
+	}
+	out := Files{Folder: s.folder.Folder(), Offset: q.offset, Files: []File{}, Gaps: gaps}
+	// Of 300,000 only the first few are wanted. The others go as soon as there are twice as many.
+	most := q.offset + q.max
+	var rows []row
+	trim := func() {
+		slices.SortFunc(rows, compare)
+		rows = rows[:min(most, len(rows))]
+	}
+	for i, x := range have {
+		q.Query.In = x.path
+		x.Find(q.Query, func(h drive.Hit) bool {
+			out.Total++
+			if rows = append(rows, row{h, i}); len(rows) >= 2*most+1000 {
+				trim()
+			}
+			return out.Total%1000 != 0 || ctx.Err() == nil
+		})
+	}
+	if err := ctx.Err(); err != nil {
+		return Files{}, err
+	}
+	trim()
+	for _, r := range rows[min(q.offset, len(rows)):] {
+		out.Files = append(out.Files, file(have[r.of].name(r.Path), r.Entry))
+	}
+	if end := q.offset + len(out.Files); end < out.Total && len(out.Files) > 0 {
+		out.Next = end
+	}
+	return out, nil
+}
+
+func file(name string, e drive.Entry) File {
+	return File{Path: name, Type: e.Kind(), Size: e.Size, Modified: e.Modified}
+}
+
+// list answers what is in one folder. It asks the server, as opening the folder does.
+func (s *service) list(ctx context.Context, q question) (Files, error) {
+	all, err := s.targets(q.in)
+	if err != nil {
+		return Files{}, err
+	}
+	var files []File
+	if len(all) != 1 || strings.TrimSpace(q.in) == "" {
+		// Above the libraries there is nothing but them.
+		for _, t := range all {
+			files = append(files, File{Path: t.Name, Type: "folder"})
+		}
+	} else {
+		t := all[0]
+		p, e, err := t.drive.Named(ctx, t.path)
+		if errors.Is(err, drive.ErrNotFound) {
+			return Files{}, notThere(t)
+		}
+		if err != nil {
+			return Files{}, err
+		}
+		if !e.Folder {
+			return Files{}, &Refusal{Text: t.name(p) + " is a file", Kind: "failed", err: drive.ErrNotFolder}
+		}
+		entries, err := t.drive.Latest(ctx, p)
+		if err != nil {
+			return Files{}, err
+		}
+		for _, e := range entries {
+			files = append(files, file(t.name(path.Join(p, e.Name)), e))
+		}
+	}
+	slices.SortStableFunc(files, func(a, b File) int {
+		if (a.Type == "folder") != (b.Type == "folder") {
+			if a.Type == "folder" {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(drive.Fold(a.Path), drive.Fold(b.Path))
+	})
+	out := Files{Folder: s.folder.Folder(), Total: len(files), Offset: q.offset}
+	out.Files = append([]File{}, files[min(q.offset, len(files)):min(q.offset+q.max, len(files))]...)
+	if end := q.offset + len(out.Files); end < out.Total && len(out.Files) > 0 {
+		out.Next = end
+	}
+	return out, nil
+}
+
+// count answers how many files fit a question and how large they are, all together and in groups.
+func (s *service) count(ctx context.Context, q question) (Counts, error) {
+	if !slices.Contains([]string{"", "type", "folder", "month", "year"}, q.by) {
+		return Counts{}, usage("%q is nothing to count by. There are type, folder, month and year", q.by)
+	}
+	all, err := s.targets(q.in)
+	if err != nil {
+		return Counts{}, err
+	}
+	have, gaps, err := s.indexes(ctx, all, q.wait)
+	if err != nil {
+		return Counts{}, err
+	}
+	out := Counts{Gaps: gaps}
+	groups := map[string]*Group{}
+	for _, x := range have {
+		q.Query.In = x.path
+		x.Find(q.Query, func(h drive.Hit) bool {
+			if h.Folder {
+				out.Folders++
+				return true
+			}
+			out.Files++
+			out.Bytes += h.Size
+			var name string
+			switch q.by {
+			case "":
+				return true
+			case "type":
+				name = h.Kind()
+			case "folder":
+				name = x.name(x.path)
+				// Above the libraries it is by library.
+				if len(have) == 1 {
+					rest := strings.TrimPrefix(strings.TrimPrefix(h.Path, x.path), "/")
+					if first, _, deeper := strings.Cut(rest, "/"); deeper {
+						name += "/" + first
+					}
+				}
+			case "month":
+				name = h.Modified.Local().Format("2006-01")
+			case "year":
+				name = h.Modified.Local().Format("2006")
+			}
+			g := groups[name]
+			if g == nil {
+				g = &Group{Name: name}
+				groups[name] = g
+			}
+			g.Files++
+			g.Bytes += h.Size
+			return true
+		})
+	}
+	for _, g := range groups {
+		out.Groups = append(out.Groups, *g)
+	}
+	slices.SortFunc(out.Groups, func(a, b Group) int {
+		if q.by == "month" || q.by == "year" {
+			return strings.Compare(b.Name, a.Name)
+		}
+		return cmp.Or(b.Files-a.Files, strings.Compare(a.Name, b.Name))
+	})
+	out.Groups = out.Groups[:min(mostGroups, len(out.Groups))]
+	return out, nil
+}
+
+// read answers what a document says.
+func (s *service) read(ctx context.Context, place, about string, offset, most int) (Text, error) {
+	if strings.TrimSpace(place) == "" {
+		return Text{}, usage("path is empty")
+	}
+	all, err := s.targets(place)
+	if err != nil {
+		return Text{}, err
+	}
+	t := all[0]
+	if len(all) > 1 || t.path == "" {
+		return Text{}, &Refusal{Text: place + " is a folder", Kind: "failed", err: drive.ErrNotFile}
+	}
+	p, e, err := t.drive.Named(ctx, t.path)
+	if err == nil && e.Folder {
+		return Text{}, &Refusal{Text: t.name(p) + " is a folder", Kind: "failed", err: drive.ErrNotFile}
+	}
+	var words string
+	var more bool
+	if err == nil {
+		e, words, more, err = t.drive.Text(ctx, p)
+	}
+	switch {
+	case errors.Is(err, drive.ErrNotFound):
+		return Text{}, notThere(t)
+	case errors.Is(err, text.ErrNone), errors.Is(err, text.ErrLocked), errors.Is(err, text.ErrDamaged):
+		return Text{}, &Refusal{Text: t.name(p) + ": " + err.Error(), Kind: "failed", err: err,
+			More: []string{"The file itself is " + filepath.Join(s.folder.Folder(), filepath.FromSlash(t.name(p)))}}
+	case err != nil:
+		return Text{}, err
+	}
+	out := Text{File: file(t.name(p), e), Length: len(words), Cut: more}
+	if strings.TrimSpace(about) != "" {
+		out.Passages = text.Passages(words, about, min(cmp.Or(most, aboutText), text.Most))
+		return out, nil
+	}
+	// Into the middle of a letter only somebody comes who made up the number.
+	out.Offset = min(offset, len(words))
+	for out.Offset < len(words) && out.Offset > 0 && words[out.Offset]&0xc0 == 0x80 {
+		out.Offset--
+	}
+	out.Text = words[out.Offset:]
+	return out.First(cmp.Or(most, ofText)).(Text), nil
+}
+
+// roomForPaths is how long the folders in one request to the search may be together, as they stand in it. The
+// server takes no address that is much longer.
+const roomForPaths = 2500
+
+// search answers in which files some words are, also inside. SharePoint has read them all, and this asks it.
+func (s *service) search(ctx context.Context, q question) (Files, error) {
+	if len(q.Words) == 0 {
+		return Files{}, usage("words is empty")
+	}
+	all, err := s.targets(q.in)
+	if err != nil {
+		return Files{}, err
+	}
+	// Each part is one request: libraries of one server, and no more of them than fit.
+	type part struct {
+		host  string
+		of    []target
+		roots []string
+		size  int
+		found []sharepoint.Result
+		total int
+		err   error
+	}
+	var parts []*part
+	for _, t := range all {
+		root := t.Root
+		if t.path != "" {
+			p, _, err := t.drive.Named(ctx, t.path)
+			if errors.Is(err, drive.ErrNotFound) {
+				return Files{}, notThere(t)
+			}
+			if err == nil {
+				t.path = p
+			}
+			root += "/" + t.path
+		}
+		size := len(url.QueryEscape(root)) + 50
+		at := slices.IndexFunc(parts, func(p *part) bool { return p.host == t.Host && p.size+size <= roomForPaths })
+		if at < 0 {
+			at = len(parts)
+			parts = append(parts, &part{host: t.Host})
+		}
+		p := parts[at]
+		p.of, p.roots, p.size = append(p.of, t), append(p.roots, root), p.size+size
+	}
+	from, most := q.offset, min(q.max, 500)
+	if len(parts) > 1 {
+		// Which of them the next ones are in shows only when all are here.
+		from, most = 0, min(q.offset+q.max, 500)
+	}
+	var each sync.WaitGroup
+	for _, p := range parts {
+		s.mu.Lock()
+		server := s.server(p.host)
+		s.mu.Unlock()
+		each.Go(func() {
+			p.found, p.total, p.err = server.Search(ctx, strings.Join(q.Words, " "), p.roots, q.Kinds, from, most)
+		})
+	}
+	each.Wait()
+	out := Files{Folder: s.folder.Folder(), Offset: q.offset, Files: []File{}}
+	var results []sharepoint.Result
+	of := map[string][]target{}
+	failed := 0
+	for _, p := range parts {
+		if p.err != nil {
+			failed++
+			err = p.err
+			for _, t := range p.of {
+				out.Gaps = append(out.Gaps, Gap{Library: t.Name, Why: p.err.Error()})
+			}
+			continue
+		}
+		out.Total += p.total
+		results = append(results, p.found...)
+		of[p.host] = append(of[p.host], p.of...)
+	}
+	if failed == len(parts) {
+		return Files{}, err
+	}
+	if len(parts) > 1 {
+		slices.SortStableFunc(results, func(a, b sharepoint.Result) int { return cmp.Compare(b.Rank, a.Rank) })
+		results = results[min(q.offset, len(results)):]
+	}
+	for _, r := range results[:min(q.max, len(results))] {
+		for _, t := range all {
+			if rest, in := below(r.Path, t.Root); in && rest != "" {
+				out.Files = append(out.Files, File{Path: t.name(rest), Type: drive.Entry{Name: path.Base(rest)}.Kind(), Size: r.Size, Modified: r.Modified, Summary: r.Summary})
+				break
+			}
+		}
+	}
+	if end := q.offset + len(out.Files); end < out.Total && len(out.Files) > 0 {
+		out.Next = end
+	}
+	return out, nil
+}
+
+// answering adds what is asked about files to the handler.
+func (s *service) answering(m *http.ServeMux) {
+	// send writes an answer, or why there is none.
+	send := func(w http.ResponseWriter, answer any, err error) {
+		if err == nil {
+			Send(w, http.StatusOK, answer)
+			return
+		}
+		var r *Refusal
+		if !errors.As(err, &r) {
+			r = &Refusal{Text: err.Error(), Kind: "failed"}
+		}
+		code := http.StatusUnprocessableEntity
+		switch {
+		case errors.Is(err, drive.ErrSignedOut):
+			r = &Refusal{Text: r.Text, Kind: "sign-in", Try: "spoondrive login"}
+			code = http.StatusUnauthorized
+		case r.Kind == "usage":
+			r = &Refusal{Text: r.Text, Kind: r.Kind, Try: "GET /api"}
+			code = http.StatusBadRequest
+		}
+		Send(w, code, r)
+	}
+	files := func(at string, names []string, answer func(context.Context, question) (any, error)) {
+		m.HandleFunc(at, func(w http.ResponseWriter, r *http.Request) {
+			if !only(w, r, names...) {
+				return
+			}
+			q, err := questionOf(r.Form, time.Now())
+			if err != nil {
+				send(w, nil, err)
+				return
+			}
+			got, err := answer(r.Context(), q)
+			send(w, got, err)
+		})
+	}
+	files("GET /api/files", append([]string{"sort", "offset", "limit"}, filters...), func(ctx context.Context, q question) (any, error) { return s.find(ctx, q) })
+	files("GET /api/folder", []string{"in", "offset", "limit"}, func(ctx context.Context, q question) (any, error) { return s.list(ctx, q) })
+	files("GET /api/count", append([]string{"by"}, filters...), func(ctx context.Context, q question) (any, error) { return s.count(ctx, q) })
+	files("GET /api/search", []string{"words", "in", "types", "offset", "limit"}, func(ctx context.Context, q question) (any, error) { return s.search(ctx, q) })
+	m.HandleFunc("GET /api/text", func(w http.ResponseWriter, r *http.Request) {
+		if !only(w, r, "path", "about", "offset", "limit") {
+			return
+		}
+		offset, most := 0, 0
+		for name, to := range map[string]*int{"offset": &offset, "limit": &most} {
+			if t := r.Form.Get(name); t != "" {
+				n, err := strconv.ParseUint(t, 10, 31)
+				if err != nil {
+					send(w, nil, usage("%s has to be a whole number from 0", name))
+					return
+				}
+				*to = int(n)
+			}
+		}
+		got, err := s.read(r.Context(), r.Form.Get("path"), r.Form.Get("about"), offset, most)
+		send(w, got, err)
+	})
+}
+
+// Size reads 10G, 500M or 2 TB.
+func Size(text string) (int64, error) {
+	s := strings.ToUpper(strings.TrimSpace(text))
+	s = strings.TrimSuffix(strings.TrimSuffix(s, "B"), "I")
+	unit := int64(1)
+	for i, letter := range []string{"K", "M", "G", "T"} {
+		if rest, found := strings.CutSuffix(s, letter); found {
+			s, unit = strings.TrimSpace(rest), 1<<(10*(i+1))
+		}
+	}
+	n, err := strconv.ParseFloat(s, 64)
+	// Most likely it was meant in gigabytes, and not in bytes.
+	if err == nil && unit == 1 && n > 0 {
+		return 0, fmt.Errorf("%q has no unit. Write %sG or %sM", text, s, s)
+	}
+	// Written so that it also refuses what is no number at all, which ParseFloat knows by name.
+	if err != nil || !(n > 0 && n <= 1<<20) {
+		return 0, fmt.Errorf("%q is not a size. Write 10G or 500M", text)
+	}
+	return int64(n * float64(unit)), nil
+}
+
+// When reads a day such as 2026-12-19, a month, a year, an exact time, or how long ago something was: 12h, 7d, 2w,
+// 3m or 1y. A day begins when it does here.
+func When(text string, now time.Time) (time.Time, error) {
+	text = strings.TrimSpace(text)
+	for _, form := range []string{"2006-01-02", "2006-01", "2006", "2006-01-02 15:04", "2006-01-02T15:04", "2006-01-02T15:04:05"} {
+		if t, err := time.ParseInLocation(form, text, now.Location()); err == nil {
+			return t, nil
+		}
+	}
+	if t, err := time.Parse(time.RFC3339, text); err == nil {
+		return t, nil
+	}
+	if len(text) > 1 {
+		if n, err := strconv.ParseUint(text[:len(text)-1], 10, 16); err == nil {
+			n := int(n)
+			switch text[len(text)-1] | 0x20 {
+			case 'h':
+				return now.Add(-time.Duration(n) * time.Hour), nil
+			case 'd':
+				return now.AddDate(0, 0, -n), nil
+			case 'w':
+				return now.AddDate(0, 0, -7*n), nil
+			case 'm':
+				return now.AddDate(0, -n, 0), nil
+			case 'y':
+				return now.AddDate(-n, 0, 0), nil
+			}
+		}
+	}
+	return time.Time{}, usage("%q is no time. Write 2026-12-19, or 7d for a week ago", text)
+}

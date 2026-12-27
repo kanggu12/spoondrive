@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -43,6 +44,49 @@ func init() {
 			return []string{"--", g.Text(name)}
 		}
 	}
+	limit := mcp.Param{Name: "limit", Kind: mcp.Number, What: "at most so many; 50 if left out"}
+	offset := mcp.Param{Name: "offset", Kind: mcp.Number, What: "pass over so many, to read on where an answer ended: its next"}
+	// which are the parameters that say which files are meant, beside the words.
+	which := []mcp.Param{{Name: "in", Kind: mcp.Text, What: "only in this library or folder, as a path from another answer"},
+		{Name: "types", Kind: mcp.Texts, What: "only these endings, such as docx; or folder, or file"},
+		{Name: "newer", Kind: mcp.Text, What: "changed since then: 2026-12-19, or 7d, 2w, 3m, 1y ago"},
+		{Name: "older", Kind: mcp.Text, What: "not changed since then"},
+		{Name: "larger", Kind: mcp.Text, What: "at least so large, such as 10M"},
+		{Name: "smaller", Kind: mcp.Text, What: "at most so large"},
+		{Name: "wait_seconds", Kind: mcp.Number, What: "how long to wait for the names in a library that was never looked at, at most 600; 50 if left out"}}
+	filters := func(more ...string) []string {
+		for _, p := range which {
+			more = append(more, p.Name)
+		}
+		return more
+	}
+	// options turns parameters into the options of the command. What is empty was filled in by a model that could have
+	// left it out.
+	options := func(names []string) func(mcp.Given) []string {
+		return func(g mcp.Given) (words []string) {
+			for _, name := range names {
+				value := g.Text(name)
+				switch name {
+				case "types":
+					value = strings.Join(g.Texts(name), ",")
+				case "limit", "offset", "wait_seconds":
+					if _, there := g[name]; there {
+						value = strconv.Itoa(g.Number(name, 0))
+					}
+				}
+				if strings.TrimSpace(value) != "" {
+					words = append(words, map[string]string{"types": "--type", "limit": "-n", "wait_seconds": "--wait"}[name], value)
+					if words[len(words)-2] == "" {
+						words[len(words)-2] = "--" + name
+					}
+				}
+			}
+			if g.Text("words") != "" {
+				words = append(words, "--", g.Text("words"))
+			}
+			return words
+		}
+	}
 	operations = []operation{
 		{at: "GET /api/status", own: true, runs: "status", words: none, Tool: mcp.Tool{Name: "get_status", Title: "Status of the drive", Reads: true,
 			About: "Says how everything stands: the folder that the libraries are in, who is signed in, which libraries are on with their paths and states, the files being read, and the copies on this disk."}},
@@ -65,6 +109,43 @@ func init() {
 		{at: "POST /api/off", runs: "off", words: names, Tool: mcp.Tool{Name: "turn_off", Title: "Turn libraries off", Repeats: true,
 			About: "Takes libraries out of the folder. Nothing on SharePoint changes, and files that are open can be read to their end.",
 			Takes: []mcp.Param{{Name: "names", Kind: mcp.Texts, Needs: true, What: "libraries that are on, by name or address"}}}},
+		{at: "GET /api/files", own: true, runs: "find", words: options(filters("sort", "limit", "offset")), Tool: mcp.Tool{Name: "find_files", Title: "Find files", Reads: true, Outside: true,
+			About: "Finds files and folders by name, type, age and size, in all libraries that are on or in one place. It asks an index of the names on this computer: no folder is opened and no file read, so it is the way to look through large libraries. Without words, the newest files come first.",
+			Takes: append([]mcp.Param{{Name: "words", Kind: mcp.Text, What: "words that all have to be in the name or in the folders above it, and one of them in the name; *.docx stands for a whole name"}}, append(which,
+				mcp.Param{Name: "sort", Kind: mcp.Text, What: "best, newest, oldest, largest, smallest or name; best with words, and newest without"}, limit, offset)...)}},
+		{at: "GET /api/folder", own: true, runs: "find", words: func(g mcp.Given) []string {
+			return append([]string{"--here"}, options([]string{"in", "limit", "offset"})(g)...)
+		}, Tool: mcp.Tool{Name: "list_folder", Title: "List a folder", Reads: true, Outside: true,
+			About: "Lists what is directly in one folder, as it is on SharePoint now. For many folders, find_files is faster.",
+			Takes: []mcp.Param{{Name: "in", Kind: mcp.Text, What: "a library or a folder, as a path from another answer; left out, the libraries that are on"}, limit, offset}}},
+		{at: "GET /api/count", own: true, runs: "find", words: func(g mcp.Given) []string {
+			words := options(filters())(g)
+			if by := g.Text("by"); by != "" {
+				return append([]string{"--count-by", by}, words...)
+			}
+			return append([]string{"--count-by", "type"}, words...)
+		}, Tool: mcp.Tool{Name: "count_files", Title: "Count files", Reads: true, Outside: true,
+			About: "Counts files and adds up their sizes, in groups by type, folder, month or year. It gives an overview of a library before anything is read.",
+			Takes: append([]mcp.Param{{Name: "by", Kind: mcp.Text, What: "type, folder, month or year"},
+				{Name: "words", Kind: mcp.Text, What: "only files that find_files would find with these words"}}, which...)}},
+		{at: "GET /api/search", own: true, runs: "search", words: options([]string{"in", "types", "limit", "offset"}), Tool: mcp.Tool{Name: "search_text", Title: "Search in files", Reads: true, Outside: true,
+			About: "Finds files by what is in them, also in PDFs, with the search of SharePoint. The best come first, each with the places that have the words. Nothing is downloaded, so ask this before reading many files. What was saved a few minutes ago may be missing.",
+			Takes: []mcp.Param{{Name: "words", Kind: mcp.Text, Needs: true, What: "words that all have to be in the file; \"in quotes\" for exactly these, and OR between words for one of them"}, which[0], which[1], limit, offset}}},
+		{at: "GET /api/text", own: true, runs: "read", words: func(g mcp.Given) (words []string) {
+			if g.Text("about") != "" {
+				words = append(words, "--about", g.Text("about"))
+			}
+			most := 30_000
+			if g.Text("about") != "" {
+				most = 8_000
+			}
+			return append(words, "--offset", strconv.Itoa(g.Number("offset", 0)), "-n", strconv.Itoa(cmp.Or(g.Number("limit", 0), most)), "--", g.Text("path"))
+		}, Tool: mcp.Tool{Name: "read_file", Title: "Read a document", Reads: true, Outside: true,
+			About: "Returns the text of a document: Word, Excel, PowerPoint, and all that is text already. Only the parts with text in them are downloaded, and kept on this disk. With about, it returns only the passages that say the most about something, which is enough for most questions about a long document.",
+			Takes: []mcp.Param{{Name: "path", Kind: mcp.Text, Needs: true, What: "the file, as a path from another answer"},
+				{Name: "about", Kind: mcp.Text, What: "words; only the passages that say the most about them come back"},
+				{Name: "limit", Kind: mcp.Number, What: "at most so many bytes of text; 30000 if left out, and 8000 with about"},
+				{Name: "offset", Kind: mcp.Number, What: "begin at this byte, to read on where an answer ended: its next"}}}},
 		{runs: "open", words: optional("name"), Tool: mcp.Tool{Name: "open_folder", Title: "Open the file manager", Repeats: true,
 			About: "Opens the folder, or a library in it, in the file manager on the screen of the person.",
 			Takes: []mcp.Param{{Name: "name", Kind: mcp.Text, What: "a library that is on"}}}},
@@ -101,7 +182,7 @@ func init() {
 			About: "Changes where the libraries appear. The drive goes down and up again for it.",
 			Takes: []mcp.Param{{Name: "path", Kind: mcp.Text, Needs: true, What: "a folder that is empty or does not exist yet, beginning with / or ~/"}}}},
 		{at: "PUT /api/copies", runs: "cache size", Tool: mcp.Tool{Name: "limit_copies", Title: "Limit the copies", Destroys: true, Repeats: true,
-			About: "Sets how much the copies of files on this disk may take. If they take more, the ones not used for the longest time are deleted; they are read from SharePoint again when needed.",
+			About: "Sets how much the copies of files on this disk may take. If they take more, those that were read only once are deleted first; they are read from SharePoint again when needed.",
 			Takes: []mcp.Param{{Name: "size", Kind: mcp.Text, Needs: true, What: "a size with its unit, such as 10G or 500M"}}},
 			words: func(g mcp.Given) []string { return []string{"--", g.Text("size")} }},
 		{at: "DELETE /api/copies", own: true, runs: "cache clear", words: none, Tool: mcp.Tool{Name: "clear_copies", Title: "Delete the copies", Destroys: true, Repeats: true,

@@ -1,0 +1,301 @@
+package cli
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/service"
+	"github.com/kanggu12/spoondrive/internal/text"
+)
+
+// asking puts the words and options of a command into a question to the drive. names are its options and what the
+// drive calls them.
+func (a *app) asking(words []string, names map[string]string) (url.Values, error) {
+	q := url.Values{}
+	if len(words) > 0 {
+		q.Set("words", strings.Join(words, " "))
+	}
+	for option, name := range names {
+		if !a.has(option) {
+			continue
+		}
+		// An empty one is a variable that nobody set, and without it the answer is about something else.
+		if strings.TrimSpace(a.flags[option]) == "" {
+			return nil, &problem{code: misused, text: dashed(flag{name: option}) + " is empty", try: "spoondrive help"}
+		}
+		if name == "limit" || name == "offset" || name == "wait_seconds" {
+			if _, err := strconv.ParseUint(a.flags[option], 10, 31); err != nil {
+				return nil, &problem{code: misused, text: fmt.Sprintf("%q is not a number", a.flags[option]), try: "spoondrive help"}
+			}
+		}
+		q.Set(name, a.flags[option])
+	}
+	return q, nil
+}
+
+// answered turns what the drive said into a problem that says what helps.
+func (a *app) answered(err error) error {
+	var r *service.Refusal
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, service.ErrDown):
+		return wrong("spoondrive up", "the drive is down")
+	case errors.Is(err, drive.ErrSignedOut):
+		return &problem{code: needLogin, text: "signed out", try: "spoondrive login"}
+	case errors.Is(err, drive.ErrOffline):
+		return err
+	case errors.As(err, &r):
+		p := &problem{code: failed, text: r.Text, more: r.More, try: r.Try}
+		if r.Kind == "usage" {
+			p.code, p.try = misused, "spoondrive help"
+		}
+		return p
+	}
+	return err
+}
+
+// askDrive asks the drive about files. While it is still reading the names in a library, somebody at a terminal sees how
+// far it is.
+func (a *app) askDrive(at string, q url.Values, into any, gaps func() []service.Gap) error {
+	if !a.live || a.alone {
+		return a.answered(a.client.Ask(a.ctx, at, q, into))
+	}
+	for until := time.Now().Add(10 * time.Minute); ; {
+		q.Set("wait_seconds", "1")
+		if err := a.client.Ask(a.ctx, at, q, into); err != nil {
+			return a.answered(err)
+		}
+		done, of, unfinished := 0, 0, false
+		for _, g := range gaps() {
+			if g.Why == service.Unfinished {
+				done, of, unfinished = done+g.Done, of+g.Of, true
+			}
+		}
+		if !unfinished || time.Now().After(until) {
+			return nil
+		}
+		said := "reading them for the first time"
+		if of > 0 {
+			said = fmt.Sprintf("%s of %s, for the first time", count(done), count(of))
+		}
+		a.wait("Names", said)
+	}
+}
+
+// missing says which libraries an answer does not have everything of.
+func (a *app) missing(gaps []service.Gap) {
+	for _, g := range gaps {
+		text := g.Library + ": " + g.Why
+		if !g.AsOf.IsZero() {
+			text += ". This is how it was " + a.when(g.AsOf)
+		}
+		a.say("%s", a.paint(yellow, a.fit(clean(text), 0, 0)))
+	}
+}
+
+// when is a day as it stands in a sentence.
+func (a *app) when(t time.Time) string {
+	if day := a.day(t); strings.HasPrefix(day, "today ") {
+		return "at " + strings.TrimPrefix(day, "today ")
+	} else if day == "yesterday" {
+		return day
+	} else {
+		return "on " + day
+	}
+}
+
+func (a *app) find(words []string) error {
+	names := map[string]string{"in": "in", "type": "types", "newer": "newer", "older": "older", "larger": "larger", "smaller": "smaller", "wait": "wait_seconds"}
+	switch {
+	case a.has("here"):
+		for _, f := range []string{"type", "newer", "older", "larger", "smaller", "sort", "count-by"} {
+			if a.has(f) {
+				return &problem{code: misused, text: "--here lists a folder, and --" + f + " does not go with it", try: "spoondrive help find"}
+			}
+		}
+		if len(words) > 0 {
+			return &problem{code: misused, text: "--here lists a folder, and words do not go with it", try: "spoondrive find --here --in " + quoted(cmp.Or(a.flags["in"], strings.Join(words, " ")))}
+		}
+		names = map[string]string{"in": "in", "n": "limit", "offset": "offset"}
+	case a.has("count-by"):
+		for _, f := range []string{"sort", "n", "offset"} {
+			if a.has(f) {
+				return &problem{code: misused, text: dashed(flag{name: f}) + " does not go with --count-by", try: "spoondrive help find"}
+			}
+		}
+		return a.counted(words, names)
+	default:
+		names["sort"], names["n"], names["offset"] = "sort", "limit", "offset"
+	}
+	q, err := a.asking(words, names)
+	if err != nil {
+		return err
+	}
+	at := "files"
+	if a.has("here") {
+		at = "folder"
+	}
+	var got service.Files
+	if err := a.askDrive(at, q, &got, func() []service.Gap { return got.Gaps }); err != nil {
+		return err
+	}
+	a.answer = got
+	var rows [][]cell
+	for _, f := range got.Files {
+		size := ""
+		if f.Type == "folder" {
+			f.Path += "/"
+		} else {
+			size = bytes(f.Size)
+		}
+		rows = append(rows, []cell{{size, plain}, {a.day(f.Modified), plain}, {f.Path, plain}})
+	}
+	if len(rows) > 0 {
+		a.table([]column{{title: "SIZE", right: true}, {title: "CHANGED"}, {title: "FILE"}}, rows)
+	}
+	a.ending(got, "find", words)
+	return nil
+}
+
+// ending says how much of an answer is not there.
+func (a *app) ending(got service.Files, command string, words []string) {
+	a.missing(got.Gaps)
+	switch shown := got.Offset + len(got.Files); {
+	case got.Total == 0 && len(got.Gaps) == 0:
+		a.say("Nothing fits.")
+	case got.Next > 0 && a.live:
+		a.say("\n%s", a.paint(dim, fmt.Sprintf("%s of %s. More with -n %d", count(shown), count(got.Total), min(5000, max(500, 2*shown)))))
+	}
+}
+
+// counted answers how many files there are.
+func (a *app) counted(words []string, names map[string]string) error {
+	names["count-by"] = "by"
+	q, err := a.asking(words, names)
+	if err != nil {
+		return err
+	}
+	var got service.Counts
+	if err := a.askDrive("count", q, &got, func() []service.Gap { return got.Gaps }); err != nil {
+		return err
+	}
+	a.answer = got
+	var rows [][]cell
+	for _, g := range got.Groups {
+		rows = append(rows, []cell{{cmp.Or(g.Name, "none"), plain}, {count(g.Files), plain}, {bytes(g.Bytes), plain}})
+	}
+	if len(rows) > 0 {
+		a.table([]column{{title: strings.ToUpper(a.flags["count-by"]), shrink: true}, {title: "FILES", right: true}, {title: "SIZE", right: true}}, rows)
+	}
+	a.missing(got.Gaps)
+	a.say("%s, %s, in %s", plural(got.Files, "file", "files"), bytes(got.Bytes), plural(got.Folders, "folder", "folders"))
+	return nil
+}
+
+// contents finds files by what is in them.
+func (a *app) contents(words []string) error {
+	if strings.TrimSpace(strings.Join(words, " ")) == "" {
+		return &problem{code: misused, text: "search needs words", try: "spoondrive help search"}
+	}
+	q, err := a.asking(words, map[string]string{"in": "in", "type": "types", "n": "limit", "offset": "offset"})
+	if err != nil {
+		return err
+	}
+	var got service.Files
+	a.wait("Search", "asking SharePoint")
+	if err := a.answered(a.client.Ask(a.ctx, "search", q, &got)); err != nil {
+		return err
+	}
+	a.answer = got
+	if a.ui.open {
+		fmt.Fprint(a.ui.out, "\r\x1b[K")
+		a.ui.open = false
+	}
+	for i, f := range got.Files {
+		if i > 0 {
+			a.say("")
+		}
+		a.say("%s  %s", a.paint(bold, clean(f.Path)), a.paint(dim, bytes(f.Size)+", "+a.day(f.Modified)))
+		if f.Summary != "" {
+			a.say("  %s", a.marked(a.wrap(clean(f.Summary), 2), words))
+		}
+	}
+	a.ending(got, "search", words)
+	return nil
+}
+
+// marked colours the words in a text.
+func (a *app) marked(text string, words []string) string {
+	var all []string
+	for _, w := range strings.FieldsFunc(strings.Join(words, " "), func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"()*:`, r) }) {
+		all = append(all, regexp.QuoteMeta(w))
+	}
+	if !a.colour || len(all) == 0 {
+		return text
+	}
+	return regexp.MustCompile("(?i)"+strings.Join(all, "|")).ReplaceAllStringFunc(text, func(w string) string { return a.paint(copper, w) })
+}
+
+func (a *app) read(words []string) error {
+	path := strings.Join(words, " ")
+	if strings.TrimSpace(path) == "" {
+		return &problem{code: misused, text: "read needs a file", try: "spoondrive find"}
+	}
+	q, err := a.asking(nil, map[string]string{"about": "about", "n": "limit", "offset": "offset"})
+	if err != nil {
+		return err
+	}
+	q.Set("path", path)
+	if !q.Has("limit") && !a.has("about") {
+		q.Set("limit", strconv.Itoa(text.Most+1<<20))
+	}
+	var got service.Text
+	if err := a.answered(a.client.Ask(a.ctx, "text", q, &got)); err != nil {
+		return err
+	}
+	a.answer = got
+	show := func(s string) {
+		if a.live {
+			// A document comes from other people, and could give orders to the terminal.
+			s = strings.Map(func(r rune) rune {
+				if unicode.IsControl(r) && r != '\n' && r != '\t' {
+					return -1
+				}
+				return r
+			}, s)
+		}
+		fmt.Fprint(a.out, s)
+		if !strings.HasSuffix(s, "\n") {
+			fmt.Fprintln(a.out)
+		}
+	}
+	if a.has("about") {
+		for i, p := range got.Passages {
+			if i > 0 {
+				a.say("")
+			}
+			a.say("%s", a.paint(dim, fmt.Sprintf("--- from %s of %s ---", count(p.Offset), count(got.Length))))
+			show(p.Text)
+		}
+		if len(got.Passages) == 0 && !a.has("json") {
+			return wrong("spoondrive read "+quoted(path), "nothing in it is about %q", a.flags["about"])
+		}
+		return nil
+	}
+	if got.Text != "" {
+		show(got.Text)
+	}
+	if got.Cut && got.Next == 0 {
+		a.notes = append(a.notes, "The document goes on. Only the first 8 MB of its text are taken out.")
+	}
+	return nil
+}
