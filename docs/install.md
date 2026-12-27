@@ -254,6 +254,15 @@ add the line for your shell:
 | fish | `~/.config/fish/config.fish` | `spoondrive completion fish \| source` |
 | PowerShell | the file that `$PROFILE` names | `spoondrive completion powershell \| Out-String \| Invoke-Expression` |
 
+PowerShell has no such file at first, and Windows PowerShell runs none until it is allowed to run your own. These lines
+see to both, and add the completion:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+if (-not (Test-Path $PROFILE)) { New-Item -Type File -Force $PROFILE }
+Add-Content $PROFILE 'spoondrive completion powershell | Out-String | Invoke-Expression'
+```
+
 ## Update
 
 Install the new version the same way as the first one. On Windows the drive comes back with it by itself. While a program

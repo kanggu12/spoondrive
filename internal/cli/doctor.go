@@ -118,7 +118,7 @@ func (a *app) doctor([]string) error {
 		case errors.Is(err, drive.ErrSignedOut):
 			add("Account", false, "signed out of "+bare(one.Host), again)
 		default:
-			add("Account", false, away(one.Host, err), "curl -I "+one.Host)
+			add("Account", false, away(one.Host, err), curl+" -I "+one.Host)
 		}
 	}
 

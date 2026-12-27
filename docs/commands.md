@@ -314,7 +314,7 @@ shows what you chose with `on` and `off`.
 | `--sign-in FILE` | read the sign-in from this file: the output of `spoondrive login --print`, a request copied as cURL, or a Cookie header. If the file gets a new sign-in, the drive uses it within seconds |
 | `--none` | start with no library on |
 | `--cache SIZE` | limit the copies, like `spoondrive cache size` |
-| `--others` | let every user of this computer read the folder. Unless you are root, `/etc/fuse.conf` has to contain the line `user_allow_other` |
+| `--others` | let every user of this computer read the folder. Unless you are root, `/etc/fuse.conf` has to contain the line `user_allow_other`. Linux only |
 
 SharePoint extends a sign-in while it is in use. The drive keeps the extended one and goes on with it after a restart.
 After `spoondrive logout` it only accepts a new one from the file.

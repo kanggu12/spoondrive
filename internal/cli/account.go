@@ -313,7 +313,7 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 	}
 	if none := (*signin.NotStarted)(nil); errors.As(err, &none) {
 		// Started by hand it says all of it.
-		p := &problem{code: failed, text: b.Name + " did not start", more: []string{withoutWindow}, try: quoted(b.Path)}
+		p := &problem{code: failed, text: b.Name + " did not start", more: []string{withoutWindow}, try: called(b.Path)}
 		if none.Said != "" {
 			p.more = []string{"It says: " + none.Said, withoutWindow}
 		}
@@ -342,7 +342,7 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 	})
 	switch {
 	case errors.Is(err, context.DeadlineExceeded) && silent != "":
-		err = wrong("curl -I "+silent, "the browser reaches %s and spoondrive does not: %s", bare(silent), away(silent, why))
+		err = wrong(curl+" -I "+silent, "the browser reaches %s and spoondrive does not: %s", bare(silent), away(silent, why))
 	case errors.Is(err, context.DeadlineExceeded) && a.hidden:
 		err = fmt.Errorf("the sign-in page took longer than %d s", int(alone.Seconds()))
 	case errors.Is(err, context.DeadlineExceeded):

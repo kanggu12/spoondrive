@@ -179,7 +179,7 @@ func (a *app) understand(host, text string) (at, cookie string, who sharepoint.P
 		return "", "", who, false, a.ctx.Err()
 	}
 	if err != nil {
-		return "", "", who, false, wrong("curl -I "+at, "%s", away(at, err))
+		return "", "", who, false, wrong(curl+" -I "+at, "%s", away(at, err))
 	}
 	return at, cookie, who, false, nil
 }

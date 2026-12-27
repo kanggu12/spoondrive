@@ -34,6 +34,8 @@ func TestTheGuideHasEveryCommand(t *testing.T) {
 			}
 		}
 	}
+	// The guide is for both systems, and Windows does not have this one.
+	known["--others"] = true
 	for _, m := range regexp.MustCompile("`(--?[a-z-]+)").FindAllStringSubmatch(guide, -1) {
 		if !known[m[1]] {
 			ok := false

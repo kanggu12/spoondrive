@@ -51,8 +51,12 @@ complete -c spoondrive -n '__fish_seen_subcommand_from login' -l browser -r -F
   # An old PowerShell leaves out a word with nothing in it. This one arrives, and has no more in it either.
   if (-not $word) { $words += '""' }
   # Names in the middle can be completed that way: fin becomes Finance/Documents.
-  & spoondrive __complete powershell @words 2>$null | ForEach-Object {
-    $typed = if ($_ -match '[^\w/.:-]') { "'" + $_.Replace("'", "''") + "'" } else { $_ }
+  $was = [Console]::OutputEncoding
+  try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+  $all = @(& spoondrive __complete powershell @words 2>$null)
+  try { [Console]::OutputEncoding = $was } catch { }
+  $all | ForEach-Object {
+    $typed = if ($_ -match '[^\w/.:-]') { "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($_) + "'" } else { $_ }
     [Management.Automation.CompletionResult]::new($typed, $_, 'ParameterValue', $_)
   }
 }

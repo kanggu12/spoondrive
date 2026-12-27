@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -129,7 +130,15 @@ func TestNamesGiveNoOrders(t *testing.T) {
 }
 
 func TestQuoted(t *testing.T) {
-	for s, want := range map[string]string{"Finance/Documents": "Finance/Documents", "서울/문서": "서울/문서", "People & Culture/x": `"People & Culture/x"`, "a$b `c`": "\"a\\$b \\`c\\`\"", "": `""`} {
+	all := map[string]string{"Finance/Documents": "Finance/Documents", "서울/문서": "서울/문서", "People & Culture/x": `"People & Culture/x"`, "a$b `c`": "\"a\\$b \\`c\\`\"", "": `""`}
+	if runtime.GOOS == "windows" {
+		all["a$b `c`"] = "'a$b `c`'"
+		all["$5, Men’s"] = "'$5, Men’’s'"
+		all["a,b"] = `"a,b"`
+		all[`C:\Program Files\x.exe`] = `"C:\Program Files\x.exe"`
+		all[`S:\Finance`] = `S:\Finance`
+	}
+	for s, want := range all {
 		if got := quoted(s); got != want {
 			t.Errorf("%q: %s, want %s", s, got, want)
 		}

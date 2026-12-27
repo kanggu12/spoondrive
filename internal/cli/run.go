@@ -90,7 +90,7 @@ func (a *app) foreground(words []string) error {
 	}
 	if a.has("others") {
 		if err := mount.ForOthers(); err != nil {
-			return wrong("echo user_allow_other | sudo tee -a /etc/fuse.conf", "%v", err)
+			return wrong(allowOthers, "%v", err)
 		}
 	}
 	k.log = service.OpenLog(a.places.Log())

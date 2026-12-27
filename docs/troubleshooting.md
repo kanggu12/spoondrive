@@ -78,7 +78,7 @@ explains the messages, in the order in which you may meet them.
 - **"the proxy … wants a name and a password"**: put them into the variable `HTTPS_PROXY`:
   `http://NAME:PASSWORD@proxy.contoso.com:8080`.
 - **"there is no server …, or this computer has no network"**: check the spelling of the address, then the network.
-  `curl -I https://contoso.sharepoint.com` shows whether the server can be reached at all.
+  `curl -I https://contoso.sharepoint.com` shows whether the server can be reached at all. In PowerShell it is `curl.exe`.
 
 ## Finding a library
 

@@ -9,6 +9,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/mount"
 	"github.com/kanggu12/spoondrive/internal/service"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // driverPage is where the driver comes from, for somebody who has the program without the installer.
