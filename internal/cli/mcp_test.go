@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
+	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -15,6 +18,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/mcp"
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/service"
+	"github.com/kanggu12/spoondrive/internal/version"
 )
 
 // TestTheWindowOfASignIn has a person who takes longer than the client waits.
@@ -118,6 +122,36 @@ func TestAResetForgetsTheWindow(t *testing.T) {
 		do("sign_in", mcp.Given{"wait_seconds": 1})
 		if n := opened.Load(); n != 2 {
 			t.Errorf("after %s: %d windows, want 2", command, n)
+		}
+	}
+}
+
+// TestAnOlderDriveRuns asks for files right after an update, when what runs has never heard of that.
+func TestAnOlderDriveRuns(t *testing.T) {
+	dir, err := os.MkdirTemp("", "older")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	p := place.Places{State: dir, Home: dir, Config: filepath.Join(dir, "config.json"), Socket: filepath.Join(dir, "socket")}
+	l, err := net.Listen("unix", p.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		_ = http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/status" {
+				service.Send(w, http.StatusOK, service.Status{Version: "0.5.2", Running: true})
+				return
+			}
+			service.Send(w, http.StatusNotFound, service.Refusal{Text: "there is no " + r.Method + " " + r.URL.Path, Kind: "usage", Try: "GET /api"})
+		}))
+	}()
+	for _, ask := range []func(*app) error{func(a *app) error { return a.find([]string{"budget"}) }, func(a *app) error { return a.contents([]string{"budget"}) }, func(a *app) error { return a.read([]string{"Plan.docx"}) }} {
+		a := &app{ui: &ui{out: io.Discard, err: io.Discard, now: time.Now}, ctx: t.Context(), places: p, client: service.Dial(p), flags: map[string]string{}}
+		if why := explain(ask(a)); why.text != "version 0.5.2 of the drive still runs, and "+version.Version+" is installed" || why.try != "spoondrive up" {
+			t.Errorf("%+v", why)
 		}
 	}
 }

@@ -21,6 +21,8 @@ network nobody waits for two minutes.
   They waited for two minutes.
 - `spoondrive find`, `search` and `read` say what helps next: to sign in when nobody is, or to look for the file by its
   name when it is not at the path. `find` says that nothing fits also when the names are old.
+- After an update, `find`, `search` and `read` say that the drive of the version before still runs, and that
+  `spoondrive up` changes that. They said that there is no such command.
 - `spoondrive read -n` says how much more there is, and the notes of `read` are no longer JSON in a terminal.
 
 ## [0.6.0] - 2026-12-28

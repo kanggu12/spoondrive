@@ -16,6 +16,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/text"
+	"github.com/kanggu12/spoondrive/internal/version"
 )
 
 // asking puts the words and options of a command into a question to the drive. names are its options and what the
@@ -60,6 +61,10 @@ func (a *app) answered(command string, err error) error {
 		return err
 	case errors.As(err, &r):
 		p := &problem{code: failed, text: r.Text, more: r.More, try: r.Try}
+		if st, err := a.client.Status(); r.Kind == "usage" && strings.HasPrefix(r.Text, "there is no GET ") && err == nil && st.Older() {
+			// An update was installed, and what runs knows nothing of this command yet.
+			return wrong("spoondrive up", "version %s of the drive still runs, and %s is installed", st.Version, version.Version)
+		}
 		if r.Kind == "usage" {
 			p.code, p.try = misused, "spoondrive help "+command
 		}
