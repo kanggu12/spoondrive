@@ -132,22 +132,58 @@ func TestWhatPeopleSee(t *testing.T) {
 	t.Logf("%s", out)
 }
 
+// TestNothingCanBeChanged does so in both kinds of the folder, wherever it runs.
 func TestNothingCanBeChanged(t *testing.T) {
+	was := windows
+	defer func() { windows = was }()
+	for kind, want := range map[bool]syscall.Errno{false: syscall.EROFS, true: syscall.EACCES} {
+		windows = kind
+		t.Run(want.Error(), func(t *testing.T) { nothingCanBeChanged(t, want) })
+	}
+}
+
+func nothingCanBeChanged(t *testing.T, want syscall.Errno) {
 	folder, _, fake, _ := setup(t)
 	at := folder + "/Finance/Documents/"
+	open := func(how int) error {
+		f, err := os.OpenFile(at+"Notes.txt", how, 0)
+		if err == nil {
+			f.Close()
+		}
+		return err
+	}
 	for what, err := range map[string]error{
-		"write":  os.WriteFile(at+"Notes.txt", []byte("x"), 0o600),
-		"create": os.WriteFile(at+"new.txt", []byte("x"), 0o600),
-		"delete": os.Remove(at + "Notes.txt"),
-		"rename": os.Rename(at+"Notes.txt", at+"b.txt"),
-		"mkdir":  os.Mkdir(at+"d", 0o700),
-		"touch":  os.Chtimes(at+"Notes.txt", time.Now(), time.Now()),
-		"mode":   os.Chmod(at+"Notes.txt", 0o600),
-		"site":   os.Mkdir(folder+"/new", 0o700),
+		"both":     open(os.O_RDWR),
+		"append":   open(os.O_WRONLY | os.O_APPEND),
+		"cut":      open(os.O_RDONLY | os.O_TRUNC),
+		"ask":      syscall.Access(at+"Notes.txt", 2),
+		"ask here": syscall.Access(folder, 2),
+		"link":     os.Link(at+"Notes.txt", at+"b.txt"),
+		"symlink":  os.Symlink("Notes.txt", at+"b.txt"),
+		"pipe":     syscall.Mkfifo(at+"p", 0o600),
+		"rmdir":    syscall.Rmdir(at + "Quarter 3"),
+		"length":   os.Truncate(at+"Notes.txt", 1),
+		"off":      os.Remove(folder + "/Finance"),
+		"swap":     os.Rename(folder+"/Finance", folder+"/b"),
+		"write":    os.WriteFile(at+"Notes.txt", []byte("x"), 0o600),
+		"create":   os.WriteFile(at+"new.txt", []byte("x"), 0o600),
+		"delete":   os.Remove(at + "Notes.txt"),
+		"rename":   os.Rename(at+"Notes.txt", at+"b.txt"),
+		"mkdir":    os.Mkdir(at+"d", 0o700),
+		"touch":    os.Chtimes(at+"Notes.txt", time.Now(), time.Now()),
+		"mode":     os.Chmod(at+"Notes.txt", 0o600),
+		"site":     os.Mkdir(folder+"/new", 0o700),
 	} {
-		if !errors.Is(err, syscall.EROFS) {
+		if !errors.Is(err, want) {
 			t.Errorf("%s: %v", what, err)
 		}
+	}
+	// Reading goes on as before, and no file here is a program.
+	if err := errors.Join(open(os.O_RDONLY), syscall.Access(at+"Notes.txt", 4), syscall.Access(at, 5)); err != nil {
+		t.Error(err)
+	}
+	if err := syscall.Access(at+"Notes.txt", 1); !errors.Is(err, syscall.EACCES) {
+		t.Errorf("a program: %v", err)
 	}
 	if n := fake.Counts()["write"]; n != 0 {
 		t.Errorf("%d requests that change something", n)
@@ -420,7 +456,7 @@ func TestCopiesBelongToTheirOwner(t *testing.T) {
 	if i, err := os.Stat(to); err != nil || i.Mode().Perm()&0o700 != 0o700 {
 		t.Errorf("the folder cannot be deleted: %v %v", i.Mode(), err)
 	}
-	if err := os.WriteFile(folder+"/Finance/Documents/new.txt", nil, 0o600); !errors.Is(err, syscall.EROFS) {
+	if err := os.WriteFile(folder+"/Finance/Documents/new.txt", nil, 0o600); err == nil {
 		t.Errorf("writing here: %v", err)
 	}
 }

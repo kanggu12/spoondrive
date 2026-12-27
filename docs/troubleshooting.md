@@ -84,7 +84,7 @@ Programs show an error of the system when they cannot read a file. The line in `
 |:---|:---|
 | Key has expired | the sign-in expired. Run `spoondrive login`. The folder and the files that you read before stay |
 | Connection timed out | SharePoint did not answer for two minutes. Check the network and try again |
-| Permission denied | your account may see this file but not open it |
+| Permission denied | your account may see this file but not open it. On WSL, a program that tried to change something also gets this |
 | Stale file handle | somebody saved the file while you were reading it. Open it again to get the new version |
 | Read-only file system | a program tried to change something. This version of spoondrive only reads |
 | Transport endpoint is not connected | the drive crashed, and there is no systemd to restart it. Run `spoondrive up` |
@@ -92,7 +92,7 @@ Programs show an error of the system when they cannot read a file. The line in `
 
 - **A program hangs**: the network is down or the sign-in expired, and the program waits for up to two minutes.
   `spoondrive` shows which. If you sign in within that time, the program continues.
-- **An office program opens the document as read-only**: it cannot save into this folder. Save the document somewhere
+- **Word, Excel or another program opens the document as read-only**: it cannot save into this folder. Save the document somewhere
   else, and upload it on the web.
 - **An old version is shown**: a file that you open is at most 30 seconds old, but a program that has it open keeps its
   version. Close the file and open it again.

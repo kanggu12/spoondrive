@@ -120,8 +120,12 @@ The drive reports a problem to programs with the error number that fits best:
 | SharePoint did not answer | `ETIMEDOUT` |
 | the account has no access | `EACCES` |
 | the file changed while it was read | `ESTALE` |
-| a program tried to write | `EROFS` |
+| a program tried to write | `EROFS`, and on WSL `EACCES` |
 | anything else | `EIO` |
+
+On Linux, the folder is mounted read-only and the kernel refuses every change. On WSL, programs of Windows open files in
+it too. Word, Excel and PowerPoint first ask for the right to write. If the disk is read-only they give up, and if access
+is denied they open the file for reading. So there the drive itself refuses, with `EACCES`.
 
 From Linux 6.19 on, the kernel turns errors of files that are already open into `EIO`. `spoondrive log` always has the
 real reason. [Troubleshooting](troubleshooting.md#reading-files) lists the messages that people see.

@@ -1,5 +1,4 @@
-// Package mount shows libraries as folders of a Linux system. It can only read: the kernel turns
-// every change away before it gets here.
+// Package mount shows libraries as folders of a Linux system. It can only read.
 package mount
 
 import (
@@ -90,6 +89,7 @@ func (t *tree) library(site, name string) (Library, bool) {
 // shelf is the folder itself, or a site in it. Nothing in it comes from the network.
 type shelf struct {
 	fs.Inode
+	fixed
 	tree *tree
 	// site is "" for the folder itself.
 	site string
@@ -100,6 +100,7 @@ var (
 	_ fs.NodeReaddirer = (*shelf)(nil)
 	_ fs.NodeGetattrer = (*shelf)(nil)
 	_ fs.NodeStatfser  = (*shelf)(nil)
+	_ fs.NodeAccesser  = (*shelf)(nil)
 )
 
 func (s *shelf) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
@@ -148,6 +149,8 @@ func (s *shelf) fill(a *fuse.Attr) {
 	a.SetTimes(&s.tree.started, &s.tree.started, &s.tree.started)
 }
 
+func (s *shelf) Access(_ context.Context, want uint32) syscall.Errno { return may(want, true) }
+
 func (s *shelf) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno { return size(out) }
 
 // size answers how large the drive is. SharePoint does not say, and df leaves out what has none.
@@ -161,6 +164,7 @@ func size(out *fuse.StatfsOut) syscall.Errno {
 // its size, where a new size under them would cut off what they read without an error.
 type node struct {
 	fs.Inode
+	fixed
 	tree    *tree
 	library Library
 	path    string
@@ -179,6 +183,7 @@ var (
 	_ fs.NodeGetattrer = (*node)(nil)
 	_ fs.NodeOpener    = (*node)(nil)
 	_ fs.NodeStatfser  = (*node)(nil)
+	_ fs.NodeAccesser  = (*node)(nil)
 )
 
 // stable is what the number of an entry is made of.
@@ -253,9 +258,18 @@ func (t *tree) fill(a *fuse.Attr, e drive.Entry) {
 	a.SetTimes(&at, &at, &at)
 }
 
+func (n *node) Access(_ context.Context, want uint32) syscall.Errno {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return may(want, n.entry.Folder)
+}
+
 func (n *node) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno { return size(out) }
 
-func (n *node) Open(ctx context.Context, _ uint32) (fs.FileHandle, uint32, syscall.Errno) {
+func (n *node) Open(ctx context.Context, how uint32) (fs.FileHandle, uint32, syscall.Errno) {
+	if how&syscall.O_ACCMODE != syscall.O_RDONLY || how&syscall.O_TRUNC != 0 {
+		return nil, 0, no
+	}
 	n.mu.Lock()
 	e := n.entry
 	n.mu.Unlock()

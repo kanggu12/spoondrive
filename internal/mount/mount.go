@@ -66,8 +66,11 @@ func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 	if os.Geteuid() == 0 {
 		// root needs no helper, and a small system has none.
 		o.DirectMountStrict = true
-		o.DirectMountFlags = syscall.MS_RDONLY | syscall.MS_NOSUID | syscall.MS_NODEV
-	} else {
+		o.DirectMountFlags = syscall.MS_NOSUID | syscall.MS_NODEV
+		if !windows {
+			o.DirectMountFlags |= syscall.MS_RDONLY
+		}
+	} else if !windows {
 		o.Options = []string{"ro"}
 	}
 	server, err := fs.Mount(folder, &shelf{tree: m.tree}, o)
