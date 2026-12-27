@@ -3,6 +3,7 @@
 package signin
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
