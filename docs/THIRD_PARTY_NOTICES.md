@@ -7,7 +7,9 @@ program is built from (`make notices`).
 | Component | Version | License | Source |
 |:---|:---:|:---:|:---|
 | `github.com/hanwen/go-fuse/v2` | v2.12.1 | BSD-3-Clause | https://pkg.go.dev/github.com/hanwen/go-fuse/v2 |
+| `github.com/winfsp/cgofuse` | v1.6.0 | MIT | https://pkg.go.dev/github.com/winfsp/cgofuse |
 | `golang.org/x/sys` | v0.51.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/sys |
+| WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos | 2.2.26323 | GPL-3.0 with an exception for free software: [the text](../packaging/windows/WinFsp-License.txt) | https://github.com/winfsp/winfsp |
 | Go standard library | 1.26.12 | BSD-3-Clause | https://go.dev |
 
 ## github.com/hanwen/go-fuse/v2 v2.12.1
@@ -43,6 +45,32 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+```
+
+## github.com/winfsp/cgofuse v1.6.0
+
+```text
+MIT License
+
+Copyright (c) 2017-2022 Bill Zissimopoulos
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ## golang.org/x/sys v0.51.0

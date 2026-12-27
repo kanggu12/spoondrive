@@ -13,8 +13,10 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 
 # Only what is linked into the binary is distributed with it, not every module
 # go.mod names, so the list comes from the binary itself.
-CGO_ENABLED=0 go build -trimpath -o "$tmp/spoondrive" ./cmd/spoondrive
-go version -m "$tmp/spoondrive" | awk '$1 == "dep" { print $2, $3 }' >"$tmp/deps"
+for os in linux windows; do
+  CGO_ENABLED=0 GOOS=$os GOARCH=amd64 go build -trimpath -o "$tmp/$os" ./cmd/spoondrive
+  go version -m "$tmp/$os"
+done | awk '$1 == "dep" { print $2, $3 }' | sort -u >"$tmp/deps"
 
 # license_file prints the license file of the module in directory $1.
 license_file() {
@@ -64,6 +66,8 @@ out="$tmp/notices.md"
     file=$(license_file "$dir") || { echo "no license file in $mod" >&2; exit 1; }
     echo "| \`$mod\` | $ver | $(kind "$file") | https://pkg.go.dev/$mod |"
   done <"$tmp/deps"
+  # Beside the program in the archives for Windows, as its author built it.
+  echo "| WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos | $(sed -n 's/^name=winfsp-\(.*\)\.msi$/\1/p' scripts/windows-resources.sh) | GPL-3.0 with an exception for free software: [the text](../packaging/windows/WinFsp-License.txt) | https://github.com/winfsp/winfsp |"
   echo "| Go standard library | $gover | $(kind "$(go env GOROOT)/LICENSE") | https://go.dev |"
   while read -r mod ver; do
     dir=$(go list -m -f '{{.Dir}}' "$mod")
