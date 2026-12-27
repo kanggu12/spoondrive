@@ -1,0 +1,525 @@
+package drive
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+// town is a remote that can be counted. Every answer takes a while, as from a real one.
+type town struct {
+	mu               sync.Mutex
+	items            map[string]Item
+	version          map[int64]int
+	changed, deleted time.Time
+	last             int64
+	fail             error
+	// lists, marks, all and tags count the requests.
+	lists, marks, all, tags int
+}
+
+func newTown() *town { return &town{items: map[string]Item{}, version: map[int64]int{}} }
+
+// put places a file, or a new version of it, with the folders above it.
+func (w *town) put(p string, size int64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for at := parent(p); at != ""; at = parent(at) {
+		if _, there := w.items[at]; !there {
+			w.last++
+			w.items[at] = Item{ID: w.last, Path: at, Folder: true, Revision: 1}
+		}
+	}
+	i, there := w.items[p]
+	if !there {
+		w.last++
+		i.ID = w.last
+	}
+	i.Path, i.Size, i.Modified, i.Revision = p, size, time.Now().UTC().Truncate(time.Second), i.Revision+1
+	w.items[p], w.changed = i, time.Now()
+	w.version[i.ID]++
+}
+
+func (w *town) remove(p string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.items, p)
+	w.deleted = time.Now()
+}
+
+func (w *town) broken(err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.fail = err
+}
+
+// counts returns the requests since the last call: for listings, marks, censuses and tags.
+func (w *town) counts() [4]int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	was := [4]int{w.lists, w.marks, w.all, w.tags}
+	w.lists, w.marks, w.all, w.tags = 0, 0, 0, 0
+	return was
+}
+
+func (w *town) answer(n *int, took time.Duration) error {
+	time.Sleep(took)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	*n++
+	return w.fail
+}
+
+func (w *town) tag(i Item) string { return fmt.Sprintf(`"{%d},%d"`, i.ID, w.version[i.ID]) }
+
+func (w *town) List(_ context.Context, folder string) (all []Entry, _ error) {
+	if err := w.answer(&w.lists, 800*time.Millisecond); err != nil {
+		return nil, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, there := w.items[folder]; folder != "" && !there {
+		return nil, ErrNotFound
+	}
+	for _, p := range slices.Sorted(maps.Keys(w.items)) {
+		if i := w.items[p]; parent(p) == folder {
+			e := Entry{Name: path.Base(p), Folder: i.Folder}
+			if !i.Folder {
+				e.Size, e.Modified, e.ETag = i.Size, i.Modified, w.tag(i)
+			}
+			all = append(all, e)
+		}
+	}
+	return all, nil
+}
+
+func (w *town) Read(context.Context, string, int64, int64) ([]byte, Version, error) {
+	return nil, Version{}, ErrNotFound
+}
+
+func (w *town) Mark(context.Context) (Mark, error) {
+	if err := w.answer(&w.marks, 200*time.Millisecond); err != nil {
+		return Mark{}, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return Mark{len(w.items), w.changed.Truncate(time.Second), w.deleted.Truncate(time.Second), time.Now().Truncate(time.Second)}, nil
+}
+
+func (w *town) All(_ context.Context, part func([]Item)) error {
+	if err := w.answer(&w.all, 3*time.Second); err != nil {
+		return err
+	}
+	w.mu.Lock()
+	all := slices.Collect(maps.Values(w.items))
+	w.mu.Unlock()
+	slices.SortFunc(all, func(a, b Item) int { return int(a.ID - b.ID) })
+	for some := range slices.Chunk(all, 50) {
+		part(some)
+	}
+	return nil
+}
+
+func (w *town) Tags(_ context.Context, first, last int64) (map[int64]string, error) {
+	if err := w.answer(&w.tags, time.Second); err != nil {
+		return nil, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	tags := map[int64]string{}
+	for _, i := range w.items {
+		if i.ID >= first && i.ID <= last && !i.Folder {
+			tags[i.ID] = w.tag(i)
+		}
+	}
+	return tags, nil
+}
+
+// found are the paths that a search brings, in order.
+func found(x *Index, q Query) (all []string) {
+	x.Find(q, func(h Hit) bool { all = append(all, h.Path); return true })
+	slices.Sort(all)
+	return all
+}
+
+// index waits for an index that is true now.
+func index(t *testing.T, d *Drive) *Index {
+	t.Helper()
+	x, _, err := d.Index(t.Context(), time.Minute)
+	if err != nil || x == nil {
+		t.Fatalf("no index: %v", err)
+	}
+	return x
+}
+
+// mac is 회의/회의록 café.docx as a Mac writes it: every letter by itself, and the accent after its letter.
+const mac = "\u1112\u116c\u110b\u1174/\u1112\u116c\u110b\u1174\u1105\u1169\u11a8 cafe\u0301.docx"
+
+func TestFind(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		w.put("2026/Budget.xlsx", 10)
+		w.put("Budget/2026 plan.docx", 200)
+		w.put("Budget/old/notes.TXT", 3000)
+		w.put(mac, 50)
+		w.put("README", 5)
+		time.Sleep(48 * time.Hour)
+		w.put("Budget/today.docx", 70)
+		time.Sleep(time.Minute)
+		x := index(t, New(w, NewMemory(1<<20), nil, "x"))
+		for _, c := range []struct {
+			q    Query
+			want string
+		}{
+			{Query{}, "2026|2026/Budget.xlsx|Budget|Budget/2026 plan.docx|Budget/old|Budget/old/notes.TXT|Budget/today.docx|README|" + path.Dir(mac) + "|" + mac},
+			// Not everything in a folder that is called like this, but what is called so itself.
+			{Query{Words: []string{"budget"}}, "2026/Budget.xlsx|Budget"},
+			{Query{Words: []string{"budget 2026"}}, "2026/Budget.xlsx|Budget/2026 plan.docx"},
+			{Query{Words: []string{"2026", "BUDGET"}}, "2026/Budget.xlsx|Budget/2026 plan.docx"},
+			{Query{Words: []string{"회의록"}}, mac},
+			{Query{Words: []string{"CAFÉ"}}, mac},
+			{Query{Words: []string{"*.docx"}}, "Budget/2026 plan.docx|Budget/today.docx|" + mac},
+			{Query{Words: []string{"*.docx", "plan"}}, "Budget/2026 plan.docx"},
+			{Query{Words: []string{"nothing"}}, ""},
+			{Query{In: "Budget"}, "Budget/2026 plan.docx|Budget/old|Budget/old/notes.TXT|Budget/today.docx"},
+			{Query{In: "Budget", Here: true}, "Budget/2026 plan.docx|Budget/old|Budget/today.docx"},
+			{Query{Here: true}, "2026|Budget|README|" + path.Dir(mac)},
+			// The beginning of its name is no folder.
+			{Query{In: "Bud"}, ""},
+			{Query{Kinds: []string{"txt", ".XLSX"}}, "2026/Budget.xlsx|Budget/old/notes.TXT"},
+			{Query{Kinds: []string{"folder"}}, "2026|Budget|Budget/old|" + path.Dir(mac)},
+			{Query{Kinds: []string{"file"}, In: "Budget/old"}, "Budget/old/notes.TXT"},
+			{Query{After: time.Now().Add(-time.Hour)}, "Budget/today.docx"},
+			{Query{Before: time.Now().Add(-time.Hour), In: "Budget"}, "Budget/2026 plan.docx|Budget/old/notes.TXT"},
+			{Query{Least: 100}, "Budget/2026 plan.docx|Budget/old/notes.TXT"},
+			{Query{Most: 10}, "2026/Budget.xlsx|README"},
+		} {
+			if got := strings.Join(found(x, c.q), "|"); got != c.want {
+				t.Errorf("%+v:\n got %s\nwant %s", c.q, got, c.want)
+			}
+		}
+		n := 0
+		x.Find(Query{}, func(Hit) bool { n++; return n < 3 })
+		if n != 3 {
+			t.Errorf("it went on after the end: %d", n)
+		}
+	})
+}
+
+func TestRank(t *testing.T) {
+	names := []string{"budget.xlsx", "budget 2026.xlsx", "my budget.xlsx", "subbudget.xlsx"}
+	for i := range len(names) - 1 {
+		if a, b := rank(names[i], []string{"budget"}), rank(names[i+1], []string{"budget"}); a <= b {
+			t.Errorf("%s (%d) does not come before %s (%d)", names[i], a, names[i+1], b)
+		}
+	}
+}
+
+// TestIndexInAStorm has a program go through many folders. The first ones come from the server, and once the
+// index is there no more do, and it says what the server says.
+func TestIndexInAStorm(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		for i := range 700 {
+			w.put(fmt.Sprintf("folder %02d/sub %d/file %d.docx", i%70, i%3, i), int64(i))
+		}
+		w.put("top.txt", 1)
+		time.Sleep(time.Minute)
+		copies, err := OpenCopies(t.TempDir(), 1<<30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := New(w, NewMemory(1<<20), copies, "x")
+		var walk func(p string, look func(p string, all []Entry))
+		walk = func(p string, look func(string, []Entry)) {
+			all, err := d.List(t.Context(), p)
+			if err != nil {
+				t.Fatalf("%q: %v", p, err)
+			}
+			look(p, all)
+			for _, e := range all {
+				if e.Folder {
+					walk(path.Join(p, e.Name), look)
+				}
+			}
+		}
+		n := 0
+		walk("", func(string, []Entry) { n++ })
+		first := w.counts()
+		// 1 for the library, 70, and 3 in each.
+		if n != 281 || first[2] != 1 || first[3] == 0 || first[3] > 5 {
+			t.Errorf("the first walk: %d folders with %v requests", n, first)
+		}
+		// A day later nothing is in memory any more and all listings on the disk are old.
+		synctest.Wait()
+		time.Sleep(24 * time.Hour)
+		d.Rest()
+		began := time.Now()
+		var differ []string
+		walk("", func(p string, all []Entry) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			for _, e := range all {
+				i, there := w.items[path.Join(p, e.Name)]
+				if !there || i.Folder != e.Folder || !e.Folder && (i.Size != e.Size || !i.Modified.Equal(e.Modified) || w.tag(i) != e.ETag) {
+					differ = append(differ, path.Join(p, e.Name))
+				}
+			}
+		})
+		if len(differ) > 0 {
+			t.Errorf("not what the server says: %q", differ[:min(5, len(differ))])
+		}
+		synctest.Wait()
+		time.Sleep(10 * time.Second)
+		if c := w.counts(); c[0] > 25 || c[2] > 1 || c[3] > 0 {
+			t.Errorf("the walk a day later: %v requests in %v", c, time.Since(began))
+		}
+		// Somebody who opens one folder gets it from the server.
+		time.Sleep(time.Hour)
+		if _, err := d.List(t.Context(), "folder 07"); err != nil {
+			t.Error(err)
+		}
+		synctest.Wait()
+		time.Sleep(5 * time.Second)
+		if c := w.counts(); c != [4]int{1, 0, 0, 0} {
+			t.Errorf("one folder: %v", c)
+		}
+	})
+}
+
+// TestIndexKeepsUp changes the library in every way, and looks each time for what is there and what is not.
+func TestIndexKeepsUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		w.put("a/one.txt", 1)
+		w.put("a/two.txt", 2)
+		time.Sleep(time.Minute)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		index(t, d)
+		if c := w.counts(); c != [4]int{0, 1, 1, 0} {
+			t.Errorf("the first time: %v", c)
+		}
+		// Within half a minute nobody asks at all, and after that only whether something changed.
+		index(t, d)
+		if c := w.counts(); c != [4]int{} {
+			t.Errorf("at once again: %v", c)
+		}
+		time.Sleep(time.Minute)
+		index(t, d)
+		if c := w.counts(); c != [4]int{0, 1, 0, 0} {
+			t.Errorf("a minute later: %v", c)
+		}
+		w.put("b/three.txt", 3)
+		w.remove("a/two.txt")
+		time.Sleep(time.Minute)
+		if got := strings.Join(found(index(t, d), Query{Kinds: []string{"file"}}), "|"); got != "a/one.txt|b/three.txt" {
+			t.Errorf("after a change: %s", got)
+		}
+		w.counts()
+		// Two changes in the same second leave the mark as it is after the first.
+		time.Sleep(time.Minute - time.Duration(time.Now().Nanosecond()))
+		w.put("c.txt", 1)
+		x := index(t, d)
+		w.put("d.txt", 1)
+		w.mu.Lock()
+		w.changed = x.mark.Changed
+		delete(w.items, "a/one.txt")
+		w.mu.Unlock()
+		time.Sleep(time.Minute)
+		if got := strings.Join(found(index(t, d), Query{Kinds: []string{"file"}}), "|"); got != "b/three.txt|c.txt|d.txt" {
+			t.Errorf("after two changes in one second: %s", got)
+		}
+		// Something moves and no mark tells of it. Whoever asks gets an answer at once, and the next one is right.
+		time.Sleep(10 * time.Minute)
+		w.mu.Lock()
+		i := w.items["d.txt"]
+		delete(w.items, "d.txt")
+		i.Path = "b/moved.txt"
+		w.items[i.Path] = i
+		w.mu.Unlock()
+		began := time.Now()
+		index(t, d)
+		if took := time.Since(began); took > time.Second {
+			t.Errorf("it took %v", took)
+		}
+		time.Sleep(time.Minute)
+		if got := strings.Join(found(index(t, d), Query{Words: []string{"moved"}}), "|"); got != "b/moved.txt" {
+			t.Errorf("after a move: %q", got)
+		}
+	})
+}
+
+// TestIndexWhileTheServerIsAway has the index from before, and says why there is no newer one.
+func TestIndexWhileTheServerIsAway(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		w.put("a.txt", 1)
+		time.Sleep(time.Minute)
+		copies, err := OpenCopies(t.TempDir(), 1<<30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := New(w, NewMemory(1<<20), copies, "x")
+		w.broken(ErrOffline)
+		if x, _, err := d.Index(t.Context(), time.Minute); x != nil || !errors.Is(err, ErrOffline) {
+			t.Errorf("with none before: %v %v", x, err)
+		}
+		// Many who ask are no more requests than one.
+		for range 20 {
+			d.Index(t.Context(), time.Minute)
+		}
+		if c := w.counts(); c[1] != 1 {
+			t.Errorf("%v requests to a server that is away", c)
+		}
+		w.broken(nil)
+		time.Sleep(time.Minute)
+		index(t, d)
+		synctest.Wait()
+		when := time.Now()
+		w.broken(ErrSignedOut)
+		time.Sleep(time.Hour)
+		d.Rest()
+		// The service starts again, and has it from the disk.
+		again := New(w, NewMemory(1<<20), copies, "x")
+		for _, d := range []*Drive{d, again} {
+			x, at, err := d.Index(t.Context(), time.Minute)
+			if x == nil || !errors.Is(err, ErrSignedOut) || when.Sub(at) > 10*time.Second || at.After(when) {
+				t.Errorf("the one from before: %v %v %v", x, at, err)
+			}
+		}
+		// Whoever signs out takes it along.
+		again.Close()
+		copies.Drop("x\x00index")
+		w.broken(nil)
+		if d := New(w, NewMemory(1<<20), copies, "x"); index(t, d).Len() != 1 {
+			t.Error("not made anew")
+		}
+		synctest.Wait()
+	})
+}
+
+// TestIndexIsNotTooLarge asks for no census of a library that is.
+func TestIndexIsNotTooLarge(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := &crowd{town: newTown()}
+		d := New(w, NewMemory(1<<20), nil, "x")
+		if _, _, err := d.Index(t.Context(), time.Minute); !errors.Is(err, ErrTooMany) {
+			t.Errorf("%v", err)
+		}
+		if c := w.counts(); c[2] != 0 {
+			t.Errorf("%v", c)
+		}
+	})
+}
+
+type crowd struct{ *town }
+
+func (c *crowd) Mark(ctx context.Context) (Mark, error) {
+	m, err := c.town.Mark(ctx)
+	m.Items = mostItems + 1
+	return m, err
+}
+
+// TestAWrongIndexIsNotAskedAgain has a file move without any mark. Whoever runs into that gets the folder
+// from the server from then on.
+func TestAWrongIndexIsNotAskedAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		for i := range 30 {
+			w.put(fmt.Sprintf("%02d/file.txt", i), 5)
+		}
+		time.Sleep(time.Minute)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		storm := func() {
+			for i := range 30 {
+				d.List(t.Context(), fmt.Sprintf("%02d", i))
+			}
+			synctest.Wait()
+			time.Sleep(20 * time.Second)
+			synctest.Wait()
+		}
+		storm()
+		storm()
+		w.mu.Lock()
+		i := w.items["07/file.txt"]
+		delete(w.items, i.Path)
+		i.Path = "08/other.txt"
+		w.items[i.Path] = i
+		w.mu.Unlock()
+		d.forget("07/file.txt")
+		w.counts()
+		for i := range 12 {
+			d.mu.Lock()
+			clear(d.folders)
+			d.mu.Unlock()
+			if all, err := d.List(t.Context(), "07"); err != nil || len(all) != 0 {
+				t.Fatalf("time %d: %v %v", i, all, err)
+			}
+		}
+		if c := w.counts(); c[0] != 12 {
+			t.Errorf("%v", c)
+		}
+		time.Sleep(time.Minute)
+	})
+}
+
+// TestClosedWhileItIsMade leaves nothing behind of a library that somebody signed out of meanwhile.
+func TestClosedWhileItIsMade(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		w.put("a.txt", 1)
+		time.Sleep(time.Minute)
+		copies, err := OpenCopies(t.TempDir(), 1<<30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := New(w, NewMemory(1<<20), copies, "x")
+		if x, _, err := d.Index(t.Context(), time.Second); x != nil || err != nil {
+			t.Errorf("it is there already: %v %v", x, err)
+		}
+		if done, of := d.Making(); done != 0 || of != 1 {
+			t.Errorf("%d of %d", done, of)
+		}
+		d.Close()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if d.index.have != nil || copies.Has("x\x00index") {
+			t.Error("something stayed")
+		}
+	})
+}
+
+func BenchmarkFind(b *testing.B) {
+	var items []Item
+	for i := range 100_000 {
+		items = append(items, Item{ID: int64(i), Path: fmt.Sprintf("Team %d/Project %d/Report %d for the customer.docx", i%40, i%2000, i), Size: int64(i), Modified: time.Unix(int64(i), 0)})
+	}
+	x := newIndex(Mark{}, time.Now(), items, nil)
+	b.Run("words", func(b *testing.B) {
+		for b.Loop() {
+			n := 0
+			x.Find(Query{Words: []string{"project 77", "customer"}}, func(Hit) bool { n++; return true })
+		}
+	})
+	b.Run("make", func(b *testing.B) {
+		for b.Loop() {
+			newIndex(Mark{}, time.Now(), slices.Clone(items), x)
+		}
+	})
+	data, _ := x.encode(time.Now(), 0)
+	b.Logf("%d bytes on the disk", len(data))
+	b.Run("load", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			decode(data)
+		}
+	})
+}

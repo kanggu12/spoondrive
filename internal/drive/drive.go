@@ -80,6 +80,8 @@ type Drive struct {
 	coming map[string]*folder
 	// walk follows programs that go through many files. Its lock is taken before mu.
 	walk walk
+	// index names everything there is, or is nil where the remote cannot say that.
+	index *indexer
 }
 
 // folder is one listing, or the request for it that is under way.
@@ -113,11 +115,13 @@ func (f *folder) age() time.Duration {
 // keeps none. id tells this library from the others in the same memory and copies.
 func New(r Remote, memory *Memory, copies *Copies, id string) *Drive {
 	a := newActivity()
-	return &Drive{remote: r, blocks: newBlocks(r, memory, copies, id, a), Activity: a, folders: map[string]*folder{}, coming: map[string]*folder{}}
+	b := newBlocks(r, memory, copies, id, a)
+	return &Drive{remote: r, blocks: b, Activity: a, folders: map[string]*folder{}, coming: map[string]*folder{}, index: newIndexer(r, copies, id, b.closed.Load)}
 }
 
 // Rest lets go of what was fetched ahead for a program that is gone. It is called now and then.
 func (d *Drive) Rest() {
+	d.index.rest()
 	d.walk.mu.Lock()
 	defer d.walk.mu.Unlock()
 	// What was fetched ahead for a program that went on elsewhere. The walk would hold on to it.
@@ -134,6 +138,7 @@ func (d *Drive) Close() {
 	d.begin()
 	d.walk.mu.Unlock()
 	d.blocks.forget()
+	d.index.forget()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	clear(d.folders)
@@ -265,11 +270,16 @@ func (d *Drive) expect(p string) *folder {
 // fetch fills a listing. It does not end with the caller that started it, because others may
 // have joined.
 func (d *Drive) fetch(p string, f *folder) {
-	entries, err := d.remote.List(context.Background(), p)
+	entries, at, indexed := d.index.listing(p)
+	var err error
+	if !indexed {
+		entries, err = d.remote.List(context.Background(), p)
+		at = time.Now().Round(0)
+	}
 	f.fill(entries)
 	f.err = err
 	d.mu.Lock()
-	f.at = time.Now().Round(0)
+	f.at = at
 	if d.coming[p] != f {
 		// The library was closed meanwhile. Whoever waits gets the answer, and nobody else.
 		d.mu.Unlock()
@@ -288,6 +298,10 @@ func (d *Drive) fetch(p string, f *folder) {
 			// What is on the disk says the same.
 			f.kept = have.kept
 		}
+		if indexed {
+			// The index is on the disk, and has this in it.
+			f.kept = at
+		}
 		d.makeRoom()
 		d.folders[p] = f
 	case errors.Is(err, ErrNotFound) || errors.Is(err, ErrDenied):
@@ -299,6 +313,9 @@ func (d *Drive) fetch(p string, f *folder) {
 	close(f.done)
 	// After the answer is out: a slow disk then costs nobody any time.
 	if gone {
+		// The folder above has it still, by what the index says.
+		d.index.doubt(p)
+		d.index.doubt(parent(p))
 		d.blocks.copies.Drop(d.listing(p))
 	} else if err == nil && f.kept.IsZero() {
 		d.copy(p, f)
@@ -399,6 +416,7 @@ func (d *Drive) forget(p string) {
 	d.mu.Lock()
 	delete(d.folders, p)
 	d.mu.Unlock()
+	d.index.doubt(p)
 	d.blocks.copies.Drop(d.listing(p))
 }
 

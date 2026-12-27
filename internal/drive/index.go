@@ -1,0 +1,676 @@
+package drive
+
+import (
+	"bytes"
+	"context"
+	"encoding/gob"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Census is a remote that can name everything in it in a few requests, however many folders there are.
+type Census interface {
+	// Mark says in one small request how everything stands. While it stays the same, so does the rest.
+	Mark(ctx context.Context) (Mark, error)
+	// All hands on everything there is, in parts.
+	All(ctx context.Context, part func([]Item)) error
+	// Tags returns the ETags of the files whose numbers are from first to last.
+	Tags(ctx context.Context, first, last int64) (map[int64]string, error)
+}
+
+// Mark is how a library stands.
+type Mark struct {
+	Items            int
+	Changed, Deleted time.Time
+	// At is when the server said so, by its own clock.
+	At time.Time
+}
+
+// same says whether nothing happened between two marks, as far as they tell.
+func (m Mark) same(o Mark) bool {
+	return m.Items == o.Items && m.Changed.Equal(o.Changed) && m.Deleted.Equal(o.Deleted)
+}
+
+// settled says whether the last change is long enough ago. The server counts in seconds, and another change
+// in the same one leaves the mark as it is.
+func (m Mark) settled() bool {
+	return m.At.Sub(m.Changed) >= settling && m.At.Sub(m.Deleted) >= settling
+}
+
+// Item is a file or a folder in a census. Its number stays for as long as it is there.
+type Item struct {
+	ID       int64
+	Path     string
+	Folder   bool
+	Size     int64
+	Modified time.Time
+	// Revision grows with every change.
+	Revision int64
+}
+
+const (
+	settling = 5 * time.Second
+	// mostItems is how many files and folders an index has at most. One takes about 200 bytes of memory.
+	mostItems = 300_000
+	// trusted is how long an index is good while the mark stays the same. Not every change may show in it.
+	trusted = 5 * time.Minute
+	// rests is how many times as long as the last census took nobody asks for another one.
+	rests = 4
+	// futile is how long after a failure, or a change that has to wait for its census, nobody asks again.
+	futile = 10 * time.Second
+	// inMemory is how long an index stays in memory after its last use.
+	inMemory = 5 * time.Minute
+	// tagged is how many files and folders one request for tags is about.
+	tagged = 500
+	// nameless stands for the tag of a file for which the server had none.
+	nameless = "-"
+	// prompt is how long a listing waits for the mark. Then it goes to the server by itself.
+	prompt = 2 * time.Second
+	// A storm is a program that goes through many folders: so many listings within that time.
+	stormy   = 10
+	stormFor = 10 * time.Second
+)
+
+// ErrTooMany means that a library is too large for an index.
+var ErrTooMany = fmt.Errorf("it has more than %d files and folders, which is too many for the index", mostItems)
+
+// errLater means that the library changed and that it is too early for another census.
+var errLater = errors.New("the library changed, and the index is made again in a moment")
+
+// Index is everything that is in a library, as it was at one time. It never changes: a newer one takes its place.
+type Index struct {
+	mark Mark
+	// swept is when the census began.
+	swept time.Time
+	// folders are the paths, with "" for the library itself, and at finds them.
+	folders []string
+	at      map[string]int32
+	// The rest has one entry for each file and folder, in the order of the folders and of the names in them.
+	ids      []int64
+	in       []int32
+	names    []string
+	isFolder []bool
+	sizes    []int64
+	modified []int64
+	revision []int64
+	tags     []string
+	// first is where the entries of a folder begin. They end where those of the next one do.
+	first []int32
+	// folded are the names as they are compared.
+	folded []string
+	// untagged is how many files have no tag.
+	untagged int
+}
+
+// stored is an index on the disk.
+type stored struct {
+	Form             int
+	Items            int
+	Changed, Deleted time.Time
+	At, Swept        time.Time
+	Checked          time.Time
+	Took             time.Duration
+	Folders          []string
+	IDs              []int64
+	In               []int32
+	Names            []string
+	IsFolder         []bool
+	Sizes            []int64
+	Modified         []int64
+	Revision         []int64
+	Tags             []string
+}
+
+// form is the number of the format. One with another number is made anew.
+const form = 1
+
+// Len is how many files and folders there are.
+func (x *Index) Len() int { return len(x.ids) }
+
+// newIndex puts a census in order.
+func newIndex(mark Mark, swept time.Time, items []Item, before *Index) *Index {
+	x := &Index{mark: mark, swept: swept, at: map[string]int32{"": 0}, folders: []string{""}}
+	// A folder that is only in the path of something else counts too: the census may come to it later, or
+	// this person may not see it.
+	var add func(p string) int32
+	add = func(p string) int32 {
+		if n, there := x.at[p]; there {
+			return n
+		}
+		add(parent(p))
+		x.at[p] = int32(len(x.folders))
+		x.folders = append(x.folders, p)
+		return x.at[p]
+	}
+	for _, i := range items {
+		add(parent(i.Path))
+		if i.Folder {
+			add(i.Path)
+		}
+	}
+	slices.SortFunc(items, func(a, b Item) int {
+		if n := x.at[parent(a.Path)] - x.at[parent(b.Path)]; n != 0 {
+			return int(n)
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+	// The same name twice would be one file for the system.
+	items = slices.CompactFunc(items, func(a, b Item) bool { return a.Path == b.Path })
+	n := len(items)
+	x.ids, x.in, x.names, x.isFolder = make([]int64, n), make([]int32, n), make([]string, n), make([]bool, n)
+	x.sizes, x.modified, x.revision, x.tags = make([]int64, n), make([]int64, n), make([]int64, n), make([]string, n)
+	for i, one := range items {
+		x.ids[i], x.in[i], x.names[i] = one.ID, x.at[parent(one.Path)], one.Path[strings.LastIndexByte(one.Path, '/')+1:]
+		x.isFolder[i], x.sizes[i], x.revision[i] = one.Folder, one.Size, one.Revision
+		if !one.Modified.IsZero() {
+			x.modified[i] = one.Modified.Unix()
+		}
+	}
+	x.finish()
+	x.keepTags(before)
+	return x
+}
+
+// finish makes what follows from the rest.
+func (x *Index) finish() {
+	x.first = make([]int32, len(x.folders)+1)
+	for _, in := range x.in {
+		x.first[in+1]++
+	}
+	for i := range x.folders {
+		x.first[i+1] += x.first[i]
+	}
+	x.folded = make([]string, len(x.names))
+	x.untagged = 0
+	for i, name := range x.names {
+		x.folded[i] = Fold(name)
+	}
+	x.count()
+}
+
+// count counts the files without a tag.
+func (x *Index) count() {
+	x.untagged = 0
+	for i, t := range x.tags {
+		if t == "" && !x.isFolder[i] {
+			x.untagged++
+		}
+	}
+}
+
+// keepTags takes the tags that are missing from another index, for what is the same in it.
+func (x *Index) keepTags(before *Index) {
+	if before == nil {
+		return
+	}
+	at := make(map[int64]int, len(before.ids))
+	for i, id := range before.ids {
+		if before.tags[i] != "" {
+			at[id] = i
+		}
+	}
+	for i, id := range x.ids {
+		if old, there := at[id]; there && x.tags[i] == "" && !x.isFolder[i] && x.revision[i] == before.revision[old] && x.sizes[i] == before.sizes[old] && x.modified[i] == before.modified[old] {
+			x.tags[i] = before.tags[old]
+			x.untagged--
+		}
+	}
+}
+
+// entry returns one of the entries as a listing has it.
+func (x *Index) entry(i int) Entry {
+	e := Entry{Name: x.names[i], Folder: x.isFolder[i]}
+	// The server says neither of a folder.
+	if !e.Folder {
+		e.Size, e.ETag = x.sizes[i], strings.TrimPrefix(x.tags[i], nameless)
+		if x.modified[i] != 0 {
+			e.Modified = time.Unix(x.modified[i], 0).UTC()
+		}
+	}
+	return e
+}
+
+// list returns what is in a folder.
+func (x *Index) list(p string) ([]Entry, bool) {
+	n, there := x.at[p]
+	if !there {
+		return nil, false
+	}
+	entries := make([]Entry, 0, x.first[n+1]-x.first[n])
+	for i := x.first[n]; i < x.first[n+1]; i++ {
+		entries = append(entries, x.entry(int(i)))
+	}
+	return entries, true
+}
+
+func (x *Index) encode(checked time.Time, took time.Duration) ([]byte, error) {
+	var b bytes.Buffer
+	err := gob.NewEncoder(&b).Encode(stored{form, x.mark.Items, x.mark.Changed, x.mark.Deleted, x.mark.At, x.swept, checked, took,
+		x.folders, x.ids, x.in, x.names, x.isFolder, x.sizes, x.modified, x.revision, x.tags})
+	return b.Bytes(), err
+}
+
+func decode(data []byte) (x *Index, checked time.Time, took time.Duration, ok bool) {
+	var s stored
+	if gob.NewDecoder(bytes.NewReader(data)).Decode(&s) != nil || s.Form != form {
+		return nil, checked, 0, false
+	}
+	n := len(s.IDs)
+	// What was written by this program fits together. A sum over the file has found all else before.
+	if len(s.In) != n || len(s.Names) != n || len(s.IsFolder) != n || len(s.Sizes) != n || len(s.Modified) != n || len(s.Revision) != n || len(s.Tags) != n || len(s.Folders) == 0 {
+		return nil, checked, 0, false
+	}
+	x = &Index{mark: Mark{s.Items, s.Changed, s.Deleted, s.At}, swept: s.Swept, folders: s.Folders, at: make(map[string]int32, len(s.Folders)),
+		ids: s.IDs, in: s.In, names: s.Names, isFolder: s.IsFolder, sizes: s.Sizes, modified: s.Modified, revision: s.Revision, tags: s.Tags}
+	for i, p := range x.folders {
+		x.at[p] = int32(i)
+	}
+	x.finish()
+	return x, s.Checked, s.Took, true
+}
+
+// indexer keeps the index of a library true.
+type indexer struct {
+	census Census
+	copies *Copies
+	// name is that of the index among the copies.
+	name string
+	// closed says whether nothing is kept any more.
+	closed func() bool
+
+	// mu guards the fields below.
+	mu   sync.Mutex
+	have *Index
+	// looked is whether the disk was asked for one, and loading is there while it is.
+	looked  bool
+	loading chan struct{}
+	// checked is when the index was last known to be true, and took is how long the last census took.
+	checked time.Time
+	took    time.Duration
+	// used is when somebody wanted it last.
+	used time.Time
+	// under is the check that goes on, or nil.
+	under *check
+	// failed is why the last check brought nothing, and failedAt is when that was.
+	failed   error
+	failedAt time.Time
+	// tagging is whether tags are on their way.
+	tagging bool
+	// begun counts the times that all was forgotten. What was asked for before does not count after it.
+	begun int
+	// listings are the times of the last ones that went to the server or would have.
+	listings [stormy]time.Time
+	at       int
+	// doubts are folders in which something was not as the index said, and since when.
+	doubts map[string]time.Time
+}
+
+// check is one look at the server.
+type check struct {
+	// marked is closed when it is clear whether the index is still true, and over when a new one is there.
+	marked, over chan struct{}
+	// done and of say how far the census is.
+	done, of int
+	err      error
+}
+
+// load takes the index from the disk, once. mu is held, but not while the disk is asked.
+func (x *indexer) load() {
+	x.used = time.Now()
+	for x.loading != nil {
+		other := x.loading
+		x.mu.Unlock()
+		<-other
+		x.mu.Lock()
+	}
+	if x.have != nil || x.looked {
+		return
+	}
+	x.looked, x.loading = true, make(chan struct{})
+	begun := x.begun
+	x.mu.Unlock()
+	data, _, found := x.copies.Get(x.name)
+	var have *Index
+	var checked time.Time
+	var took time.Duration
+	if found {
+		have, checked, took, _ = decode(data)
+	}
+	x.mu.Lock()
+	close(x.loading)
+	x.loading = nil
+	if have != nil && x.have == nil && x.begun == begun {
+		x.have, x.checked, x.took = have, checked, took
+	}
+}
+
+// look begins a check, or returns the one that goes on. mu is held.
+func (x *indexer) look() *check {
+	if x.under == nil {
+		x.begin(nil)
+	}
+	return x.under
+}
+
+// begin begins a check, or with a mark the census that belongs to it. mu is held.
+func (x *indexer) begin(mark *Mark) {
+	x.under = &check{marked: make(chan struct{}), over: make(chan struct{})}
+	go x.run(x.under, x.begun, mark)
+}
+
+// run does a check.
+func (x *indexer) run(c *check, begun int, mark *Mark) {
+	began := time.Now()
+	index, mark, err := x.compare(c, began, mark)
+	x.mu.Lock()
+	if x.begun != begun {
+		// All was forgotten meanwhile, and this is not kept.
+		x.mu.Unlock()
+		c.end(ErrNotFound)
+		return
+	}
+	x.under = nil
+	x.failed, x.failedAt = err, time.Now()
+	fresh := index != nil && index != x.have
+	if fresh {
+		x.have, x.took = index, time.Since(began)
+		clear(x.doubts)
+	}
+	if index != nil {
+		x.checked = began.Round(0)
+	}
+	if index != nil && !fresh && age(index.swept) >= max(trusted, 20*x.took) {
+		// Good enough for whoever waits. Whether the mark tells of everything shows behind the scenes.
+		x.begin(mark)
+	}
+	x.mu.Unlock()
+	c.end(err)
+	if fresh {
+		x.keep(index)
+	}
+}
+
+// end lets go of all who wait.
+func (c *check) end(err error) {
+	c.err = err
+	if !ended(c.marked) {
+		close(c.marked)
+	}
+	close(c.over)
+}
+
+// compare returns an index that is true: the one that is here, or a new one.
+func (x *indexer) compare(c *check, began time.Time, mark *Mark) (*Index, *Mark, error) {
+	ctx := context.Background()
+	x.mu.Lock()
+	have, took := x.have, x.took
+	x.mu.Unlock()
+	if mark == nil {
+		now, err := x.census.Mark(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		mark = &now
+		if have != nil && have.mark.same(now) && have.mark.settled() {
+			return have, mark, nil
+		}
+		if have != nil && age(have.swept) < rests*took {
+			return nil, nil, errLater
+		}
+	}
+	if mark.Items > mostItems {
+		return nil, nil, ErrTooMany
+	}
+	x.mu.Lock()
+	c.of = mark.Items
+	x.mu.Unlock()
+	close(c.marked)
+	items := make([]Item, 0, mark.Items)
+	err := x.census.All(ctx, func(some []Item) {
+		items = append(items, some...)
+		x.mu.Lock()
+		c.done += len(some)
+		x.mu.Unlock()
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return newIndex(*mark, began.Round(0), items, have), mark, nil
+}
+
+// keep puts the index on the disk.
+func (x *indexer) keep(index *Index) {
+	x.mu.Lock()
+	checked, took := x.checked, x.took
+	x.mu.Unlock()
+	data, err := index.encode(checked, took)
+	if err != nil || x.copies == nil {
+		return
+	}
+	x.copies.Replace(x.name, "", data, func() bool {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		return x.have == index && !x.closed()
+	})
+}
+
+// Index returns the index of the library and since when it is known to be true. It waits so long for the
+// server, and then returns the one from before, or nil when there is none yet. The error says why it is not newer.
+func (d *Drive) Index(ctx context.Context, wait time.Duration) (*Index, time.Time, error) {
+	x := d.index
+	if x == nil {
+		return nil, time.Time{}, errors.ErrUnsupported
+	}
+	x.mu.Lock()
+	x.load()
+	if x.have != nil && age(x.checked) < fresh {
+		defer x.mu.Unlock()
+		return x.have, x.checked, nil
+	}
+	if x.failed != nil && !errors.Is(x.failed, ErrSignedOut) && time.Since(x.failedAt) < futile {
+		defer x.mu.Unlock()
+		return x.have, x.checked, x.failed
+	}
+	c := x.look()
+	x.mu.Unlock()
+	late := time.NewTimer(wait)
+	defer late.Stop()
+	select {
+	case <-c.over:
+	case <-late.C:
+	case <-ctx.Done():
+		return nil, time.Time{}, ctx.Err()
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if ended(c.over) {
+		return x.have, x.checked, c.err
+	}
+	return x.have, x.checked, nil
+}
+
+// Making says how far the index is that is being made, or 0 of 0.
+func (d *Drive) Making() (done, of int) {
+	if d.index == nil {
+		return 0, 0
+	}
+	d.index.mu.Lock()
+	defer d.index.mu.Unlock()
+	if c := d.index.under; c != nil {
+		return c.done, c.of
+	}
+	return 0, 0
+}
+
+// age is how long ago something was by the clock on the wall, or very long when that was set back.
+func age(t time.Time) time.Duration {
+	if d := time.Now().Round(0).Sub(t.Round(0)); d >= 0 {
+		return d
+	}
+	return 1 << 62
+}
+
+// listing returns a folder out of the index while a program goes through many of them, and since when it is
+// known to be like that. For anybody who opens a folder now and then, the server is asked.
+func (x *indexer) listing(p string) (entries []Entry, at time.Time, found bool) {
+	if x == nil {
+		return nil, at, false
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	now := time.Now()
+	oldest := x.listings[x.at]
+	x.listings[x.at] = now
+	x.at = (x.at + 1) % stormy
+	if oldest.IsZero() || now.Sub(oldest) > stormFor {
+		return nil, at, false
+	}
+	x.load()
+	if x.have == nil || age(x.checked) >= fresh {
+		if x.failed != nil && time.Since(x.failedAt) < futile {
+			return nil, at, false
+		}
+		c := x.look()
+		if x.have == nil {
+			// It takes a while. This folder does not wait for it.
+			return nil, at, false
+		}
+		x.mu.Unlock()
+		late := time.NewTimer(prompt)
+		select {
+		case <-c.marked:
+		case <-late.C:
+		}
+		late.Stop()
+		x.mu.Lock()
+	}
+	if x.have == nil || age(x.checked) >= fresh {
+		return nil, at, false
+	}
+	if x.have.untagged > 0 {
+		if !x.tagging {
+			x.tagging = true
+			go x.tag(x.have)
+		}
+		return nil, at, false
+	}
+	if since, there := x.doubts[p]; there && since.After(x.have.swept) {
+		return nil, at, false
+	}
+	entries, found = x.have.list(p)
+	return entries, x.checked, found
+}
+
+// doubt notes that something in a folder was not as the index said.
+func (x *indexer) doubt(p string) {
+	if x == nil {
+		return
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.have != nil {
+		x.doubts[p] = time.Now().Round(0)
+	}
+}
+
+// tag asks for the tags that are missing in an index, a few hundred at a time, and rests as long after each
+// request as it took.
+func (x *indexer) tag(old *Index) {
+	defer func() {
+		x.mu.Lock()
+		x.tagging = false
+		x.mu.Unlock()
+	}()
+	order := make([]int, len(old.ids))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortFunc(order, func(a, b int) int { return int(old.ids[a] - old.ids[b]) })
+	tags := slices.Clone(old.tags)
+	for len(order) > 0 {
+		// From the first one without a tag, as many as go into a request.
+		from := slices.IndexFunc(order, func(i int) bool { return !old.isFolder[i] && tags[i] == "" })
+		if from < 0 {
+			break
+		}
+		some := order[from:min(from+tagged, len(order))]
+		order = order[from+len(some):]
+		began := time.Now()
+		got, err := x.census.Tags(context.Background(), old.ids[some[0]], old.ids[some[len(some)-1]])
+		if err != nil {
+			break
+		}
+		for _, i := range some {
+			if tags[i] == "" && !old.isFolder[i] {
+				if tags[i] = got[old.ids[i]]; tags[i] == "" {
+					// It left since the census, or the server has no name for it. Asking again brings no more.
+					tags[i] = nameless
+				}
+			}
+		}
+		x.mu.Lock()
+		stale := x.have != old || time.Since(x.used) > inMemory
+		x.mu.Unlock()
+		if stale {
+			break
+		}
+		time.Sleep(min(time.Since(began), 2*time.Second))
+	}
+	next := *old
+	next.tags = tags
+	next.count()
+	x.mu.Lock()
+	switch {
+	case x.have == old:
+		x.have = &next
+	case x.have != nil:
+		// A newer one came meanwhile.
+		newer := *x.have
+		newer.tags = slices.Clone(newer.tags)
+		newer.keepTags(&next)
+		x.have = &newer
+	}
+	have := x.have
+	x.mu.Unlock()
+	if have != nil {
+		x.keep(have)
+	}
+}
+
+// rest gives back the memory of an index that nobody uses. It is on the disk still.
+func (x *indexer) rest() {
+	if x == nil {
+		return
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.have != nil && x.under == nil && !x.tagging && time.Since(x.used) > inMemory && x.copies != nil {
+		x.have, x.looked = nil, false
+	}
+}
+
+// newIndexer makes one for a remote that can be counted, and nil for any other.
+func newIndexer(r Remote, copies *Copies, id string, closed func() bool) *indexer {
+	c, can := r.(Census)
+	if !can {
+		return nil
+	}
+	return &indexer{census: c, copies: copies, name: id + "\x00index", closed: closed, doubts: map[string]time.Time{}}
+}
+
+// forget lets go of all that is known.
+func (x *indexer) forget() {
+	if x == nil {
+		return
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.begun++
+	x.under = nil
+	x.have, x.looked, x.checked, x.failed, x.took = nil, false, time.Time{}, nil, 0
+	clear(x.doubts)
+}

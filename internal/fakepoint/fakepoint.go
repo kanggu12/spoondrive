@@ -26,6 +26,7 @@ type File struct {
 	Size     int64
 	Modified time.Time
 	version  int
+	id       int
 }
 
 // Faults are what goes wrong. The zero value is a server in good health.
@@ -53,6 +54,9 @@ type Faults struct {
 
 // Server is the fake.
 type Server struct {
+	// Page is how many items an answer has at most, or 0 for as many as the real one sends. It is set before the start.
+	Page int
+
 	mu      sync.Mutex
 	faults  Faults
 	files   map[string]*File
@@ -64,6 +68,11 @@ type Server struct {
 	refused int
 	// given counts the sign-ins, so that no two have the same value.
 	given int
+	// ids are the numbers of the folders, and last is the highest number that was given out.
+	ids  map[string]int
+	last int
+	// changed and deleted are when something was put into a library last, and when something left it.
+	changed, deleted map[string]time.Time
 	// name and email are those of the person.
 	name, email string
 	// busy and most count the requests that run at the same time.
@@ -79,7 +88,8 @@ const (
 // New makes a server without anything on it.
 func New() *Server {
 	return &Server{files: map[string]*File{}, sites: map[string]string{}, libs: map[string]string{},
-		closed: map[string]bool{}, valid: map[string]bool{}, counts: map[string]int{}, name: Person, email: Email}
+		closed: map[string]bool{}, valid: map[string]bool{}, counts: map[string]int{}, name: Person, email: Email,
+		ids: map[string]int{}, changed: map[string]time.Time{}, deleted: map[string]time.Time{}}
 }
 
 // Sample puts something on the server to look at.
@@ -130,10 +140,44 @@ func (s *Server) Put(p string, f File) {
 		f.Size = int64(len(f.Data))
 	}
 	if old := s.files[p]; old != nil {
-		f.version = old.version
+		f.version, f.id = old.version, old.id
+	} else {
+		// The folders above it get theirs first, as somebody made them before.
+		if root := s.library(p); root != "" {
+			for i := len(root) + 1; i < len(p); i++ {
+				if p[i] == '/' && s.ids[p[:i]] == 0 {
+					s.last++
+					s.ids[p[:i]] = s.last
+				}
+			}
+		}
+		s.last++
+		f.id = s.last
 	}
 	f.version++
 	s.files[p] = &f
+	s.changed[s.library(p)] = time.Now()
+}
+
+// library returns the library that something is in, or "". The lock is held.
+func (s *Server) library(p string) string {
+	for root := range s.libs {
+		if p == root || strings.HasPrefix(p, root+"/") {
+			return root
+		}
+	}
+	return ""
+}
+
+// Age moves the times of all changes back, as if nobody had done anything for so long.
+func (s *Server) Age(by time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, times := range []map[string]time.Time{s.changed, s.deleted} {
+		for root, at := range times {
+			times[root] = at.Add(-by)
+		}
+	}
 }
 
 // Remove takes a file away.
@@ -141,6 +185,7 @@ func (s *Server) Remove(p string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.files, p)
+	s.deleted[s.library(p)] = time.Now()
 }
 
 // Close keeps this person out of a site or a folder, or lets them in again.
@@ -378,6 +423,10 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, p string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if what, is := strings.CutPrefix(q, "web/GetList(@l)"); is {
+		s.census(w, r, what, answer)
+		return
+	}
 	switch q {
 	case "web/currentuser":
 		answer(map[string]any{"Title": s.name, "Email": s.email, "LoginName": "i:0#.f|membership|" + s.email})
@@ -407,6 +456,10 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, p string) {
 		}
 		answer(map[string]any{"value": all})
 	case "search/query":
+		if words, at, in := strings.Cut(strings.Trim(r.URL.Query().Get("querytext"), "'"), ` path:"`); in {
+			s.search(r, strings.ReplaceAll(words, "''", "'"), strings.ReplaceAll(strings.TrimSuffix(at, `"`), "''", "'"), answer)
+			return
+		}
 		// Like the real one it sends no more than 500 at once, or fewer when asked for fewer.
 		limit, _ := strconv.Atoi(r.URL.Query().Get("rowlimit"))
 		start, _ := strconv.Atoi(r.URL.Query().Get("startrow"))
