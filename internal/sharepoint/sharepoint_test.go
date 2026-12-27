@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/drive"
@@ -831,6 +832,47 @@ func TestManyRequestsGoOneByOne(t *testing.T) {
 	if lately, _ := server.Requests(); lately != many+4 {
 		t.Errorf("%d requests counted", lately)
 	}
+}
+
+// TestFilesBehindManyFolders has a program list folders without an end. A file does not wait for that end, and
+// all together stay below the limit.
+func TestFilesBehindManyFolders(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPace()
+		began := time.Now()
+		for range burst {
+			if err := p.turn(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if took := time.Since(began); took > 0 {
+			t.Errorf("the first ones took %v", took)
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		var others sync.WaitGroup
+		for range 5 {
+			others.Go(func() {
+				for p.turn(ctx, false) == nil {
+				}
+			})
+		}
+		files, longest := 0, time.Duration(0)
+		for time.Since(began) < 5*time.Minute-time.Second {
+			asked := time.Now()
+			if err := p.turn(t.Context(), true); err != nil {
+				t.Fatal(err)
+			}
+			files, longest = files+1, max(longest, time.Since(asked))
+		}
+		if files < 150 || longest > 3*time.Second {
+			t.Errorf("%d files, and one waited for %v", files, longest)
+		}
+		if n := p.lately(); n > burst+steady*int(within.Seconds()) {
+			t.Errorf("%d requests in 5 minutes", n)
+		}
+		stop()
+		others.Wait()
+	})
 }
 
 // TestOldRequestsAreForgotten counts over 5 minutes, and over a clock that is set.

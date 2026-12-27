@@ -29,6 +29,8 @@ type Query struct {
 	// In is a folder, and Here says that only what is directly in it counts.
 	In   string
 	Here bool
+	// Under is what the library is called. It counts like the names of the folders.
+	Under string
 	// Kinds are endings such as docx, or "folder", or "file" for anything else.
 	Kinds []string
 	// After and Before are times of the last change. A folder has none.
@@ -75,6 +77,19 @@ func (x *Index) Folder(p string) (string, bool) {
 	return found, found != ""
 }
 
+// Has says whether there is a file or a folder with this path. Large and small letters do not have to fit.
+func (x *Index) Has(p string) bool {
+	in, there := x.Folder(parent(p))
+	if parent(p) == "" {
+		in, there = "", true
+	}
+	if !there {
+		return false
+	}
+	n, name := x.at[in], Fold(p[strings.LastIndexByte(p, '/')+1:])
+	return slices.Contains(x.folded[x.first[n]:x.first[n+1]], name)
+}
+
 // Find calls hit for everything that fits. It ends early when hit says so.
 func (x *Index) Find(q Query, hit func(Hit) bool) {
 	from, there := int32(0), true
@@ -88,7 +103,8 @@ func (x *Index) Find(q Query, hit func(Hit) bool) {
 	for _, w := range q.Words {
 		for _, w := range strings.Fields(Fold(w)) {
 			if strings.ContainsAny(w, "*?") {
-				globs = append(globs, w)
+				// These two are letters here like all others.
+				globs = append(globs, strings.NewReplacer(`\`, `\\`, "[", `\[`).Replace(w))
 			} else if !slices.Contains(words, w) && len(words) < 64 {
 				words = append(words, w)
 			}
@@ -106,6 +122,7 @@ func (x *Index) Find(q Query, hit func(Hit) bool) {
 		}
 		return bits
 	}
+	under := has(Fold(q.Under))
 	kinds := make([]string, len(q.Kinds))
 	for i, k := range q.Kinds {
 		kinds[i] = strings.TrimPrefix(strings.ToLower(k), ".")
@@ -119,7 +136,7 @@ func (x *Index) Find(q Query, hit func(Hit) bool) {
 		// What the folders above say counts for all that is in them.
 		above := uint64(0)
 		if len(words) > 1 {
-			above = has(Fold(folder))
+			above = under | has(Fold(folder))
 		}
 		for i := x.first[n]; i < x.first[n+1]; i++ {
 			name := x.folded[i]

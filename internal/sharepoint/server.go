@@ -26,6 +26,9 @@ const (
 	// reading is how many of them may be for files. A person who looks into a folder then never
 	// waits behind programs that read.
 	reading = atOnce - 1
+	// large is how many bytes of a file are much. One of the reading places is not for requests that bring more,
+	// so that a small file does not wait until programs have the next part of theirs.
+	large = 4 << 20
 	// tries is how often a request that can be repeated goes out before it fails.
 	tries = 4
 	// longestWait is how long a program that reads a file is kept waiting when the server asks
@@ -62,8 +65,9 @@ type Server struct {
 	Help func() <-chan struct{}
 	// pace keeps all requests together below what Microsoft takes from one person.
 	pace *pace
-	// slots has room for atOnce requests, and reads for those of them that are for files.
-	slots, reads chan struct{}
+	// slots has room for atOnce requests, reads for those of them that are for files, and larges for those of
+	// these that bring much.
+	slots, reads, larges chan struct{}
 	// asking lets one at a time find out whether the sign-in still works, and answer is what the last
 	// one found: whoever was refused before that need not ask again.
 	asking chan struct{}
@@ -132,6 +136,7 @@ func NewServer(host string, s *Sessions, version string) *Server {
 		pace:    newPace(),
 		slots:   make(chan struct{}, atOnce),
 		reads:   make(chan struct{}, reading),
+		larges:  make(chan struct{}, reading-1),
 		asking:  make(chan struct{}, 1),
 		silence: silence,
 		anew:    anew,
@@ -228,6 +233,9 @@ func (c *Server) ask(ctx context.Context, method, target string, header map[stri
 	doors := []chan struct{}{c.slots}
 	if want != nil {
 		doors = []chan struct{}{c.reads, c.slots}
+		if want.n > large {
+			doors = []chan struct{}{c.larges, c.reads, c.slots}
+		}
 	}
 	for _, door := range doors {
 		select {

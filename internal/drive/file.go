@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -159,35 +160,34 @@ func (b *blocks) expect(k blockKey, most int) *block {
 	return b.get(k, false)
 }
 
-// expectMany starts one request for blocks that follow each other, for those of them that nobody has. It takes
-// fewer when there would be more than most that nobody asked for yet.
-func (b *blocks) expectMany(keys []blockKey, most int) {
+// expectMany starts one request for blocks that follow each other, for those of them that nobody has, and
+// returns these. There is none when there would be more than most that nobody asked for yet: the parts of one
+// request would become requests of their own.
+func (b *blocks) expectMany(keys []blockKey, most int) []*block {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	early := b.early()
+	keys = slices.DeleteFunc(keys, func(k blockKey) bool { return b.byKey[k] != nil })
+	if len(keys) == 0 || b.early()+len(keys) > most {
+		return nil
+	}
 	var all []*block
 	for _, k := range keys {
-		if b.byKey[k] != nil {
-			continue
-		}
-		if early+len(all) >= most {
-			break
-		}
 		n := &block{key: k, done: make(chan struct{}), used: time.Now()}
 		b.byKey[k] = b.order.PushFront(n)
 		all = append(all, n)
 	}
-	if len(all) > 0 {
-		b.makeRoom()
-		go b.fetch(all...)
-	}
+	b.makeRoom()
+	go b.fetch(all...)
+	return all
 }
 
-// letGo takes back that somebody will ask for a block. It stays for as long as any other that was used.
-func (b *Memory) letGo(n *block) {
+// letGo takes back that somebody will ask for these blocks. They stay for as long as any others that were used.
+func (b *Memory) letGo(all ...*block) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	n.wanted = true
+	for _, n := range all {
+		n.wanted = true
+	}
 }
 
 // Rest gives back the memory of parts that nobody reads any more. It is called now and then.
@@ -335,6 +335,8 @@ type File struct {
 	last, inRow int64
 	// begun is whether anything was read.
 	begun bool
+	// coming are the blocks that were asked for before anybody read them.
+	coming []*block
 }
 
 // Seen is what the server called a version when it sent the first part of it. All who read this
@@ -371,6 +373,15 @@ func (d *Drive) Open(ctx context.Context, p string) (*File, error) {
 // now, reading fails with ErrChanged.
 func (d *Drive) OpenAt(p string, e Entry, seen *Seen) *File {
 	return &File{drive: d, path: p, entry: e, seen: seen, last: -1}
+}
+
+// Done says that nobody reads this file any more.
+func (f *File) Done() {
+	f.mu.Lock()
+	left := f.coming
+	f.coming = nil
+	f.mu.Unlock()
+	f.drive.blocks.letGo(left...)
 }
 
 // Entry returns the version that the file was opened at.
@@ -437,25 +448,41 @@ func (f *File) check(b *block) error {
 func (f *File) readAhead(index, to int64) {
 	f.mu.Lock()
 	inOrder := index == f.last+1 && f.last >= 0
+	var left []*block
 	switch {
 	case inOrder:
 		f.inRow++
 	case index != f.last && index != f.last-1:
 		// One back is no jump: a system asks with several threads, and they overtake each other.
 		f.inRow = 0
+		// What was to come after the place before would keep its room from all others for a minute.
+		left, f.coming = f.coming, nil
 	}
 	f.last = index
 	through := f.inRow >= long && !f.quiet
 	f.mu.Unlock()
+	f.drive.blocks.letGo(left...)
+	var more []*block
+	defer func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.coming = append(slices.DeleteFunc(f.coming, func(n *block) bool { return n.key.index <= index }), more...)
+	}()
 	if through {
-		// What is left of the four that this one belongs to, and the next two times four.
+		// What is left of the four that this one belongs to, and the next two times four. The second four are
+		// not for a time when many programs do the same: with one request each on its way all of them get on.
+		room := f.drive.blocks.room
 		next := (index/together + 1) * together
 		for from, end := index+1, next; from < next+2*together; from, end = end, end+together {
 			var keys []blockKey
 			for i := from; i < end && i*blockSize < f.entry.Size; i++ {
 				keys = append(keys, f.key(i))
 			}
-			f.drive.blocks.expectMany(keys, f.drive.blocks.room)
+			most := room
+			if from >= next+together {
+				most = room / 2
+			}
+			more = append(more, f.drive.blocks.expectMany(keys, most)...)
 		}
 		return
 	}
@@ -466,6 +493,8 @@ func (f *File) readAhead(index, to int64) {
 		to = max(to, index+ahead)
 	}
 	for i := index + 1; i <= min(to, index+ahead) && i*blockSize < f.entry.Size; i++ {
-		f.drive.blocks.expect(f.key(i), f.drive.blocks.room)
+		if n := f.drive.blocks.expect(f.key(i), f.drive.blocks.room); n != nil {
+			more = append(more, n)
+		}
 	}
 }

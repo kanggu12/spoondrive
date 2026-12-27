@@ -465,8 +465,9 @@ func (c *Copies) shrink(most int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for c.size > most && len(c.byID) > 0 {
-		// The line of the new ones is short: a tenth. It is longer only while the others leave room.
-		if e := c.fresh.Back(); e != nil && (c.ofFresh >= most/10 || c.proven.Len() == 0) {
+		// The line of the new ones is short: a tenth. It is longer only while the others leave room. The newest
+		// one stays, also where it is more than that by itself.
+		if e := c.fresh.Back(); e != nil && (c.ofFresh >= most/10 && c.fresh.Len() > 1 || c.proven.Len() == 0) {
 			it := e.Value.(*copied)
 			if it.used == 0 {
 				c.leave(it.id)

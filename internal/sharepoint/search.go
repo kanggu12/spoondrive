@@ -15,7 +15,8 @@ import (
 
 // Result is a file that the search of SharePoint found.
 type Result struct {
-	// Path is the decoded path on the server.
+	// Path is the decoded path on the server. It is empty for a result that is in none of the places that
+	// were asked for: that one only holds its number.
 	Path     string
 	Size     int64
 	Modified time.Time
@@ -75,11 +76,11 @@ func (c *Server) Search(ctx context.Context, words string, roots, kinds []string
 		}
 		one := Result{Summary: summary(cell["HitHighlightedSummary"])}
 		// Somebody can write a query that leads elsewhere.
-		p, here := cutFold(cell["Path"], c.Host)
-		if !here || !below(p, roots) {
-			continue
+		if p, here := cutFold(cell["Path"], c.Host); here && below(p, roots) {
+			one.Path = p
+		} else {
+			one.Summary = ""
 		}
-		one.Path = p
 		one.Size, _ = strconv.ParseInt(cell["Size"], 10, 64)
 		one.Modified, _ = time.Parse(time.RFC3339, cell["LastModifiedTime"])
 		one.Rank, _ = strconv.ParseFloat(cell["Rank"], 64)

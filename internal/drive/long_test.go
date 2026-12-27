@@ -54,6 +54,44 @@ func TestALongFile(t *testing.T) {
 	})
 }
 
+// TestJumpsInALongFile looks at a film here and there. What was to come after a place before takes no room from
+// what comes after this one, nor does a file that is closed.
+func TestJumpsInALongFile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &shelf{data: content(200*blockSize, 0)}
+		d := New(s, NewMemory(64<<20), nil, "x")
+		early := func() int {
+			synctest.Wait()
+			d.blocks.mu.Lock()
+			defer d.blocks.mu.Unlock()
+			return d.blocks.early()
+		}
+		f, err := d.Open(t.Context(), "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for jump := range int64(6) {
+			s.reads = 0
+			for i := range int64(20) {
+				if _, err := f.ReadAt(t.Context(), make([]byte, 10), (jump*30+i)*blockSize); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+			}
+			if s.reads > 16 {
+				t.Errorf("%d requests for 20 blocks after jump %d", s.reads, jump)
+			}
+			if n := early(); n < together || n > 2*together+ahead {
+				t.Errorf("%d blocks are here early after jump %d", n, jump)
+			}
+		}
+		f.Done()
+		if n := early(); n != 0 {
+			t.Errorf("%d blocks are here early after the end", n)
+		}
+	})
+}
+
 // TestLongFilesTogether has more programs go through files than there is memory for. All of them get to the end.
 func TestLongFilesTogether(t *testing.T) {
 	copies, err := OpenCopies(t.TempDir(), 1<<30)

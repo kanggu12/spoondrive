@@ -1,10 +1,12 @@
 package drive
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -24,6 +26,9 @@ type town struct {
 	fail             error
 	// lists, marks, all and tags count the requests.
 	lists, marks, all, tags int
+	// long is how much longer a census takes, and noCensus and noTags are why there is none, or no tags.
+	long             time.Duration
+	noCensus, noTags error
 }
 
 func newTown() *town { return &town{items: map[string]Item{}, version: map[int64]int{}} }
@@ -130,11 +135,12 @@ func (w *town) All(_ context.Context, part func([]Item)) error {
 	for some := range slices.Chunk(all, 50) {
 		part(some)
 	}
-	return nil
+	time.Sleep(w.long)
+	return w.noCensus
 }
 
 func (w *town) Tags(_ context.Context, first, last int64) (map[int64]string, error) {
-	if err := w.answer(&w.tags, time.Second); err != nil {
+	if err := cmp.Or(w.answer(&w.tags, time.Second), w.noTags); err != nil {
 		return nil, err
 	}
 	w.mu.Lock()
@@ -176,6 +182,7 @@ func TestFind(t *testing.T) {
 		w.put("Budget/old/notes.TXT", 3000)
 		w.put(mac, 50)
 		w.put("README", 5)
+		w.put("[b] draft.txt", 20)
 		time.Sleep(48 * time.Hour)
 		w.put("Budget/today.docx", 70)
 		time.Sleep(time.Minute)
@@ -184,7 +191,7 @@ func TestFind(t *testing.T) {
 			q    Query
 			want string
 		}{
-			{Query{}, "2026|2026/Budget.xlsx|Budget|Budget/2026 plan.docx|Budget/old|Budget/old/notes.TXT|Budget/today.docx|README|" + path.Dir(mac) + "|" + mac},
+			{Query{}, "2026|2026/Budget.xlsx|Budget|Budget/2026 plan.docx|Budget/old|Budget/old/notes.TXT|Budget/today.docx|README|[b] draft.txt|" + path.Dir(mac) + "|" + mac},
 			// Not everything in a folder that is called like this, but what is called so itself.
 			{Query{Words: []string{"budget"}}, "2026/Budget.xlsx|Budget"},
 			{Query{Words: []string{"budget 2026"}}, "2026/Budget.xlsx|Budget/2026 plan.docx"},
@@ -194,12 +201,15 @@ func TestFind(t *testing.T) {
 			{Query{Words: []string{"*.docx"}}, "Budget/2026 plan.docx|Budget/today.docx|" + mac},
 			{Query{Words: []string{"*.docx", "plan"}}, "Budget/2026 plan.docx"},
 			{Query{Words: []string{"nothing"}}, ""},
+			// Only the star and the question mark stand for something else.
+			{Query{Words: []string{"[b]*"}}, "[b] draft.txt"},
+			{Query{Words: []string{"?b]*.TXT"}}, "[b] draft.txt"},
 			{Query{In: "Budget"}, "Budget/2026 plan.docx|Budget/old|Budget/old/notes.TXT|Budget/today.docx"},
 			{Query{In: "Budget", Here: true}, "Budget/2026 plan.docx|Budget/old|Budget/today.docx"},
-			{Query{Here: true}, "2026|Budget|README|" + path.Dir(mac)},
+			{Query{Here: true}, "2026|Budget|README|[b] draft.txt|" + path.Dir(mac)},
 			// The beginning of its name is no folder.
 			{Query{In: "Bud"}, ""},
-			{Query{Kinds: []string{"txt", ".XLSX"}}, "2026/Budget.xlsx|Budget/old/notes.TXT"},
+			{Query{Kinds: []string{"txt", ".XLSX"}}, "2026/Budget.xlsx|Budget/old/notes.TXT|[b] draft.txt"},
 			{Query{Kinds: []string{"folder"}}, "2026|Budget|Budget/old|" + path.Dir(mac)},
 			{Query{Kinds: []string{"file"}, In: "Budget/old"}, "Budget/old/notes.TXT"},
 			{Query{After: time.Now().Add(-time.Hour)}, "Budget/today.docx"},
@@ -526,5 +536,226 @@ func BenchmarkFind(b *testing.B) {
 		for b.Loop() {
 			decode(data)
 		}
+	})
+}
+
+// folders makes a library with a file in each of so many folders, which nobody has changed for a while.
+func folders(n int) *town {
+	w := newTown()
+	for i := range n {
+		w.put(fmt.Sprintf("%03d/file.txt", i), 5)
+	}
+	time.Sleep(time.Minute)
+	return w
+}
+
+// TestWhoeverDoesNotWaitHearsHowOldItIs asks for less time than the server takes.
+func TestWhoeverDoesNotWaitHearsHowOldItIs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := folders(3)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		index(t, d)
+		time.Sleep(24 * time.Hour)
+		w.put("new.txt", 1)
+		x, at, err := d.Index(t.Context(), 100*time.Millisecond)
+		if x == nil || !errors.Is(err, ErrNoAnswer) || time.Since(at) < 24*time.Hour {
+			t.Errorf("before the mark is here: %v %v", time.Since(at), err)
+		}
+		if x, _, err = d.Index(t.Context(), time.Second); x == nil || !errors.Is(err, ErrMaking) {
+			t.Errorf("before the census is: %v", err)
+		}
+		if len(found(index(t, d), Query{Words: []string{"new"}})) != 1 {
+			t.Error("the new one is not in it")
+		}
+	})
+}
+
+// TestNoTags has a server that does not send any. A program that goes through all folders does not make it many
+// requests.
+func TestNoTags(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := folders(100)
+		w.noTags = errors.New("HTTP 500")
+		d := New(w, NewMemory(1<<20), nil, "x")
+		all := func() {
+			t.Helper()
+			for i := range 100 {
+				if _, err := d.List(t.Context(), fmt.Sprintf("%03d", i)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			synctest.Wait()
+		}
+		all()
+		if c := w.counts(); c[3] > 4 {
+			t.Errorf("%v requests", c)
+		}
+		w.noTags = nil
+		time.Sleep(tedious)
+		all()
+		if c := w.counts(); c[0] > 40 || c[3] != 1 {
+			t.Errorf("%v requests once they come", c)
+		}
+		time.Sleep(time.Minute)
+	})
+}
+
+// TestTagsBesideOtherThings has the tags arrive while the mark is on its way, and while a census is.
+func TestTagsBesideOtherThings(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := folders(100)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		// The tags take a second, a mark a fifth of one, and a census three.
+		for i, before := range []time.Duration{900 * time.Millisecond, 500 * time.Millisecond} {
+			index(t, d)
+			time.Sleep(time.Minute)
+			x := d.index
+			x.mu.Lock()
+			x.tagging = true
+			took := x.took
+			go x.tag(x.have)
+			x.mu.Unlock()
+			if i == 1 {
+				w.put("new.txt", 1)
+			}
+			time.Sleep(before)
+			index(t, d)
+			x.mu.Lock()
+			if x.have.untagged != i || x.took != took {
+				t.Errorf("%d: %d without a tag, and a census of %v after %v", i, x.have.untagged, x.took, took)
+			}
+			x.mu.Unlock()
+			// The next round is without tags again.
+			time.Sleep(time.Minute)
+			x.forget()
+		}
+	})
+}
+
+// TestFoldersWithoutANetwork opens the folders again that a program went through. The index has most of them.
+func TestFoldersWithoutANetwork(t *testing.T) {
+	for _, why := range []error{ErrOffline, ErrSignedOut} {
+		synctest.Test(t, func(t *testing.T) {
+			w := folders(100)
+			copies, err := OpenCopies(t.TempDir(), 1<<30)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := New(w, NewMemory(1<<20), copies, "x")
+			index(t, d)
+			for i := range 100 {
+				d.List(t.Context(), fmt.Sprintf("%03d", i))
+			}
+			synctest.Wait()
+			time.Sleep(time.Hour)
+			w.broken(why)
+			d = New(w, NewMemory(1<<20), copies, "x")
+			for i := range 100 {
+				if got, err := d.List(t.Context(), fmt.Sprintf("%03d", i)); err != nil || len(got) != 1 || got[0].Name != "file.txt" {
+					t.Fatalf("%d: %v %v", i, got, err)
+				}
+			}
+			if _, err := d.List(t.Context(), "elsewhere"); !errors.Is(err, why) {
+				t.Errorf("one that nobody knows: %v", err)
+			}
+			// Asking for the same again is no other request.
+			w.counts()
+			d.List(t.Context(), "099")
+			if c := w.counts(); c[0] != 0 {
+				t.Errorf("%v requests", c)
+			}
+			w.broken(nil)
+			w.put("001/second.txt", 5)
+			time.Sleep(time.Minute)
+			if got, err := d.List(t.Context(), "001"); err != nil || len(got) != 2 {
+				t.Errorf("when it is back: %v %v", got, err)
+			}
+			time.Sleep(time.Minute)
+		})
+	}
+}
+
+// TestALongCensusBehindTheScenes keeps nobody waiting, and begins no second one.
+func TestALongCensusBehindTheScenes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := folders(3)
+		w.long = time.Minute
+		d := New(w, NewMemory(1<<20), nil, "x")
+		if _, _, err := d.Index(t.Context(), 5*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Hour)
+		w.counts()
+		for range 5 {
+			began := time.Now()
+			if _, at, err := d.Index(t.Context(), time.Minute); err != nil || time.Since(began) > time.Second || time.Since(at) > fresh {
+				t.Errorf("after %v: as of %v ago, %v", time.Since(began), time.Since(at), err)
+			}
+			time.Sleep(fresh - time.Second)
+		}
+		if c := w.counts(); c[2] != 1 {
+			t.Errorf("%v requests", c)
+		}
+		// It fails, and that is nobody's trouble while the mark is the same.
+		time.Sleep(time.Hour)
+		w.noCensus = errors.New("HTTP 500")
+		for range 20 {
+			if _, _, err := d.Index(t.Context(), time.Minute); err != nil {
+				t.Error(err)
+			}
+			time.Sleep(fresh)
+		}
+		if c := w.counts(); c[2] > 3 {
+			t.Errorf("%v requests in 10 minutes", c)
+		}
+		time.Sleep(5 * time.Minute)
+	})
+}
+
+// TestACensusThatFails is not begun again and again.
+func TestACensusThatFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := folders(3)
+		w.long, w.noCensus = time.Minute, errors.New("HTTP 500")
+		d := New(w, NewMemory(1<<20), nil, "x")
+		for began := time.Now(); time.Since(began) < time.Hour; time.Sleep(5 * time.Second) {
+			d.Index(t.Context(), time.Minute)
+		}
+		if c := w.counts(); c[2] > 13 {
+			t.Errorf("%v requests in an hour", c)
+		}
+		time.Sleep(5 * time.Minute)
+	})
+}
+
+// TestTheIndexIsNotLost clears the copies while it is in memory. It is written once more before it leaves that.
+func TestTheIndexIsNotLost(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
+		t.Skip("deletes files: scripts/throwaway.sh runs it")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		copies, err := OpenCopies(t.TempDir(), 1<<30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := folders(3)
+		d := New(w, NewMemory(1<<20), copies, "x")
+		index(t, d)
+		synctest.Wait()
+		copies.Clear()
+		time.Sleep(2 * inMemory)
+		w.counts()
+		for range 2 {
+			d.Rest()
+			synctest.Wait()
+		}
+		if d.index.have != nil {
+			t.Error("it is in memory still")
+		}
+		index(t, d)
+		if c := w.counts(); c[2] != 0 {
+			t.Errorf("%v requests", c)
+		}
+		time.Sleep(time.Minute)
 	})
 }

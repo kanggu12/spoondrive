@@ -915,6 +915,12 @@ func TestHangingDisk(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	defer func() {
+		first.Close()
+		c.writing.Lock()
+		//lint:ignore SA2001 It only waits for those who write.
+		c.writing.Unlock()
+	}()
 	at := c.file(ident(first.listing("d06")))
 	for end := time.Now().Add(5 * time.Second); !c.Has(first.listing("d06")); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(end) {

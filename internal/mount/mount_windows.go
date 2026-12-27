@@ -601,6 +601,7 @@ func (l *letters) Release(_ string, fh uint64) int {
 	l.mu.Unlock()
 	if r != nil {
 		r.closed()
+		r.file.Done()
 	}
 	return 0
 }

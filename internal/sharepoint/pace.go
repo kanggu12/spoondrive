@@ -17,7 +17,8 @@ const (
 	burst  = 1200
 	steady = 4
 	// spared is how many of the burst are not for the contents of files. A folder that a person opens
-	// does not wait behind a program that reads thousands of them.
+	// does not wait behind a program that reads thousands of them. When a program that lists thousands of
+	// folders has used up those too, every second request is for a file.
 	spared = 200
 )
 
@@ -29,6 +30,8 @@ type pace struct {
 	at   time.Time
 	// most and each are burst and steady. Tests make them small.
 	most, each float64
+	// turns is when the next one for a file may go out that takes from what is spared.
+	turns time.Time
 	// seconds has the requests of the last 5 minutes, those of one second in each place, and since which of
 	// them is the newest.
 	seconds [within / time.Second]int
@@ -49,7 +52,17 @@ func (p *pace) turn(ctx context.Context, file bool) error {
 	}
 	p.left--
 	// Whoever comes later finds this one counted, and waits for longer.
-	wait := time.Duration((keep - p.left) / p.each * float64(time.Second))
+	until := func(left float64) time.Duration {
+		return time.Duration((left - p.left) / p.each * float64(time.Second))
+	}
+	wait := until(keep)
+	if file && wait > 0 {
+		if p.turns.Before(now) {
+			p.turns = now
+		}
+		wait = min(wait, max(until(0), p.turns.Sub(now)))
+		p.turns = p.turns.Add(time.Duration(2 / p.each * float64(time.Second)))
+	}
 	p.mu.Unlock()
 	if err := sleep(ctx, wait); err != nil {
 		p.mu.Lock()
@@ -93,6 +106,37 @@ func (p *pace) lately() (n int) {
 	return n
 }
 
-// Requests returns how many requests went to the server in the last 5 minutes, and how many Microsoft takes
-// from one person in that time.
-func (c *Server) Requests() (lately, most int) { return c.pace.lately(), allowed }
+// Allowance is how many requests may go out at once, and when that was so. More are added with the time.
+type Allowance struct {
+	Left float64
+	At   time.Time
+}
+
+// By returns how many it is at another time.
+func (a Allowance) By(at time.Time) float64 {
+	return min(burst, a.Left+max(0, at.Round(0).Sub(a.At.Round(0)).Seconds())*steady)
+}
+
+// Allowance returns how many requests may go out at once now.
+func (c *Server) Allowance() Allowance {
+	c.pace.mu.Lock()
+	defer c.pace.mu.Unlock()
+	now := time.Now()
+	return Allowance{Allowance{c.pace.left, c.pace.at}.By(now), now.Round(0)}
+}
+
+// Resume goes on where another run of this program was. Without it, one that starts again and again would send as
+// many requests each time as one may after a rest.
+func (c *Server) Resume(a Allowance) {
+	c.pace.mu.Lock()
+	defer c.pace.mu.Unlock()
+	now := time.Now()
+	// The clock may have been set back since, and nobody waits for longer than from nothing.
+	c.pace.left, c.pace.at = min(c.pace.left, max(0, a.By(now))), now
+}
+
+// Requests returns how many requests went to the server in the last 5 minutes, and how many this program
+// lets through in that time.
+func (c *Server) Requests() (lately, most int) {
+	return c.pace.lately(), burst + steady*int(within.Seconds())
+}

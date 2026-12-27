@@ -8,6 +8,29 @@ import (
 	"time"
 )
 
+// TestLittleRoom has parts that are more than a tenth of all there is. What comes is there at least until the
+// next one does.
+func TestLittleRoom(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
+		t.Skip("deletes files: scripts/throwaway.sh runs it")
+	}
+	c, err := OpenCopies(t.TempDir(), 5*(1000+tail))
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes := func() bool { return true }
+	for i := range 4 {
+		c.Put(fmt.Sprint("daily", i), "", make([]byte, 1000), yes)
+		c.Get(fmt.Sprint("daily", i))
+	}
+	for i := range 20 {
+		c.Put(fmt.Sprint("new", i), "", make([]byte, 1000), yes)
+		if !c.Has(fmt.Sprint("new", i)) {
+			t.Fatalf("number %d is not there", i)
+		}
+	}
+}
+
 // TestAWalkLeavesWhatPeopleUse has a program go through far more than there is room for. What was read more than
 // once before is still there after it, also when the service starts again in the middle.
 func TestAWalkLeavesWhatPeopleUse(t *testing.T) {

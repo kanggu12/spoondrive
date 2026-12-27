@@ -263,6 +263,7 @@ func (h *handle) Read(ctx context.Context, buf []byte, off int64) (fuse.ReadResu
 
 func (h *handle) Release(context.Context) syscall.Errno {
 	h.closed()
+	h.file.Done()
 	return 0
 }
 

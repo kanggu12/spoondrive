@@ -286,10 +286,20 @@ func (d *Drive) fetch(p string, f *folder) {
 		entries, err = d.remote.List(context.Background(), p)
 		at = time.Now().Round(0)
 	}
+	// What was there when the server was asked last is there still, as far as anybody knows.
+	var old []Entry
+	var since time.Time
+	known := false
+	if errors.Is(err, ErrSignedOut) || errors.Is(err, ErrOffline) {
+		old, since, known = d.index.before(p)
+	}
 	f.fill(entries)
-	f.err = err
 	d.mu.Lock()
-	f.at = at
+	if known = known && d.coming[p] == f && (d.folders[p] == nil || since.After(d.folders[p].at)); known {
+		f.fill(old)
+		err, at = nil, since
+	}
+	f.err, f.at = err, at
 	if d.coming[p] != f {
 		// The library was closed meanwhile. Whoever waits gets the answer, and nobody else.
 		d.mu.Unlock()
@@ -308,9 +318,12 @@ func (d *Drive) fetch(p string, f *folder) {
 			// What is on the disk says the same.
 			f.kept = have.kept
 		}
-		if indexed {
+		if indexed || known {
 			// The index is on the disk, and has this in it.
 			f.kept = at
+		}
+		if known {
+			f.missed = time.Now()
 		}
 		d.makeRoom()
 		d.folders[p] = f

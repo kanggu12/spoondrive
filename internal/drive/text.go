@@ -55,6 +55,7 @@ func (d *Drive) words(ctx context.Context, p string, e Entry) (string, bool, err
 	}
 	f := d.OpenAt(p, e, new(Seen))
 	f.quiet = true
+	defer f.Done()
 	words, more, err := text.Of(e.Name, within{ctx, f}, e.Size)
 	if err != nil {
 		return "", false, err
