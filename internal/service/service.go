@@ -420,7 +420,8 @@ func (s *service) status() Status {
 	for _, a := range s.config.Accounts {
 		state, wait := s.state(a.Host)
 		states[a.Host] = state
-		st.Accounts = append(st.Accounts, Account{Host: a.Host, Name: a.Name, Email: a.Email, State: state, Wait: int(wait.Seconds())})
+		lately, most := s.server(a.Host).Requests()
+		st.Accounts = append(st.Accounts, Account{Host: a.Host, Name: a.Name, Email: a.Email, State: state, Wait: int(wait.Seconds()), Requests: lately, Allowed: most})
 	}
 	for _, l := range s.config.On {
 		// Programs that read this want a list of files, also an empty one.

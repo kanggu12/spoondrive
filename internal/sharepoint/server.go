@@ -60,6 +60,8 @@ type Server struct {
 	// Help is called when a program wants something and the sign-in has ended. It gets a new one if it
 	// can, and closes the channel when that is over. Without a channel there is nothing to wait for.
 	Help func() <-chan struct{}
+	// pace keeps all requests together below what Microsoft takes from one person.
+	pace *pace
 	// slots has room for atOnce requests, and reads for those of them that are for files.
 	slots, reads chan struct{}
 	// asking lets one at a time find out whether the sign-in still works, and answer is what the last
@@ -127,6 +129,7 @@ func NewServer(host string, s *Sessions, version string) *Server {
 		sessions: s,
 		// The form Microsoft asks for: traffic that says what it is comes before traffic that does not.
 		agent:   "NONISV|spoondrive|spoondrive/" + version,
+		pace:    newPace(),
 		slots:   make(chan struct{}, atOnce),
 		reads:   make(chan struct{}, reading),
 		asking:  make(chan struct{}, 1),
@@ -254,7 +257,7 @@ func (c *Server) repeat(ctx context.Context, method, target string, header map[s
 	var last error
 	var pause time.Duration
 	for try := range most {
-		if err := errors.Join(sleep(ctx, pause), c.waitForQuiet(ctx)); err != nil {
+		if err := errors.Join(sleep(ctx, pause), c.pace.turn(ctx, want != nil), c.waitForQuiet(ctx)); err != nil {
 			return nil, err
 		}
 		// The connection may be good again. Half a second, then a second, and so on.
@@ -606,7 +609,7 @@ func (c *Server) signedIn(ctx context.Context, web string) (bool, error) {
 	in := false
 	// The site first. It may be closed to this person by now, and the search is open to everyone.
 	for _, q := range []string{web + "/_api/web/currentuser?$select=Title", "/_api/search/query?querytext='a'&rowlimit=1"} {
-		if err := c.waitForQuiet(ctx); err != nil {
+		if err := errors.Join(c.pace.turn(ctx, false), c.waitForQuiet(ctx)); err != nil {
 			return false, err
 		}
 		got, err := c.once(ctx, http.MethodGet, q, map[string]string{"Accept": asJSON}, "", nil)

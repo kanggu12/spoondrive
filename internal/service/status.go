@@ -54,6 +54,10 @@ type Account struct {
 	State string `json:"state"`
 	// Wait is how many seconds the server wants no requests, when the state is Resting.
 	Wait int `json:"wait,omitempty"`
+	// Requests is how many went to the server in the last 5 minutes, and Allowed how many Microsoft takes from
+	// one person in that time.
+	Requests int `json:"requests"`
+	Allowed  int `json:"requests_allowed"`
 }
 
 // Library is a library in the folder.

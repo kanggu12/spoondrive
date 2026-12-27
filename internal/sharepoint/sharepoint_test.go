@@ -776,3 +776,76 @@ func TestManyRefusalsAndNoAnswer(t *testing.T) {
 		t.Errorf("20 reads waited for %s", took)
 	}
 }
+
+// TestThePaceStaysBelowTheLimit holds the numbers against each other: whatever programs do, no 5 minutes have
+// more requests than four fifths of what Microsoft takes.
+func TestThePaceStaysBelowTheLimit(t *testing.T) {
+	if most := burst + steady*int(within.Seconds()); most > allowed*4/5 {
+		t.Errorf("%d requests in 5 minutes", most)
+	}
+}
+
+// TestManyRequestsGoOneByOne has a program that reads without a pause, and a person who opens a folder meanwhile.
+func TestManyRequestsGoOneByOne(t *testing.T) {
+	fake, server, _ := start(t)
+	// Every request is its own, and none of them comes out of memory.
+	server.pace = &pace{left: 30, at: time.Now(), most: 30, each: 40}
+	files := server.Files("/sites/finance/Shared Documents", "/sites/finance")
+	fake.Counts()
+	began := time.Now()
+	var wait sync.WaitGroup
+	next := make(chan int)
+	for range 8 {
+		wait.Go(func() {
+			for i := range next {
+				if _, _, err := files.Read(context.Background(), "2026 budget.xlsx", int64(i)<<10, 1<<10); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	var longest time.Duration
+	wait.Go(func() {
+		for range 4 {
+			time.Sleep(200 * time.Millisecond)
+			asked := time.Now()
+			if _, err := files.List(context.Background(), "Quarter 3"); err != nil {
+				t.Error(err)
+			}
+			longest = max(longest, time.Since(asked))
+		}
+	})
+	const many = 65
+	for i := range many {
+		next <- i
+	}
+	close(next)
+	wait.Wait()
+	// 25 at once, since 5 are spared, and the other 40 at 40 a second.
+	if took := time.Since(began); took < 900*time.Millisecond || took > 3*time.Second {
+		t.Errorf("%d requests took %v", many, took)
+	}
+	if longest > 150*time.Millisecond {
+		t.Errorf("a folder waited %v behind the files", longest)
+	}
+	if lately, _ := server.Requests(); lately != many+4 {
+		t.Errorf("%d requests counted", lately)
+	}
+}
+
+// TestOldRequestsAreForgotten counts over 5 minutes, and over a clock that is set.
+func TestOldRequestsAreForgotten(t *testing.T) {
+	p := newPace()
+	now := time.Now()
+	for i := range 600 {
+		p.count(now.Add(time.Duration(i-599) * time.Second))
+	}
+	if n := p.lately(); n < 298 || n > 300 {
+		t.Errorf("one a second for 10 minutes: %d in the last 5", n)
+	}
+	p.count(now.Add(time.Hour))
+	p.count(now)
+	if n := p.lately(); n != 1 {
+		t.Errorf("after the clock was set back: %d", n)
+	}
+}
