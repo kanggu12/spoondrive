@@ -8,7 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -239,5 +242,206 @@ func TestTheEndOfAnOffset(t *testing.T) {
 	}
 	if _, err := s.read(t.Context(), "Finance/Reports/2025.pdf", "", 0, 0); err == nil || errors.Is(err, drive.ErrNotFound) {
 		t.Error(err)
+	}
+}
+
+// TestAllThatTheSearchFinds goes through more results than one answer of SharePoint has, from one server and from two.
+// Those that are in no place that was asked for take a number and nothing else.
+func TestAllThatTheSearchFinds(t *testing.T) {
+	s, fakes := town(t)
+	for i, fake := range fakes {
+		for j := range 600 {
+			// The same words as often in many files, so that the order is one of the server alone.
+			fake.Put(fmt.Sprintf("/sites/finance/Reports/%03d.txt", j), fakepoint.File{Data: []byte(strings.Repeat("anchor ", 1+(j+i)%3)), Modified: time.Now()})
+			if j%2 == 0 {
+				fake.Put(fmt.Sprintf("/sites/finance/Elsewhere/%03d.txt", j), fakepoint.File{Data: []byte("anchor anchor"), Modified: time.Now()})
+			}
+		}
+	}
+	all := func(words, in string, max int) (paths map[string]bool, asked int) {
+		t.Helper()
+		paths = map[string]bool{}
+		for offset := 0; ; asked++ {
+			var f Files
+			at := "/api/search?" + url.Values{"words": {words}, "in": {in}, "limit": {fmt.Sprint(max)}, "offset": {fmt.Sprint(offset)}}.Encode()
+			if code := get(t, s, at, &f); code != 200 || asked > 50 {
+				t.Fatalf("%d %+v", code, f.Gaps)
+			}
+			for _, one := range f.Files {
+				if paths[one.Path] {
+					t.Errorf("%s comes twice", one.Path)
+				}
+				paths[one.Path] = true
+			}
+			if f.Next == 0 {
+				return paths, asked
+			}
+			if f.Next <= offset {
+				t.Fatalf("after %d comes %d", offset, f.Next)
+			}
+			offset = f.Next
+		}
+	}
+	for _, max := range []int{70, 500, 5000} {
+		if got, _ := all("anchor", "Finance/Reports", max); len(got) != 600 {
+			t.Errorf("%d at a time: %d of 600", max, len(got))
+		}
+		if got, _ := all("anchor", "", max); len(got) != 1200 {
+			t.Errorf("%d at a time: %d of 1200", max, len(got))
+		}
+	}
+	// Somebody can write a query that leads elsewhere. The numbers of what is there are passed over.
+	elsewhere := `anchor) path:"` + s.config.On[0].Host + `/sites/finance/Elsewhere" (anchor`
+	for in, want := range map[string]int{"Finance/Reports": 600, "": 1200} {
+		if got, _ := all(elsewhere, in, 100); len(got) != want {
+			t.Errorf("in %q beside others: %d of %d", in, len(got), want)
+		}
+	}
+	var r Refusal
+	if code := get(t, s, "/api/search?words=anchor&offset=5000", &r); code != 422 || !strings.HasPrefix(r.Text, "only the best 5000 are there") {
+		t.Errorf("%d %+v", code, r)
+	}
+	if code := get(t, s, "/api/search?words=anchor&types=folder", &r); code != 400 {
+		t.Errorf("folders: %d %+v", code, r)
+	}
+	var f Files
+	if code := get(t, s, "/api/search?words=anchor&types=file", &f); code != 200 || f.Total != 1200 {
+		t.Errorf("any file: %d %d", code, f.Total)
+	}
+}
+
+// TestWithoutOneServer has somebody signed out of one of two on purpose. Answers say what they do not have.
+func TestWithoutOneServer(t *testing.T) {
+	s, _ := town(t)
+	if err := s.sessions.Save(s.config.On[2].Host, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []string{"/api/files?words=harbour", "/api/count", "/api/search?words=harbour", "/api/folder"} {
+		var f struct{ Gaps []Gap }
+		if code := get(t, s, at, &f); code != 200 || len(f.Gaps) != 2 || f.Gaps[0].Library != "Sister/Documents" || f.Gaps[0].Why != "signed out" {
+			t.Errorf("%s: %d %+v", at, code, f)
+		}
+	}
+	// By library it stays, also when only one of them is left.
+	s.config.On = slices.Delete(s.config.On, 0, 1)
+	var c Counts
+	if code := get(t, s, "/api/count?by=folder&words=txt", &c); code != 200 || len(c.Groups) != 1 || c.Groups[0].Name != "Finance/Reports" {
+		t.Errorf("%d %+v", code, c)
+	}
+	if err := s.sessions.Save(s.config.On[0].Host, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []string{"/api/files", "/api/count", "/api/search?words=x", "/api/folder", "/api/folder?in=Finance/Reports", "/api/text?path=Finance/Reports/a.txt"} {
+		var r Refusal
+		if code := get(t, s, at, &r); code != 401 || r.Kind != "sign-in" {
+			t.Errorf("%s: %d %+v", at, code, r)
+		}
+	}
+}
+
+func TestCounts(t *testing.T) {
+	s, fakes := town(t)
+	for i := range 1003 {
+		fakes[0].Put(fmt.Sprintf("/sites/finance/Reports/deep/%d/file.x%d", i%7, i), fakepoint.File{Data: []byte("x"), Modified: time.Now()})
+	}
+	for at, want := range map[string]string{
+		// 7 folders with files and the library itself. What is above the 7 has only folders in it.
+		"/api/count?in=Finance/Reports":                       "1007 files in 8, 0 groups and 0 more",
+		"/api/count?in=Finance/Reports&by=type":               "1007 files in 8, 1000 groups and 5 more",
+		"/api/count?in=Finance/Reports&types=x1,x2,x8":        "3 files in 2, 0 groups and 0 more",
+		"/api/count?in=Finance/Reports&types=folder":          "0 files in 8, 0 groups and 0 more",
+		"/api/count?in=Finance/Reports&words=elephant":        "0 files in 0, 0 groups and 0 more",
+		"/api/count?in=Finance/Reports/deep&types=x3&by=type": "1 files in 1, 1 groups and 0 more",
+	} {
+		var c Counts
+		code := get(t, s, at, &c)
+		if got := fmt.Sprintf("%d files in %d, %d groups and %d more", c.Files, c.Folders, len(c.Groups), c.More); code != 200 || got != want {
+			t.Errorf("%s: %d %s", at, code, got)
+		}
+	}
+	// What the library is called counts like a folder above its files.
+	var f Files
+	if get(t, s, "/api/files?words=finance+x777", &f); f.Total != 1 {
+		t.Errorf("%d files with the name of the library: %+v", f.Total, f.Files)
+	}
+	var r Refusal
+	if code := get(t, s, "/api/files?in=finance/reports/deep/1/FILE.x1", &r); code != 422 || r.Text != "Finance/Reports/deep/1/FILE.x1 is a file" {
+		t.Errorf("%d %+v", code, r)
+	}
+}
+
+// TestPassages asks for what a document says about something.
+func TestPassages(t *testing.T) {
+	s, fakes := town(t)
+	var long strings.Builder
+	for i := range 400 {
+		fmt.Fprintf(&long, "Paragraph %d is about the harbour. %s\n", i, strings.Repeat("It goes on for a while. ", 20))
+	}
+	fakes[0].Put("/sites/finance/Reports/long.txt", fakepoint.File{Data: []byte(long.String()), Modified: time.Now()})
+	const at = "/api/text?path=Finance/Reports/long.txt&"
+	var x Text
+	if code := get(t, s, at+"about=harbour", &x); code != 200 || len(x.Passages) == 0 || x.Len() > aboutText || x.Len() < aboutText/2 {
+		t.Errorf("%d, %d bytes in %d", code, x.Len(), len(x.Passages))
+	}
+	if get(t, s, at+"about=harbour&limit=100000", &x); x.Len() < 90_000 {
+		t.Errorf("%d bytes", x.Len())
+	}
+	// Whoever has less room takes a part, and that is one of whole letters.
+	for _, n := range []int{0, 1, 5000, 1 << 20} {
+		if short := x.First(n).(Text); short.Len() > max(n, 1) || short.Len() < min(n, x.Len())*4/5 {
+			t.Errorf("%d bytes of %d", short.Len(), n)
+		}
+	}
+	x = Text{}
+	if code := get(t, s, at+"about=elephant", &x); code != 200 || x.Passages == nil || len(x.Passages) != 0 {
+		t.Errorf("about nothing: %d %+v", code, x)
+	}
+	var r Refusal
+	if code := get(t, s, at+"about=harbour&offset=10", &r); code != 400 {
+		t.Errorf("%d %+v", code, r)
+	}
+}
+
+// TestRequestsAreRemembered starts the service again. It may send as many as it could before, and some for the time since.
+func TestRequestsAreRemembered(t *testing.T) {
+	s, _ := town(t)
+	host := s.config.On[0].Host
+	c := s.server(host)
+	full := c.Allowance().Left
+	s.note(true)
+	if _, err := os.Stat(s.places.Requests()); err == nil {
+		t.Error("it is written down before there was a request")
+	}
+	c.Resume(sharepoint.Allowance{Left: 200, At: time.Now()})
+	s.note(false)
+	again := func(at time.Duration) float64 {
+		if at != 0 {
+			was := s.left[host]
+			was.At = was.At.Add(-at)
+			data, _ := json.Marshal(map[string]sharepoint.Allowance{host: was})
+			if err := os.WriteFile(s.places.Requests(), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		next := &service{places: s.places, sessions: s.sessions, servers: map[string]*sharepoint.Server{}}
+		return next.server(host).Allowance().Left
+	}
+	if left := again(0); left < 200 || left > 210 {
+		t.Errorf("%v at once after a restart", left)
+	}
+	if left := again(time.Minute); left < 440 || left > 450 {
+		t.Errorf("%v at once after a minute", left)
+	}
+	if left := again(-time.Hour); left < 200 || left > 210 {
+		t.Errorf("%v at once with the clock set back", left)
+	}
+	if left := again(time.Hour); left != full {
+		t.Errorf("%v at once after an hour", left)
+	}
+	if err := os.WriteFile(s.places.Requests(), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if left := again(0); left != full {
+		t.Errorf("%v at once with a damaged file", left)
 	}
 }

@@ -245,6 +245,7 @@ fail if the broken mount were the volume itself.
 | `~/.local/state/spoondrive/browser` | the browser profile. On WSL it is `%LOCALAPPDATA%\spoondrive\browser` on Windows, and for the Chromium snap of Ubuntu `~/snap/chromium/common/spoondrive` |
 | `~/.local/state/spoondrive/libraries.json` | the last list of libraries |
 | `~/.local/state/spoondrive/renewal.json` | when the drive signed in by itself, and when it asked somebody, so that the limits hold after a restart. The sign-in is in it as a checksum only |
+| `~/.local/state/spoondrive/requests.json` | how many requests may go to a server at once, so that the limit holds after a restart |
 | `~/.local/state/spoondrive/given` | a checksum of the sign-in that `run --sign-in` used last, and its server |
 | `~/.local/state/spoondrive/log` | the log, up to 2 MB |
 | `~/.local/state/spoondrive/*lock` | locks, so that two commands do not write at the same time, two services do not run and the browser profile is open only once |

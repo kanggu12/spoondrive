@@ -60,6 +60,9 @@ func (p Places) Browser() string { return filepath.Join(p.State, browser) }
 // Renewal is what the service remembers about its own sign-ins, so that a restart does not begin them anew.
 func (p Places) Renewal() string { return filepath.Join(p.State, "renewal.json") }
 
+// Requests is how many requests may still go out at once.
+func (p Places) Requests() string { return filepath.Join(p.State, "requests.json") }
+
 // Window is locked by whoever has the browser of the sign-in open, because its profile serves one at a time.
 func (p Places) Window() string { return filepath.Join(p.State, "window.lock") }
 

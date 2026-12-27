@@ -93,7 +93,9 @@ type Counts struct {
 	Folders int     `json:"folders"`
 	Bytes   int64   `json:"bytes"`
 	Groups  []Group `json:"groups,omitempty"`
-	Gaps    []Gap   `json:"gaps,omitempty"`
+	// More is how many groups are left out, the smallest ones or the oldest.
+	More int   `json:"more_groups,omitempty"`
+	Gaps []Gap `json:"gaps,omitempty"`
 }
 
 // Text is an answer with the words of a document.
@@ -105,16 +107,34 @@ type Text struct {
 	Text   string `json:"text,omitempty"`
 	Next   int    `json:"next,omitempty"`
 	// Passages are there in place of the text for somebody who asked about something.
-	Passages []text.Passage `json:"passages,omitempty"`
+	Passages []text.Passage `json:"passages,omitzero"`
 	// Cut is a document with more words than are taken out.
 	Cut bool `json:"cut,omitempty"`
 }
 
 // Len and First are for those who cannot take a long answer.
-func (t Text) Len() int { return len(t.Text) }
+func (t Text) Len() int {
+	n := len(t.Text)
+	for _, p := range t.Passages {
+		n += len(p.Text)
+	}
+	return n
+}
 
 // First returns the answer with the first n bytes of its text only.
 func (t Text) First(n int) any {
+	for i, p := range t.Passages {
+		if n < len(p.Text) {
+			t.Passages = slices.Clone(t.Passages[:i+1])
+			if p.Text = p.Text[:text.Break(p.Text, 0, n)]; n > 0 {
+				t.Passages[i] = p
+			} else {
+				t.Passages = t.Passages[:i]
+			}
+			break
+		}
+		n -= len(p.Text)
+	}
 	if n < len(t.Text) {
 		n = text.Break(t.Text, 0, n)
 		t.Text, t.Next = t.Text[:n], t.Offset+n
@@ -141,7 +161,7 @@ func usage(format string, args ...any) error {
 	return &Refusal{Text: fmt.Sprintf(format, args...), Kind: "usage"}
 }
 
-// target is a library, or a folder or a file in it.
+// target is a library, or a folder or a file in it. It has no drive when nobody is signed in to its server.
 type target struct {
 	config.Library
 	drive *drive.Drive
@@ -156,17 +176,16 @@ func (t target) name(p string) string {
 	return t.Name + "/" + p
 }
 
-// on returns the libraries that are on and that somebody is signed in to.
+// on returns the libraries that are on.
 func (s *service) on() (all []target, folder string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, l := range s.config.On {
+		t := target{l, s.drives[l.ID()], ""}
 		if _, err := s.sessions.Cookie(l.Host); errors.Is(err, sharepoint.ErrNoSession) {
-			continue
+			t.drive = nil
 		}
-		if d := s.drives[l.ID()]; d != nil {
-			all = append(all, target{l, d, ""})
-		}
+		all = append(all, t)
 	}
 	return all, s.config.Folder
 }
@@ -272,6 +291,10 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 	got := make([]one, len(all))
 	var each sync.WaitGroup
 	for i, t := range all {
+		if t.drive == nil {
+			got[i].err = drive.ErrSignedOut
+			continue
+		}
 		each.Go(func() { got[i].index, got[i].at, got[i].err = t.drive.Index(ctx, wait) })
 	}
 	each.Wait()
@@ -288,11 +311,11 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 			// The path is one that somebody typed.
 			p, there := g.index.Folder(t.path)
 			if !there {
-				err = notThere(t)
-				if len(all) == 1 {
-					return nil, nil, err
+				// Only one library has a path, and then it is the only one.
+				if g.index.Has(t.path) {
+					return nil, nil, isFile(t)
 				}
-				continue
+				return nil, nil, notThere(t)
 			}
 			t.path = p
 			have = append(have, indexed{t, g.index})
@@ -319,6 +342,15 @@ const Unfinished = "still reading the names"
 
 func notThere(t target) error {
 	return &Refusal{Text: fmt.Sprintf("there is no %q in %s", t.path, t.Name), Kind: "failed", err: drive.ErrNotFound}
+}
+
+func isFile(t target) error {
+	return &Refusal{Text: t.name(t.path) + " is a file", Kind: "failed", err: drive.ErrNotFolder}
+}
+
+// Pending says whether more of a library may be there in a moment.
+func (g Gap) Pending() bool {
+	return g.Why == Unfinished || g.Why == drive.ErrNoAnswer.Error() || g.Why == drive.ErrMaking.Error()
 }
 
 // question is what somebody asks for, out of the parameters of a request.
@@ -419,7 +451,7 @@ func (s *service) find(ctx context.Context, q question) (Files, error) {
 		rows = rows[:min(most, len(rows))]
 	}
 	for i, x := range have {
-		q.Query.In = x.path
+		q.Query.In, q.Under = x.path, x.Name
 		x.Find(q.Query, func(h drive.Hit) bool {
 			out.Total++
 			if rows = append(rows, row{h, i}); len(rows) >= 2*most+1000 {
@@ -452,13 +484,24 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 		return Files{}, err
 	}
 	var files []File
+	var gaps []Gap
 	if len(all) != 1 || strings.TrimSpace(q.in) == "" {
 		// Above the libraries there is nothing but them.
 		for _, t := range all {
+			if t.drive == nil {
+				gaps = append(gaps, Gap{Library: t.Name, Why: drive.ErrSignedOut.Error()})
+				continue
+			}
 			files = append(files, File{Path: t.Name, Type: "folder"})
+		}
+		if len(files) == 0 {
+			return Files{}, drive.ErrSignedOut
 		}
 	} else {
 		t := all[0]
+		if t.drive == nil {
+			return Files{}, drive.ErrSignedOut
+		}
 		p, e, err := t.drive.Named(ctx, t.path)
 		if errors.Is(err, drive.ErrNotFound) {
 			return Files{}, notThere(t)
@@ -467,7 +510,8 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 			return Files{}, err
 		}
 		if !e.Folder {
-			return Files{}, &Refusal{Text: t.name(p) + " is a file", Kind: "failed", err: drive.ErrNotFolder}
+			t.path = p
+			return Files{}, isFile(t)
 		}
 		entries, err := t.drive.Latest(ctx, p)
 		if err != nil {
@@ -486,7 +530,7 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 		}
 		return strings.Compare(drive.Fold(a.Path), drive.Fold(b.Path))
 	})
-	out := Files{Folder: s.folder.Folder(), Total: len(files), Offset: q.offset}
+	out := Files{Folder: s.folder.Folder(), Total: len(files), Offset: q.offset, Gaps: gaps}
 	out.Files = append([]File{}, files[min(q.offset, len(files)):min(q.offset+q.max, len(files))]...)
 	if end := q.offset + len(out.Files); end < out.Total && len(out.Files) > 0 {
 		out.Next = end
@@ -509,12 +553,22 @@ func (s *service) count(ctx context.Context, q question) (Counts, error) {
 	}
 	out := Counts{Gaps: gaps}
 	groups := map[string]*Group{}
+	// Folders are what is counted for somebody who asks for them, and else those that the files are in.
+	folders := slices.Contains(q.Kinds, "folder")
 	for _, x := range have {
-		q.Query.In = x.path
+		q.Query.In, q.Under = x.path, x.Name
+		in := "/"
 		x.Find(q.Query, func(h drive.Hit) bool {
 			if h.Folder {
-				out.Folders++
+				if folders {
+					out.Folders++
+				}
 				return true
+			}
+			// What is in one folder comes together.
+			if at := path.Dir(h.Path); at != in && !folders {
+				out.Folders++
+				in = at
 			}
 			out.Files++
 			out.Bytes += h.Size
@@ -527,7 +581,7 @@ func (s *service) count(ctx context.Context, q question) (Counts, error) {
 			case "folder":
 				name = x.name(x.path)
 				// Above the libraries it is by library.
-				if len(have) == 1 {
+				if len(all) == 1 {
 					rest := strings.TrimPrefix(strings.TrimPrefix(h.Path, x.path), "/")
 					if first, _, deeper := strings.Cut(rest, "/"); deeper {
 						name += "/" + first
@@ -557,7 +611,9 @@ func (s *service) count(ctx context.Context, q question) (Counts, error) {
 		}
 		return cmp.Or(b.Files-a.Files, strings.Compare(a.Name, b.Name))
 	})
-	out.Groups = out.Groups[:min(mostGroups, len(out.Groups))]
+	if out.More = max(0, len(out.Groups)-mostGroups); out.More > 0 {
+		out.Groups = out.Groups[:mostGroups]
+	}
 	return out, nil
 }
 
@@ -566,13 +622,19 @@ func (s *service) read(ctx context.Context, place, about string, offset, most in
 	if strings.TrimSpace(place) == "" {
 		return Text{}, usage("path is empty")
 	}
+	if about = strings.TrimSpace(about); about != "" && offset > 0 {
+		return Text{}, usage("offset does not go with about. Each passage says where it is")
+	}
 	all, err := s.targets(place)
 	if err != nil {
 		return Text{}, err
 	}
 	t := all[0]
-	if len(all) > 1 || t.path == "" {
+	switch {
+	case len(all) > 1 || t.path == "":
 		return Text{}, &Refusal{Text: place + " is a folder", Kind: "failed", err: drive.ErrNotFile}
+	case t.drive == nil:
+		return Text{}, drive.ErrSignedOut
 	}
 	p, e, err := t.drive.Named(ctx, t.path)
 	if err == nil && e.Folder {
@@ -593,8 +655,9 @@ func (s *service) read(ctx context.Context, place, about string, offset, most in
 		return Text{}, err
 	}
 	out := Text{File: file(t.name(p), e), Length: len(words), Cut: more}
-	if strings.TrimSpace(about) != "" {
-		out.Passages = text.Passages(words, about, min(cmp.Or(most, aboutText), text.Most))
+	if about != "" {
+		// An empty list says that nothing is about it.
+		out.Passages = append([]text.Passage{}, text.Passages(words, about, min(cmp.Or(most, aboutText), text.Most))...)
 		return out, nil
 	}
 	// Into the middle of a letter only somebody comes who made up the number.
@@ -606,14 +669,28 @@ func (s *service) read(ctx context.Context, place, about string, offset, most in
 	return out.First(cmp.Or(most, ofText)).(Text), nil
 }
 
+const (
+	// mostFound is how many results of the search one answer has at most, which is how many SharePoint sends.
+	mostFound = 500
+	// mostMixed is how many there are of several servers together, or of more libraries than fit into a request.
+	// For the last of them all before it have to be asked for again.
+	mostMixed = 5000
+)
+
 // roomForPaths is how long the folders in one request to the search may be together, as they stand in it. The
 // server takes no address that is much longer.
 const roomForPaths = 2500
 
 // search answers in which files some words are, also inside. SharePoint has read them all, and this asks it.
 func (s *service) search(ctx context.Context, q question) (Files, error) {
-	if len(q.Words) == 0 {
+	switch {
+	case len(q.Words) == 0:
 		return Files{}, usage("words is empty")
+	case slices.Contains(q.Kinds, "folder"):
+		return Files{}, usage("the search in files finds no folders")
+	case slices.Contains(q.Kinds, "file"):
+		// They all are.
+		q.Kinds = nil
 	}
 	all, err := s.targets(q.in)
 	if err != nil {
@@ -630,7 +707,12 @@ func (s *service) search(ctx context.Context, q question) (Files, error) {
 		err   error
 	}
 	var parts []*part
+	var gaps []Gap
 	for _, t := range all {
+		if t.drive == nil {
+			gaps = append(gaps, Gap{Library: t.Name, Why: drive.ErrSignedOut.Error()})
+			continue
+		}
 		root := t.Root
 		if t.path != "" {
 			p, _, err := t.drive.Named(ctx, t.path)
@@ -651,32 +733,39 @@ func (s *service) search(ctx context.Context, q question) (Files, error) {
 		p := parts[at]
 		p.of, p.roots, p.size = append(p.of, t), append(p.roots, root), p.size+size
 	}
-	from, most := q.offset, min(q.max, 500)
+	if len(parts) == 0 {
+		return Files{}, drive.ErrSignedOut
+	}
+	// ask gets the results of a part from one number to another.
+	ask := func(p *part, server *sharepoint.Server, from, to int) {
+		for from < to && p.err == nil {
+			var some []sharepoint.Result
+			some, p.total, p.err = server.Search(ctx, strings.Join(q.Words, " "), p.roots, q.Kinds, from, to-from)
+			p.found = append(p.found, some...)
+			if from += len(some); len(some) == 0 || from >= p.total {
+				return
+			}
+		}
+	}
+	from, to := q.offset, q.offset+min(q.max, mostFound)
 	if len(parts) > 1 {
 		// Which of them the next ones are in shows only when all are here.
-		from, most = 0, min(q.offset+q.max, 500)
+		if from, to = 0, min(to, mostMixed); q.offset >= mostMixed {
+			return Files{}, &Refusal{Text: fmt.Sprintf("only the best %d are there from several places together. One place in \"in\", or more words, brings the others", mostMixed), Kind: "failed"}
+		}
 	}
 	var each sync.WaitGroup
 	for _, p := range parts {
 		s.mu.Lock()
 		server := s.server(p.host)
 		s.mu.Unlock()
-		each.Go(func() {
-			p.found, p.total, p.err = server.Search(ctx, strings.Join(q.Words, " "), p.roots, q.Kinds, from, most)
-		})
+		each.Go(func() { ask(p, server, from, to) })
 	}
 	each.Wait()
-	out := Files{Folder: s.folder.Folder(), Offset: q.offset, Files: []File{}}
-	// Two servers can have the same paths.
-	type result struct {
-		sharepoint.Result
-		host string
-	}
-	var results []result
-	failed := 0
+	out := Files{Folder: s.folder.Folder(), Offset: q.offset, Files: []File{}, Gaps: gaps}
+	var good []*part
 	for _, p := range parts {
 		if p.err != nil {
-			failed++
 			err = p.err
 			for _, t := range p.of {
 				out.Gaps = append(out.Gaps, Gap{Library: t.Name, Why: p.err.Error()})
@@ -684,29 +773,43 @@ func (s *service) search(ctx context.Context, q question) (Files, error) {
 			continue
 		}
 		out.Total += p.total
-		for _, r := range p.found {
-			results = append(results, result{r, p.host})
-		}
+		good = append(good, p)
 	}
-	if failed == len(parts) {
+	if len(good) == 0 {
 		return Files{}, err
 	}
+	// Always the best of those that are the first of their part. In this way the order is the same however many
+	// of each are here.
+	at := q.offset
 	if len(parts) > 1 {
-		slices.SortStableFunc(results, func(a, b result) int { return cmp.Compare(b.Rank, a.Rank) })
-		results = results[min(q.offset, len(results)):]
+		at = 0
 	}
-	results = results[:min(q.max, len(results))]
-	for _, r := range results {
-		for _, t := range all {
-			if rest, in := below(r.Path, t.Root); in && rest != "" && t.Host == r.host {
+	seen := at
+	for ; seen < to; seen++ {
+		var best *part
+		for _, p := range good {
+			if len(p.found) > 0 && (best == nil || p.found[0].Rank > best.found[0].Rank) {
+				best = p
+			}
+		}
+		if best == nil {
+			break
+		}
+		r := best.found[0]
+		best.found = best.found[1:]
+		if seen < q.offset || r.Path == "" {
+			continue
+		}
+		for _, t := range best.of {
+			if rest, in := below(r.Path, t.Root); in && rest != "" {
 				out.Files = append(out.Files, File{Path: t.name(rest), Type: drive.Entry{Name: path.Base(rest)}.Kind(), Size: r.Size, Modified: r.Modified, Summary: r.Summary})
 				break
 			}
 		}
 	}
-	// It goes on behind those of the server, also when one of them was left out here.
-	if end := q.offset + len(results); end < out.Total && len(results) > 0 {
-		out.Next = end
+	// The server counts those too that were left out here.
+	if seen > q.offset && seen < out.Total {
+		out.Next = seen
 	}
 	return out, nil
 }

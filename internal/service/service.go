@@ -68,6 +68,8 @@ type service struct {
 	config  config.Config
 	up      bool // after the settings were read for the first time
 	servers map[string]*sharepoint.Server
+	// left is what the file says about how many requests may go out, or nil before it was read.
+	left map[string]sharepoint.Allowance
 	// drives has those that were on since the start. The ones that are off are closed.
 	drives map[string]*drive.Drive
 	// states are those that the log has already told about.
@@ -184,6 +186,11 @@ func run(ctx context.Context, p place.Places, log *Log, o Options) error {
 	s := &service{places: p, log: log, missing: o.Missing, routes: o.Routes, settings: o.Settings, ask: o.Ask, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, memory: drive.NewMemory(memory), stop: stop,
 		servers: map[string]*sharepoint.Server{}, drives: map[string]*drive.Drive{}, states: map[string]string{}, probed: map[string]time.Time{},
 		again: o.Again, agains: map[string]*again{}, ctx: ctx}
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.note(true)
+	}()
 	// A browser that is signing in ends in order, and a notification does not stay behind.
 	defer s.settled()
 	defer stop()
@@ -343,6 +350,7 @@ func (s *service) server(host string) *sharepoint.Server {
 	if s.servers[host] == nil {
 		c := sharepoint.NewServer(host, s.sessions, version.Version)
 		c.Help = func() <-chan struct{} { return s.help(host) }
+		s.resume(host, c)
 		s.servers[host] = c
 	}
 	return s.servers[host]
@@ -371,6 +379,7 @@ func (s *service) watch(ctx context.Context) {
 		d.Rest()
 	}
 	s.memory.Rest()
+	s.note(false)
 	for host, c := range s.servers {
 		state, wait := s.state(host)
 		// Nobody may be reading, and then nothing else would find out that it is back, or that a sign-in

@@ -1,0 +1,56 @@
+package service
+
+import (
+	"encoding/json"
+	"maps"
+	"os"
+
+	"github.com/kanggu12/spoondrive/internal/place"
+	"github.com/kanggu12/spoondrive/internal/sharepoint"
+)
+
+// A service that starts anew has not forgotten how many requests the one before sent: Microsoft has not either.
+
+// spent is how many requests have to go out before the disk hears of it.
+const spent = 100
+
+// resume lets a server go on with what an earlier service left of the requests that may go out at once. mu is held.
+func (s *service) resume(host string, c *sharepoint.Server) {
+	if s.left == nil {
+		s.left = map[string]sharepoint.Allowance{}
+		// A file that says nothing is as good as none.
+		if data, err := os.ReadFile(s.places.Requests()); err == nil {
+			_ = json.Unmarshal(data, &s.left)
+		}
+	}
+	if was, there := s.left[host]; there {
+		c.Resume(was)
+	}
+}
+
+// note writes down how many requests may go out at once, when that has changed by much or in any case. mu is held.
+func (s *service) note(always bool) {
+	now := maps.Clone(s.left)
+	if now == nil {
+		now = map[string]sharepoint.Allowance{}
+	}
+	changed := false
+	for host, c := range s.servers {
+		a := c.Allowance()
+		if was := now[host].By(a.At); a.Left < was-spent || always && a.Left < was {
+			changed = true
+			now[host] = a
+		}
+	}
+	if !changed {
+		return
+	}
+	data, err := json.Marshal(now)
+	if err == nil {
+		err = place.Write(s.places.Requests(), data)
+	}
+	if err != nil {
+		s.log.Again("The number of requests cannot be written down: %v", err)
+	}
+	s.left = now
+}
