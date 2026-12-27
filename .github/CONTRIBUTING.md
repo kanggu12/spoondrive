@@ -21,6 +21,9 @@ make image     # the container image, as spoondrive:dev
 make chart     # helm lint, the schemas of Kubernetes, and values that the chart has to refuse
 ```
 
+What concerns Windows is checked by GitHub, on computers that are thrown away: push a branch, and see the workflow
+"Windows". `GOOS=windows CGO_ENABLED=0 go vet ./...` finds on Linux what does not build there.
+
 Many tests mount folders, delete files or kill programs, and a fault in what they test could reach anything of yours.
 They run only in a container that is deleted afterwards, and refuse to run anywhere else. `scripts/throwaway.sh` runs
 any command there:

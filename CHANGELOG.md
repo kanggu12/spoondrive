@@ -4,6 +4,25 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [0.5.0] - 2026-12-27
+
+SharePoint on a drive letter: spoondrive runs on Windows, with the same sign-in, and with files of any size.
+
+### Added
+
+- spoondrive for Windows 10 and 11, on x64 and arm64. One line in PowerShell installs it, and the libraries are on `S:`,
+  or on the letter that you choose with `spoondrive folder T:`. Windows asks once, for WinFsp, the driver that gives the
+  drive its letter.
+- Files have no limit of size there. Only what a program reads is downloaded, as on Linux.
+- The drive starts when you sign in to Windows, without a window, and comes back after a crash and when it hangs.
+- "Installed apps" removes it, with the sign-in, the settings and the copies.
+- `spoondrive completion powershell`: Tab completes commands and the names of libraries.
+
+### Changed
+
+- The lists of the folders that you saw stay on the disk, on Linux as well. They open at once after a restart, and also
+  without a network.
+
 ## [0.4.0] - 2026-12-27
 
 A sign-in that ends no longer stops your work, and the terminal looks like spoondrive.
@@ -149,6 +168,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.5.0]: https://github.com/kanggu12/spoondrive/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kanggu12/spoondrive/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/kanggu12/spoondrive/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/kanggu12/spoondrive/compare/v0.2.0...v0.3.0

@@ -18,6 +18,14 @@ explains the messages, in the order in which you may meet them.
 - **`spoondrive: command not found`**: the install script puts the program into `~/.local/bin`, and your shell does not
   look there. Add `export PATH="$HOME/.local/bin:$PATH"` to the startup file of your shell, such as `~/.bashrc`, and
   open a new terminal. The script prints a line that does both.
+- **PowerShell does not find `spoondrive`**: a terminal that was open before the installation does not know the new
+  `Path`. Open a new one.
+- **"the drive needs WinFsp"**: Windows was not allowed to install the driver. Run the
+  [install line](install.md#windows) again and choose Yes, or let an administrator run `winget install WinFsp.WinFsp`.
+- **"another drive has the letter S:"**: something else took the letter while the drive was down. Free it, or choose
+  another one: `spoondrive folder T:`.
+- **A program that runs as an administrator does not see the drive**: Windows gives each kind of session letters of its
+  own. Start the program without those rights.
 - **"fusermount3 is missing"** or **"the drive needs the package fuse3"**: install the package. The message has the
   command for your system.
 - **"this system has no /dev/fuse"**: run `sudo modprobe fuse`. If that fails, the kernel was built without FUSE, as on
@@ -26,7 +34,8 @@ explains the messages, in the order in which you may meet them.
   perhaps from another program. Move the files away, or use another folder: `spoondrive folder ~/Online`.
 - **"another version still runs"**: you installed a new version while the drive was up. `spoondrive up` starts the new
   one.
-- **The drive is down after a restart of the computer**: it starts by itself only with systemd.
+- **The drive is down after a restart of the computer**: on Windows it starts when you sign in, unless `spoondrive` is
+  turned off under **Startup apps** in the settings. On Linux it starts by itself only with systemd.
   [On WSL](install.md#wsl) you may have to turn that on. Elsewhere, run `spoondrive up`, or use
   [`spoondrive run`](commands.md#spoondrive-run).
 
@@ -87,7 +96,10 @@ Programs show an error of the system when they cannot read a file. The line in `
 | Message of the program | What happened |
 |:---|:---|
 | Key has expired | the sign-in expired, and [was not renewed](commands.md#spoondrive-renew). Run `spoondrive login`. The folder and the files that you read before stay |
-| The operation could not be completed. A retry should be performed | a program of Windows gets this when the sign-in expired, when SharePoint did not answer, when the file changed meanwhile, and at any other trouble on the way. Open it again. If that does not help, `spoondrive` shows why |
+| The remote system is not available | on the drive of Windows: SharePoint did not answer for two minutes, or the sign-in expired and [was not renewed](commands.md#spoondrive-renew). `spoondrive` shows which |
+| Access is denied | on the drive of Windows: a program tried to change something, or your account may see this file but not open it |
+| The specified network name is no longer available | on the drive of Windows: somebody saved the file while you were reading it, or another problem on the way. Open it again |
+| The operation could not be completed. A retry should be performed | a program of Windows that uses the folder on WSL gets this when the sign-in expired, when SharePoint did not answer, when the file changed meanwhile, and at any other trouble on the way. Open it again. If that does not help, `spoondrive` shows why |
 | Connection timed out | SharePoint did not answer for two minutes. Check the network and try again |
 | Permission denied | your account may see this file but not open it. On WSL, a program that tried to change something also gets this |
 | Stale file handle | somebody saved the file while you were reading it. Open it again to get the new version |
@@ -120,8 +132,10 @@ measurements to compare with.
   `spoondrive cache size 20G` raises the limit.
 - **The state is `waiting`**: SharePoint asked for a pause, because it is busy or got too many requests. The drive waits
   as long as SharePoint asks, and continues by itself.
-- **An indexer or a backup reads everything**: BY in `spoondrive status` names it. Exclude `~/SharePoint` in its
-  settings.
+- **An indexer or a backup reads everything**: BY in `spoondrive status` names it. Exclude `~/SharePoint` or `S:\` in its
+  settings. The search of Windows leaves the drive out by itself, because it is one in the network.
+- **Explorer is slow in a folder with many pictures**: with large icons it reads every file for its preview. The view
+  Details reads none.
 - **`ls -R`, `find` or `du` over a large library**: each folder is one request. Give the program the folder that you
   need instead of the whole library, or turn on [only that folder](commands.md#names-and-addresses).
 

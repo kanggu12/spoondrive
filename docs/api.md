@@ -52,7 +52,7 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 
 ```json
 {
-  "version": "0.4.0",
+  "version": "0.5.0",
   "commit": "cc50b07",
   "running": true,
   "since": "2026-12-27T08:51:08Z",
@@ -150,6 +150,13 @@ curl --unix-socket "$socket" http://localhost/api
 curl --unix-socket "$socket" http://localhost/api/status
 curl --unix-socket "$socket" -d names=finance/doc -d names=design/assets http://localhost/api/on
 curl --unix-socket "$socket" -X POST 'http://localhost/api/off?names=design/assets'
+```
+
+Windows 10 and 11 have such sockets as well, and the `curl.exe` that comes with them can use them:
+
+```powershell
+$socket = (spoondrive status --json | ConvertFrom-Json).socket
+curl.exe --unix-socket $socket http://localhost/api/status
 ```
 
 | Request | Parameters | What it does |

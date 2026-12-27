@@ -17,12 +17,13 @@
 |:---|:---|
 | `internal/sharepoint` | talks to a server: listings, pieces of files, the search for libraries. It can send `GET` and `PROPFIND`, and nothing else |
 | `internal/drive` | keeps listings, pieces in memory and on disk, and versions. It knows nothing about SharePoint or the system |
-| `internal/mount` | shows libraries as folders, with FUSE |
+| `internal/mount` | shows libraries as folders, with FUSE on Linux and WinFsp on Windows |
 | `internal/signin` | opens the browser window and takes the cookies of the sign-in |
 | `internal/service` | keeps running in the background, and answers the commands |
 | `internal/cli` | the commands, and the list of what programs can ask for |
 | `internal/mcp` | speaks MCP over standard input and output. It knows nothing about what the tools do |
 | `internal/config`, `internal/place` | the settings, and the paths of all files |
+| `internal/system` | what Linux and Windows do in different ways: locks, processes, terminals |
 | `internal/fakepoint` | a fake SharePoint for tests |
 
 Commands read and write the settings themselves. The service only reads them, when a command tells it to. The two talk
@@ -39,7 +40,7 @@ through two pipes that only the process that started it has, so no port is opene
 for the cookies. As soon as there is a `FedAuth` cookie for the server, it asks SharePoint with it who is signed in. If
 an old cookie is refused there, the window stays open.
 
-On WSL, the browser runs on Windows, and a Linux program can share only standard input and output with it. A few lines
+On Windows it is the same with two pipes of Windows. On WSL, the browser runs on Windows, and a Linux program can share only standard input and output with it. A few lines
 of PowerShell start the browser with two Windows pipes, and pass on what goes through them.
 
 The profile is kept, so Microsoft recognizes the browser the next time.
@@ -52,7 +53,7 @@ A request that comes back as [signed out](#when-a-sign-in-has-ended) makes the s
 the browser stops at a page of another server for 10 seconds, that page waits for a person, and the browser is closed.
 Other than that it has 40 seconds.
 
-Then the service shows a notification. On Linux that is `notify-send`. On WSL a few lines of C#, compiled in memory by
+Then the service shows a notification. On Linux that is `notify-send`. On Windows and WSL a few lines of C#, compiled in memory by
 the PowerShell of Windows, show one of Windows and wait for a press. Windows shows the name and the picture of a program
 only if it knows both, so spoondrive has an entry for them in the registry of the user, below
 `HKCU\Software\Classes\AppUserModelId`. `spoondrive reset` takes it away again.
@@ -136,6 +137,11 @@ Each piece is a file in `~/.cache/spoondrive/copies`, with a checksum. A damaged
 written after the program has received its data, so a slow disk does not slow down reading. If the disk is full, half of
 the copies are deleted.
 
+The lists of folders are among them, each with the time at which SharePoint gave it. After a restart, a list that is not
+older than 30 seconds is used as it is, and one of up to 10 minutes is shown at once while a new one is on its way. For an
+older one the drive waits up to 2 seconds for SharePoint, and then shows what it has. A list with 5,000 files takes 7 ms
+to read. When a folder is gone, or closed to the account, its list goes too.
+
 ## Errors
 
 The drive reports a problem to programs with the error number that fits best:
@@ -157,6 +163,10 @@ Windows also has no words for most errors of Linux, and tells people that a devi
 the drive therefore reports every error of the table except a refusal as `EAGAIN`, which Windows shows as "The operation
 could not be completed. A retry should be performed." Programs of Linux get the errors of the table.
 
+The drive of Windows has other numbers, chosen for what Windows makes of them. An expired sign-in and no answer are
+`ENETDOWN`, shown as "The remote system is not available." A refusal is `EACCES`, and anything else is `ECONNRESET`, "The
+specified network name is no longer available." With `EIO`, Windows would speak of a broken device.
+
 From Linux 6.19 on, the kernel turns errors of files that are already open into `EIO`. `spoondrive log` always has the
 real reason. [Troubleshooting](troubleshooting.md#reading-files) lists the messages that people see.
 
@@ -165,6 +175,11 @@ real reason. [Troubleshooting](troubleshooting.md#reading-files) lists the messa
 systemd starts the service with `Type=notify`, and expects a sign of life from it. If it is silent for a minute, or if
 it crashes, systemd restarts it, up to 5 times in a minute. Without systemd, the service runs in the background until
 the computer is turned off.
+
+On Windows, a small process of its own does what systemd does: it starts the service when you sign in to the computer,
+and again after a crash or a minute of silence, up to 5 times in a minute. The entry for it is below
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and `spoondrive down` takes it away. When the service ends, however
+that happens, Windows takes the letter back at once.
 
 After a crash, the new service first removes the old mount, which no program could use any more. Only one service runs
 per user: it holds a lock that the system releases however the service ends. The lock file also contains the path of the
@@ -196,9 +211,29 @@ fail if the broken mount were the volume itself.
 | `$XDG_RUNTIME_DIR/spoondrive/` | the socket of the service. If there is no such folder, the socket is next to the log |
 | `~/.cache/spoondrive/copies` | the copies |
 
+On Windows, all of it is in `%LOCALAPPDATA%\spoondrive`, which only you and the administrators can read.
+
 Only the owner can read these files. `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` move them, and
 `SPOONDRIVE_FOLDER` sets the folder for a drive that has no settings yet. In the image, everything is in
 `/data/spoondrive`, and the folder is `/mnt/SharePoint`.
+
+## The drive of Windows
+
+Windows has a client for WebDAV of its own. It takes no file above 50 MB, and downloads a file as a whole before a
+program gets any of it. spoondrive does not use it. The drive goes through
+[WinFsp](https://github.com/winfsp/winfsp) (Windows File System Proxy, Copyright (C) Bill Zissimopoulos) to the same
+service as on Linux, with the same pieces, copies and sign-in, and has no limit for the size of a file.
+
+- **It is a drive in the network**, `\\spoondrive\` with your name. Explorer then treats its files as far away, and the
+  search of Windows does not go through them.
+- **Only you can read it.** The files carry the permissions of the person who started the drive, so that others on the
+  same computer find the name in the network and are refused.
+- **Names work in any case**, as everywhere on Windows, and show up as SharePoint writes them.
+- **Changes are refused**, also deleting and renaming, with "Access is denied".
+
+Measured on a Windows Server 2025 of GitHub, with a fake SharePoint on the same computer: the letter appears after 12 ms,
+1 MB at the end of a file of 5 GB takes 8 ms, reading in a row reaches about 1,000 MB/s, and a folder with 5,000 files
+opens in 0.15 seconds, and in 6 ms the next time.
 
 ## Tests
 
@@ -211,6 +246,7 @@ that is deleted afterwards and has no access to the folders of the computer or t
 | `make window` | the sign-in with a real Chromium |
 | `make check` | gofmt, `go vet`, staticcheck, shellcheck, the checks of the release numbers, and then `make test` |
 | `make chart` | the Helm chart: `helm lint`, the schemas of Kubernetes, and values that the chart has to refuse |
+| `.github/workflows/windows.yml` | on GitHub, because it needs Windows: the tests on a drive letter, and a release as people install it, on Windows Server 2022 and 2025 and on Windows 11 for ARM, from the installation to the removal |
 | `make packages` | the packages of `make snapshot`, installed and removed on seven distributions |
 
 The fake SharePoint has the same quirks as the real one, and refuses the same requests. Tests can make it slow, let it
