@@ -39,10 +39,10 @@ func (d *Drive) Text(ctx context.Context, p string) (e Entry, words string, more
 }
 
 func (d *Drive) words(ctx context.Context, p string, e Entry) (string, bool, error) {
-	// The 1 is for the way in which they are taken out. With a better one, those from before do not count.
+	// The 2 is for the way in which they are taken out. With a better one, those from before do not count.
 	name := ""
 	if e.ETag != "" {
-		name = strings.Join([]string{d.blocks.id, p, e.ETag, strconv.FormatInt(e.Size, 10), strconv.FormatInt(e.Modified.UnixNano(), 10), "words 1"}, "\x00")
+		name = strings.Join([]string{d.blocks.id, p, e.ETag, strconv.FormatInt(e.Size, 10), strconv.FormatInt(e.Modified.UnixNano(), 10), "words 2"}, "\x00")
 	}
 	if data, how, found := d.blocks.copies.Get(name); found {
 		return string(data), how == cut, nil

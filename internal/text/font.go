@@ -131,7 +131,10 @@ func (p *painter) font(v any) *font {
 	if d == nil || p.tired() {
 		return nil
 	}
-	p.work += 20_000
+	if !is {
+		// One behind a reference was counted when it was read.
+		p.work += 20_000
+	}
 	f := &font{said: map[int]string{}, widths: map[int]float64{}, usual: 0.5}
 	if is && len(p.fonts) < 1000 {
 		p.fonts[r] = f
@@ -228,7 +231,8 @@ func (f *font) builtIn(program []byte) {
 		return
 	}
 	all, _, _ = bytes.Cut(all[:min(len(all), 16<<10)], []byte(" def"))
-	words := bytes.Fields(all)
+	// Some leave out the space before a name.
+	words := bytes.Fields(bytes.ReplaceAll(all, []byte("/"), []byte(" /")))
 	for i := 0; i+2 < len(words); i++ {
 		if string(words[i]) != "dup" || words[i+2][0] != '/' {
 			continue

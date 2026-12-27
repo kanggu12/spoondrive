@@ -174,3 +174,76 @@ func TestSmallFilesThatAreLargeInside(t *testing.T) {
 		})
 	}
 }
+
+// TestLongDocumentsAreWhole reads documents that people have, and that ask for as much work as those above.
+func TestLongDocumentsAreWhole(t *testing.T) {
+	if raced {
+		t.Skip("this takes minutes with the race detector")
+	}
+	const pages = 4000
+	// What FPDF writes: one list for all pages, with the picture of each of them.
+	shared := func() *bytes.Reader {
+		var kids, pictures strings.Builder
+		var rest [][]string
+		for i := range pages {
+			at := 5 + 3*i
+			fmt.Fprintf(&kids, "%d 0 R ", at)
+			fmt.Fprintf(&pictures, "/I%d %d 0 R\n", i+1, at+2)
+			rest = append(rest, []string{fmt.Sprintf("<</Type /Page /Parent 2 0 R /Resources 3 0 R /Contents %d 0 R>>", at+1)},
+				flat(fmt.Sprintf("BT /F1 12 Tf 31.19 794.57 Td (Page %d of the report) Tj ET q 100 0 0 100 50 50 cm /I%d Do Q", i+1, i+1)),
+				[]string{"/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8", "abc"})
+		}
+		return document(append([][]string{{"<</Type /Catalog /Pages 2 0 R>>"}, {"<</Type /Pages /Kids [" + kids.String() + "]>>"},
+			{"<</Font <</F1 4 0 R>> /XObject <<" + pictures.String() + ">>>>"}, helvetica}, rest...)...)
+	}
+	// What puts many letters together: each page has fonts of its own.
+	merged := func() *bytes.Reader {
+		var kids strings.Builder
+		all := [][]string{{"<</Type /Catalog /Pages 2 0 R>>"}, {""}}
+		for i := range pages {
+			fonts, use := "", ""
+			for f := range 4 {
+				at := len(all) + 1
+				fonts += fmt.Sprintf("/F%d %d 0 R ", f, at)
+				use += fmt.Sprintf("BT /F%d 10 Tf 50 %d Td (LINE %d OF PAGE %d) Tj ET\n", f, 700-20*f, f, i+1)
+				all = append(all, []string{fmt.Sprintf("<</Type /Font /Subtype /TrueType /BaseFont /ABCDEF+Arial /Encoding /WinAnsiEncoding /FirstChar 32 /ToUnicode %d 0 R /Widths [%s]>>", at+1, strings.Repeat("556 ", 60))},
+					flat("begincodespacerange <00> <FF> endcodespacerange beginbfrange <20> <5B> <0020> endbfrange"))
+			}
+			at := len(all) + 1
+			fmt.Fprintf(&kids, "%d 0 R ", at)
+			all = append(all, []string{fmt.Sprintf("<</Type /Page /Parent 2 0 R /Resources <</Font <<%s>>>> /Contents %d 0 R>>", fonts, at+1)}, flat(use))
+		}
+		all[1] = []string{"<</Type /Pages /Kids [" + kids.String() + "]>>"}
+		return document(all...)
+	}
+	// One place in the table is wrong, and the file is too long to look for what was there.
+	misplaced := func() *bytes.Reader {
+		data, _ := io.ReadAll(document([]string{"<</Type /Catalog /Pages 2 0 R>>"}, []string{"<</Kids [3 0 R 6 0 R]>>"}, []string{"<</Contents 4 0 R /Resources <<" + plain + ">>>>"},
+			[]string{"", "BT /F 10 Tf (first) Tj ET"}, helvetica, []string{"<</Contents 4 0 R /Resources <<" + plain + ">>>>"}, []string{"/Subtype /Image", strings.Repeat("p", mostRebuilt)}))
+		copy(data[bytes.LastIndex(data, []byte("\nxref\n"))+len("\nxref\n0 8\n")+6*20:], "0000000011")
+		return bytes.NewReader(data)
+	}
+	// Word keeps the look of an old drawing in one attribute.
+	drawing := func() *bytes.Reader {
+		return pack(t, "word/document.xml", `<w:document><w:body><w:p><w:t>before</w:t></w:p><w:p><w:pict><v:shape o:gfxdata="`+strings.Repeat("UEsDBBQABgAIAAAAIQ", 170_000)+`"/></w:pict></w:p><w:p><w:t>after</w:t></w:p></w:body></w:document>`)
+	}
+	for _, c := range []struct {
+		name, file string
+		r          *bytes.Reader
+		last       string
+		cut        bool
+	}{
+		{"one list for all pages", "a.pdf", shared(), "Page 4000 of the report", false},
+		{"fonts for each page", "a.pdf", merged(), "LINE 3 OF PAGE 4000", false},
+		{"a drawing", "a.docx", drawing(), "after", false},
+		{"a wrong place", "a.pdf", misplaced(), "first", true},
+		{"a long word for a letter", "a.pdf", page("/Span <</ActualText ("+strings.Repeat("abcd ", 1000)+")>> BDC BT /F 10 Tf (x) Tj ET EMC", plain, helvetica), "abcd", true},
+	} {
+		began := time.Now()
+		text, cut, err := Of(c.file, c.r, c.r.Size())
+		t.Logf("%s: %d KB, %v", c.name, c.r.Size()>>10, time.Since(began).Round(time.Millisecond))
+		if err != nil || cut != c.cut || !strings.Contains(text, c.last) {
+			t.Errorf("%s: %d bytes, cut %v, %v", c.name, len(text), cut, err)
+		}
+	}
+}

@@ -330,7 +330,7 @@ Only the parts of the file that have text in them are downloaded. A presentation
 
 A tab stands between the cells of a table, and a line with its number or name before each page, slide and sheet.
 Word documents end with their footnotes and comments, and slides with what the speaker noted. Of a document with more
-than 8 MB of text, the first 8 MB are printed.
+than 8 MB of text, the first 8 MB are printed. When a part of a document could not be read, a line at the end says so.
 
 Pictures have no text here, so a scan has none, and a file with a password gives none either. The old formats of Office
 (`.doc`, `.xls`, `.ppt`) and mails (`.msg`) are not read here. [`search`](#spoondrive-search) finds words in some of

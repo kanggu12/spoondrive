@@ -336,7 +336,7 @@ type unpacking struct {
 }
 
 func (u *unpacking) Read(b []byte) (int, error) {
-	if u.from.left <= 0 || u.run > Most || u.inside && u.run > 1<<20 {
+	if u.from.left <= 0 || u.run > Most || u.inside && u.run > 4<<20 {
 		return 0, errFull
 	}
 	n, err := u.ReadCloser.Read(b[:min(int64(len(b)), u.from.left)])

@@ -62,10 +62,12 @@ type pdf struct {
 
 // tired says whether as much was read as is worth it for any document.
 func (d *pdf) tired() bool {
-	if d.work > mostWork {
-		d.short = true
+	// A long file may have more in it. Those that are small and never end are not worth as much.
+	if d.work <= mostWork+int(min(d.size, mostWork)) {
+		return false
 	}
-	return d.short && d.work > mostWork
+	d.short = true
+	return true
 }
 
 type bundle struct {
@@ -107,7 +109,8 @@ func ofPDF(r *watched, size int64) (string, bool, error) {
 			}
 		}
 	}
-	cut := errors.Is(err, errFull)
+	// Nobody reads all of a long file to find what is at a wrong place, and so something may be missing.
+	cut := errors.Is(err, errFull) || err == nil && d.wrong && size > mostRebuilt
 	if err != nil && !cut {
 		return "", false, err
 	}

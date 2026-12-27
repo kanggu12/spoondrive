@@ -23,6 +23,9 @@ const (
 func (d *pdf) pages(w *writer) error {
 	n, bare, said := 0, 0, false
 	seen := map[ref]bool{}
+	// Many programs have one list for all pages, with what each of them needs in it. It is read once.
+	var last ref
+	var same dict
 	var walk func(v any, resources any, deep int) error
 	walk = func(v any, resources any, deep int) error {
 		if r, is := v.(ref); is {
@@ -40,6 +43,12 @@ func (d *pdf) pages(w *writer) error {
 		}
 		if r := page["Resources"]; r != nil {
 			resources = r
+			if to, is := r.(ref); is {
+				if to != last || same == nil {
+					last, same = to, d.dict(r)
+				}
+				resources = same
+			}
 		}
 		if kids, is := d.get(page["Kids"]).([]any); is {
 			for _, k := range kids {
@@ -484,6 +493,7 @@ func (p *painter) run(data []byte, resources dict, at matrix, deep int) {
 				}
 				if s, is := p.get(about["ActualText"]).(string); is {
 					// It is a word or a line, and the same one can stand on a page very often.
+					p.short = p.short || len(s) > 4096
 					s = readable(beside(s[:min(len(s), 4096)]))
 					p.work += len(s)
 					now = &s

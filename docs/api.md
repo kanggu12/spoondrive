@@ -149,8 +149,8 @@ same for each type, folder, month or year. There are at most 1,000 of them, and 
 
 `read` answers with the file and its `text`. `length` is how many bytes of text there are in all, and `next` the
 `offset` where this answer ended. With `--about` there are `passages` instead, each with its `offset` and `text`, and
-none if nothing in the document is about the words. `cut` is `true` if the document goes on where the text ends: at most
-8 MB of it are taken out.
+none if nothing in the document is about the words. `cut` is `true` if there is more text in the document than this: at
+most 8 MB are taken out, and a part of a damaged file may be missing.
 
 ### Errors
 

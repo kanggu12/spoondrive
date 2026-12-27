@@ -344,7 +344,7 @@ func (a *app) read(words []string) error {
 		show(got.Text)
 	}
 	if got.Cut && got.Next == 0 {
-		a.notes = append(a.notes, "The document goes on. No more than 8 MB of text are taken out.")
+		a.notes = append(a.notes, "This is not all of the text in the document. It is too long, or a part of it could not be read.")
 	}
 	return nil
 }
