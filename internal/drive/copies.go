@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -26,8 +27,8 @@ type Copies struct {
 	// writing is held by all who write a copy, and by the one who deletes them all, so that none
 	// turns up after that.
 	writing sync.RWMutex
-	// reading is held by all who read a copy, and for a moment by the one who puts another in its place: Windows does not
-	// do that to a file that is open.
+	// reading is held by all who read a copy, and on Windows for a moment by the one who puts another in its place, which
+	// it does not do to a file that is open. Linux does, and there nobody waits for a disk that hangs.
 	reading sync.RWMutex
 	// turns has room for all who may write or wait for it at the same time.
 	turns chan struct{}
@@ -43,6 +44,9 @@ type Copies struct {
 // atOnce is how many copies may be on their way to the disk. Each holds its data in memory, and a disk
 // that is slower than the network, such as a home folder on a server, would never catch up.
 const atOnce = 8
+
+// patience is how long a listing waits for its turn, which is small, and anything for a file that another program has.
+const patience = 2 * time.Second
 
 // unfinished starts the name of a copy that is being written.
 const unfinished = ".new-"
@@ -212,15 +216,26 @@ func (c *Copies) Get(name string) (data []byte, etag string, found bool) {
 	return nil, "", false
 }
 
+// Has says whether something is kept under a name.
+func (c *Copies) Has(name string) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.byID[ident(name)] != nil
+}
+
 // Put keeps a part, if it is still wanted when its turn comes and the disk keeps up. It says nothing
 // when it cannot: the part is fetched again then.
 func (c *Copies) Put(name, etag string, data []byte, wanted func() bool) {
 	c.put(name, etag, data, wanted, false)
 }
 
-// Replace is Put for what can change under its name. What is wanted no more goes with Drop, after wanted says so.
-func (c *Copies) Replace(name, etag string, data []byte, wanted func() bool) {
-	c.put(name, etag, data, wanted, true)
+// Replace is Put for what can change under its name, and says whether it is on the disk now. What is wanted no more goes
+// with Drop, after wanted says so.
+func (c *Copies) Replace(name, etag string, data []byte, wanted func() bool) bool {
+	return c.put(name, etag, data, wanted, true)
 }
 
 // Drop deletes what is kept under a name.
@@ -241,20 +256,38 @@ func ident(name string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (c *Copies) put(name, etag string, data []byte, wanted func() bool, replace bool) {
-	if c == nil || name == "" {
-		return
-	}
+// turn gets a place among those who write. Who can wait does so for a moment.
+func (c *Copies) turn(wait bool) bool {
 	select {
 	case c.turns <- struct{}{}:
-		defer func() { <-c.turns }()
+		return true
 	default:
-		return
 	}
+	if !wait {
+		return false
+	}
+	late := time.NewTimer(patience)
+	defer late.Stop()
+	select {
+	case c.turns <- struct{}{}:
+		return true
+	case <-late.C:
+		return false
+	}
+}
+
+func (c *Copies) put(name, etag string, data []byte, wanted func() bool, replace bool) bool {
+	if c == nil || name == "" {
+		return false
+	}
+	if !c.turn(replace) {
+		return false
+	}
+	defer func() { <-c.turns }()
 	c.writing.RLock()
 	defer c.writing.RUnlock()
 	if !wanted() {
-		return
+		return false
 	}
 	id := ident(name)
 	size := int64(len(data) + len(etag) + tail)
@@ -262,7 +295,7 @@ func (c *Copies) put(name, etag string, data []byte, wanted func() bool, replace
 	skip := !replace && c.byID[id] != nil || size > c.limit
 	c.mu.Unlock()
 	if skip {
-		return
+		return false
 	}
 	end := binary.LittleEndian.AppendUint32([]byte(etag), uint32(len(etag)))
 	check := sha256.New()
@@ -275,23 +308,27 @@ func (c *Copies) put(name, etag string, data []byte, wanted func() bool, replace
 			has, _ := c.Size()
 			c.shrink(has / 2)
 		}
-		return
+		return false
 	}
 	c.mu.Lock()
 	if e := c.byID[id]; e == nil {
 		c.byID[id] = c.order.PushFront(&copied{id, size})
 		c.size += size
-	} else if it := e.Value.(*copied); it.size != size {
+	} else {
+		it := e.Value.(*copied)
 		c.size += size - it.size
 		it.size = size
+		c.order.MoveToFront(e)
 	}
 	limit := c.limit
 	c.mu.Unlock()
 	if replace && !wanted() {
 		// It was dropped while it was written.
 		c.Drop(name)
+		return false
 	}
 	c.shrink(limit)
+	return true
 }
 
 // write makes the file in one step, so that nobody finds half of one.
@@ -309,22 +346,30 @@ func (c *Copies) write(id string, data, end []byte, replace bool) error {
 		_, err = f.Write(end)
 	}
 	if err = errors.Join(err, f.Close()); err == nil {
-		if replace {
-			c.reading.Lock()
-		}
-		err = os.Rename(f.Name(), c.file(id))
-		if replace {
-			c.reading.Unlock()
-		}
-		if system.Busy(err) {
-			// Another program has it, such as one that looks for viruses.
-			err = system.Replace(f.Name(), c.file(id))
-		}
+		err = c.move(f.Name(), c.file(id), replace)
 	}
 	if err != nil {
 		os.Remove(f.Name())
 	}
 	return err
+}
+
+// move gives a finished file its name.
+func (c *Copies) move(from, to string, replace bool) error {
+	alone := replace && runtime.GOOS == "windows"
+	for until := time.Now().Add(patience); ; time.Sleep(10 * time.Millisecond) {
+		if alone {
+			c.reading.Lock()
+		}
+		err := os.Rename(from, to)
+		if alone {
+			c.reading.Unlock()
+		}
+		// Another program may have it for a moment, such as one that looks for viruses.
+		if !system.Busy(err) || time.Now().After(until) {
+			return err
+		}
+	}
 }
 
 // shrink deletes what was used longest ago until no more than most bytes are left. There can be very
@@ -345,8 +390,28 @@ func (c *Copies) drop(e *list.Element) {
 	c.order.Remove(e)
 	delete(c.byID, it.id)
 	c.size -= it.size
-	if at := c.file(it.id); os.Remove(at) != nil {
+	if system.Busy(os.Remove(c.file(it.id))) {
 		// Whoever reads it now is done in a moment, and nobody waits for that here.
-		go func() { _ = system.Remove(at) }()
+		go c.later(it.id)
+	}
+}
+
+// later deletes the file of a copy that was busy, unless there is a new one under the same name by then.
+func (c *Copies) later(id string) {
+	for until := time.Now().Add(patience); time.Now().Before(until); {
+		time.Sleep(10 * time.Millisecond)
+		// Nobody writes now.
+		c.writing.Lock()
+		c.mu.Lock()
+		again := c.byID[id] != nil
+		c.mu.Unlock()
+		busy := false
+		if !again {
+			busy = system.Busy(os.Remove(c.file(id)))
+		}
+		c.writing.Unlock()
+		if !busy {
+			return
+		}
 	}
 }

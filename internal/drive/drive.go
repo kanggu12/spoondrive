@@ -191,17 +191,7 @@ func (d *Drive) entry(ctx context.Context, p string, shown time.Duration) (Entry
 // same time share a request.
 func (d *Drive) folder(ctx context.Context, p string, shown time.Duration) (*folder, error) {
 	d.mu.Lock()
-	have := d.folders[p]
-	if have == nil && d.coming[p] == nil {
-		// It may be on the disk from before the last start.
-		d.mu.Unlock()
-		old := d.copied(p)
-		d.mu.Lock()
-		if have = d.folders[p]; have == nil && old != nil && !d.blocks.closed.Load() {
-			d.makeRoom()
-			d.folders[p], have = old, old
-		}
-	}
+	have := d.remembered(p)
 	var age time.Duration
 	if have != nil {
 		// While the server is away there is no use in asking for each file again.
@@ -242,11 +232,33 @@ func (d *Drive) folder(ctx context.Context, p string, shown time.Duration) (*fol
 	}
 }
 
+// remembered returns the listing that is here, or nil: the one in memory, or else the one on the disk from before the last
+// start. mu is held, but not while the disk is asked.
+func (d *Drive) remembered(p string) *folder {
+	if have := d.folders[p]; have != nil {
+		return have
+	}
+	d.mu.Unlock()
+	old := d.copied(p)
+	d.mu.Lock()
+	if d.folders[p] == nil && old != nil && !d.blocks.closed.Load() {
+		d.makeRoom()
+		d.folders[p] = old
+	}
+	return d.folders[p]
+}
+
 // start sends the request for a listing. mu is held.
 func (d *Drive) start(p string) *folder {
+	f := d.expect(p)
+	go d.fetch(p, f)
+	return f
+}
+
+// expect has everybody who wants a listing wait for the same one. mu is held.
+func (d *Drive) expect(p string) *folder {
 	f := &folder{done: make(chan struct{}), began: time.Now()}
 	d.coming[p] = f
-	go d.fetch(p, f)
 	return f
 }
 
@@ -272,7 +284,7 @@ func (d *Drive) fetch(p string, f *folder) {
 			have.missed = time.Now()
 		}
 	case err == nil:
-		if have := d.folders[p]; have != nil && f.at.Sub(have.kept) < recent/2 && slices.EqualFunc(have.entries, f.entries, same) {
+		if have := d.folders[p]; have != nil && f.at.Sub(have.kept) < recent/2 && d.blocks.copies.Has(d.listing(p)) && slices.EqualFunc(have.entries, f.entries, same) {
 			// What is on the disk says the same.
 			f.kept = have.kept
 		}
@@ -318,7 +330,9 @@ func (d *Drive) copy(p string, f *folder) {
 		defer d.mu.Unlock()
 		return d.folders[p] == f
 	}
-	d.blocks.copies.Replace(d.listing(p), at.Format(time.RFC3339Nano), all, current)
+	if !d.blocks.copies.Replace(d.listing(p), at.Format(time.RFC3339Nano), all, current) {
+		return
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	f.kept = at

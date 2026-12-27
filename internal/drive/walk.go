@@ -260,10 +260,30 @@ func (d *Drive) fetchFolders(p string, isFolder bool, order int, expected bool) 
 func (d *Drive) fetchAhead(p string) *folder {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if have := d.folders[p]; d.coming[p] != nil || have != nil && have.age() < fresh {
+	have := d.folders[p]
+	switch {
+	case d.coming[p] != nil || have != nil && have.age() < fresh:
 		return nil
+	case have != nil || d.blocks.copies == nil:
+		return d.start(p)
 	}
-	return d.start(p)
+	f := d.expect(p)
+	// The lock of the walk is held, and with a disk that hangs all others would wait for it.
+	go func() {
+		d.mu.Lock()
+		if have := d.remembered(p); have != nil && have.age() < fresh {
+			f.entries, f.byName, f.at, f.kept = have.entries, have.byName, have.at, have.kept
+			if d.coming[p] == f {
+				delete(d.coming, p)
+			}
+			d.mu.Unlock()
+			close(f.done)
+			return
+		}
+		d.mu.Unlock()
+		d.fetch(p, f)
+	}()
+	return f
 }
 
 // fetchFiles fetches the next small files. A large one is read in order, and that has its own way

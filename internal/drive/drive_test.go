@@ -8,11 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -708,5 +711,239 @@ func TestReplaceWhileItIsRead(t *testing.T) {
 	readers.Wait()
 	if lost > 0 {
 		t.Errorf("%d of 200 are not on the disk", lost)
+	}
+}
+
+// shelves is a server with many folders.
+type shelves struct {
+	n    int
+	wait time.Duration
+	fail error
+	asks atomic.Int32
+}
+
+func (s *shelves) List(_ context.Context, p string) (all []Entry, _ error) {
+	s.asks.Add(1)
+	time.Sleep(s.wait)
+	if s.fail != nil {
+		return nil, s.fail
+	}
+	if p != "" {
+		return []Entry{{Name: "a.txt", Size: 1, ETag: "1"}}, nil
+	}
+	for i := range s.n {
+		all = append(all, Entry{Name: fmt.Sprintf("d%02d", i), Folder: true})
+	}
+	return all, nil
+}
+
+func (s *shelves) Read(context.Context, string, int64, int64) ([]byte, Version, error) {
+	return nil, Version{}, ErrOffline
+}
+
+// TestWalkAfterAStart goes through all folders again after a start. What is on the disk has to do, also for a folder that
+// the walk was about to ask for.
+func TestWalkAfterAStart(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
+		t.Skip("deletes files: scripts/throwaway.sh runs it")
+	}
+	c, err := OpenCopies(t.TempDir(), 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	walk := func(d *Drive) (failed int) {
+		if _, err := d.List(t.Context(), ""); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 20 {
+			if _, err := d.List(t.Context(), fmt.Sprintf("d%02d", i)); err != nil {
+				failed++
+			}
+		}
+		return failed
+	}
+	first := New(&shelves{n: 20, wait: 5 * time.Millisecond}, NewMemory(1<<20), c, "x")
+	walk(first)
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		kept := 0
+		for i := range 20 {
+			if c.Has(first.listing(fmt.Sprintf("d%02d", i))) {
+				kept++
+			}
+		}
+		if kept == 20 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("%d of 20 are on the disk", kept)
+		}
+	}
+	for _, away := range []error{ErrOffline, nil} {
+		s := &shelves{n: 20, wait: 200 * time.Millisecond, fail: away}
+		began := time.Now()
+		if failed := walk(New(s, NewMemory(1<<20), c, "x")); failed > 0 || s.asks.Load() > 0 || time.Since(began) > time.Second {
+			t.Errorf("%v: %d of 20 fail, with %d requests in %s", away, failed, s.asks.Load(), time.Since(began))
+		}
+	}
+}
+
+// TestNotKept has no room for a listing on its way to the disk. The next look has to try again.
+func TestNotKept(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
+		t.Skip("deletes files: scripts/throwaway.sh runs it")
+	}
+	c, err := OpenCopies(t.TempDir(), 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := New(&shelves{n: 3}, NewMemory(1<<20), c, "x")
+	look := func() {
+		if _, err := d.List(t.Context(), ""); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	for range atOnce {
+		c.turns <- struct{}{}
+	}
+	look()
+	time.Sleep(patience)
+	for range atOnce {
+		<-c.turns
+	}
+	if c.Has(d.listing("")) {
+		t.Fatal("it is on the disk, with no turn to write it")
+	}
+	d.age("", time.Minute)
+	look()
+	if !c.Has(d.listing("")) {
+		t.Error("it is not on the disk after the second look")
+	}
+	// The same after the copies were deleted.
+	c.Clear()
+	d.age("", time.Minute)
+	look()
+	if !c.Has(d.listing("")) {
+		t.Error("it is not on the disk after clearing")
+	}
+}
+
+// TestSameNameAgain writes a copy at the moment at which the one before it is being deleted.
+func TestSameNameAgain(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
+		t.Skip("deletes files: scripts/throwaway.sh runs it")
+	}
+	c, err := OpenCopies(t.TempDir(), 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	always := func() bool { return true }
+	for i := range 100 {
+		name := fmt.Sprint(i)
+		c.Replace(name, "old", content(1000, 0), always)
+		// Somebody reads it, and Windows does not delete it then.
+		f, err := os.Open(c.file(ident(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Drop(name)
+		go func() { time.Sleep(5 * time.Millisecond); f.Close() }()
+		if !c.Replace(name, "new", content(1000, 1), always) {
+			t.Fatal("it was not written")
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	for i := range 100 {
+		if _, version, _ := c.Get(fmt.Sprint(i)); version != "new" {
+			t.Errorf("copy %d is %q", i, version)
+		}
+	}
+}
+
+// TestOneSlowRead has the disk hang with one copy. The others do not wait for it, also while a listing is written.
+func TestOneSlowRead(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" || runtime.GOOS == "windows" {
+		t.Skip("needs a pipe with a name, and a computer that is thrown away")
+	}
+	c, err := OpenCopies(t.TempDir(), 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	always := func() bool { return true }
+	c.Put("slow", "", []byte("x"), always)
+	c.Put("other", "", []byte("x"), always)
+	at := c.file(ident("slow"))
+	os.Remove(at)
+	if out, err := exec.Command("mkfifo", at).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	over := make(chan struct{})
+	go func() { c.Get("slow"); close(over) }()
+	time.Sleep(50 * time.Millisecond)
+	go c.Replace("listing", "", []byte("x"), always)
+	time.Sleep(50 * time.Millisecond)
+	got := make(chan bool, 1)
+	go func() { _, _, found := c.Get("other"); got <- found }()
+	select {
+	case found := <-got:
+		if !found {
+			t.Error("the other copy is gone")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the other copy waits for the slow one")
+	}
+	f, err := os.OpenFile(at, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	<-over
+}
+
+// TestHangingDisk has the disk hang with a listing that the walk is about to want. Nobody else waits for it.
+func TestHangingDisk(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" || runtime.GOOS == "windows" {
+		t.Skip("needs a pipe with a name, and a computer that is thrown away")
+	}
+	c, err := OpenCopies(t.TempDir(), 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := New(&shelves{n: 20}, NewMemory(1<<20), c, "x")
+	for i := range 21 {
+		if _, err := first.List(t.Context(), []string{"", fmt.Sprintf("d%02d", i-1)}[min(i, 1)]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := c.file(ident(first.listing("d06")))
+	for end := time.Now().Add(5 * time.Second); !c.Has(first.listing("d06")); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("it is not on the disk")
+		}
+	}
+	if out, err := exec.Command("sh", "-c", `rm "$0" && mkfifo "$0"`, at).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	d := New(&shelves{n: 20}, NewMemory(1<<20), c, "x")
+	over := make(chan string, 1)
+	go func() {
+		for i := range 6 {
+			if _, err := d.List(t.Context(), []string{"", fmt.Sprintf("d%02d", i-1)}[min(i, 1)]); err != nil {
+				over <- err.Error()
+				return
+			}
+		}
+		// The service calls these two with its own lock held.
+		d.Rest()
+		d.Close()
+		over <- ""
+	}()
+	select {
+	case failed := <-over:
+		if failed != "" {
+			t.Error(failed)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("all wait for the disk")
 	}
 }
