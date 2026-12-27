@@ -1,0 +1,85 @@
+package text
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+func TestPassages(t *testing.T) {
+	var b strings.Builder
+	for i := range 2000 {
+		switch i {
+		case 700:
+			b.WriteString("The budget for the new building is 4 million.\n")
+		case 1500:
+			b.WriteString("회의에서는 예산안을 다시 검토하기로 했다.\n")
+		default:
+			fmt.Fprintf(&b, "Line %d is about the building and other things of every day.\n", i)
+		}
+	}
+	text := b.String()
+	for words, want := range map[string]string{"building budget": "4 million", "예산": "예산안을", "BUDGET?": "4 million"} {
+		found := Passages(text, words, 1500)
+		if len(found) != 1 || !strings.Contains(found[0].Text, want) || text[found[0].Offset:][:len(found[0].Text)] != found[0].Text {
+			t.Errorf("%s: %+v", words, found)
+		}
+	}
+	if found := Passages(text, "elephant", 1500); found != nil {
+		t.Errorf("%v", found)
+	}
+	if found := Passages(text, " ?!", 1500); found != nil {
+		t.Errorf("%v", found)
+	}
+	// In the order of the text, and what follows each other in one piece.
+	found := Passages(text, "budget 예산 building", 6000)
+	size := 0
+	for i, p := range found {
+		size += len(p.Text)
+		if i > 0 && p.Offset <= found[i-1].Offset+len(found[i-1].Text) {
+			t.Errorf("%d follows %d", p.Offset, found[i-1].Offset)
+		}
+	}
+	if size > 6000 || size < 3000 {
+		t.Errorf("%d bytes", size)
+	}
+}
+
+func TestBreak(t *testing.T) {
+	for _, text := range []string{"가나다라마바사 아자차카\n타파하", strings.Repeat("x", 50), "a b c d e f g h i", "\n\n\n\n\n"} {
+		for most := 1; most < 20; most++ {
+			again := ""
+			for from := 0; from < len(text); {
+				to := Break(text, from, most)
+				if to <= from || !utf8.ValidString(text[from:to]) || to-from > max(most, 3) {
+					t.Fatalf("%q by %d: from %d to %d", text, most, from, to)
+				}
+				again += text[from:to]
+				from = to
+			}
+			if again != text {
+				t.Errorf("%q", again)
+			}
+		}
+	}
+	if at := Break("one line\nand another", 0, 14); at != 9 {
+		t.Errorf("it breaks at %d", at)
+	}
+}
+
+func TestTerms(t *testing.T) {
+	var all []string
+	Terms("GPU서버 2대, Q3-plan 값", func(s string) { all = append(all, s) })
+	if want := []string{"gpu", "서버", "2", "대", "q3", "plan", "값"}; !slices.Equal(all, want) {
+		t.Errorf("%q", all)
+	}
+}
+
+func BenchmarkPassages(b *testing.B) {
+	text := strings.Repeat("회의에서는 예산안을 다시 검토하기로 했다. The budget for the building.\n", 8<<20/90)
+	for b.Loop() {
+		Passages(text, "예산 building", 6000)
+	}
+}
