@@ -4,6 +4,24 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [0.5.1] - 2026-12-27
+
+The sign-in window stays open until you close it, and says what comes next.
+
+### Changed
+
+- After the sign-in, the window no longer closes by itself. It shows who is signed in and what comes next, and says that
+  you can close it. The terminal and the programs that waited go on at once. If you leave it open, it closes when
+  spoondrive needs its browser again, for the next sign-in or for `spoondrive logout`.
+- That page looks better, in light and in dark, and has an address that reads well.
+
+### Fixed
+
+- Explorer no longer shows the drive as full, with a red bar and "0 bytes free".
+- On Windows, `spoondrive logout` and `spoondrive reset` wait until the browser has let go of its files, and no longer
+  fail right after a sign-in.
+- The Windows installer also stops in the window of an administrator where PowerShell cannot compile the check for it.
+
 ## [0.5.0] - 2026-12-27
 
 SharePoint on a drive letter: spoondrive runs on Windows, with the same sign-in, and with files of any size.
@@ -170,6 +188,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.5.1]: https://github.com/kanggu12/spoondrive/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/kanggu12/spoondrive/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kanggu12/spoondrive/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/kanggu12/spoondrive/compare/v0.3.0...v0.3.1
