@@ -6,8 +6,8 @@
 </p>
 
 <p align="center">
-  <b>SharePoint as a folder, signed in through your browser.</b><br>
-  What you can open on the web, every program on Linux can read. No app to register, no admin to ask.
+  <b>SharePoint as a folder on Linux and a drive on Windows, signed in through your browser.</b><br>
+  What you can open on the web, every program can read. No app to register, no admin to ask.
 </p>
 
 <p align="center">
@@ -32,13 +32,19 @@
   <img alt="A recording of a terminal. spoondrive shows its logo, lists its three steps and waits for Enter. A window of Chromium opens, and it says who signed in and lists six libraries in four sites with a number. The numbers 1 and 3 put two of them into the folder SharePoint of the home folder. ls lists the files of Finance/Documents. Then spoondrive alone shows both libraries being read with their speed, and for each open file a bar with the parts that were read, how much of it that is, and the program that reads it." src="docs/assets/demo-dark.webp">
 </p>
 
-spoondrive puts the document libraries of SharePoint Online into a folder on Linux. You sign in once, in a window of
-your own browser, and every program can then read the files that your account can open on the web. Only the parts that a
-program reads are downloaded, so opening a large file does not fetch all of it.
+spoondrive puts the document libraries of SharePoint Online into a folder on Linux, and onto a drive letter on Windows.
+You sign in once, in a window of your own browser, and every program can then read the files that your account can open
+on the web. Only the parts that a program reads are downloaded, so a file of any size opens without fetching all of it.
 
 This version is read-only: nothing on SharePoint can be changed through it.
 
 ## Quick start
+
+Windows 10 or 11, in PowerShell:
+
+```powershell
+irm https://github.com/kanggu12/spoondrive/releases/download/v0.4.0/spoondrive-0.4.0-windows-installer.ps1 | iex
+```
 
 Linux on x64 or arm64, or WSL 2:
 
@@ -46,8 +52,9 @@ Linux on x64 or arm64, or WSL 2:
 curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.4.0/spoondrive-0.4.0-linux-installer.sh | sh
 ```
 
-It installs the program and takes you through the rest: you sign in, in a window of your browser, and choose the
-libraries that you want in `~/SharePoint`. You can stop at any point, and `spoondrive` goes on from there.
+Both install the program and take you through the rest: you sign in, in a window of your browser, and choose the
+libraries that you want on `S:` or in `~/SharePoint`. You can stop at any point, and `spoondrive` goes on from there.
+Windows asks once whether WinFsp may be installed, the driver that gives the drive its letter.
 
 Docker Compose, for everybody on a server:
 
@@ -57,8 +64,8 @@ docker compose up -d
 docker compose exec spoondrive spoondrive   # sign in, and choose what is in /srv/spoondrive/SharePoint
 ```
 
-If the package `fuse3` is missing, spoondrive offers to install it. A server needs no screen and no browser: you get a
-line to run on your own computer, and paste the code that it gives you.
+If the package `fuse3` is missing on Linux, spoondrive offers to install it. A server needs no screen and no browser: you
+get a line to run on your own computer, and paste the code that it gives you.
 [Install](docs/install.md) has the packages for each distribution, and [Containers and Kubernetes](docs/containers.md)
 the Helm chart.
 
@@ -69,6 +76,7 @@ spoondrive                   # what is on, and what is being read right now
 spoondrive ls                # the libraries that you can open
 spoondrive on 'https://…'    # turn one on by its address or a sharing link
 spoondrive off finance/doc   # take it out of the folder
+spoondrive folder T:         # another letter on Windows, or another folder on Linux
 spoondrive doctor            # find out why something does not work
 spoondrive help              # all commands. man spoondrive has every detail
 spoondrive reset             # start over, as after the installation
@@ -78,10 +86,11 @@ spoondrive reset             # start over, as after the installation
   are in the folder. `spoondrive reset` takes everything back.
 - **Signs in the way you do.** The window is your own browser, so passwords, second factors and the sign-in page of your
   company work as always. spoondrive never sees what you type.
-- **Puts every site into one folder.** Libraries, single folders and your OneDrive for work appear as
-  `~/SharePoint/Site/Library`. Turning one on or off does not disturb programs that use the others.
-- **Downloads only what is read**, in pieces of 2 MB. They stay on this disk, up to 5 GB unless you change it, and open
-  again without the network.
+- **Puts every site into one place.** Libraries, single folders and your OneDrive for work appear as
+  `S:\Site\Library` or `~/SharePoint/Site/Library`. Turning one on or off does not disturb programs that use the others.
+- **Downloads only what is read**, in pieces of 2 MB, from files of any size. They stay on this disk, up to 5 GB unless
+  you change it, and open again without the network.
+- **Remembers the folders that you saw.** They open at once after a restart, and also without a network.
 - **Fetches ahead.** `grep -r`, `find` and `cp -r` open thousands of small files one after another. spoondrive sees the
   order and has the next ones ready.
 - **Renews your sign-in.** When it ends while you work, the browser signs in again without a window. If Microsoft wants
@@ -93,6 +102,7 @@ spoondrive reset             # start over, as after the installation
 - **Shows what is going on.** For each open file: which parts were read, how fast, and by which program.
 - **Works for agents and scripts too.** An [MCP server](docs/mcp.md) with a tool for everything above, JSON from every
   command, and [HTTP on a Unix socket](docs/api.md). An agent can ask you to sign in, and never sees the sign-in.
+- **Comes back by itself.** The drive starts when you sign in to the computer, and again after a crash or when it hangs.
 - **Fits servers and clusters.** `spoondrive run` works without systemd, and the Helm chart gives the libraries to pods
   as a volume.
 
@@ -101,14 +111,14 @@ spoondrive reset             # start over, as after the installation
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.svg">
-    <img alt="Your programs read one folder, ~/SharePoint. spoondrive, a small service of your own, fetches the 2 MB pieces that they read, with 6 requests at most, keeps copies on this disk, reads ahead in the order of the program, and tries again after trouble. It asks SharePoint Online for every site that you can open. The sign-in comes from a window of your browser through a pipe, or for a server without a screen from your PC as one line to paste." src="docs/assets/how-it-works-light.svg">
+    <img alt="Your programs read one folder, ~/SharePoint, or on Windows the drive S:. spoondrive, a small service of your own, fetches the 2 MB pieces that they read, with 6 requests at most, keeps copies on this disk, reads ahead in the order of the program, and tries again after trouble. It asks SharePoint Online for every site that you can open. The sign-in comes from a window of your browser through a pipe, or for a server without a screen from your PC as one line to paste." src="docs/assets/how-it-works-light.svg">
   </picture>
 </p>
 
 The same program is the command that you type and a small service that runs as you. The service mounts the folder with
-FUSE and talks to SharePoint over WebDAV, with the session of your sign-in: one request for a folder when it is opened,
-and one for each 2 MB of a file as it is read. No more than 6 requests run at a time, and when SharePoint asks for a
-pause, all of them wait.
+FUSE, or the drive with [WinFsp](https://github.com/winfsp/winfsp), and talks to SharePoint over WebDAV, with the session
+of your sign-in: one request for a folder when it is opened, and one for each 2 MB of a file as it is read. No more than
+6 requests run at a time, and when SharePoint asks for a pause, all of them wait.
 
 The browser hands the session over through a pipe between the two programs, so no port is opened. It is kept in a file
 that only you can read, and `spoondrive logout` deletes it together with the copies.
@@ -131,7 +141,8 @@ As of December 2026.
 
 | | |
 |:---|:---|
-| System | Linux on x64 or arm64 with FUSE 3, also in WSL 2. It runs without root |
+| Windows | 10 (version 1803 or newer) and 11, on x64 or arm64, with WinFsp, which the installer brings along. An administrator is needed once, for that driver |
+| Linux | x64 or arm64 with FUSE 3, also in WSL 2. It runs without root |
 | Browser | Chrome, Edge, Chromium, Brave or Vivaldi for the sign-in window. On a server none: any browser on another computer does |
 | SharePoint | SharePoint Online and OneDrive for work, where your company lets you open them in a browser |
 | Containers | Docker and Compose on Linux, Kubernetes 1.25 or newer with Helm 3.14 or newer |
@@ -140,7 +151,7 @@ As of December 2026.
 
 | Guide | What it covers |
 |:---|:---|
-| [Install](docs/install.md) | the script, packages, WSL, a server without a screen, company proxies, updating, removing |
+| [Install](docs/install.md) | Windows, the script and packages for Linux, WSL, a server without a screen, company proxies, updating, removing |
 | [Containers and Kubernetes](docs/containers.md) | Docker, Compose, a sign-in from a file, the Helm chart |
 | [Commands](docs/commands.md) | every command and option, names and addresses, exit codes |
 | [Agents and editors](docs/mcp.md) | the MCP server: connecting a client, and its tools |
@@ -159,5 +170,8 @@ which asks for the output that helps; see what changed in [CHANGELOG.md](CHANGEL
 
 MIT ([LICENSE](LICENSE)). The libraries spoondrive is built from are listed with their licenses in
 [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md).
+
+On Windows, spoondrive uses [WinFsp](https://github.com/winfsp/winfsp), and the archive carries its installer unchanged:
+WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos.
 
 SharePoint and OneDrive are trademarks of Microsoft. spoondrive is not affiliated with or endorsed by Microsoft.

@@ -37,13 +37,13 @@ Check 'one drive runs' (@(Drive).Count -eq 1) (Drive | Out-String)
 # How Explorer names it, and that nobody else on this computer reads it.
 $self = (New-Object -ComObject Shell.Application).NameSpace('S:\').Self
 Check 'Explorer calls it SharePoint' ($self.Name -eq 'SharePoint (S:)') "$($self.Name), $($self.Type)"
-Check 'its name in the network leads there too' (Test-Path '\\spoondrive\SharePoint\Finance\Documents\Notes.txt') (Get-PSDrive | Out-String)
+Check 'its name in the network leads there too' (Test-Path "\\spoondrive\$env:USERNAME\Finance\Documents\Notes.txt") (Get-PSDrive | Out-String)
 $word = 'Sp00n-' + [Guid]::NewGuid().ToString('N')
 [void](net.exe user somebody $word /add /y)
 $as = [Management.Automation.PSCredential]::new('somebody', (ConvertTo-SecureString $word -AsPlainText -Force))
 $there = Join-Path $env:PUBLIC 'somebody'
 # The first line shows that the other person can read at all.
-$job = "@echo off`r`ntype C:\Windows\win.ini >nul 2>&1 && echo reads > $there.txt`r`ntype \\spoondrive\SharePoint\Finance\Documents\Notes.txt >> $there.txt 2>&1`r`ndir \\spoondrive\SharePoint\Finance >> $there.txt 2>&1`r`n"
+$job = "@echo off`r`ntype C:\Windows\win.ini >nul 2>&1 && echo reads > $there.txt`r`ntype \\spoondrive\$env:USERNAME\Finance\Documents\Notes.txt >> $there.txt 2>&1`r`ndir \\spoondrive\$env:USERNAME\Finance >> $there.txt 2>&1`r`n"
 [IO.File]::WriteAllText("$there.cmd", $job)
 Start-Process cmd.exe "/c $there.cmd" -Credential $as -WorkingDirectory C:\ -Wait -WindowStyle Hidden
 $out = if (Test-Path "$there.txt") { Get-Content -Raw "$there.txt" } else { 'it did not run' }
@@ -95,11 +95,30 @@ $out = Run on finance/doc; Check 'and on again' (Reads) $out
 $f = [IO.File]::OpenRead($notes)
 $out = Run down; Check 'a program that uses it is named' ($code -ne 0 -and $out -match 'pwsh|powershell') $out
 $f.Close()
+Invoke-Expression ((& $s completion powershell) -join "`n")
+$typed = 'spoondrive off fin'
+$all = ([Management.Automation.CommandCompletion]::CompleteInput($typed, $typed.Length, $null)).CompletionMatches.CompletionText
+Check 'Tab completes the name of a library' ($all -contains 'Finance/Documents') "$all"
 $out = Run folder T:; Check 'another letter' ($code -eq 0 -and (Test-Path 'T:\Finance\Documents\Notes.txt') -and -not (Test-Path 'S:\')) $out
 $out = Run folder S:; Check 'and back' (Reads) $out
 $out = Run logout; Check 'sign out at the end' ($code -eq 0) $out
 $out = Run down; Check 'down' ($code -eq 0 -and -not (Test-Path 'S:\')) $out
 Check 'nothing runs any more' (@(Get-Process spoondrive* -ErrorAction SilentlyContinue).Count -eq 0) (Get-Process spoondrive* -ErrorAction SilentlyContinue | Out-String)
 Check 'Windows starts it no more' (-not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').spoondrive) ''
+
+# Away with it, as "Installed apps" does that, from a drive that is up.
+if ($Update) {
+  $cookie = (curl.exe -fsS http://127.0.0.1:8900/fake/cookie) -join ''
+  $out = $cookie | & $s login http://127.0.0.1:8900 --stdin 2>&1 | Out-String
+  $out = Run on finance/doc; Check 'on before it is removed' (Reads) $out
+  $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\spoondrive'
+  $run = (Get-ItemProperty $entry).UninstallString
+  $out = 'no' | cmd.exe /c $run 2>&1 | Out-String
+  Check 'it is removed' ($out -match 'is removed') $out
+  $left = @(foreach ($p in $Bin, "$env:LOCALAPPDATA\spoondrive", $entry, 'S:\', "$([Environment]::GetFolderPath('Programs'))\spoondrive.lnk", 'HKCU:\Software\Classes\AppUserModelId\spoondrive') { if (Test-Path $p) { $p; Get-ChildItem -Recurse -Force $p -ErrorAction SilentlyContinue | Select-Object -First 20 | ForEach-Object FullName } })
+  if ([Environment]::GetEnvironmentVariable('Path', 'User') -match 'spoondrive') { $left += 'Path' }
+  if (Get-Process spoondrive* -ErrorAction SilentlyContinue) { $left += 'a process' }
+  Check 'nothing is left' ($left.Count -eq 0) ($left -join "`n")
+}
 Stop-Process $sharepoint.Id
-if ($failed) { ''; Run log; throw "$failed failed" }
+if ($failed) { ''; if (Test-Path $s) { Run log }; throw "$failed failed" }

@@ -45,11 +45,23 @@ return 0
 complete -c spoondrive -n '__fish_seen_subcommand_from folder' -F
 complete -c spoondrive -n '__fish_seen_subcommand_from login' -l browser -r -F
 `,
+	"powershell": `Register-ArgumentCompleter -Native -CommandName spoondrive -ScriptBlock {
+  param($word, $line, $at)
+  $words = @($line.CommandElements | Select-Object -Skip 1 | Where-Object { $_.Extent.StartOffset -lt $at } | ForEach-Object { "$_" })
+  # An old PowerShell leaves out a word with nothing in it. This one arrives, and has no more in it either.
+  if (-not $word) { $words += '""' }
+  # Names in the middle can be completed that way: fin becomes Finance/Documents.
+  & spoondrive __complete powershell @words 2>$null | ForEach-Object {
+    $typed = if ($_ -match '[^\w/.:-]') { "'" + $_.Replace("'", "''") + "'" } else { $_ }
+    [Management.Automation.CompletionResult]::new($typed, $_, 'ParameterValue', $_)
+  }
+}
+`,
 }
 
 func (a *app) completion(words []string) error {
 	if len(words) != 1 || scripts[words[0]] == "" {
-		return &problem{code: misused, text: "completion needs one of bash, zsh and fish", try: "spoondrive completion bash"}
+		return &problem{code: misused, text: "completion needs one of bash, zsh, fish and powershell", try: "spoondrive completion " + usualShell}
 	}
 	fmt.Fprint(a.out, scripts[words[0]])
 	return nil
@@ -134,7 +146,7 @@ func (a *app) candidates(c *command, before []string, last string) (all []string
 			from(config.AgainAuto, config.AgainAsk, config.AgainOff)
 		}
 	case "completion":
-		from("bash", "zsh", "fish")
+		from("bash", "zsh", "fish", "powershell")
 	case "help":
 		for _, c := range commands {
 			if c.group != "" {

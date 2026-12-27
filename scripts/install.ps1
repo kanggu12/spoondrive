@@ -110,7 +110,7 @@
       foreach ($m in $moved) { [IO.File]::Delete($m[1]); [IO.File]::Move($m[0], $m[1]) }
       throw
     }
-    foreach ($f in 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'WinFsp-License.txt') { [IO.File]::Copy((Join-Path $from $f), (Join-Path $dir $f), $true) }
+    foreach ($f in 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'WinFsp-License.txt', 'uninstall.ps1') { [IO.File]::Copy((Join-Path $from $f), (Join-Path $dir $f), $true) }
     & $sweep
   } finally {
     $web.Dispose()
@@ -139,6 +139,20 @@
     $link.Description = 'SharePoint as a drive'
     $link.Save()
   }
+  # The entry in "Installed apps".
+  $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\spoondrive')
+  $shell = Join-Path $env:windir 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $remove = Join-Path $dir 'uninstall.ps1'
+  foreach ($e in @(
+      @('DisplayName', 'spoondrive'), @('DisplayVersion', $version), @('DisplayIcon', $exe), @('Publisher', 'J.-G. Kang'),
+      @('InstallLocation', $dir), @('URLInfoAbout', "https://github.com/$repo"),
+      @('UninstallString', "`"$shell`" -NoProfile -Command `"Invoke-Expression (Get-Content -Raw -LiteralPath '$($remove -replace "'", "''")')`""))) {
+    $key.SetValue($e[0], $e[1])
+  }
+  $key.SetValue('NoModify', 1); $key.SetValue('NoRepair', 1)
+  $size = (([IO.DirectoryInfo]$dir).GetFiles() | Measure-Object Length -Sum).Sum
+  $key.SetValue('EstimatedSize', [int]($size / 1KB))
+  $key.Dispose()
   Write-Host "Installed $exe, version $version"
   # Where nobody looks, as in a script, it is only installed.
   if ($env:SPOONDRIVE_SETUP -eq 'no' -or [Console]::IsOutputRedirected -or [Console]::IsInputRedirected) { Write-Host "`nNext: spoondrive"; return }

@@ -29,7 +29,7 @@ var ErrNoWinFsp = errors.New("WinFsp is missing. It comes with the installer of 
 var ErrLetter = errors.New("another drive has this letter")
 
 // starting is how long the letter may take to appear.
-const starting = 15 * time.Second
+const starting = 10 * time.Second
 
 // Mount is the drive while it has its letter.
 type Mount struct {
@@ -143,12 +143,12 @@ func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 	// Without this Windows says that a file is deleted, and it is still there.
 	m.host.SetCapDeleteAccess(true)
 	failed := make(chan error, 1)
-	share := freeShare()
-	dress(letter, share)
+	at := share()
+	dress(letter, at)
 	go func() {
 		defer close(m.over)
 		defer up.Delete(letter)
-		defer undress(letter)
+		defer undress(letter, at)
 		// cgofuse panics when the DLL is not there.
 		defer func() {
 			if r := recover(); r != nil {
@@ -156,8 +156,9 @@ func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 			}
 		}()
 		if !m.host.Mount(letter, []string{
-			// As a drive in the network, Explorer reads no files for their previews, and nothing indexes it.
-			"-o", "VolumePrefix=" + share,
+			// As a drive in the network, Explorer reads no files for their previews, and nothing indexes it. After an -o
+			// the backslashes would get lost.
+			"--VolumePrefix=" + at,
 			"-o", "volname=SharePoint",
 			"-o", "FileSystemName=spoondrive",
 			// Files belong to whoever runs this.
@@ -190,17 +191,9 @@ func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 	return m, nil
 }
 
-// server is the name of the computer that the drive seems to be on.
-const server = `\spoondrive\`
-
-// freeShare returns the name under which the drive is in the network of this computer alone. Two people who are signed in at
-// the same time need two.
-func freeShare() string {
-	if _, err := os.Stat(`\` + server + "SharePoint" + `\`); err != nil {
-		return server + "SharePoint"
-	}
-	return server + "SharePoint-" + strconv.Itoa(os.Getpid())
-}
+// share returns the name of the drive in the network of this computer alone. Two people who are signed in at the same time
+// need two.
+func share() string { return `\spoondrive\` + cmp.Or(os.Getenv("USERNAME"), strconv.Itoa(os.Getpid())) }
 
 // Where Explorer has the picture of a drive, and its name in the place of that of a computer.
 const (
@@ -225,9 +218,10 @@ func dress(letter, share string) {
 }
 
 // undress takes the picture away, so that the next drive with the letter has its own.
-func undress(letter string) {
+func undress(letter, share string) {
 	_ = registry.DeleteKey(registry.CURRENT_USER, pictures+letter[:1]+`\DefaultIcon`)
 	_ = registry.DeleteKey(registry.CURRENT_USER, pictures+letter[:1])
+	_ = registry.DeleteKey(registry.CURRENT_USER, labels+"#"+strings.ReplaceAll(share, `\`, "#"))
 }
 
 // Folder returns the letter with the root of the drive.

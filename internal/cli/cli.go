@@ -149,7 +149,7 @@ func init() {
 		{"Help", "doctor", "", "check this computer for problems", "", forPrograms, (*app).doctor},
 		{"Help", "help", "[COMMAND]", "show this list, or more about one command", "", forPrograms, (*app).help},
 		{"Help", "version", "", "print the version", "", forPrograms, (*app).version},
-		{"Help", "completion", "bash | zsh | fish", "print the completion script for a shell", "", nil, (*app).completion},
+		{"Help", "completion", "SHELL", "print the completion script for a shell", "SHELL is bash, zsh, fish or powershell.", nil, (*app).completion},
 		// Without a group they are not in the help: the first is run by systemd, or by the second on Windows,
 		// and the others at a press of Tab and when a release is made.
 		{"", "serve", "", "", "", nil, (*app).serve},
@@ -157,6 +157,7 @@ func init() {
 		{"", "__complete", "", "", "", nil, (*app).complete},
 		{"", "__man", "", "", "", nil, (*app).man},
 	}
+	here()
 }
 
 func find(name string) *command {

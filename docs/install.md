@@ -1,7 +1,8 @@
 # Install
 
 - [Requirements](#requirements)
-- [The install script](#the-install-script)
+- [Windows](#windows)
+- [The install script for Linux](#the-install-script-for-linux)
 - [Packages](#packages)
 - [From source](#from-source)
 - [WSL](#wsl)
@@ -16,15 +17,51 @@
 
 | | |
 |:---|:---|
-| System | Linux on x64 or arm64, or WSL 2 |
-| FUSE 3 | the package `fuse3`, which provides `fusermount3`. The packages below install it |
+| System | Windows 10 (version 1803 or newer) or 11, Linux, or WSL 2, on x64 or arm64 |
+| On Windows, WinFsp | the driver that gives the drive its letter. The installer brings it along |
+| On Linux, FUSE 3 | the package `fuse3`, which provides `fusermount3`. The packages below install it |
 | A browser, for the sign-in window | Chrome, Edge, Chromium, Brave or Vivaldi. On WSL the one on Windows is used, and a [server without a screen](#a-server-without-a-screen) needs none |
-| systemd | optional. With it, the drive starts by itself and is restarted after a crash |
+| On Linux, systemd | optional. With it, the drive starts by itself and is restarted after a crash |
 
 spoondrive runs as an ordinary user. For a whole server or a cluster there are also a container image and a Helm chart:
 [Containers and Kubernetes](containers.md).
 
-## The install script
+## Windows
+
+In PowerShell, as yourself and not as an administrator:
+
+```powershell
+irm https://github.com/kanggu12/spoondrive/releases/download/v0.4.0/spoondrive-0.4.0-windows-installer.ps1 | iex
+```
+
+The script downloads the archive for the computer's processor, checks its SHA-256 against the list in the release, and
+puts the program into `%LOCALAPPDATA%\Programs\spoondrive`. It adds that folder to your `Path`, and `spoondrive` to the
+Start menu and to **Installed apps**.
+
+If [WinFsp](https://github.com/winfsp/winfsp) is missing, Windows asks once whether it may be installed. That takes the
+rights of an administrator, and nothing else here does. The archive carries the installer of WinFsp as its author signed
+it, so nothing more is downloaded.
+
+Then it starts [`spoondrive`](commands.md#spoondrive), which signs you in and lets you choose libraries. They are on `S:`,
+or on another free letter if `S:` is taken. `spoondrive folder T:` changes it.
+
+The drive starts each time you sign in to the computer, without a window, and again after a crash. Each person on a
+computer has a drive of their own, and nobody else can read it.
+
+| Variable | What it does |
+|:---|:---|
+| `$env:SPOONDRIVE_BIN_DIR` | another folder for the program |
+| `$env:SPOONDRIVE_VERSION` | another release, such as `0.4.0` |
+| `$env:SPOONDRIVE_BASE_URL` | another place to download from, for a mirror |
+| `$env:SPOONDRIVE_SETUP` | `no` ends after the installation |
+
+Set them before the line that installs. To install without the script, unpack the archive of a
+[release](https://github.com/kanggu12/spoondrive/releases) anywhere, run the `.msi` in it, and then `spoondrive.exe`.
+
+Uninstall it in the settings of Windows, under **Installed apps**. That also signs out, and deletes the settings and the
+copies. WinFsp has an entry of its own there, because other programs may use it.
+
+## The install script for Linux
 
 ```sh
 curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.4.0/spoondrive-0.4.0-linux-installer.sh | sh
@@ -86,6 +123,8 @@ go install github.com/kanggu12/spoondrive/cmd/spoondrive@latest
 On WSL 2, everything runs in Linux except the sign-in window. That is your default browser on Windows, or Edge or Chrome
 if the default one cannot be used. `spoondrive open` shows the folder in Explorer. Other Windows programs find it under
 `\\wsl.localhost\`, below the name of the distribution. Word, Excel and PowerPoint open documents from there as read-only.
+
+For a drive letter, install spoondrive [on Windows](#windows) instead. The two do not disturb each other.
 
 The drive starts by itself if systemd is on, which is the default in new installations of Ubuntu. To turn it on in
 another distribution, add this to `/etc/wsl.conf` and run `wsl --shutdown` on Windows. Without systemd, run
@@ -208,13 +247,19 @@ add the line for your shell:
 | bash | `~/.bashrc` | `source <(spoondrive completion bash)` |
 | zsh | `~/.zshrc`, after `compinit` | `source <(spoondrive completion zsh)` |
 | fish | `~/.config/fish/config.fish` | `spoondrive completion fish \| source` |
+| PowerShell | the file that `$PROFILE` names | `spoondrive completion powershell \| Out-String \| Invoke-Expression` |
 
 ## Update
 
-Install the new version the same way as the first one, then run `spoondrive up`. Until then the drive keeps running the
-old version, and `spoondrive` reminds you of it.
+Install the new version the same way as the first one. On Windows the drive comes back with it by itself. While a program
+has a file open there, the installer changes nothing and names the program.
+
+On Linux, run `spoondrive up` afterwards. Until then the drive keeps running the old version, and `spoondrive` reminds you
+of it.
 
 ## Remove
+
+On Windows, use **Installed apps** in the settings. On Linux:
 
 ```sh
 spoondrive reset

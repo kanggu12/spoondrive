@@ -16,6 +16,12 @@ import (
 // driverNotice is for Windows, where the drive needs a driver that is not a part of the system.
 const driverNotice = ""
 
+// usualShell is the one that most people have.
+const usualShell = "bash"
+
+// here changes the commands where they are other ones on this system.
+func here() {}
+
 // driver is the line of the doctor about what the system has to have.
 func driver() (string, bool, string, string) {
 	const about = "FUSE"

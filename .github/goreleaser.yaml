@@ -80,6 +80,8 @@ archives:
         strip_parent: true
       - src: packaging/windows/WinFsp-License.txt
         dst: WinFsp-License.txt
+      - src: scripts/uninstall.ps1
+        dst: uninstall.ps1
   - id: linux
     ids: [linux]
     formats: [tar.gz]

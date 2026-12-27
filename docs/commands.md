@@ -13,12 +13,12 @@
 | [`spoondrive status`](#spoondrive-status) | show what is on and what is being read |
 | [`spoondrive up`, `down`](#spoondrive-up-and-down) | start and stop the drive |
 | [`spoondrive run`](#spoondrive-run) | run the drive in the foreground, for containers and other service managers |
-| [`spoondrive folder`](#spoondrive-folder) | show or change where the libraries appear |
+| [`spoondrive folder`](#spoondrive-folder) | show or change where the libraries appear: the folder, or the letter on Windows |
 | [`spoondrive cache`](#spoondrive-cache) | show, limit or delete the copies on this disk |
 | [`spoondrive log`](#spoondrive-log) | show recent events |
 | [`spoondrive doctor`](#spoondrive-doctor) | check this computer for problems |
 | [`spoondrive mcp`](mcp.md) | let agents and editors use spoondrive |
-| `spoondrive completion bash`, `zsh`, `fish` | print the [completion script](install.md#completion) for a shell |
+| `spoondrive completion bash`, `zsh`, `fish`, `powershell` | print the [completion script](install.md#completion) for a shell |
 | `spoondrive version` | print the version |
 | `spoondrive help COMMAND` | show what a command does, and its options. `man spoondrive` has all of it on one page |
 
@@ -162,7 +162,7 @@ program waits meanwhile, and reads on when you are signed in.
 | `off` | Nothing. The program gets an error, and you run `spoondrive login` |
 
 - **Only while something is read.** If nobody uses the folder, nobody signs in.
-- **The notification** is one of Windows on WSL, and one of the desktop on Linux. A program that opens a folder waits 45
+- **The notification** is one of Windows on Windows and WSL, and one of the desktop on Linux. A program that opens a folder waits 45
   seconds for you to press it, one that reads a file waits 2 minutes, and then it gets an error. The notification stays
   for half an hour, and goes away when you signed in another way.
 - **After you pressed it**, programs wait again until you are done.
@@ -284,8 +284,8 @@ terminal, long names are shortened in the middle, and the less important columns
 
 ## spoondrive up and down
 
-`up` starts the drive. With systemd, the drive then also starts each time you log in to the computer, and again after a
-crash. If the drive hangs, systemd restarts it after a minute; `up` does so at once, also without systemd.
+`up` starts the drive. On Windows, and on Linux with systemd, the drive then also starts each time you log in to the
+computer, and again after a crash. If it hangs, it is restarted after a minute; `up` does so at once, also without systemd.
 
 `down` stops the drive, and it no longer starts by itself. If programs are using the folder, `down` names them and
 changes nothing. Most often that is your own terminal, after a `cd` into the folder.
@@ -324,6 +324,9 @@ After `spoondrive logout` it only accepts a new one from the file.
 Prints the path of the folder. With a path, it moves the folder there: `spoondrive folder ~/Work`. The new place has to
 be empty or not exist yet.
 
+On Windows it prints the letter of the drive, and changes it: `spoondrive folder T:`. `spoondrive letter` is the same
+command. The drive is `S:`, or another free letter if `S:` was taken the first time, and it keeps its letter from then on.
+
 ## spoondrive cache
 
 ```
@@ -332,8 +335,9 @@ $ spoondrive cache
   Folder     ~/.cache/spoondrive/copies
 ```
 
-Everything that you read stays on this disk, and opens again without SharePoint. When the limit is reached, spoondrive
-deletes the copies that were not used for the longest time.
+Everything that you read stays on this disk, and opens again without SharePoint. So do the lists of the folders that you
+saw, which open at once after a restart. When the limit is reached, spoondrive deletes the copies that were not used for
+the longest time.
 
 | Command | What it does |
 |:---|:---|
@@ -367,7 +371,7 @@ spoondrive 0.4.0
 spoondrive: 1 problem found
 ```
 
-Checks FUSE, the folder, systemd, the browser, the disk space for copies, the drive and each sign-in. For every problem
+Checks FUSE or WinFsp, the folder, systemd, the browser, the disk space for copies, the drive and each sign-in. For every problem
 it prints a command that helps. It exits with 1 if it finds one.
 
 ## spoondrive mcp

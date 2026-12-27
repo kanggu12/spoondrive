@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"os"
+	"strings"
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/mount"
@@ -14,6 +15,17 @@ const driverPage = "winget install WinFsp.WinFsp"
 
 // driverNotice names whoever made the driver, as its license asks for.
 const driverNotice = "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos\nhttps://github.com/winfsp/winfsp"
+
+// usualShell is the one that most people have.
+const usualShell = "powershell"
+
+// here changes the commands where they are other ones on this system.
+func here() {
+	c := find("folder")
+	c.args, c.what = "[LETTER]", "show or change the letter of the drive"
+	c.more = "The drive is S: unless something else had that letter the first time.\n\n  spoondrive folder T:"
+	find("run").more = strings.Replace(find("run").more, "For a container, or a system without systemd.", "For another program that starts the drive and keeps it up.", 1)
+}
 
 // driver is the line of the doctor about what the system has to have.
 func driver() (string, bool, string, string) {
