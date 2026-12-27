@@ -294,7 +294,7 @@ error: `50 of 120. More with -n 500`.
 | `-n COUNT`, `--offset COUNT` | show so many instead of the first 50, at most 5,000 at a time, and pass over so many |
 | `--count-by WHAT` | count the files and add up their sizes, by `type`, `folder`, `month` or `year` |
 | `--here` | list what is in one folder, as it is on SharePoint now |
-| `--wait SECONDS` | wait at most so long for names that are not here yet. Without it, `find` waits until they are in a terminal, and not at all in a script |
+| `--wait SECONDS` | wait at most so long for names that are not here yet. Without it, a script waits up to 50 seconds, and `find` in a terminal until they are here |
 
 ## spoondrive search
 

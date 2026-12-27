@@ -98,7 +98,7 @@ func (l *Files) items(ctx context.Context, what string, part func([]item)) error
 	after := ""
 	for {
 		var got portion
-		if _, err := l.about(ctx, fmt.Sprintf("/items?%s&$top=%d%s", what, rows, after), &got); err != nil {
+		if err := l.portion(ctx, fmt.Sprintf("/items?%s&$top=%d%s", what, rows, after), &got); err != nil {
 			return err
 		}
 		part(got.Value)
@@ -111,6 +111,20 @@ func (l *Files) items(ctx context.Context, what string, part func([]item)) error
 		}
 		after = next
 	}
+}
+
+// portion asks for one part, once there is a place for it.
+func (l *Files) portion(ctx context.Context, what string, got *portion) error {
+	for _, door := range []chan struct{}{l.server.lists, l.server.reads} {
+		select {
+		case door <- struct{}{}:
+			defer func() { <-door }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	_, err := l.about(ctx, what, got)
+	return err
 }
 
 // All hands on every file and folder of the library, 5,000 at a time.

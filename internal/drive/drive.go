@@ -96,8 +96,9 @@ type folder struct {
 	began time.Time
 	// kept is how old the listing on the disk is that says the same, or zero.
 	kept time.Time
-	// missed is when a newer listing was wanted last and the server did not give one.
+	// missed is when a newer listing was wanted last and the server did not give one, and why it did not.
 	missed time.Time
+	why    error
 	// rows is the listing in the orders of the walk, which guards them.
 	rows [orders]*row
 }
@@ -161,13 +162,20 @@ func (d *Drive) List(ctx context.Context, p string) ([]Entry, error) {
 }
 
 // Latest returns what is in a folder now, as far as can be found out: for somebody who asks once and does not come
-// back a moment later for what is newer.
-func (d *Drive) Latest(ctx context.Context, p string) ([]Entry, error) {
+// back a moment later for what is newer. If it is from before, old says why, and at when it was so.
+func (d *Drive) Latest(ctx context.Context, p string) (all []Entry, at time.Time, old, err error) {
 	f, err := d.folder(ctx, p, fresh)
 	if err != nil {
-		return nil, err
+		return nil, at, nil, err
 	}
-	return f.entries, nil
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if f.age() > fresh {
+		if old = f.why; old == nil {
+			old = ErrNoAnswer
+		}
+	}
+	return f.entries, f.at, old, nil
 }
 
 // Lookup returns one entry. It comes out of the listing of its folder, so that a program that
@@ -295,7 +303,16 @@ func (d *Drive) fetch(p string, f *folder) {
 	}
 	f.fill(entries)
 	d.mu.Lock()
+	away := err
 	if known = known && d.coming[p] == f && (d.folders[p] == nil || since.After(d.folders[p].at)); known {
+		if have := d.folders[p]; have != nil {
+			for i, e := range old {
+				// The tags of an index come later than the rest, and the copies of a file are found by its tag.
+				if o, there := have.byName[e.Name]; there && e.ETag == "" && o.Folder == e.Folder && o.Size == e.Size && o.Modified.Equal(e.Modified) {
+					old[i] = o
+				}
+			}
+		}
 		f.fill(old)
 		err, at = nil, since
 	}
@@ -311,7 +328,7 @@ func (d *Drive) fetch(p string, f *folder) {
 	switch {
 	case errors.Is(err, ErrSignedOut) || errors.Is(err, ErrOffline):
 		if have := d.folders[p]; have != nil {
-			have.missed = time.Now()
+			have.missed, have.why = time.Now(), err
 		}
 	case err == nil:
 		if have := d.folders[p]; have != nil && f.at.Sub(have.kept) < recent/2 && d.blocks.copies.Has(d.listing(p)) && slices.EqualFunc(have.entries, f.entries, same) {
@@ -323,7 +340,7 @@ func (d *Drive) fetch(p string, f *folder) {
 			f.kept = at
 		}
 		if known {
-			f.missed = time.Now()
+			f.missed, f.why = time.Now(), away
 		}
 		d.makeRoom()
 		d.folders[p] = f

@@ -68,6 +68,9 @@ type Server struct {
 	// slots has room for atOnce requests, reads for those of them that are for files, and larges for those of
 	// these that bring much.
 	slots, reads, larges chan struct{}
+	// lists has room for requests that ask for all names in a library. Each takes seconds, and with many libraries
+	// they come together. Two places are left for files, and one for a folder.
+	lists chan struct{}
 	// asking lets one at a time find out whether the sign-in still works, and answer is what the last
 	// one found: whoever was refused before that need not ask again.
 	asking chan struct{}
@@ -137,6 +140,7 @@ func NewServer(host string, s *Sessions, version string) *Server {
 		slots:   make(chan struct{}, atOnce),
 		reads:   make(chan struct{}, reading),
 		larges:  make(chan struct{}, reading-1),
+		lists:   make(chan struct{}, reading-2),
 		asking:  make(chan struct{}, 1),
 		silence: silence,
 		anew:    anew,

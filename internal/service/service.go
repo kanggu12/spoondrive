@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -634,6 +635,19 @@ func (c *Client) ask(method, path string, into any) error {
 
 // wait is ask for somebody who can change their mind.
 func (c *Client) wait(ctx context.Context, method, path string, into any) error {
+	err := c.once(ctx, method, path, into)
+	if errors.Is(err, errLeft) && method == http.MethodGet {
+		// It ended at this moment. A question can be asked again, and now it is down or up again.
+		select {
+		case <-time.After(200 * time.Millisecond):
+			err = c.once(ctx, method, path, into)
+		case <-ctx.Done():
+		}
+	}
+	return err
+}
+
+func (c *Client) once(ctx context.Context, method, path string, into any) error {
 	req, err := http.NewRequestWithContext(ctx, method, "http://spoondrive"+path, nil)
 	if err != nil {
 		return err
@@ -673,6 +687,8 @@ func (c *Client) wait(ctx context.Context, method, path string, into any) error 
 		}
 		return &said.Refusal
 	}
+	// What the new answer leaves out was not there, whatever the last one said.
+	reflect.ValueOf(into).Elem().SetZero()
 	return json.NewDecoder(resp.Body).Decode(into)
 }
 

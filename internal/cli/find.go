@@ -114,7 +114,12 @@ func (a *app) missing(gaps []service.Gap) {
 		if !g.AsOf.IsZero() {
 			text += ". This is how it was " + a.when(g.AsOf)
 		}
-		a.say("%s", a.paint(yellow, a.fit(clean(text), 0, 0)))
+		if a.live {
+			a.say("%s", a.paint(yellow, a.fit(clean(text), 0, 0)))
+		} else if !a.has("json") {
+			// Not among the files: a program reads those.
+			fmt.Fprintln(a.err, clean(text))
+		}
 	}
 }
 

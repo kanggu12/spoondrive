@@ -310,6 +310,12 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 		if g.index != nil {
 			// The path is one that somebody typed.
 			p, there := g.index.Folder(t.path)
+			if !there && (errors.Is(g.err, drive.ErrMaking) || errors.Is(g.err, drive.ErrNoAnswer)) {
+				// It can be a new one, and nobody knows yet.
+				unfinished = true
+				gaps = append(gaps, Gap{Library: t.Name, Why: g.err.Error(), AsOf: seconds(g.at)})
+				continue
+			}
 			if !there {
 				// Only one library has a path, and then it is the only one.
 				if g.index.Has(t.path) {
@@ -513,9 +519,12 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 			t.path = p
 			return Files{}, isFile(t)
 		}
-		entries, err := t.drive.Latest(ctx, p)
+		entries, at, old, err := t.drive.Latest(ctx, p)
 		if err != nil {
 			return Files{}, err
+		}
+		if old != nil {
+			gaps = append(gaps, Gap{Library: t.Name, Why: old.Error(), AsOf: seconds(at)})
 		}
 		for _, e := range entries {
 			files = append(files, file(t.name(path.Join(p, e.Name)), e))
