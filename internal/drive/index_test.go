@@ -675,6 +675,67 @@ func TestFoldersWithoutANetwork(t *testing.T) {
 	}
 }
 
+// legible is a town whose files can be read.
+type legible struct{ *town }
+
+func (l legible) Read(_ context.Context, p string, off, n int64) ([]byte, Version, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.fail != nil {
+		return nil, Version{}, l.fail
+	}
+	i := l.items[p]
+	return make([]byte, min(n, i.Size-off)), Version{l.tag(i), i.Size}, nil
+}
+
+// TestCopiesWithoutANetwork opens a file from its copy after an index has told of it, which knows less of a file
+// than a listing does.
+func TestCopiesWithoutANetwork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		w.put("a/file.txt", 5)
+		time.Sleep(time.Minute)
+		copies, err := OpenCopies(t.TempDir(), 1<<30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := New(legible{w}, NewMemory(1<<20), copies, "x")
+		read := func() error {
+			f, err := d.Open(t.Context(), "a/file.txt")
+			if err != nil {
+				return err
+			}
+			defer f.Done()
+			_, err = f.ReadAt(t.Context(), make([]byte, 5), 0)
+			return err
+		}
+		if err := read(); err != nil {
+			t.Fatal(err)
+		}
+		before, err := d.Lookup(t.Context(), "a/file.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(40 * time.Second)
+		w.noTags = ErrOffline
+		index(t, d)
+		time.Sleep(2 * time.Minute)
+		// Out of memory, so that only the disk has it.
+		d.blocks.rest()
+		w.broken(ErrOffline)
+		if all, at, old, err := d.Latest(t.Context(), "a"); err != nil || !errors.Is(old, ErrOffline) || len(all) != 1 || time.Since(at) < time.Minute {
+			t.Errorf("%v from %v ago, %v, %v", all, time.Since(at), old, err)
+		}
+		if err := read(); err != nil {
+			t.Errorf("a file that was read before: %v", err)
+		}
+		if now, err := d.Lookup(t.Context(), "a/file.txt"); err != nil || now != before {
+			t.Errorf("%+v is %+v now, %v", before, now, err)
+		}
+		time.Sleep(time.Hour)
+	})
+}
+
 // TestALongCensusBehindTheScenes keeps nobody waiting, and begins no second one.
 func TestALongCensusBehindTheScenes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

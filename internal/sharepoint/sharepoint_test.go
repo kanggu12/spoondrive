@@ -525,6 +525,28 @@ func TestSmallFilesPassLongOnes(t *testing.T) {
 	}
 }
 
+// TestFoldersPassLongLists opens a folder and a file while the names in many libraries are being read.
+func TestFoldersPassLongLists(t *testing.T) {
+	fake, c, _ := start(t)
+	files := c.Files(docs, "/sites/finance")
+	var lists sync.WaitGroup
+	defer lists.Wait()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	fake.Break(fakepoint.Faults{Mute: 20})
+	for range 20 {
+		lists.Go(func() { _ = files.All(ctx, func([]drive.Item) {}) })
+	}
+	time.Sleep(200 * time.Millisecond)
+	fake.Break(fakepoint.Faults{})
+	began := time.Now()
+	_, err := files.List(context.Background(), "")
+	_, _, other := files.Read(context.Background(), "2026 budget.xlsx", 0, 1000)
+	if err != nil || other != nil || time.Since(began) > time.Second {
+		t.Errorf("%v, %v after %s", err, other, time.Since(began))
+	}
+}
+
 func TestRefusalThatPasses(t *testing.T) {
 	fake, c, s := start(t)
 	c.anew = 200 * time.Millisecond

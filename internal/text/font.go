@@ -178,6 +178,10 @@ func (p *painter) simple(f *font, d dict) {
 			}
 		}
 	}
+	if program, is := p.get(p.dict(d["FontDescriptor"])["FontFile"]).(*streamed); is && encoding == nil && d["ToUnicode"] == nil {
+		// Nothing in the document says what the codes mean, as TeX leaves it, and so the font itself has to.
+		f.builtIn(p.data(program))
+	}
 	if e != nil {
 		at := 0
 		all, _ := p.get(e["Differences"]).([]any)
@@ -213,6 +217,25 @@ func (p *painter) simple(f *font, d dict) {
 		f.standard(string(called))
 	} else {
 		f.usual = p.number(p.dict(d["FontDescriptor"])["MissingWidth"], 0) * scale
+	}
+}
+
+// builtIn reads the encoding in the program of a font, which stands in its first part as "dup 12 /fi put".
+func (f *font) builtIn(program []byte) {
+	_, all, there := bytes.Cut(program, []byte("/Encoding"))
+	if !there {
+		return
+	}
+	all, _, _ = bytes.Cut(all[:min(len(all), 16<<10)], []byte(" def"))
+	words := bytes.Fields(all)
+	for i := 0; i+2 < len(words); i++ {
+		if string(words[i]) != "dup" || words[i+2][0] != '/' {
+			continue
+		}
+		code, err := strconv.Atoi(string(words[i+1]))
+		if said := letter(string(words[i+2][1:])); err == nil && code >= 0 && code <= 255 && said != "" {
+			f.said[code] = said
+		}
 	}
 }
 
