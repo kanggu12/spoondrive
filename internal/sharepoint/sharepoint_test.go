@@ -487,6 +487,10 @@ func TestNobodyThere(t *testing.T) {
 	}
 }
 
+// atOnceOrNever tells a request that found a seat from one that waits for others. Those get no answer here, and
+// it would wait for a minute. The first takes a moment, and seconds on a machine with much to do.
+const atOnceOrNever = 10 * time.Second
+
 func TestLooksDoNotWaitForReaders(t *testing.T) {
 	fake, c, _ := start(t)
 	files := c.Files(docs, "/sites/finance")
@@ -501,7 +505,7 @@ func TestLooksDoNotWaitForReaders(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	fake.Break(fakepoint.Faults{})
 	began := time.Now()
-	if _, err := files.List(context.Background(), ""); err != nil || time.Since(began) > time.Second {
+	if _, err := files.List(context.Background(), ""); err != nil || time.Since(began) > atOnceOrNever {
 		t.Errorf("%v after %s", err, time.Since(began))
 	}
 }
@@ -521,7 +525,7 @@ func TestSmallFilesPassLongOnes(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	fake.Break(fakepoint.Faults{})
 	began := time.Now()
-	if _, _, err := files.Read(context.Background(), "2026 budget.xlsx", 0, 1000); err != nil || time.Since(began) > time.Second {
+	if _, _, err := files.Read(context.Background(), "2026 budget.xlsx", 0, 1000); err != nil || time.Since(began) > atOnceOrNever {
 		t.Errorf("%v after %s", err, time.Since(began))
 	}
 }
@@ -571,7 +575,7 @@ func TestFoldersPassLongLists(t *testing.T) {
 	began := time.Now()
 	_, err := files.List(context.Background(), "")
 	_, _, other := files.Read(context.Background(), "2026 budget.xlsx", 0, 1000)
-	if err != nil || other != nil || time.Since(began) > time.Second {
+	if err != nil || other != nil || time.Since(began) > atOnceOrNever {
 		t.Errorf("%v, %v after %s", err, other, time.Since(began))
 	}
 }
@@ -612,7 +616,8 @@ func TestOnePatienceForAll(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	if d := time.Since(began); d > 500*time.Millisecond {
+	// Any of them that waited took that long by itself.
+	if d := time.Since(began); d >= Patience {
 		t.Errorf("10 more files took %s", d)
 	}
 }

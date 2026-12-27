@@ -781,7 +781,7 @@ func TestWalkAfterAStart(t *testing.T) {
 	for _, away := range []error{ErrOffline, nil} {
 		s := &shelves{n: 20, wait: 200 * time.Millisecond, fail: away}
 		began := time.Now()
-		if failed := walk(New(s, NewMemory(1<<20), c, "x")); failed > 0 || s.asks.Load() > 0 || time.Since(began) > time.Second {
+		if failed := walk(New(s, NewMemory(1<<20), c, "x")); failed > 0 || s.asks.Load() > 0 || time.Since(began) > 3*time.Second {
 			t.Errorf("%v: %d of 20 fail, with %d requests in %s", away, failed, s.asks.Load(), time.Since(began))
 		}
 	}

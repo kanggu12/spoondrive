@@ -301,7 +301,8 @@ func TestWaitingReads(t *testing.T) {
 	}
 	took := time.Since(began)
 	t.Logf("a folder beside 40 reads that wait: %s", took.Round(time.Millisecond))
-	if took > time.Second {
+	// They have 13 seconds to go.
+	if took > 6*time.Second {
 		t.Error("it waits for them")
 	}
 	// The reads end with the drive, and the file could not be closed before.

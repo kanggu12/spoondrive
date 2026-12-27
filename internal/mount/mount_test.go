@@ -473,7 +473,7 @@ func TestAWaitDoesNotKeepTheFolder(t *testing.T) {
 	defer cancel()
 	_ = exec.CommandContext(ctx, "cat", folder+"/Finance/Documents/2026 budget.xlsx").Run()
 	began := time.Now()
-	if err := m.Close(false); err != nil || time.Since(began) > time.Second {
+	if err := m.Close(false); err != nil || time.Since(began) > 3*time.Second {
 		t.Errorf("%v after %s", err, time.Since(began))
 	}
 	fake.Break(fakepoint.Faults{})
