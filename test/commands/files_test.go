@@ -264,7 +264,9 @@ func TestFindInTrouble(t *testing.T) {
 	p.fake.Break(fakepoint.Faults{Slow: 1500 * time.Millisecond})
 	// At first the names are on their way, and then they are here, and nobody waits for more.
 	began := time.Now()
-	p.terminal(program + " find budget; echo end-$?").sees("end-0")
+	if said := p.terminal(program + " find budget; echo end-$?").sees("end-0"); !strings.Contains(said, "Names") || strings.Contains(said, "time\r\n") {
+		t.Errorf("the line of the wait stays: %q", said)
+	}
 	if took := time.Since(began); took > 15*time.Second {
 		t.Errorf("it took %v", took)
 	}
@@ -282,6 +284,8 @@ func TestFindInTrouble(t *testing.T) {
 			t.Errorf("%v: %v, %q, %q", args, err, out.String(), other.String())
 		}
 	}
+	// A folder that is not among old names can be a new one.
+	p.want(0, "signed out. This is how it was", "find", "--in", "finance/documents/Fresh")
 }
 
 func TestFindWithoutNetwork(t *testing.T) {

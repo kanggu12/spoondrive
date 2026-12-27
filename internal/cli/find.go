@@ -73,6 +73,7 @@ func (a *app) askDrive(at string, q url.Values, into any, gaps func() []service.
 	if !a.live || a.alone || at == "folder" {
 		return a.answered("find", a.client.Ask(a.ctx, at, q, into))
 	}
+	defer a.arrived()
 	began, most := time.Now(), 10*time.Minute
 	if n, err := strconv.Atoi(q.Get("wait_seconds")); err == nil {
 		most = min(most, time.Duration(n)*time.Second)

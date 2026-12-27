@@ -44,6 +44,9 @@ type File struct {
 	Modified time.Time `json:"modified,omitzero"`
 	// Summary has the places with the words, in an answer of the search.
 	Summary string `json:"summary,omitempty"`
+	// Skipped is how many results of the search before this one are left out, as they are somewhere else. The
+	// offsets count them.
+	Skipped int `json:"skipped,omitempty"`
 }
 
 // Gap is a library that an answer does not have everything of.
@@ -76,6 +79,9 @@ func (f Files) Len() int { return len(f.Files) }
 func (f Files) First(n int) any {
 	if n < len(f.Files) {
 		f.Files, f.Next = f.Files[:n], f.Offset+n
+		for _, one := range f.Files {
+			f.Next += one.Skipped
+		}
 	}
 	return f
 }
@@ -310,8 +316,8 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 		if g.index != nil {
 			// The path is one that somebody typed.
 			p, there := g.index.Folder(t.path)
-			if !there && (errors.Is(g.err, drive.ErrMaking) || errors.Is(g.err, drive.ErrNoAnswer)) {
-				// It can be a new one, and nobody knows yet.
+			if !there && g.err != nil {
+				// It can be a new one, and nobody knows yet: these names are old.
 				unfinished = true
 				gaps = append(gaps, Gap{Library: t.Name, Why: why(g.err), AsOf: seconds(g.at)})
 				continue
@@ -804,7 +810,7 @@ func (s *service) search(ctx context.Context, q question) (Files, error) {
 	if len(parts) > 1 {
 		at = 0
 	}
-	seen := at
+	seen, skipped := at, 0
 	for ; seen < to; seen++ {
 		var best *part
 		for _, p := range good {
@@ -817,14 +823,19 @@ func (s *service) search(ctx context.Context, q question) (Files, error) {
 		}
 		r := best.found[0]
 		best.found = best.found[1:]
-		if seen < q.offset || r.Path == "" {
+		if seen < q.offset {
 			continue
 		}
+		before := len(out.Files)
 		for _, t := range best.of {
 			if rest, in := below(r.Path, t.Root); in && rest != "" {
-				out.Files = append(out.Files, File{Path: t.name(rest), Type: drive.Entry{Name: path.Base(rest)}.Kind(), Size: r.Size, Modified: r.Modified, Summary: r.Summary})
+				out.Files = append(out.Files, File{Path: t.name(rest), Type: drive.Entry{Name: path.Base(rest)}.Kind(), Size: r.Size, Modified: r.Modified, Summary: r.Summary, Skipped: skipped})
+				skipped = 0
 				break
 			}
+		}
+		if len(out.Files) == before {
+			skipped++
 		}
 	}
 	// The server counts those too that were left out here.

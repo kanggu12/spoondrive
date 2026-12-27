@@ -188,6 +188,39 @@ func TestSearchInTwoPlaces(t *testing.T) {
 	}
 }
 
+// TestSearchCutShort goes on after an answer that was too long, when the server sent results from elsewhere too.
+func TestSearchCutShort(t *testing.T) {
+	s, fakes := town(t)
+	for i := range 20 {
+		for _, folder := range []string{"Reports", "Elsewhere"} {
+			fakes[0].Put(fmt.Sprintf("/sites/finance/%s/%02d.txt", folder, i), fakepoint.File{Data: []byte("anchor"), Modified: time.Now()})
+		}
+	}
+	s.config.On = s.config.On[1:2]
+	// This is no question that anybody asks, but the server may take a word in another way than it was meant.
+	q := question{max: 50, Query: drive.Query{Words: []string{"anchor)", `path:"` + s.config.On[0].Host + `/sites/finance/Elsewhere"`, "(anchor"}}}
+	seen := map[string]bool{}
+	for range 20 {
+		f, err := s.search(t.Context(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f = f.First(3).(Files)
+		for _, one := range f.Files {
+			if seen[one.Path] {
+				t.Errorf("%s comes twice", one.Path)
+			}
+			seen[one.Path] = true
+		}
+		if q.offset = f.Next; q.offset == 0 {
+			break
+		}
+	}
+	if len(seen) != 20 {
+		t.Errorf("%d files", len(seen))
+	}
+}
+
 func TestWrongQuestions(t *testing.T) {
 	s, _ := town(t)
 	for at, want := range map[string]string{

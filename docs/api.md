@@ -141,6 +141,7 @@ $ spoondrive find budget --json -n 1
 | `total` | how many there are. `next` is the `offset` for the ones after these, if there are more |
 | `type` | the ending of the name in small letters, or `folder`. An empty file has no `size` |
 | `summary` | with `search`, the places in the file that have the words |
+| `skipped` | with `search`, how many results before this one are left out, as they are not in the place that was asked for. `offset` counts them |
 | `gaps` | the libraries that are missing in the answer, or that may have changed since: `library` and `why`, such as `signed out`. `as_of` says how old their names are, and `done` and `of` how many of them are here while they arrive |
 
 `find --count-by` answers with the number of `files`, their `bytes`, and in how many `folders` they are. `groups` has the
