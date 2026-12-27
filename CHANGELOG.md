@@ -4,10 +4,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
-## Unreleased
+## [0.3.1] - 2026-12-27
+
+Word, Excel and PowerPoint on Windows open documents from the folder on WSL.
 
 ### Fixed
 
+- On WSL, Word, Excel and PowerPoint could not open a document from the folder. They ask for the right to change it first,
+  and gave up at the answer that the whole disk is read-only. Now they hear that this file may not be changed, and open
+  it for reading. Programs on WSL show "Permission denied" instead of "Read-only file system" when they try to write.
 - In a container with the network of the host, the log names the container in the command that sets it up, and not the
   host.
 - A path that is too long for the line of the terminal gets a line of its own when a library is turned on.
@@ -113,6 +118,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.3.1]: https://github.com/kanggu12/spoondrive/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/kanggu12/spoondrive/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kanggu12/spoondrive/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/kanggu12/spoondrive/compare/v0.1.0...v0.1.1
