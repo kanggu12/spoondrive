@@ -667,3 +667,46 @@ func TestListingsHaveALimit(t *testing.T) {
 		}
 	}
 }
+
+// TestReplaceWhileItIsRead has several readers at a copy that changes all the time. On Windows nothing takes the place of
+// a file that somebody reads.
+func TestReplaceWhileItIsRead(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
+		t.Skip("deletes files: scripts/throwaway.sh runs it")
+	}
+	c, err := OpenCopies(t.TempDir(), 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		readers sync.WaitGroup
+		done    = make(chan struct{})
+	)
+	for range 4 {
+		readers.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					c.Get("listing")
+				}
+			}
+		})
+	}
+	always := func() bool { return true }
+	lost := 0
+	for i := range 200 {
+		want := fmt.Sprint(i)
+		c.Replace("listing", want, content(1000+i, 0), always)
+		_, got, _ := c.Get("listing")
+		if got != want {
+			lost++
+		}
+	}
+	close(done)
+	readers.Wait()
+	if lost > 0 {
+		t.Errorf("%d of 200 are not on the disk", lost)
+	}
+}

@@ -92,3 +92,6 @@ func Full(err error) bool { return errors.Is(err, syscall.ENOSPC) || errors.Is(e
 
 // Remove deletes a file.
 func Remove(path string) error { return os.Remove(path) }
+
+// Busy says whether a file was refused because somebody has it at this moment. Only Windows does that.
+func Busy(error) bool { return false }

@@ -46,11 +46,15 @@ func Remove(path string) error { return patient(func() error { return os.Remove(
 func patient(do func() error) error {
 	for until := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		err := do()
-		if err == nil || time.Now().After(until) ||
-			!errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		if !Busy(err) || time.Now().After(until) {
 			return err
 		}
 	}
+}
+
+// Busy says whether a file was refused because another program, or another part of this one, has it at this moment.
+func Busy(err error) bool {
+	return errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 }
 
 // Apart keeps the Ctrl-C of a terminal from a program that is about to start, and gives it no window of a terminal.

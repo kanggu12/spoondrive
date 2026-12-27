@@ -26,6 +26,9 @@ type Copies struct {
 	// writing is held by all who write a copy, and by the one who deletes them all, so that none
 	// turns up after that.
 	writing sync.RWMutex
+	// reading is held by all who read a copy, and for a moment by the one who puts another in its place: Windows does not
+	// do that to a file that is open.
+	reading sync.RWMutex
 	// turns has room for all who may write or wait for it at the same time.
 	turns chan struct{}
 
@@ -181,7 +184,9 @@ func (c *Copies) Get(name string) (data []byte, etag string, found bool) {
 	if e == nil {
 		return nil, "", false
 	}
+	c.reading.RLock()
 	all, err := os.ReadFile(c.file(id))
+	c.reading.RUnlock()
 	// A disk can lose the end of a file in a power cut, and the sum finds that and anything else.
 	if err == nil && len(all) >= tail {
 		body, check := all[:len(all)-sha256.Size], all[len(all)-sha256.Size:]
@@ -193,6 +198,10 @@ func (c *Copies) Get(name string) (data []byte, etag string, found bool) {
 			at := len(body) - 4 - n
 			return body[:at:at], string(body[at : at+n]), true
 		}
+	}
+	if system.Busy(err) {
+		// A new one takes its place at this moment, and is not to go with it.
+		return nil, "", false
 	}
 	// Broken or gone. The server has it still.
 	c.mu.Lock()
@@ -259,7 +268,7 @@ func (c *Copies) put(name, etag string, data []byte, wanted func() bool, replace
 	check := sha256.New()
 	check.Write(data)
 	check.Write(end)
-	if err := c.write(id, data, check.Sum(end)); err != nil {
+	if err := c.write(id, data, check.Sum(end), replace); err != nil {
 		// On a full disk half of the copies leave, so that they are never what keeps other programs from
 		// saving. Anything else is no reason to lose them.
 		if system.Full(err) {
@@ -286,7 +295,7 @@ func (c *Copies) put(name, etag string, data []byte, wanted func() bool, replace
 }
 
 // write makes the file in one step, so that nobody finds half of one.
-func (c *Copies) write(id string, data, end []byte) error {
+func (c *Copies) write(id string, data, end []byte, replace bool) error {
 	dir := filepath.Dir(c.file(id))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -300,7 +309,17 @@ func (c *Copies) write(id string, data, end []byte) error {
 		_, err = f.Write(end)
 	}
 	if err = errors.Join(err, f.Close()); err == nil {
+		if replace {
+			c.reading.Lock()
+		}
 		err = os.Rename(f.Name(), c.file(id))
+		if replace {
+			c.reading.Unlock()
+		}
+		if system.Busy(err) {
+			// Another program has it, such as one that looks for viruses.
+			err = system.Replace(f.Name(), c.file(id))
+		}
 	}
 	if err != nil {
 		os.Remove(f.Name())
