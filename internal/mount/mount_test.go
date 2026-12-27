@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanwen/go-fuse/v2/fuse"
+
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/fakepoint"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
@@ -508,5 +510,21 @@ func TestTheDriveOfSomebodyElseStays(t *testing.T) {
 	}
 	if _, err := os.ReadDir(folder + "/Finance"); err != nil {
 		t.Errorf("the first one: %v", err)
+	}
+}
+
+// TestErrorsForWindows gives programs of Windows only errors that it has words for.
+func TestErrorsForWindows(t *testing.T) {
+	for number, want := range map[syscall.Errno]syscall.Errno{
+		syscall.EKEYEXPIRED: syscall.EAGAIN, syscall.ETIMEDOUT: syscall.EAGAIN, syscall.ESTALE: syscall.EAGAIN, syscall.EIO: syscall.EAGAIN,
+		syscall.EACCES: syscall.EACCES, syscall.ENOENT: syscall.ENOENT, 0: 0,
+	} {
+		if got := forWindows(number); got != want {
+			t.Errorf("%v becomes %v, want %v", number, got, want)
+		}
+	}
+	// A program of Linux, and one that nobody knows.
+	if ofExplorer(t.Context()) || ofExplorer(fuse.NewContext(t.Context(), &fuse.Caller{Pid: uint32(os.Getpid())})) {
+		t.Error("this program is taken for Windows")
 	}
 }

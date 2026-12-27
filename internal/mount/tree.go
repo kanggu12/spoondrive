@@ -36,6 +36,8 @@ type Trouble func(library, file string, err error)
 
 // tree is what the folder has in it: sites, and in each its libraries.
 type tree struct {
+	// windows is whether programs of Windows read here too.
+	windows bool
 	trouble Trouble
 	started time.Time
 	// ending is set while the folder is taken off, and then nobody goes on waiting.
@@ -200,7 +202,7 @@ func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs
 	defer stop()
 	e, err := n.library.Drive.Lookup(wait, p)
 	if err != nil {
-		return nil, n.failed(p, err)
+		return nil, n.failed(ctx, p, err)
 	}
 	n.tree.fill(&out.Attr, e)
 	at := n.stable(e, p)
@@ -221,7 +223,7 @@ func (n *node) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 	defer stop()
 	entries, err := n.library.Drive.List(ctx, n.path)
 	if err != nil {
-		return nil, n.failed(n.path, err)
+		return nil, n.failed(ctx, n.path, err)
 	}
 	all := make([]fuse.DirEntry, 0, len(entries))
 	for _, e := range entries {
@@ -318,7 +320,7 @@ func (h *handle) Read(ctx context.Context, buf []byte, off int64) (fuse.ReadResu
 	// The end of the file is no failure. A part before one is, because the program would take it
 	// for the end.
 	if err != nil && n < len(buf) && !atEnd(err) {
-		return nil, h.node.failed(h.node.path, err)
+		return nil, h.node.failed(ctx, h.node.path, err)
 	}
 	return fuse.ReadResultData(buf[:n]), 0
 }
@@ -373,8 +375,11 @@ func dying(thread uint32) bool {
 }
 
 // failed tells about an error, and turns it into the one that programs know.
-func (n *node) failed(p string, err error) syscall.Errno {
+func (n *node) failed(ctx context.Context, p string, err error) syscall.Errno {
 	number := errno(err)
+	if n.tree.windows && ofExplorer(ctx) {
+		number = forWindows(number)
+	}
 	// A name that is not there is asked for all the time, and an interrupted read is a wish.
 	if number != syscall.ENOENT && number != syscall.EINTR {
 		n.tree.trouble(n.library.Name, p, err)

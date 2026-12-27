@@ -40,7 +40,7 @@ func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 	}
 	// The helper that mounts refuses a path that ends in a link.
 	folder = real(folder)
-	m := &Mount{folder: folder, tree: &tree{trouble: trouble, started: time.Now()}}
+	m := &Mount{folder: folder, tree: &tree{trouble: trouble, started: time.Now(), windows: windows}}
 	second, none := known, time.Duration(0)
 	o := &fs.Options{
 		EntryTimeout: &second,

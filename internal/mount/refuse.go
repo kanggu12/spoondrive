@@ -92,3 +92,20 @@ func (fixed) Rmdir(context.Context, string) syscall.Errno { return no }
 func (fixed) Rename(context.Context, string, fs.InodeEmbedder, string, uint32) syscall.Errno {
 	return no
 }
+
+// ofExplorer says whether a request comes from Windows. All of those come through one program of WSL.
+func ofExplorer(ctx context.Context) bool {
+	c, known := fuse.FromContext(ctx)
+	return known && programOf(int(c.Pid)) == "init"
+}
+
+// forWindows turns an error into one that Windows has words for. For all that it does not know it says
+// that "a device attached to the system is not functioning", and people look for a broken disk. For this
+// one it says that the operation could not be completed and that one should try again.
+func forWindows(number syscall.Errno) syscall.Errno {
+	switch number {
+	case syscall.EKEYEXPIRED, syscall.ETIMEDOUT, syscall.ESTALE, syscall.EIO:
+		return syscall.EAGAIN
+	}
+	return number
+}
