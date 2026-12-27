@@ -26,7 +26,6 @@ type (
 // streamed is an object with data behind it.
 type streamed struct {
 	dict
-	data io.Reader
 	// from is where the data begins in the file, or 0 when it stands in memory.
 	from int64
 	of   ref
