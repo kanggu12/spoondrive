@@ -62,7 +62,8 @@ func (a *app) known(again bool) ([]config.Known, error) {
 	a.note("%s. This is the list from %s.", why, a.day(have.At))
 	var p *problem
 	if errors.As(problems[0], &p) && p.try != "" && !a.has("json") {
-		fmt.Fprintf(a.err, "%s %s\n\n", a.mark(dim, "Try:"), p.try)
+		a.try("Try:", p.try)
+		fmt.Fprintln(a.err)
 	}
 	return have.Libraries, nil
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -157,19 +158,36 @@ func (a *app) man([]string) error {
 	// A point or a quote at the start of a line is a command to the reader of these pages.
 	text := func(s string) string {
 		s = strings.NewReplacer(`\`, `\e`, "-", `\-`).Replace(s)
-		lines := strings.Split(s, "\n")
-		for i, l := range lines {
-			if strings.HasPrefix(l, ".") || strings.HasPrefix(l, "'") {
-				lines[i] = `\&` + l
-			}
+		if strings.HasPrefix(s, ".") || strings.HasPrefix(s, "'") {
+			s = `\&` + s
 		}
-		return strings.Join(lines, "\n")
+		return s
 	}
+	// In prose, the commands are bold.
+	prose := func(s string) string {
+		var b strings.Builder
+		done := 0
+		for _, at := range aCommand.FindAllStringSubmatchIndex(s, -1) {
+			if at[2] >= 0 && find(s[at[2]:at[3]]) == nil {
+				continue
+			}
+			b.WriteString(s[done:at[0]] + "\x01" + s[at[0]:at[1]] + "\x02")
+			done = at[1]
+		}
+		return strings.NewReplacer("\x01", `\fB`, "\x02", `\fR`).Replace(text(b.String() + s[done:]))
+	}
+	// What stands for something else is in italics: a word in capitals.
+	args := func(s string) string { return inCapitals.ReplaceAllString(text(s), `\fI$0\fR`) }
 	w := func(format string, args ...any) { fmt.Fprintf(a.out, format+"\n", args...) }
 	w(`.TH SPOONDRIVE 1 "%s" "spoondrive %s" "User Commands"`, version.Date, version.Version)
-	w(".SH NAME\nspoondrive %s SharePoint as a folder, signed in through your browser", `\-`)
-	w(".SH SYNOPSIS\n.B spoondrive\n.RI [ COMMAND ]")
-	w(".SH DESCRIPTION\n%s", text("Shows document libraries of SharePoint Online as a folder on this computer. You sign in in a browser window. No app has to be registered.\nWithout a command it shows what is on and what is being read."))
+	w(".SH NAME\nspoondrive \\- %s", slogan)
+	w(".SH SYNOPSIS\n.B spoondrive\n.RI [ COMMAND ]\n.RI [ OPTIONS ]\n.br\n.B spoondrive help\n.RI [ COMMAND ]")
+	w(".SH DESCRIPTION\nShows document libraries of SharePoint Online as a folder on this computer. You sign in in a browser window, and no app has to be registered.\n.PP")
+	w("Without a command it goes through the sign\\-in and the choice of libraries the first time, and later shows what is on and what is being read.")
+	w(".SH EXAMPLES")
+	for _, one := range examples {
+		w(".TP\n.B %s\n%s", text(one[0]), text(one[1]))
+	}
 	group := ""
 	for _, c := range commands {
 		if c.group == "" {
@@ -179,18 +197,49 @@ func (a *app) man([]string) error {
 			group = c.group
 			w(".SH %s", strings.ToUpper(group))
 		}
-		w(".TP\n.B %s", strings.TrimSpace(text(c.name+" "+c.args)))
-		w("%s.", text(upper(c.what)))
+		w(".TP\n%s", strings.TrimSpace(`\fB`+text(c.name)+`\fR `+args(c.args)))
+		w("%s.", prose(upper(c.what)))
 		if c.more != "" {
-			w("%s", text(c.more))
+			w(".IP")
+			for line := range strings.SplitSeq(c.more, "\n") {
+				word, what, two := strings.Cut(strings.TrimSpace(line), "  ")
+				switch {
+				case line == "":
+					w(".IP")
+				case !strings.HasPrefix(line, " "):
+					w("%s", prose(line))
+				case two:
+					w(".RS\n.TP 7\n.B %s\n%s\n.RE", text(word), prose(strings.TrimSpace(what)))
+				default:
+					w(".RS 11\n.nf\n%s\n.fi\n.RE", prose(word))
+				}
+			}
 		}
 		for _, f := range c.flags {
-			w(".RS\n.TP\n.B %s\n%s\n.RE", text(dashed(f)), text(f.what))
+			// It is the same everywhere, and stands under OPTIONS.
+			if f.name != "json" {
+				w(".RS\n.TP\n%s\n%s\n.RE", strings.TrimSpace(`\fB`+text(strings.TrimSuffix(dashed(f), " "+f.value))+`\fR `+args(f.value)), prose(f.what))
+			}
 		}
 	}
+	w(".SH OPTIONS\n.TP\n.B \\-\\-json\nPrint JSON, for programs. Nearly all commands take it, and errors are JSON too then.")
 	w(".SH EXIT STATUS\n.TP\n.B 0\nIt worked.\n.TP\n.B 1\nThe command failed.\n.TP\n.B 2\nThe command was not understood.\n.TP\n.B 3\nSomebody has to sign in first.\n.TP\n.B 4\nThe drive is up already, from another run or serve.")
 	w(".SH FILES\n.TP\n.I ~/SharePoint\nThe folder.\n.TP\n.I ~/.config/spoondrive/config.json\nThe settings.\n.TP\n.I ~/.local/state/spoondrive\nThe sign\\-ins, which only their owner can read, and the log.\n.TP\n.I ~/.cache/spoondrive\nThe copies.")
 	w(".SH ENVIRONMENT\n.TP\n.B NO_COLOR\nWrites without colours.")
 	w(".SH SEE ALSO\nhttps://github.com/kanggu12/spoondrive")
 	return nil
+}
+
+// inCapitals finds the words of a command that stand for something else.
+var inCapitals = regexp.MustCompile("[A-Z]{2,}")
+
+// examples are for the manual page.
+var examples = [][2]string{
+	{"spoondrive", "Begin. It asks for all that it needs."},
+	{"spoondrive ls finance", "Find libraries by a word in their names."},
+	{"spoondrive on finance/documents", "Show a library in ~/SharePoint."},
+	{"spoondrive on 'https://contoso.sharepoint.com/sites/Finance'", "Show it by its address, copied from the browser."},
+	{"spoondrive open", "Open the folder in the file manager."},
+	{"spoondrive status --json", "Read in a script how everything stands."},
+	{"spoondrive cache size 20G", "Let the copies use more of the disk."},
 }

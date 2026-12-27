@@ -12,7 +12,6 @@ import (
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
 	"github.com/kanggu12/spoondrive/internal/signin"
-	"github.com/kanggu12/spoondrive/internal/version"
 )
 
 // newest is how many libraries are offered when there are too many to show them all.
@@ -25,7 +24,7 @@ func (a *app) welcome(c config.Config) error {
 	if !signin.OnWSL() && !screen() {
 		where = "with a browser on another computer"
 	}
-	a.say("%s  SharePoint as a folder, signed in through your browser", a.paint(bold, "spoondrive "+version.Version))
+	a.banner()
 	a.say("")
 	for i, step := range [][2]string{{"Sign in", where}, {"Choose", "which libraries you want"}, {"Open them", "in " + a.places.Short(c.Folder)}} {
 		a.say("  %s  %-11s%s", a.paint(dim, fmt.Sprint(i+1)), step[0], a.paint(dim, step[1]))

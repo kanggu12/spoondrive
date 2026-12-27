@@ -55,7 +55,8 @@ func TestFit(t *testing.T) {
 		{"short", 13, 0, "short"},
 		{"asked for a pause. Reading goes on in 25 s", 13, 0, "asked for a pause. Reading\n             goes on in 25 s"},
 		{"this computer has no screen for a browser window", 0, 12, "this computer has no screen\nfor a browser window"},
-		{"\x1b[33mcoloured and much longer than the terminal is\x1b[0m", 0, 0, "\x1b[33mcoloured and much longer than the terminal is\x1b[0m"},
+		{"\x1b[33mcoloured and much longer than the terminal is\x1b[0m", 0, 0, "\x1b[33mcoloured and much longer than the\nterminal is\x1b[0m"},
+		{"\x1b[33mcoloured, and 34 letters are\x1b[0m shown", 0, 0, "\x1b[33mcoloured, and 34 letters are\x1b[0m shown"},
 	} {
 		if got := u.fit(one.text, one.indent, one.first); got != one.want {
 			t.Errorf("%q", got)

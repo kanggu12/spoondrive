@@ -70,7 +70,7 @@ func (a *app) noWindow(host, helps string, p *problem) (string, string, sharepoi
 	a.finish()
 	fmt.Fprintf(a.err, "\n%s\n", clean(strings.Join(why, "\n")))
 	if helps != "" {
-		fmt.Fprintf(a.err, "%s %s\n", a.mark(dim, helps), clean(p.try))
+		a.try(helps, p.try)
 	}
 	return a.byHand(host)
 }

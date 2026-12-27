@@ -33,6 +33,8 @@ func (a *app) home() error {
 		if err != nil {
 			return err
 		}
+		a.banner()
+		a.say("")
 		if at := slices.IndexFunc(st.Accounts, func(one service.Account) bool { return one.State == service.SignedOut }); at >= 0 {
 			a.tell(st)
 			return a.again([]string{st.Accounts[at].Host})
@@ -40,14 +42,14 @@ func (a *app) home() error {
 		if len(c.On) > 0 {
 			next := a.tell(st)
 			if next == "" {
-				a.say("\n%s", a.paint(dim, "spoondrive on adds more, and spoondrive help lists all commands."))
+				a.say("\n%s", a.typed(dim, "spoondrive on adds more, and spoondrive help lists all commands."))
 			} else {
 				a.next(next)
 			}
 			return nil
 		}
 		one := c.Accounts[0]
-		a.line("Account", plain, person(one.Name, one.Email, one.Host))
+		a.line("Account", plain, a.who(one.Name, one.Email, one.Host))
 		all, err := a.known(false)
 		if err != nil {
 			return err
@@ -56,13 +58,13 @@ func (a *app) home() error {
 	case len(c.Accounts) > 0:
 		return a.status(nil)
 	}
-	a.say("%s  SharePoint as a folder, signed in through your browser", a.paint(bold, "spoondrive "+version.Version))
+	a.banner()
 	a.say("")
 	for i, step := range [][2]string{{"spoondrive login", "sign in, in a browser window"},
 		{"spoondrive on NAME", "show a library in " + a.places.Short(c.Folder)}, {"spoondrive open", "open the folder"}} {
-		a.say("  %s  %-20s%s", a.paint(dim, fmt.Sprint(i+1)), step[0], a.paint(dim, step[1]))
+		a.say("  %s  %s%s", a.paint(dim, fmt.Sprint(i+1)), a.typed(plain, fmt.Sprintf("%-20s", step[0])), a.paint(dim, step[1]))
 	}
-	a.say("\nspoondrive help lists all commands.")
+	a.say("\n%s", a.typed(dim, "spoondrive help lists all commands."))
 	return nil
 }
 
@@ -134,14 +136,10 @@ func (a *app) standing() (service.Status, error) {
 // tell writes a status, and returns the command that helps, if there is something to do.
 func (a *app) tell(st service.Status) (next string) {
 	for _, one := range st.Accounts {
-		who := one.Email
-		if who == "" {
-			who = one.Name
+		who := a.who("", one.Email, one.Host)
+		if one.Email == "" {
+			who = a.who(one.Name, "", one.Host)
 		}
-		if who != "" {
-			who += ", "
-		}
-		who += bare(one.Host)
 		switch one.State {
 		case service.SignedOut:
 			a.line("Account", red, "signed out of "+bare(one.Host))
@@ -585,7 +583,8 @@ func (a *app) log([]string) error {
 		a.say("Nothing happened yet.")
 		return nil
 	}
-	fmt.Fprint(a.out, strings.Join(lines, ""))
+	out := &dated{ui: a.ui}
+	fmt.Fprint(out, strings.Join(lines, ""))
 	if !a.has("f") {
 		return nil
 	}
@@ -600,7 +599,7 @@ func (a *app) log([]string) error {
 					f.Seek(0, io.SeekEnd)
 				}
 			} else if was, _ := f.Stat(); !os.SameFile(was, now) {
-				io.Copy(a.out, f)
+				io.Copy(out, f)
 				f.Close()
 				if f, err = os.Open(a.places.Log()); err != nil {
 					f = nil
@@ -608,12 +607,35 @@ func (a *app) log([]string) error {
 			}
 		}
 		if f != nil {
-			io.Copy(a.out, f)
+			io.Copy(out, f)
 		}
 		select {
 		case <-a.ctx.Done():
 			return nil
 		case <-time.After(300 * time.Millisecond):
+		}
+	}
+}
+
+// dated writes lines of the log, whose times step back.
+type dated struct {
+	*ui
+	rest string
+}
+
+func (d *dated) Write(data []byte) (int, error) {
+	d.rest += string(data)
+	for {
+		line, rest, whole := strings.Cut(d.rest, "\n")
+		if !whole {
+			return len(data), nil
+		}
+		d.rest = rest
+		if n := len(service.LogTime); len(line) > n {
+			line = d.paint(dim, line[:n]) + line[n:]
+		}
+		if _, err := fmt.Fprintln(d.out, line); err != nil {
+			return 0, err
 		}
 	}
 }

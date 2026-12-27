@@ -43,9 +43,9 @@ func (a *app) doctor([]string) error {
 		if !ok {
 			mark = a.paint(red, "FAIL ")
 		}
-		a.say("  %s %-10s %s", mark, name, a.fit(note, 19, 0))
+		a.say("  %s %-10s %s", mark, name, a.typed(plain, a.fit(note, 19, 0)))
 		if f.Fix != "" {
-			a.say("  %s %-10s %s %s", "     ", "", a.paint(dim, "Try:"), f.Fix)
+			a.say("  %s %-10s %s %s", "     ", "", a.paint(dim, "Try:"), a.paint(copper, f.Fix))
 		}
 	}
 	a.say("%s", a.paint(bold, "spoondrive "+version.Version))
@@ -143,7 +143,7 @@ func (a *app) doctor([]string) error {
 	if bad > 0 {
 		return &problem{code: failed, text: plural(bad, "problem", "problems") + " found", told: true}
 	}
-	a.say("No problems found.")
+	a.say("%s", a.paint(green, "No problems found."))
 	return nil
 }
 

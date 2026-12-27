@@ -12,7 +12,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Colours say how something stands and nothing else. Without them every state is still a word.
+// Colours say how something stands and what can be typed, and nothing else. Without them every state is
+// still a word.
 const (
 	plain  = ""
 	bold   = "1"
@@ -20,6 +21,8 @@ const (
 	red    = "31"
 	green  = "32"
 	yellow = "33"
+	// copper is for what can be typed, and for the logo.
+	copper = "copper"
 	// bar is for the band of a file: what is not here steps back.
 	bar = "bar"
 )
@@ -31,6 +34,10 @@ type ui struct {
 	live bool
 	// colour is whether colours are wanted, and errColour the same for errors, which can go elsewhere.
 	colour, errColour bool
+	// many is whether there are 256 colours.
+	many bool
+	// all is whether there are all colours.
+	all bool
 	// blocks is whether the terminal can show more than ASCII.
 	blocks bool
 	// width is how many columns there are, or 0 for no limit.
@@ -52,6 +59,9 @@ func newUI(stdout, stderr *os.File) *ui {
 	if _, err := unix.IoctlGetWinsize(int(stderr.Fd()), unix.TIOCGWINSZ); err == nil {
 		u.errColour = wanted
 	}
+	u.many = strings.Contains(os.Getenv("TERM"), "256color") || os.Getenv("COLORTERM") != ""
+	// Windows Terminal says who it is, and WSL hands nothing else on.
+	u.all = os.Getenv("COLORTERM") == "truecolor" || os.Getenv("COLORTERM") == "24bit" || os.Getenv("WT_SESSION") != ""
 	// The first of these that is set decides, as in the C library.
 	for _, name := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
 		if v := strings.ToLower(os.Getenv(name)); v != "" {
@@ -70,8 +80,58 @@ func (u *ui) paint(colour, text string) string {
 	if colour == bar {
 		return unread.ReplaceAllString(text, "\x1b["+dim+"m$0\x1b[0m")
 	}
-	return "\x1b[" + colour + "m" + text + "\x1b[0m"
+	return u.code(colour) + text + "\x1b[0m"
 }
+
+// code begins a colour.
+func (u *ui) code(colour string) string {
+	if colour == copper {
+		colour = bold
+		if u.many {
+			colour = "38;5;173"
+		}
+		// A shade that can be read on white as well as on black.
+		if u.all {
+			colour = "38;2;210;117;78"
+		}
+	}
+	return "\x1b[" + colour + "m"
+}
+
+// typed colours the commands in a sentence, and the rest of it in another colour.
+func (u *ui) typed(rest, text string) string {
+	if !u.colour {
+		return text
+	}
+	return u.withCommands(rest, text)
+}
+
+func (u *ui) withCommands(rest, text string) string {
+	var b strings.Builder
+	write := func(colour, s string) {
+		if colour == plain || s == "" {
+			b.WriteString(s)
+		} else {
+			b.WriteString(u.code(colour) + s + "\x1b[0m")
+		}
+	}
+	done := 0
+	for _, at := range aCommand.FindAllStringSubmatchIndex(text, -1) {
+		// "When that one has spoondrive too" is none.
+		if at[2] >= 0 && find(text[at[2]:at[3]]) == nil {
+			continue
+		}
+		write(rest, text[done:at[0]])
+		write(copper, text[at[0]:at[1]])
+		done = at[1]
+	}
+	write(rest, text[done:])
+	return b.String()
+}
+
+// aCommand finds a command of this program in a sentence: its name, that of the command, and what stands
+// for its words, which are in capitals, in quotes, or options.
+var aCommand = regexp.MustCompile(`(?:sudo )?spoondrive (?:([a-z]+)(?: (?:[A-Z]{3,}|'[^']*'|--?[a-z][a-z-]*))*|--?[a-z][a-z-]*)|^spoondrive$`)
 
 // unread finds the empty stretches of a band.
 var unread = regexp.MustCompile("[░.]+")
@@ -81,7 +141,16 @@ func (u *ui) mark(colour, text string) string {
 	if !u.errColour {
 		return text
 	}
-	return "\x1b[" + colour + "m" + text + "\x1b[0m"
+	return u.code(colour) + text + "\x1b[0m"
+}
+
+// try writes what helps under an error. All of it can be typed.
+func (u *ui) try(word, command string) {
+	command = clean(command)
+	if u.errColour {
+		command = u.code(copper) + command + "\x1b[0m"
+	}
+	fmt.Fprintf(u.err, "%s %s\n", u.mark(dim, word), command)
 }
 
 func (u *ui) say(format string, args ...any) {
@@ -132,7 +201,11 @@ func (u *ui) wrap(text string, indent int) string {
 	if u.width > 0 {
 		room = min(u.width, 100)
 	}
-	room = max(20, room-indent)
+	return strings.ReplaceAll(u.wrapTo(text, max(20, room-indent)), "\n", "\n"+strings.Repeat(" ", indent))
+}
+
+// wrapTo breaks a text into lines of a width.
+func (u *ui) wrapTo(text string, room int) string {
 	var lines []string
 	for paragraph := range strings.SplitSeq(text, "\n") {
 		line := ""
@@ -148,13 +221,13 @@ func (u *ui) wrap(text string, indent int) string {
 		}
 		lines = append(lines, line)
 	}
-	return strings.Join(lines, "\n"+strings.Repeat(" ", indent))
+	return strings.Join(lines, "\n")
 }
 
 // fit breaks a text at the width of the terminal, and leaves it as it is where there is none. first is
 // how much of the first line is taken already, beside the indent.
 func (u *ui) fit(text string, indent, first int) string {
-	if u.width == 0 || first+indent+width(text) <= u.width || strings.Contains(text, "\x1b") {
+	if u.width == 0 || first+indent+width(text) <= u.width {
 		return text
 	}
 	broken := u.wrap(strings.Repeat("x", max(0, first-1))+" "+text, indent)
@@ -175,7 +248,7 @@ func (u *ui) isOn(name, at string) {
 }
 
 // next says what to type now.
-func (u *ui) next(command string) { u.say("\n%s %s", u.paint(dim, "Next:"), command) }
+func (u *ui) next(command string) { u.say("\n%s %s", u.paint(dim, "Next:"), u.typed(plain, command)) }
 
 // column is one column of a table.
 type column struct {
@@ -282,14 +355,20 @@ func (u *ui) table(columns []column, rows [][]cell) {
 	}
 }
 
-// width is how many columns a text takes. Letters of Korean, Chinese and Japanese take two.
+// width is how many columns a text takes. Letters of Korean, Chinese and Japanese take two, and colours none.
 func width(s string) int {
 	n := 0
+	if strings.Contains(s, "\x1b") {
+		s = painted.ReplaceAllString(s, "")
+	}
 	for _, r := range s {
 		n += runeWidth(r)
 	}
 	return n
 }
+
+// painted finds the beginnings and the ends of colours.
+var painted = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 func runeWidth(r rune) int {
 	switch {

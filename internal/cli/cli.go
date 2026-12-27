@@ -234,10 +234,14 @@ func (p *problem) Told() any {
 func (a *app) report(p *problem) {
 	fmt.Fprintf(a.err, "%s %s\n", a.mark(red, "spoondrive:"), a.fit(clean(p.text), 0, len("spoondrive: ")))
 	for _, line := range p.more {
-		fmt.Fprintf(a.err, "  %s\n", a.fit(clean(line), 2, 0))
+		line = a.fit(clean(line), 2, 0)
+		if a.errColour {
+			line = a.withCommands(plain, line)
+		}
+		fmt.Fprintf(a.err, "  %s\n", line)
 	}
 	if p.try != "" {
-		fmt.Fprintf(a.err, "%s %s\n", a.mark(dim, "Try:"), clean(p.try))
+		a.try("Try:", p.try)
 	}
 }
 
@@ -381,16 +385,16 @@ func (a *app) help(words []string) error {
 			return p
 		}
 		a.answer = c.explained()
-		a.say("%s", strings.TrimSpace(a.paint(bold, "spoondrive "+c.name)+" "+c.args))
+		a.say("%s", strings.TrimSpace(a.paint(copper, "spoondrive "+c.name)+" "+a.paint(dim, c.args)))
 		a.say("%s", upper(c.what)+".")
 		if c.more != "" {
 			a.say("")
 			for paragraph := range strings.SplitSeq(c.more, "\n") {
 				// A command to copy stays on its line.
 				if strings.HasPrefix(paragraph, " ") {
-					a.say("%s", paragraph)
+					a.say("%s", a.example(paragraph))
 				} else {
-					a.say("%s", a.wrap(paragraph, 0))
+					a.say("%s", a.typed(plain, a.wrap(paragraph, 0)))
 				}
 			}
 		}
@@ -401,13 +405,17 @@ func (a *app) help(words []string) error {
 				wide = max(wide, len(dashed(f)))
 			}
 			for _, f := range c.flags {
-				a.say("  %-*s%s", wide+2, dashed(f), a.wrap(f.what, wide+4))
+				flag := a.paint(copper, strings.TrimSuffix(dashed(f), " "+f.value))
+				if f.value != "" {
+					flag += " " + a.paint(dim, f.value)
+				}
+				a.say("  %s%s%s", flag, strings.Repeat(" ", wide+2-len(dashed(f))), a.wrap(f.what, wide+4))
 			}
 		}
 		return nil
 	}
-	a.say("%s  SharePoint as a folder, signed in through your browser", a.paint(bold, "spoondrive "+version.Version))
-	a.say("\nUsage: spoondrive COMMAND")
+	a.banner()
+	a.say("\n%s %s", a.paint(dim, "Usage:"), "spoondrive COMMAND")
 	wide := 0
 	for _, c := range commands {
 		if c.group != "" {
@@ -423,10 +431,19 @@ func (a *app) help(words []string) error {
 			group = c.group
 			a.say("\n%s", a.paint(bold, group))
 		}
-		a.say("  %s %s%s  %s", c.name, a.paint(dim, c.args), strings.Repeat(" ", wide-len(c.name+" "+c.args)), a.wrap(c.what, wide+4))
+		a.say("  %s %s%s  %s", a.paint(copper, c.name), a.paint(dim, c.args), strings.Repeat(" ", wide-len(c.name+" "+c.args)), a.wrap(c.what, wide+4))
 	}
-	a.say("\nspoondrive help COMMAND shows more about a command.")
+	a.say("\n%s", a.typed(dim, "spoondrive help COMMAND shows more about a command."))
 	return nil
+}
+
+// example writes an indented line of the help: a command to copy, or one word of the command and what it means.
+func (a *app) example(line string) string {
+	word, what, two := strings.Cut(strings.TrimSpace(line), "  ")
+	if !two || strings.Contains(word, " ") {
+		return a.typed(plain, line)
+	}
+	return "  " + a.paint(copper, fmt.Sprintf("%-4s", word)) + "  " + a.typed(plain, a.wrap(what, 8))
 }
 
 // explained is a command as a program reads about it.
@@ -475,9 +492,9 @@ func (a *app) version([]string) error {
 		Commit  string `json:"commit,omitempty"`
 		Date    string `json:"date,omitempty"`
 	}{version.Version, version.Commit, version.Date}
-	line := "spoondrive " + version.Version
+	line := a.paint(bold, "spoondrive "+version.Version)
 	if version.Commit != "" {
-		line += fmt.Sprintf(" (%s, %s)", version.Commit, version.Date)
+		line += a.paint(dim, fmt.Sprintf(" (%s, %s)", version.Commit, version.Date))
 	}
 	a.say("%s", line)
 	return nil

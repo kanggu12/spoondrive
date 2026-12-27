@@ -155,7 +155,7 @@ func (a *app) signIn(host string) (string, sharepoint.Person, error) {
 	if err := a.settle(host, cookie, who); err != nil {
 		return "", who, err
 	}
-	a.line("Sign-in", plain, person(who.Name, who.Email, host))
+	a.line("Sign-in", plain, a.who(who.Name, who.Email, host))
 	return host, who, nil
 }
 
@@ -181,7 +181,7 @@ func (a *app) handOver(host string) error {
 	if _, err := io.WriteString(to, sharepoint.Written(host, cookie)); err != nil {
 		return err
 	}
-	a.line("Handed on", plain, person(who.Name, who.Email, host))
+	a.line("Handed on", plain, a.who(who.Name, who.Email, host))
 	return nil
 }
 
@@ -201,7 +201,7 @@ func (a *app) copyOver(host string) error {
 		return err
 	}
 	a.answer = signedIn{Host: host, Name: who.Name, Email: who.Email}
-	a.line("Copied", plain, person(who.Name, who.Email, host))
+	a.line("Copied", plain, a.who(who.Name, who.Email, host))
 	a.next("paste it where spoondrive login waits")
 	return nil
 }
@@ -304,6 +304,14 @@ func person(name, email, host string) string {
 		}
 	}
 	return strings.Join(append(parts, bare(host)), ", ")
+}
+
+// who is a person for a terminal, where the server steps back. The names come from the server, and what a
+// terminal would read as an order goes.
+func (u *ui) who(name, email, host string) string {
+	all := clean(person(name, email, host))
+	at := clean(bare(host))
+	return strings.TrimSuffix(all, at) + u.paint(dim, at)
 }
 
 // bare is a server without the https://.
