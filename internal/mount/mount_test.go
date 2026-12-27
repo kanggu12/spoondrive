@@ -38,6 +38,8 @@ func TestMain(m *testing.M) {
 		os.Stdout.WriteString("on\n")
 		select {}
 	}
+	// For all tests at once: a read ahead of one test can still go on when the next begins.
+	sharepoint.Patience = 0
 	os.Exit(m.Run())
 }
 
@@ -55,15 +57,12 @@ func setup(t *testing.T) (string, *Mount, *fakepoint.Server, []Library) {
 		t.Fatal(err)
 	}
 	server := sharepoint.NewServer(web.URL, s, "test")
-	was := sharepoint.Patience
-	sharepoint.Patience = 0
 	folder := filepath.Join(t.TempDir(), "Share Point")
 	m, err := New(folder, false, func(l, f string, err error) { t.Logf("trouble with %s in %s: %v", f, l, err) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		sharepoint.Patience = was
 		if On(folder) != "" {
 			if err := m.Close(true); err != nil {
 				t.Error(err)
