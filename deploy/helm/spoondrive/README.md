@@ -1,8 +1,8 @@
 # The spoondrive chart
 
-[spoondrive](https://github.com/kanggu12/spoondrive) shows the document libraries of SharePoint Online as folders. This chart runs
-it on every node of a cluster, and pods read the libraries through a volume claim. It is for Kubernetes 1.25 or newer, with Helm
-3.14 or newer or Helm 4.
+[spoondrive](https://github.com/kanggu12/spoondrive) shows the document libraries of SharePoint Online as folders. This
+chart runs it on every node of a cluster, and pods read the libraries through a volume claim. It needs Kubernetes 1.25
+or newer, and Helm 3.14 or newer or Helm 4.
 
 ```sh
 kubectl create namespace spoondrive
@@ -12,48 +12,50 @@ helm install spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version X.Y.Z
   --set 'libraries={finance/documents}' --set 'claims={apps}'
 ```
 
-The second line opens a browser window for the sign-in.
-[Containers and Kubernetes](https://github.com/kanggu12/spoondrive/blob/main/docs/containers.md#kubernetes) says how to do without
-spoondrive on your own computer, how a pod uses the claim, and what to do when the sign-in runs out.
+The second line opens a browser window to sign in.
+[Containers and Kubernetes](https://github.com/kanggu12/spoondrive/blob/main/docs/containers.md#kubernetes) explains how
+to do it without spoondrive on your computer, how a pod uses the claim, and what to do when the sign-in expires.
 
 ## Values
 
 | Value | Default | What it sets |
 |:---|:---|:---|
-| `server` | | The address of SharePoint, such as `contoso.sharepoint.com`. Needed. |
-| `cookie.existingSecret` | | A Secret with the sign-in. This or `cookie.value` is needed. |
+| `server` | | The address of SharePoint, such as `contoso.sharepoint.com`. Required. |
+| `cookie.existingSecret` | | The name of a Secret with the sign-in. Either this or `cookie.value` is required. |
 | `cookie.key` | `cookie` | The key in that Secret. |
-| `cookie.value` | | The sign-in itself, for which the chart makes a Secret. |
-| `libraries` | `[]` | What is on, and nothing else: names, parts of names that only one library has, or addresses. |
-| `claims` | `[]` | Namespaces that get a volume claim with the libraries, named as the release is. They have to be there. |
+| `cookie.value` | | The sign-in itself. The chart then creates the Secret. |
+| `libraries` | `[]` | The libraries to show, by name, by a part of the name that only one library has, or by address. |
+| `claims` | `[]` | The namespaces that get a volume claim, with the name of the release. They have to exist. |
 | `folder` | `/var/lib/spoondrive/mnt` | The folder on every node in which the folder `SharePoint` appears. |
 | `state` | `/var/lib/spoondrive/state` | The folder on every node for the renewed sign-in and the copies. |
-| `cache` | `5G` | How much of a node's disk the copies may take. |
+| `cache` | `5G` | How much disk space the copies may use on a node. |
 | `image.repository` | `ghcr.io/kanggu12/spoondrive` | The image. |
-| `image.tag` | | The release; empty is the one the chart came with. |
-| `image.digest` | | `sha256:...` of the image, which wins over the tag. |
+| `image.tag` | | The release. If empty, the one that belongs to the chart. |
+| `image.digest` | | `sha256:...` of the image. It takes precedence over the tag. |
 | `image.pullPolicy` | `IfNotPresent` | When the image is pulled. |
-| `imagePullSecrets` | `[]` | For a registry that asks for a sign-in. |
-| `nameOverride` | | In place of `spoondrive` in the names and labels. |
-| `fullnameOverride` | | The whole name of everything the chart makes. |
-| `resources` | 20m CPU, 64 to 512 MiB | What the pod asks for and may use. What was read last takes 64 MiB of it, and as much again what is fetched ahead. |
-| `nodeSelector` | `kubernetes.io/os: linux` | On which nodes it runs. |
+| `imagePullSecrets` | `[]` | The Secrets for a registry that requires a sign-in. |
+| `nameOverride` | | Replaces `spoondrive` in the names and labels. |
+| `fullnameOverride` | | Replaces the whole name of everything that the chart creates. |
+| `resources` | 20m CPU, 64 to 512 MiB | The requests and limits of the pod. Up to 64 MiB hold what was read last, and up to 64 MiB what is being fetched. |
+| `nodeSelector` | `kubernetes.io/os: linux` | The nodes to run on. |
 | `tolerations`, `affinity` | | The same. A node with a taint needs a toleration. |
 | `priorityClassName` | | The priority of the pods. |
-| `updateStrategy` | one node at a time | How the nodes get a new version. |
-| `podAnnotations`, `podLabels` | `{}` | More of these on the pods. |
-| `extraEnv` | `[]` | More variables, such as `HTTPS_PROXY`. |
-| `serviceAccount.create` | `true` | Make an account for the pods. They get no token for Kubernetes. |
+| `updateStrategy` | one node at a time | How the nodes are updated. |
+| `podAnnotations`, `podLabels` | `{}` | Additional annotations and labels of the pods. |
+| `extraEnv` | `[]` | Additional variables, such as `HTTPS_PROXY`. |
+| `serviceAccount.create` | `true` | Create a service account for the pods. They get no token for the API of Kubernetes. |
 | `serviceAccount.name`, `serviceAccount.annotations` | | Its name and annotations. |
 
-A second release in the same cluster needs a `folder` and a `state` of its own. Kubernetes keeps the path of a volume as it was made, so
-a change of `folder` together with `claims` is a `helm uninstall` and an install.
+- **A second release** in the same cluster needs its own `folder` and `state`.
+- **To change `folder` when `claims` are in use**, uninstall the chart and install it again, because Kubernetes does not
+  change the path of an existing volume.
 
-## Removal
+## Uninstall
 
 ```sh
 helm uninstall spoondrive --namespace spoondrive
 ```
 
-The libraries leave the nodes and the claims are deleted, each once no pod uses it any more. The Secret that you made stays, and so
-does `/var/lib/spoondrive` on every node, which has the renewed sign-in and the copies in it: delete both.
+This removes the libraries from the nodes, and each claim once no pod uses it. The Secret that you created stays, and so
+does `/var/lib/spoondrive` on every node, with the renewed sign-in and the copies. Delete both if you no longer need
+them.

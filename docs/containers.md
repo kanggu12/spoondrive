@@ -1,8 +1,24 @@
 # Containers and Kubernetes
 
-The image runs the drive for a whole machine: the libraries appear in a folder of the host, and everybody there and every
-other container can read them. The image is `ghcr.io/kanggu12/spoondrive`, for x64 and arm64, and has the program in it and no
-shell.
+- [Docker](#docker)
+- [Compose](#compose)
+- [Signing in without typing](#signing-in-without-typing)
+- [Other containers](#other-containers)
+- [Health and logs](#health-and-logs)
+- [Kubernetes](#kubernetes)
+
+One container runs the drive for a whole machine. The libraries appear in a folder of the host, where every user and
+every other container can read them. In Kubernetes, one pod on each node does the same, and other pods get the libraries
+as a volume.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/containers-dark.svg">
+    <img alt="Two ways to run one drive for a whole machine. With Docker or Compose, the container spoondrive signs in to SharePoint Online and mounts the libraries into a folder of the host, /srv/spoondrive/SharePoint. Users of the host and other containers read it there. In Kubernetes, a pod of the DaemonSet spoondrive on every node signs in with a Secret and mounts them into a folder of the node, and pods in other namespaces read them through a volume claim." src="assets/containers-light.svg">
+  </picture>
+</p>
+
+The image is `ghcr.io/kanggu12/spoondrive`, for x64 and arm64. It contains only the program and no shell.
 
 ## Docker
 
@@ -18,31 +34,34 @@ docker exec spoondrive spoondrive on finance/documents
 ls /srv/spoondrive/SharePoint/Finance/Documents
 ```
 
-`login` shows a line that opens a window on any computer with a browser and leaves a code on its clipboard, and waits for that code. From
-a computer with spoondrive one line does all of it, also for a container on a server:
+`login` prints a line to run on a computer with a browser, and waits for the code that you get there:
+[A server without a screen](install.md#a-server-without-a-screen). If that computer has spoondrive, one line does
+everything, also for a container on another server:
 
 ```sh
 spoondrive login --print | docker exec -i spoondrive spoondrive login --stdin
 spoondrive login --print | ssh server docker exec -i spoondrive spoondrive login --stdin
 ```
 
-All other [commands](commands.md) work after `docker exec spoondrive` too. A newer release is a `docker pull`, `docker rm -f spoondrive` and
-the first command again: the sign-in and what is on are in the volume.
+All other [commands](commands.md) work the same way after `docker exec spoondrive`.
 
-| Part | What it is for |
+| Option | Why it is needed |
 |:---|:---|
-| `--device /dev/fuse`, `--cap-add SYS_ADMIN` | mounting |
-| `--cap-add DAC_OVERRIDE` | a folder of the host that belongs to somebody else than root |
-| `--security-opt apparmor=unconfined` | Debian and Ubuntu, where AppArmor forbids it to every container |
-| `-v spoondrive:/data` | the settings, the sign-in and the copies |
-| `-v /srv/spoondrive:/mnt:rshared` | the folder of the host. `rshared` lets it show what the container mounts |
+| `--device /dev/fuse`, `--cap-add SYS_ADMIN` | to mount the folder |
+| `--cap-add DAC_OVERRIDE` | to use a folder of the host that does not belong to root |
+| `--security-opt apparmor=unconfined` | on Debian and Ubuntu, AppArmor otherwise forbids containers to mount |
+| `-v spoondrive:/data` | keeps the settings, the sign-in and the copies |
+| `-v /srv/spoondrive:/mnt:rshared` | the folder of the host. With `rshared`, the host sees what the container mounts |
 
-The host has to be Linux. Docker Desktop runs containers in a machine of its own, and what they mount does not get out of it. On a
-system without systemd Docker can say that the folder "is not a shared mount", and `sudo mount --make-rshared /` before it helps.
+To update, run `docker pull ghcr.io/kanggu12/spoondrive` and `docker rm -f spoondrive`, then the first command again.
+The volume keeps the sign-in and the libraries that are on.
+
+The host has to be Linux. On Docker Desktop, containers run in a virtual machine, and the libraries do not appear
+outside of it.
 
 ## Compose
 
-[compose.yaml](../compose.yaml) has all of the above in it, and is the only file that it needs:
+[compose.yaml](../compose.yaml) contains all of the above, and is the only file you need:
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.1.0/compose.yaml
@@ -54,15 +73,18 @@ docker compose exec spoondrive spoondrive on finance/documents
 
 | Variable, in the shell or in `.env` | What it sets |
 |:---|:---|
-| `SPOONDRIVE_VERSION` | the release, without a `v`; `latest` by default |
-| `SPOONDRIVE_FOLDER` | the folder of the host in which `SharePoint` appears; `/srv/spoondrive` by default |
+| `SPOONDRIVE_VERSION` | the release, without a `v`. The default is `latest` |
+| `SPOONDRIVE_FOLDER` | the folder of the host in which `SharePoint` appears. The default is `/srv/spoondrive` |
 
-`docker compose pull && docker compose up -d` updates it. `docker compose down` takes the libraries off the host and keeps the sign-in,
-which `docker compose down --volumes` deletes too.
+| Command | What it does |
+|:---|:---|
+| `docker compose pull && docker compose up -d` | update |
+| `docker compose down` | stop the drive and take the libraries off the host. The sign-in stays |
+| `docker compose down --volumes` | the same, and delete the sign-in and the copies |
 
-## A sign-in from a file
+## Signing in without typing
 
-The command can bring the sign-in and the libraries with it, and then nobody has to type anything:
+The command of the container can name the server, a file with the sign-in, and the libraries. Nothing is typed then:
 
 ```sh
 docker run -d --name spoondrive --restart unless-stopped \
@@ -72,21 +94,25 @@ docker run -d --name spoondrive --restart unless-stopped \
   run --others --server contoso.sharepoint.com --sign-in /etc/spoondrive/cookie finance/documents design/assets
 ```
 
-`/etc/spoondrive/cookie` has the sign-in in it. This makes the file on a computer with a browser:
+Create the file `cookie` on a computer with a browser, and copy it to `/etc/spoondrive` on the host:
 
 ```sh
 spoondrive login --print > cookie
 ```
 
-Without spoondrive there, [one of its scripts](install.md#a-server-without-a-screen) with `--print` writes the same. When the
-sign-in runs out, put a new one into the file, and the drive takes it within seconds. [`spoondrive run`](commands.md#spoondrive-run)
-has all options. In `compose.yaml` two lines with `#` in front do the same: take the `#` away, put in your server and libraries, and
-the file goes to `sign-in/cookie` beside it.
+Without spoondrive on that computer, [one of the scripts](install.md#a-server-without-a-screen) with `--print` writes
+the same file. [`spoondrive run`](commands.md#spoondrive-run) lists all options.
+
+With Compose, remove the `#` from the two lines in `compose.yaml` that are meant for this, enter your server and
+libraries, and put the file at `sign-in/cookie` next to `compose.yaml`.
+
+When the sign-in expires, replace the file. The drive uses the new one within seconds.
 
 ## Other containers
 
-A container that starts after the drive needs nothing special: `-v /srv/spoondrive/SharePoint:/sharepoint:ro`. With the folder above it and
-`rslave`, it also gets the libraries back after the drive was restarted:
+A container that starts after the drive can mount the folder like any other:
+`-v /srv/spoondrive/SharePoint:/sharepoint:ro`. If it should also keep the libraries after a restart of the drive, mount
+the parent folder with `rslave`:
 
 ```sh
 docker run --rm -v /srv/spoondrive:/mnt:ro,rslave debian ls /mnt/SharePoint
@@ -105,13 +131,18 @@ services:
 
 ## Health and logs
 
-Docker shows the container as healthy when it is signed in and none of its libraries is missing. `docker logs spoondrive` says what
-happened, and `docker exec spoondrive spoondrive status` what is being read.
+Docker reports the container as healthy when the drive is signed in and all of its libraries are there.
+
+| Command | What it shows |
+|:---|:---|
+| `docker logs spoondrive` | the events |
+| `docker exec spoondrive spoondrive status` | what is being read |
+| `docker exec spoondrive spoondrive status --ready` | why the container is not healthy |
 
 ## Kubernetes
 
-The Helm chart runs the drive on every Linux node that takes any pod, for Kubernetes 1.25 or newer with Helm 3.14 or newer or Helm 4. Pods read the
-libraries through a volume claim.
+The Helm chart runs the drive on every Linux node, except those with a taint. It needs Kubernetes 1.25 or newer, and
+Helm 3.14 or newer or Helm 4. Pods read the libraries through a volume claim.
 
 1. Sign in, and put the sign-in into a Secret:
 
@@ -120,10 +151,11 @@ libraries through a volume claim.
    spoondrive login --print | kubectl create secret generic sharepoint --namespace spoondrive --from-file=cookie=/dev/stdin
    ```
 
-   Without spoondrive on that computer, have [one of its scripts](install.md#a-server-without-a-screen) write `cookie`, and
-   end the second line with `--from-file=cookie`.
+   Without spoondrive on your computer, let [one of the scripts](install.md#a-server-without-a-screen) write the file
+   `cookie`, and end the second line with `--from-file=cookie`.
 
-2. Say what to show, and to which namespaces, in `values.yaml`. These namespaces have to be there:
+2. Write `values.yaml` with your server, the libraries, and the namespaces that may read them. The namespaces have to
+   exist:
 
    ```yaml
    server: contoso.sharepoint.com
@@ -135,14 +167,14 @@ libraries through a volume claim.
    claims: [apps]
    ```
 
-3. Install it, and wait until every node has the libraries:
+3. Install the chart, and wait until every node has the libraries:
 
    ```sh
    helm install spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version 0.1.0 --namespace spoondrive -f values.yaml
    kubectl rollout status --namespace spoondrive daemonset/spoondrive
    ```
 
-4. Give a pod in `apps` the claim:
+4. Use the claim in a pod in `apps`:
 
    ```yaml
    spec:
@@ -162,14 +194,19 @@ libraries through a volume claim.
            readOnly: true
    ```
 
-`HostToContainer` gives a pod that is running the libraries back when the drive was updated or restarted. A file that was open
-meanwhile has to be opened again. Kubernetes lets a pod with root that leaves out `readOnly` write into the folder on the node, and a
-file there keeps the drive from its next start.
+Keep both `readOnly` and `mountPropagation`:
 
-### When the sign-in runs out
+- With `HostToContainer`, a running pod gets the libraries back after the drive was updated or restarted. Files that
+  were open at that moment have to be opened again.
+- Without `readOnly`, a pod that runs as root could write into the empty folder on the node while the drive is down, and
+  the drive would not start again until that file is removed.
 
-When the sign-in runs out, the pods of the drive are not ready any more, and their log says so. Put a new one into the Secret.
-The nodes take it within two minutes, and nothing restarts:
+[The README of the chart](../deploy/helm/spoondrive/README.md) lists every value.
+
+### When the sign-in expires
+
+The pods of the drive are then no longer ready, and their log says why. Put a new sign-in into the Secret. All nodes use
+it within two minutes, without a restart:
 
 ```sh
 spoondrive login --print | kubectl create secret generic sharepoint --namespace spoondrive --from-file=cookie=/dev/stdin \
@@ -182,14 +219,14 @@ spoondrive login --print | kubectl create secret generic sharepoint --namespace 
 helm upgrade spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version X.Y.Z --namespace spoondrive -f values.yaml
 ```
 
-The nodes change one after the other. Programs that read get an error for a moment, and the libraries are back within seconds.
+The nodes are updated one after the other. On each of them, reading fails for a few seconds until the new pod has
+mounted the libraries.
 
 ### Permissions
 
-Kubernetes lets only a privileged container show the node what it mounts, so the pods of the drive are privileged. Their namespace
-needs the label `pod-security.kubernetes.io/enforce=privileged` where the cluster enforces another level. The pods that read need
-no rights at all: the claim works under the level `restricted`.
+The pods of the drive are privileged, because Kubernetes lets only a privileged container show its mounts to the node.
+If your cluster enforces another level, their namespace needs the label `pod-security.kubernetes.io/enforce=privileged`.
+The pods that read need no special rights: the claim also works under the level `restricted`.
 
-Every pod with the claim reads with the account of the sign-in, and sees in these libraries what that account can open.
-
-[The README of the chart](../deploy/helm/spoondrive/README.md) lists every value.
+Every pod with the claim reads with the account of the sign-in. It can open everything in these libraries that this
+account can open.

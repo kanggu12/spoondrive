@@ -1,0 +1,144 @@
+# Troubleshooting
+
+Start with `spoondrive doctor`. It checks everything the drive needs, and prints a command for each problem. This page
+explains the messages, in the order in which you may meet them.
+
+- [Installing and starting](#installing-and-starting)
+- [Signing in](#signing-in)
+- [Network and proxy](#network-and-proxy)
+- [Finding a library](#finding-a-library)
+- [Reading files](#reading-files)
+- [Stopping the drive](#stopping-the-drive)
+- [It is slow](#it-is-slow)
+- [Containers and Kubernetes](#containers-and-kubernetes)
+- [Opening an issue](#opening-an-issue)
+
+## Installing and starting
+
+- **`spoondrive: command not found`**: the install script puts the program into `~/.local/bin`, and your shell does not
+  look there. Open a new terminal, or add `export PATH="$HOME/.local/bin:$PATH"` to the startup file of your shell.
+- **"fusermount3 is missing"** or **"the drive needs the package fuse3"**: install the package. The message has the
+  command for your system.
+- **"this system has no /dev/fuse"**: run `sudo modprobe fuse`. If that fails, the kernel was built without FUSE, as on
+  some virtual servers, and spoondrive cannot run there.
+- **"has files in it, and the libraries need an empty folder"**: the folder `~/SharePoint` exists and is not empty,
+  perhaps from another program. Move the files away, or use another folder: `spoondrive folder ~/Online`.
+- **"another version still runs"**: you installed a new version while the drive was up. `spoondrive up` starts the new
+  one.
+- **The drive is down after a restart of the computer**: it starts by itself only with systemd.
+  [On WSL](install.md#wsl) you may have to turn that on. Elsewhere, run `spoondrive up`, or use
+  [`spoondrive run`](commands.md#spoondrive-run).
+
+## Signing in
+
+- **"the sign-in needs Chrome, Edge, Chromium, Brave or Vivaldi, and none of them is installed"**: install one of them,
+  or sign in [with another computer](install.md#a-server-without-a-screen). Your default browser can stay as it is.
+- **"this computer has no screen for a browser window"**: over SSH this is normal. `spoondrive login` then prints a line
+  for another computer. If it does not, because its input is not a terminal, pipe the sign-in into
+  `spoondrive login --stdin`.
+- **"… did not start"**, with the name of a browser: the message has what the browser said, and a command that starts it
+  by hand, which often shows more. You can always sign in without a window instead: `spoondrive login --stdin`.
+- **"whoever runs this computer has turned off what the sign-in needs in the browser"**: a company policy forbids other
+  programs to control the browser. Sign in with **Copy as cURL**, which needs only the browser:
+  [the three steps](install.md#a-server-without-a-screen).
+- **You are asked for your address and password although you are signed in elsewhere**: the window has a browser profile
+  of its own. It keeps the sign-in, so the next time is shorter.
+- **"does not accept this sign-in. It has expired, or your company lets it work only where it was made"**: the code is
+  too old, or your company ties a sign-in to one computer or network. Make a new code. If that one is refused as well,
+  sign in on the computer that runs the drive.
+- **"there is no sign-in to SharePoint in this text"**: with **Copy as cURL**, the wrong line was copied. Open
+  SharePoint first, load the page again while the Network tab is open, and copy the first line of the list.
+- **You have to sign in again and again**: your company decides how long a sign-in lasts. `spoondrive log` shows when it
+  expired.
+
+## Network and proxy
+
+- **"this computer does not know the certificate"**: a company proxy answers with a certificate of its own, which the
+  system does not trust yet. [Behind a company proxy](install.md#behind-a-company-proxy) has the steps.
+- **"the proxy … does not answer"**: the address comes from the variable `HTTPS_PROXY`. Check it, and run
+  `spoondrive down` and `spoondrive up` after a change, because the drive reads it when it starts.
+- **"the proxy … wants a name and a password"**: put them into the variable:
+  `http://NAME:PASSWORD@proxy.contoso.com:8080`.
+- **"there is no server …, or this computer has no network"**: check the spelling of the address, then the network.
+  `curl -I https://contoso.sharepoint.com` shows whether the server can be reached at all.
+
+## Finding a library
+
+- **`spoondrive ls` does not list it**: `ls` uses the search of SharePoint, which leaves some sites out and learns about
+  new ones only after a while. Open the library in the browser and give its address to `on`:
+  `spoondrive on 'https://contoso.sharepoint.com/sites/finance/...'`.
+- **"3 libraries match"**: several libraries have this word in their names. The message lists them; use more of the
+  name.
+- **"there is no folder that you can open at …"**: the folder was moved or renamed, or your account has no access. Open
+  the address in the browser to see which.
+- **The folder has more files than the web shows**: the web shows a view of the library, and a view can leave files out.
+  spoondrive shows all of them.
+
+## Reading files
+
+Programs show an error of the system when they cannot read a file. The line in `spoondrive log` says more.
+
+| Message of the program | What happened |
+|:---|:---|
+| Key has expired | the sign-in expired. Run `spoondrive login`. The folder and the files that you read before stay |
+| Connection timed out | SharePoint did not answer for two minutes. Check the network and try again |
+| Permission denied | your account may see this file but not open it |
+| Stale file handle | somebody saved the file while you were reading it. Open it again to get the new version |
+| Read-only file system | a program tried to change something. This version of spoondrive only reads |
+| Transport endpoint is not connected | the drive crashed, and there is no systemd to restart it. Run `spoondrive up` |
+| Input/output error | any other problem. On Linux 6.19 and newer, the first four also show up as this one if the file was already open |
+
+- **A program hangs**: the network is down or the sign-in expired, and the program waits for up to two minutes.
+  `spoondrive` shows which. If you sign in within that time, the program continues.
+- **An office program opens the document as read-only**: it cannot save into this folder. Save the document somewhere
+  else, and upload it on the web.
+- **An old version is shown**: a file that you open is at most 30 seconds old, but a program that has it open keeps its
+  version. Close the file and open it again.
+
+## Stopping the drive
+
+- **"programs still use the folder"**: the message names the programs. Often it is your own terminal, after a `cd` into
+  the folder. Leave the folder and try again, or stop the drive anyway with `spoondrive down --now`.
+- **"the drive does not answer"**: `spoondrive up` restarts a drive that hangs.
+- **`ls ~/SharePoint` says "Transport endpoint is not connected"**: the drive was killed. `spoondrive up` cleans up and
+  starts it again.
+
+## It is slow
+
+`spoondrive status` shows the speed of each library and which programs read. [Internals](internals.md#speed) has
+measurements to compare with.
+
+- **Only the first time**: that is the download. Files that you read before come from this disk.
+- **Every time**: the copies may be too small for what you work with. `spoondrive cache` shows how much they use, and
+  `spoondrive cache size 20G` raises the limit.
+- **The state is `waiting`**: SharePoint asked for a pause, because it is busy or got too many requests. The drive waits
+  as long as SharePoint asks, and continues by itself.
+- **An indexer or a backup reads everything**: BY in `spoondrive status` names it. Exclude `~/SharePoint` in its
+  settings.
+- **`ls -R`, `find` or `du` over a large library**: each folder is one request. Give the program the folder that you
+  need instead of the whole library, or turn on [only that folder](commands.md#names-and-addresses).
+
+## Containers and Kubernetes
+
+- **"this container may not mount"**: the container was started without the rights to mount. The message names them, and
+  [Docker](containers.md#docker) has the whole command.
+- **"is not a shared mount"**, from Docker: the system does not share mounts, which is usual without systemd. Run
+  `sudo mount --make-rshared /` first.
+- **The folder on the host is empty**: the container needs `:rshared` after the path of its volume. On Docker Desktop
+  the folder stays empty, because containers there run in a virtual machine.
+- **Another container does not see the libraries after a restart of the drive**: mount the parent folder with `rslave`,
+  as in [Other containers](containers.md#other-containers).
+- **The container is unhealthy, or the pod is not ready**: `docker exec spoondrive spoondrive status --ready` prints the
+  reason. Most often [the sign-in expired](containers.md#when-the-sign-in-expires).
+
+## Opening an issue
+
+The [bug report](https://github.com/kanggu12/spoondrive/issues/new?template=bug_report.yml) asks for these:
+
+- the command or program, what you expected, and what happened
+- the output of `spoondrive doctor`
+- the lines of `spoondrive log` from around that time
+- the versions of spoondrive, your system and your browser
+
+The first two contain your address and the name of your company's server. Replace them, and leave out the names of sites
+and files. Never post cookies or the code of a sign-in.

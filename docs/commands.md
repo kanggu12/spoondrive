@@ -2,23 +2,24 @@
 
 | Command | What it does |
 |:---|:---|
-| [`spoondrive`](#spoondrive-status) | the first steps, and once you are signed in the status |
+| [`spoondrive`](#spoondrive-status) | show the first steps, or the status once you are signed in |
 | [`spoondrive login`](#spoondrive-login) | sign in, in a browser window |
 | [`spoondrive logout`](#spoondrive-logout) | sign out on this computer |
-| [`spoondrive ls`](#spoondrive-ls) | list the libraries you can open |
-| [`spoondrive on`, `off`](#spoondrive-on-and-off) | show libraries in your folder, or remove them from it |
+| [`spoondrive ls`](#spoondrive-ls) | list the libraries that you can open |
+| [`spoondrive on`, `off`](#spoondrive-on-and-off) | show libraries in your folder, or take them out |
 | [`spoondrive open`](#spoondrive-open) | open the folder in the file manager |
 | [`spoondrive status`](#spoondrive-status) | show what is on and what is being read |
 | [`spoondrive up`, `down`](#spoondrive-up-and-down) | start and stop the drive |
-| [`spoondrive run`](#spoondrive-run) | run the drive in this terminal, or in a container |
+| [`spoondrive run`](#spoondrive-run) | run the drive in the foreground, for containers and other service managers |
 | [`spoondrive folder`](#spoondrive-folder) | show or change where the libraries appear |
 | [`spoondrive cache`](#spoondrive-cache) | show, limit or delete the copies on this disk |
 | [`spoondrive log`](#spoondrive-log) | show recent events |
 | [`spoondrive doctor`](#spoondrive-doctor) | check this computer for problems |
 | `spoondrive completion bash`, `zsh`, `fish` | print the [completion script](install.md#completion) for a shell |
 | `spoondrive version` | print the version |
+| `spoondrive help COMMAND` | show what a command does, and its options |
 
-`spoondrive help COMMAND` says more about one of them. A command that fails says why in one line, and under it what to type:
+A command that fails says why in one line, and what to try next:
 
 ```
 $ spoondrive on doc
@@ -29,24 +30,27 @@ spoondrive: 3 libraries match "doc"
 Try: spoondrive on Design/Documents
 ```
 
-## Names
+[Troubleshooting](troubleshooting.md) explains the messages in more detail.
 
-A library is called `Site/Library`, as the web shows both, and that is also its path in the folder. A part is enough where it
-fits only one: `finance/doc`, `reports` or `culture`. Capital letters do not matter, and a name with spaces works without quotes:
-`spoondrive on human resources`. A name that fits several changes nothing and lists them. An empty name is refused, so a script with
-an empty variable never turns on or off everything.
+## Names and addresses
 
-An address works in place of a name:
+A library is called `Site/Library`, with the names that the web shows. That is also its path in the folder.
 
-| Address | What it turns on |
+- **Part of a name is enough** if only one library matches: `finance/doc`, `reports` or `culture`. If several match,
+  nothing changes and the command lists them.
+- **Upper and lower case are the same**, and a name with spaces works without quotes: `spoondrive on human resources`.
+- **An empty name is an error.** A script with an empty variable never turns everything on or off.
+
+You can use an address instead of a name. Put it in quotes, because it contains characters that the shell treats as its
+own.
+
+| Address of | What `on` shows |
 |:---|:---|
-| of a library, as the browser shows it | that library |
-| of a folder in a library | that folder, as `Site/Folder`. It is in `spoondrive status`, and not in `ls`, which has whole libraries |
-| a link made with Share or Copy link | the library or folder that it opens |
-| of your own OneDrive for work, `https://contoso-my.sharepoint.com/...` | its files. It is a server of its own, so a window opens for it once |
-| of a site or a page in it | its library, or the list to pick from when it has several |
-
-Put an address in quotes. It has characters that the shell would read as its own.
+| a library, copied from the browser | that library |
+| a folder in a library | only that folder, as `Site/Folder`. `spoondrive status` lists it; `ls` does not, because it lists whole libraries |
+| a link from **Share** or **Copy link** | the library or folder that the link opens |
+| your own OneDrive for work, `https://contoso-my.sharepoint.com/...` | your files. This is a separate server, so you sign in to it once |
+| a site, or a page in it | its library. If the site has several, the command lists them for you to choose |
 
 ## spoondrive login
 
@@ -57,28 +61,32 @@ $ spoondrive login
   Libraries  14 in 6 sites
 ```
 
-Opens a window of your default browser, waits until you are signed in and closes it. When the default browser is not built on
-Chromium, such as Firefox, it takes Chrome, Edge, Chromium, Brave or Vivaldi instead. Up to 20 libraries are listed at once.
-Without an address the sign-in leads to the SharePoint of your company. For another one give its address: `spoondrive login
-contoso.sharepoint.com`, or `contoso` for short. When a sign-in ran out, the same command renews it, and programs that wait in
-the middle of a file read on. Your company decides how long a sign-in lasts.
+Opens a window of your default browser, waits until you are signed in, and closes it. If the default browser is not
+based on Chromium, like Firefox, it uses Chrome, Edge, Chromium, Brave or Vivaldi instead. The window has its own
+browser profile, so the first time you have to type your address and password there, even if you are signed in
+elsewhere. Up to 20 libraries are listed right away.
+
+Without an address you sign in to the SharePoint of your company. To choose another one, add its address:
+`spoondrive login contoso.sharepoint.com`, or `contoso` for short.
+
+Your company decides how long a sign-in lasts. When it expires, run the same command again. Programs that are waiting in
+the middle of a file then continue. Ctrl-C closes the window and changes nothing.
 
 | Option | What it does |
 |:---|:---|
-| `--browser PATH` | use this browser. It has to be Chrome, Edge, Chromium, Brave, Vivaldi or another one built on Chromium |
-| `--stdin` | sign in without a window, with what is pasted or piped in. Where no window can be shown, `login` does so by itself: [a server without a screen](install.md#a-server-without-a-screen) |
-| `--copy` | put the sign-in on the clipboard, as a code to paste where another computer waits for it, and keep it out of this drive |
-| `--print` | write the sign-in to a pipe or a file, for another computer or a container, and keep it out of this drive |
-
-Ctrl-C closes the window and leaves everything as it was.
+| `--browser PATH` | use this browser. It has to be Chrome, Edge, Chromium, Brave, Vivaldi or another one based on Chromium |
+| `--stdin` | sign in without a window, with text that you paste or pipe in. On a computer without a screen, `login` does this by itself: [A server without a screen](install.md#a-server-without-a-screen) |
+| `--copy` | sign in for another computer: put a code on the clipboard to paste there. This computer stays as it is |
+| `--print` | the same, but write the code to a pipe or a file |
 
 ## spoondrive logout
 
-Deletes the sign-ins, the browser profile that was made for them, the list of libraries and the copies on this disk. The
-libraries leave the folder. Which ones were on stays noted, and the next sign-in brings them back.
+Deletes the sign-ins, the browser profile that spoondrive made for them, the list of libraries, and the copies on this
+disk. The libraries leave the folder. spoondrive remembers which ones were on, and shows them again after the next
+sign-in.
 
-With several servers, an address signs out of only that one: `spoondrive logout contoso`. Its libraries leave the folder for good, and
-the browser profile stays, because the others need it.
+If you are signed in to several servers, add an address to sign out of only that one: `spoondrive logout contoso`. The
+libraries of that server are then forgotten, and the browser profile stays because the other servers need it.
 
 ## spoondrive ls
 
@@ -89,10 +97,17 @@ $ spoondrive ls finance
   Finance/Reports       88  Dec 19
 ```
 
-With words, only libraries with all of them in their names. ITEMS counts files and folders, as SharePoint does. The list is up to
-10 minutes old; `--refresh` asks SharePoint now. `--json` prints it for programs. A large company has hundreds of sites, and asking
-all of them takes some seconds. Libraries that sites and Teams keep for themselves are left out. One that the search of SharePoint
-does not know is missing here too, and `on` takes its address.
+With one or more words, only libraries whose names contain all of them are listed. ITEMS is the number of files and
+folders, as SharePoint counts them.
+
+The list comes from the search of SharePoint and is up to 10 minutes old. In a large company with hundreds of sites, a
+new one takes a few seconds. Libraries that SharePoint and Teams use internally are left out. A library that the search
+does not know is missing as well; turn it on [by its address](#names-and-addresses).
+
+| Option | What it does |
+|:---|:---|
+| `--refresh` | ask SharePoint now |
+| `--json` | print the list as JSON |
 
 ## spoondrive on and off
 
@@ -102,12 +117,14 @@ Finance/Documents is on: ~/SharePoint/Finance/Documents
 Design/Assets is on: ~/SharePoint/Design/Assets
 ```
 
-`on` starts the drive when it is down. `off` takes libraries out of the folder. A file that is open then can still be read to
-its end. With several names, nothing changes unless all of them are found.
+`on` shows libraries in the folder, and starts the drive if it is down. `off` takes them out. A file that a program has
+open at that moment can still be read to its end. If you give several names and one of them is not found, nothing
+changes.
 
 ## spoondrive open
 
-Opens the folder in the file manager, or with a name the folder of that library. On WSL that is the Explorer of Windows.
+Opens the folder in the file manager. With a name, it opens the folder of that library. On WSL the folder opens in
+Windows Explorer.
 
 ## spoondrive status
 
@@ -127,33 +144,36 @@ $ spoondrive status
 
 | State | What it means |
 |:---|:---|
-| `on` | it is in the folder |
-| `reading` | something came from SharePoint in the last 5 seconds; SPEED is the average over them |
-| `signed out` | the sign-in ran out. What was read before opens, and the rest waits for `spoondrive login` |
-| `offline` | SharePoint does not answer. What was read before opens, and the rest goes on when it does |
-| `waiting` | SharePoint asked for a pause, and all requests wait it out |
-| `down` | the drive is down, and the library is there again after `spoondrive up` |
+| `on` | the library is in the folder |
+| `reading` | data arrived from SharePoint in the last 5 seconds. SPEED is the average over that time |
+| `signed out` | the sign-in expired. Files that you read before still open, and the rest waits for `spoondrive login` |
+| `offline` | SharePoint does not answer. Files that you read before still open, and the rest continues when it is back |
+| `waiting` | SharePoint asked for a pause, and all requests wait until it is over |
+| `down` | the drive is down. `spoondrive up` brings the library back |
 
-The second table has the files that are open or were read in the last minute. PARTS is a file from its start to its end: `█` was
-read, `▒` in part, `░` not. BY names the programs that have it open. `--json` has the same and more; there `parts` has a 1 or a 0
-for each 2 MB.
+The second table lists the files that are open or were read in the last minute. PARTS shows a file from its start to its
+end: `█` was read, `▒` was read in part, and `░` was not read. BY names the programs that have it open. In a narrow
+terminal, long names are shortened in the middle, and the less important columns are left out.
 
-In a narrow terminal long names lose their middle, and then the columns leave that matter least.
-
-Two options are for programs that look after the drive. They print nothing when all is well, and the reason when it is not:
-
-| Option | It ends with 1 unless |
+| Option | What it does |
 |:---|:---|
-| `--up` | the drive is up and answers |
-| `--ready` | it is up, somebody is signed in, SharePoint answers, and everything that `run` was given is on |
+| `--json` | print the same and more as JSON. `parts` has a 1 or a 0 for each 2 MB of a file |
+| `--up` | for scripts: exit with 0 if the drive is up and answers, and with 1 if not |
+| `--ready` | for scripts: exit with 0 if the drive is up and signed in, SharePoint answers, and every library that `run` was given is on |
+
+`--up` and `--ready` print nothing when all is well, and the reason when it is not.
 
 ## spoondrive up and down
 
-`up` starts the drive. With systemd it then also comes up each time you sign in to the computer, and again after a crash.
-`down` stops it and undoes that. While programs use the folder, `down` names them and changes nothing; `down --now` stops it
-under them. Most often it is the terminal itself, after a `cd` into the folder.
+`up` starts the drive. With systemd, the drive then also starts each time you log in to the computer, and again after a
+crash. If the drive hangs, systemd restarts it after a minute; `up` does so at once, also without systemd.
 
-A drive that hangs is restarted by systemd after a minute. `up` does so at once, also without systemd.
+`down` stops the drive, and it no longer starts by itself. If programs are using the folder, `down` names them and
+changes nothing. Most often that is your own terminal, after a `cd` into the folder.
+
+| Option of `down` | What it does |
+|:---|:---|
+| `--now` | stop even if programs use the folder. They get an error |
 
 ## spoondrive run
 
@@ -161,24 +181,29 @@ A drive that hangs is restarted by systemd after a minute. `up` does so at once,
 spoondrive run --others --server contoso.sharepoint.com --sign-in /etc/spoondrive/cookie finance/documents design/assets
 ```
 
-Keeps the drive up until Ctrl-C or SIGTERM, and prints what happens. It is what [containers](containers.md) run, and also for a
-system without systemd. The other commands work beside it.
+Runs the drive in the foreground until Ctrl-C or SIGTERM, and prints its events. [Containers](containers.md) use it, and
+so can any service manager other than systemd. All other commands work while it runs.
 
-With names, these libraries are on and no others. A name that cannot be found keeps nothing else from working: the drive says so
-and tries again, after 15 seconds at first, and later every 10 minutes when SharePoint did not answer or every 6 hours when it knows no
-such library. A restart or a new sign-in tries at once. Until then, a library that was on before and that the name
-could mean stays on. Without names it stays with what `on` and `off` say.
+With names, exactly these libraries are on. If one cannot be found, the others still work. The drive prints a message
+and tries again: first after 15 seconds, then less and less often, up to every 10 minutes if SharePoint did not answer
+and every 6 hours if there is no such library. A restart or a new sign-in tries again at once. Without names, the drive
+shows what you chose with `on` and `off`.
 
 | Option | What it does |
 |:---|:---|
-| `--server ADDRESS`, `--sign-in FILE` | sign in to this server with what is in the file: the output of `spoondrive login --print`, a request copied as cURL, or a Cookie header. A new one in the file is taken within seconds. SharePoint renews a sign-in that is used, and after a restart the renewed one goes on. After `spoondrive logout` it takes only a new one |
-| `--none` | begin with no library on |
-| `--cache SIZE` | how much the copies may take, as with `spoondrive cache size` |
-| `--others` | let everybody on this computer read the folder, and not only who runs it. Without root, `/etc/fuse.conf` needs the line `user_allow_other` |
+| `--server ADDRESS` | the server to sign in to. Goes together with `--sign-in` |
+| `--sign-in FILE` | read the sign-in from this file: the output of `spoondrive login --print`, a request copied as cURL, or a Cookie header. If the file gets a new sign-in, the drive uses it within seconds |
+| `--none` | start with no library on |
+| `--cache SIZE` | limit the copies, like `spoondrive cache size` |
+| `--others` | let every user of this computer read the folder. Unless you are root, `/etc/fuse.conf` has to contain the line `user_allow_other` |
+
+SharePoint extends a sign-in while it is in use. The drive keeps the extended one and goes on with it after a restart.
+After `spoondrive logout` it only accepts a new one from the file.
 
 ## spoondrive folder
 
-Prints where the folder is. With a path it moves there: a new folder, or an empty one. A folder with files in it is refused.
+Prints the path of the folder. With a path, it moves the folder there: `spoondrive folder ~/Work`. The new place has to
+be empty or not exist yet.
 
 ## spoondrive cache
 
@@ -188,28 +213,52 @@ $ spoondrive cache
   Folder     ~/.cache/spoondrive/copies
 ```
 
-What was read stays on this disk and opens again without SharePoint. When the limit is reached, the least recently used copies are
-deleted first. `spoondrive cache size 10G` sets the limit, and `spoondrive cache clear` deletes all copies.
+Everything that you read stays on this disk, and opens again without SharePoint. When the limit is reached, spoondrive
+deletes the copies that were not used for the longest time.
+
+| Command | What it does |
+|:---|:---|
+| `spoondrive cache size 10G` | set the limit, in `G` or `M` |
+| `spoondrive cache clear` | delete all copies. Nothing on SharePoint changes |
 
 ## spoondrive log
 
-The last 20 lines of what happened: libraries turned on and off, sign-ins that ran out, answers that did not come, files that
-could not be read. `--all` shows all of it, and `-f` goes on with new lines until Ctrl-C.
+Prints the last 20 events: libraries that were turned on or off, sign-ins that expired, servers that did not answer, and
+files that could not be read.
+
+| Option | What it does |
+|:---|:---|
+| `--all` | print the whole log |
+| `-f` | keep printing new lines until Ctrl-C |
 
 ## spoondrive doctor
 
-Checks FUSE, the folder, systemd, the browser, the space for copies, the drive and each sign-in, and says what helps against each
-problem. It ends with 1 when there is one. `--json` prints the findings for programs.
+```
+$ spoondrive doctor
+spoondrive 0.1.0
+  ok    FUSE       /dev/fuse and fusermount3
+  ok    Folder     ~/SharePoint
+  ok    Start      systemd keeps the drive up
+  ok    Browser    Microsoft Edge
+  ok    Copies     118 MB of 5 GB, and 299 GB are free on the disk
+  ok    Drive      up since today 08:51
+  FAIL  Account    signed out of contoso.sharepoint.com
+                   Try: spoondrive login
+spoondrive: 1 problem found
+```
 
-## Output for programs
+Checks FUSE, the folder, systemd, the browser, the disk space for copies, the drive and each sign-in. For every problem
+it prints a command that helps. It exits with 1 if it finds one. `--json` prints the results as JSON.
 
-`ls`, `status` and `doctor` take `--json`. Colours, and the line that shows what is going on, are left out when the output goes
-to a file or another program, and colours also when `NO_COLOR` is set. Errors go to the standard error.
+## Output for scripts
+
+`ls`, `status` and `doctor` take `--json`. When the output goes to a file or another program, colors and progress
+messages are left out. `NO_COLOR` turns off colors everywhere. Errors go to standard error.
 
 | Exit code | What it means |
 |:---:|:---|
-| 0 | it worked |
+| 0 | the command worked |
 | 1 | the command failed |
-| 2 | the command was not understood |
-| 3 | somebody has to sign in first |
-| 4 | `run` found the drive up already |
+| 2 | the command line was wrong |
+| 3 | you have to sign in first |
+| 4 | `run` found that the drive is already up |

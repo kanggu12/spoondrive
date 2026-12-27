@@ -7,7 +7,7 @@
 
 <p align="center">
   <b>SharePoint as a folder, signed in through your browser.</b><br>
-  If you can open it on the web, you can open it in a folder. No app to register, nobody to ask.
+  What you can open on the web, every program on Linux can read. No app to register, no admin to ask.
 </p>
 
 <p align="center">
@@ -32,71 +32,63 @@
   <img alt="A recording of a terminal. spoondrive login opens a window of Chromium, says who signed in, and lists six libraries in four sites. spoondrive on finance/doc design/assets shows two of them in the folder SharePoint of the home folder. ls lists the files of Finance/Documents. Then spoondrive alone shows both libraries being read with their speed, and for each open file a bar with the parts that were read, how much of it that is, and the program that reads it." src="docs/assets/demo-dark.webp">
 </p>
 
-spoondrive shows the document libraries of SharePoint Online as folders on a Linux computer. You sign in once, in a
-window of your own browser, and see exactly what that account sees on the web. Files arrive a spoonful at a time: a
-program that reads the middle of a large file gets the middle, and little more than that is downloaded.
+spoondrive puts the document libraries of SharePoint Online into a folder on Linux. You sign in once, in a window of
+your own browser, and every program can then read the files that your account can open on the web. Only the parts that a
+program reads are downloaded, so opening a large file does not fetch all of it.
 
-This version is read-only. It cannot change anything on SharePoint.
+This version is read-only: nothing on SharePoint can be changed through it.
 
 ## Quick start
 
-Linux on x64 or arm64, WSL too:
+Linux on x64 or arm64, or WSL 2:
 
 ```sh
-# 1. Install into ~/.local/bin.
 curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.1.0/spoondrive-0.1.0-linux-installer.sh | sh
-export PATH="$HOME/.local/bin:$PATH"   # this shell; the installer says if yours needs it
+export PATH="$HOME/.local/bin:$PATH"
 
-# 2. Sign in. A window of your browser opens, and closes when you are in.
-spoondrive login
-
-# 3. Show a library. A part of its name is enough.
-spoondrive on finance/doc
+spoondrive login             # opens a browser window to sign in
+spoondrive on finance/doc    # Finance/Documents is now in ~/SharePoint
 ```
 
-The files are in `~/SharePoint/Finance/Documents` now, for every program. On a new system one more package can be missing,
-`fuse3`: the installer shows the command for it.
-
-Or copy the address of a library from the browser, and do steps 2 and 3 in one:
-
-```sh
-spoondrive on 'https://contoso.sharepoint.com/sites/finance/Shared%20Documents/Forms/AllItems.aspx'
-```
-
-There are packages for Debian, Ubuntu, Fedora, openSUSE, Alpine and Arch as well: [Install](docs/install.md).
-
-With Docker Compose, for a whole server:
+Docker Compose, for everybody on a server:
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.1.0/compose.yaml
 docker compose up -d
 docker compose exec spoondrive spoondrive login
-docker compose exec spoondrive spoondrive on finance/documents
+docker compose exec spoondrive spoondrive on finance/doc   # now in /srv/spoondrive/SharePoint
 ```
 
-There `login` needs no browser: it [takes the sign-in from another computer](docs/install.md#a-server-without-a-screen). The files are in
-`/srv/spoondrive/SharePoint`. For Kubernetes there is a Helm chart: [Kubernetes](docs/containers.md#kubernetes).
+If the package `fuse3` or a browser is missing, the installer prints the command for it. A server needs no screen and no
+browser: `login` prints a line to run on your own computer, and takes the code that you get there.
+[Install](docs/install.md) has the packages for each distribution, and [Containers and Kubernetes](docs/containers.md)
+the Helm chart.
 
 ## What it does
 
-- **Signs in like you do.** The window is your default browser when that is Chrome, Edge, Chromium, Brave or Vivaldi, and
-  otherwise one of these. It has a profile of its own, so the first time you sign in there once. Passwords, second factors and
-  company sign-in pages work as always, and spoondrive never sees what you type. On WSL it is the browser of Windows.
-- **Finds your libraries.** `spoondrive ls` lists the libraries of your sites, with the number of items and the last change.
-  A sharing link or an address from the browser works in place of a name.
-- **One folder for all.** Everything is in `~/SharePoint/Site/Library`. `on` and `off` make a library appear and disappear
-  while programs go on with the others.
-- **Reads only what is needed.** What you have read stays on this disk, up to 5 GB unless you change it, and opens again
-  without the network. When a file changes on SharePoint, its old copy is not used again.
-- **Keeps up with programs that go through everything.** `grep -r`, `find` and `cp -r` ask for one small file after the other.
-  spoondrive sees the order they go in and has the next ones ready.
-- **Goes on after trouble.** When the network drops or the sign-in runs out, the folder stays. A program in the middle of a
-  file waits, and reads on once the network is back or you signed in again. With systemd, a drive that crashes or hangs is
-  restarted. Your company decides how long a sign-in lasts, and `spoondrive login` renews it.
-- **Never mixes versions.** A file that someone saves while you read it does not turn into half old and half new. The open one
-  ends with an error, and opening it again shows the new one.
-- **Shows what is going on.** `spoondrive` alone shows what is being read, how fast, and by which program, as at the end of the picture
-  above. The bar is the file from its start to its end, filled where it was read.
+```sh
+spoondrive                   # what is on, and what is being read right now
+spoondrive ls                # the libraries that you can open
+spoondrive on 'https://…'    # turn one on by its address or a sharing link
+spoondrive off finance/doc   # take it out of the folder
+spoondrive doctor            # find out why something does not work
+```
+
+- **Signs in the way you do.** The window is your own browser, so passwords, second factors and the sign-in page of your
+  company work as always. spoondrive never sees what you type.
+- **Puts every site into one folder.** Libraries, single folders and your OneDrive for work appear as
+  `~/SharePoint/Site/Library`. Turning one on or off does not disturb programs that use the others.
+- **Downloads only what is read**, in pieces of 2 MB. They stay on this disk, up to 5 GB unless you change it, and open
+  again without the network.
+- **Fetches ahead.** `grep -r`, `find` and `cp -r` open thousands of small files one after another. spoondrive sees the
+  order and has the next ones ready.
+- **Keeps working through trouble.** When the network drops or the sign-in expires, the folder stays. A program in the
+  middle of a file waits for up to two minutes, and reads on once you are back.
+- **Never mixes two versions.** When someone saves a file while you read it, the read ends with an error instead of
+  returning half of each.
+- **Shows what is going on.** For each open file: which parts were read, how fast, and by which program.
+- **Fits scripts and clusters.** Every status is available as JSON, `spoondrive run` works without systemd, and the Helm
+  chart gives the libraries to pods as a volume.
 
 ## How it works
 
@@ -107,13 +99,14 @@ There `login` needs no browser: it [takes the sign-in from another computer](doc
   </picture>
 </p>
 
-The same program is the command and a small service that runs as you. The service mounts the folder with FUSE, and asks
-SharePoint over WebDAV with the cookies of your sign-in: for a folder when one is opened, and for 2 MB pieces of a file as they
-are read. It runs at most 6 requests at a time, and when SharePoint asks for a pause, all of them wait.
+The same program is the command that you type and a small service that runs as you. The service mounts the folder with
+FUSE and talks to SharePoint over WebDAV, with the session of your sign-in: one request for a folder when it is opened,
+and one for each 2 MB of a file as it is read. No more than 6 requests run at a time, and when SharePoint asks for a
+pause, all of them wait.
 
-The browser and spoondrive talk through a pipe that only the two of them have. No port is opened. The cookies are in a file that
-only you can read, and `spoondrive logout` deletes them together with the copies. [Internals](docs/internals.md) has the
-details.
+The browser hands the session over through a pipe between the two programs, so no port is opened. It is kept in a file
+that only you can read, and `spoondrive logout` deletes it together with the copies.
+[Internals](docs/internals.md) goes deeper: reading ahead, versions, errors, speed, and where everything is kept.
 
 ## How it compares
 
@@ -130,28 +123,33 @@ As of December 2026.
 
 ## What it runs on
 
-Linux with FUSE 3 on x64 or arm64, as an ordinary user. The sign-in window needs Chrome, Edge, Chromium, Brave or Vivaldi. A server without a
-screen needs none of them: there `spoondrive login` [takes the sign-in from the browser of another
-computer](docs/install.md#a-server-without-a-screen). It is for SharePoint Online, and works
-where the company lets you open SharePoint in the browser of the computer you use.
+| | |
+|:---|:---|
+| System | Linux on x64 or arm64 with FUSE 3, also in WSL 2. It runs without root |
+| Browser | Chrome, Edge, Chromium, Brave or Vivaldi for the sign-in window. On a server none: any browser on another computer does |
+| SharePoint | SharePoint Online and OneDrive for work, where your company lets you open them in a browser |
+| Containers | Docker and Compose on Linux, Kubernetes 1.25 or newer with Helm 3.14 or newer |
 
 ## Documentation
 
 | Guide | What it covers |
 |:---|:---|
-| [Install](docs/install.md) | each way to install, update and remove it, WSL, a server without a screen |
-| [Containers and Kubernetes](docs/containers.md) | Docker, Compose, a sign-in from a file, and the Helm chart |
+| [Install](docs/install.md) | the script, packages, WSL, a server without a screen, company proxies, updating, removing |
+| [Containers and Kubernetes](docs/containers.md) | Docker, Compose, a sign-in from a file, the Helm chart |
 | [Commands](docs/commands.md) | every command and option, names and addresses, JSON, exit codes |
-| [Internals](docs/internals.md) | sign-in, reading, copies, versions, errors, where everything is kept, the tests |
+| [Troubleshooting](docs/troubleshooting.md) | what each message means and what to do, from the sign-in to a slow folder |
+| [Internals](docs/internals.md) | the sign-in, reading, copies, versions, speed, where everything is kept, the tests |
 
 ## Contributing
 
-Questions, problems and ideas are welcome in the [issues](https://github.com/kanggu12/spoondrive/issues).
-[CONTRIBUTING.md](.github/CONTRIBUTING.md) has how to build and test, without a SharePoint of your own. What changed is in
-[CHANGELOG.md](CHANGELOG.md), and [SECURITY.md](.github/SECURITY.md) says how to report a security problem.
+[CONTRIBUTING.md](.github/CONTRIBUTING.md) has how the pieces fit, how to build and test without a SharePoint of your
+own, and what a change needs. Report a problem in [Issues](https://github.com/kanggu12/spoondrive/issues/new/choose),
+which asks for the output that helps; see what changed in [CHANGELOG.md](CHANGELOG.md), and report security problems as
+[SECURITY.md](.github/SECURITY.md) says.
 
 ## License
 
-MIT ([LICENSE](LICENSE)). The libraries that spoondrive is built from are in
-[THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md). SharePoint is a trademark of Microsoft, which has no part in this
-project.
+MIT ([LICENSE](LICENSE)). The libraries spoondrive is built from are listed with their licenses in
+[THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md).
+
+SharePoint and OneDrive are trademarks of Microsoft. spoondrive is not affiliated with or endorsed by Microsoft.

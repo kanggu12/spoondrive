@@ -1,141 +1,177 @@
 # Internals
 
+- [The parts](#the-parts)
+- [The sign-in](#the-sign-in)
+- [Reading](#reading)
+- [Speed](#speed)
+- [Versions](#versions)
+- [Copies](#copies)
+- [Errors](#errors)
+- [The service](#the-service)
+- [Where everything is](#where-everything-is)
+- [Tests](#tests)
+
 ## The parts
 
 | Package | What it does |
 |:---|:---|
-| `internal/sharepoint` | talks to a server: listings, parts of files, the search for libraries. It can send `GET` and `PROPFIND` and nothing else |
-| `internal/drive` | listings, parts in memory and on the disk, versions. It knows neither SharePoint nor the system |
+| `internal/sharepoint` | talks to a server: listings, pieces of files, the search for libraries. It can send `GET` and `PROPFIND`, and nothing else |
+| `internal/drive` | keeps listings, pieces in memory and on disk, and versions. It knows nothing about SharePoint or the system |
 | `internal/mount` | shows libraries as folders, with FUSE |
 | `internal/signin` | opens the browser window and takes the cookies of the sign-in |
-| `internal/service` | the part that keeps running, and how commands talk to it |
+| `internal/service` | keeps running in the background, and answers the commands |
 | `internal/cli` | the commands |
-| `internal/config`, `internal/place` | the settings, and where everything is kept |
-| `internal/fakepoint` | a SharePoint for tests |
+| `internal/config`, `internal/place` | the settings, and the paths of all files |
+| `internal/fakepoint` | a fake SharePoint for tests |
 
-A command reads and writes the settings itself. The service only reads them, when a command tells it to. The two talk HTTP over
-a Unix socket in a folder that only its owner can enter.
+Commands read and write the settings themselves. The service only reads them, when a command tells it to. The two talk
+HTTP over a Unix socket, in a folder that only its owner can enter.
 
 ## The sign-in
 
-spoondrive starts the browser with a profile of its own and `--remote-debugging-pipe`. The browser then answers questions on two
-pipes that only the process that started it has. No port is opened. Every half second spoondrive asks for the cookies, and when
-there is a `FedAuth` for the server, it asks SharePoint with it who is signed in. A cookie from long ago fails there, and the
-window stays.
+spoondrive starts the browser with a profile of its own and `--remote-debugging-pipe`. The browser then takes requests
+through two pipes that only the process that started it has, so no port is opened. Every half second, spoondrive asks
+for the cookies. As soon as there is a `FedAuth` cookie for the server, it asks SharePoint with it who is signed in. If
+an old cookie is refused there, the window stays open.
 
-On WSL the browser runs on Windows, and a Linux program shares only the standard input and output with it. A few lines of
-PowerShell start the browser with two pipes of Windows and carry what goes through them.
+On WSL, the browser runs on Windows, and a Linux program can share only standard input and output with it. A few lines
+of PowerShell start the browser with two Windows pipes, and pass on what goes through them.
 
-The profile stays, so that Microsoft knows the browser the next time.
+The profile is kept, so Microsoft recognizes the browser the next time.
 
-`scripts/signin.sh` and `scripts/signin.ps1` do the same on a computer without spoondrive, over the same two pipes. There the page
-itself asks SharePoint who is signed in, so that the question goes the way of the browser. What they hand on is one line: the server
-and its two cookies, as `login --print` writes it. A company can turn remote debugging off, in the policy `RemoteDebuggingAllowed`.
-The browser then opens its window and answers nothing, and spoondrive says so and goes on without a window.
+`scripts/signin.sh` and `scripts/signin.ps1` do the same on a computer without spoondrive. There, the page itself asks
+SharePoint who is signed in, so the request takes the same way through the network as the browser. The result is one
+line with the server and its two cookies, the same as from `login --print`. A company can forbid this with the browser
+policy `RemoteDebuggingAllowed`. The browser then opens its window but answers nothing, and spoondrive continues without
+a window.
 
-SharePoint answers with 403 both when a sign-in ran out and when a folder is closed to you. After a refusal spoondrive asks one
-question that everyone who is signed in gets an answer to. When that is refused too, the sign-in is over, and nothing more goes out
-with it until there is a new one, but for that question: it is asked again after a minute, because servers also refuse for a moment.
+SharePoint answers with 403 in two cases: when a sign-in expired, and when you have no access to a folder. After a 403,
+spoondrive therefore sends one request that every signed-in user may make. If that is refused too, the sign-in has
+expired, and nothing else is sent with it until there is a new one. Because servers sometimes refuse for a moment,
+spoondrive repeats this one request every minute.
 
 ## Reading
 
 | What | How |
 |:---|:---|
-| A folder | one `PROPFIND` for all in it. Used again for 30 seconds. Up to 10 minutes it is shown at once while a new one is fetched, and after that when the server does not answer in 2 seconds |
-| A file | pieces of 2 MB. When a file is read in order, the next 3 are fetched ahead. A piece that several programs want is fetched once |
-| Many small files | when a program has gone through 3 in the order of the folder, the next ones are fetched, 4 at a time and at most 16 ahead. The same goes for folders |
-| At the same time | 6 requests for each server, 5 of them for files, so that a folder still opens while films are read |
-| A pause that the server asks for (429, 503) | all requests to it wait |
-| A broken connection, or an answer 408, 500, 502 or 504 | asked for again, 3 times |
-| A server that says nothing | given up after 60 seconds. A slow line that still brings something is not |
-| No network, or signed out | a read waits up to 2 minutes, counted from when the server was lost, and then fails. A folder that was not seen before fails after a few seconds, and after about 10 when the network swallows what is sent |
-| A signal to a program that waits | it waits on, unless the signal ends it |
+| A folder | one `PROPFIND` for everything in it. The listing is used for 30 seconds. After that, for up to 10 minutes, it is shown at once while a new one is fetched. An older one is shown only if the server does not answer within 2 seconds |
+| A file | pieces of 2 MB. If a program reads a file in order, the next 3 are fetched ahead. If several programs want the same piece, it is fetched once |
+| Many small files | once a program has read 3 files in the order of the folder, the next ones are fetched ahead: 4 at a time, and at most 16 in total. The same goes for folders |
+| Requests at the same time | 6 for each server. 5 of them are for files, so a folder still opens quickly while large files are read |
+| A pause that the server asks for (429, 503) | all requests to this server wait |
+| A broken connection, or an answer 408, 500, 502 or 504 | the request is repeated, 3 times |
+| A server that sends nothing | the request ends after 60 seconds. A slow connection that still delivers data is not cut off |
+| No network, or signed out | a read waits for up to 2 minutes, counted from when the server was lost, and then fails. A folder that was not opened before fails after a few seconds, or after about 10 if the network swallows the requests |
+| A signal to a program that waits | the program keeps waiting, unless the signal ends it |
 
-SharePoint sends names with `[`, `]` and letters outside ASCII as they are, against the standard, and strict readers drop them
-without a word. spoondrive reads the listing as text and keeps them.
+SharePoint sends names with `[`, `]` and non-ASCII letters unescaped, which the standard does not allow. Strict readers
+silently drop such files. spoondrive reads the listing as text and keeps them.
 
-Every library has a folder `Forms` with its own pages. The server marks it as hidden, the web does not show it, and neither does
-spoondrive.
+Every library has a hidden folder `Forms` with its own pages. The web does not show it, and neither does spoondrive.
+
+## Speed
+
+Measured on the fake SharePoint, which delays each answer by the time at the top of the column. How long the real one
+takes depends on the distance and on the folder. In a test with SharePoint Online, new listings took 0.3 to 1.2 seconds.
+
+| | no delay | 20 ms | 150 ms |
+|:---|---:|---:|---:|
+| `ls` of a folder with 5,000 files | 0.14 s | 0.17 s | 0.44 s |
+| the same again | 0.03 s | 0.03 s | 0.03 s |
+| `find` over 10,000 files in 110 folders | 0.22 s | 0.80 s | 4.9 s |
+| `cp -r` of 200 files of 40 KB | 0.14 s | 0.99 s | 6.8 s |
+| `grep -r` over 1,000 files of 3 KB | 0.48 s | 4.7 s | 32 s |
+| 1 GB from start to end | 1.3 s | 3.6 s | 21 s |
+| the same again, from the copies | 0.7 s | 0.7 s | 1.2 s |
+| 4 KB from a random place in 1 GB | 3 ms | 23 ms | 154 ms |
+
+spoondrive 0.1.1, with 8 cores of an AMD Ryzen 9 9950X. All rows except the two with "again" start without copies. With
+one request at a time, the 1,000 small files in the last column would take at least 150 seconds. Fetching ahead brings
+that down to 32.
 
 ## Versions
 
-A file that changes on SharePoint gets another inode number, as if it had been replaced here. A program that has the old one open
-keeps its size, and gets an error for parts that it had not read yet. The parts of two versions never meet: each is
-kept under the file's ETag, size and time, and each answer has to carry the ETag of the one before, whichever program asked.
+When a file changes on SharePoint, it gets a new inode number, as if it had been replaced on this computer. A program
+that has the old version open still sees the old size, and gets an error for pieces that it had not read yet. Pieces of
+two versions are never mixed: each is stored under the ETag, size and date of its file, and each answer has to carry the
+same ETag as the one before, no matter which program asked.
 
-A folder is listed again when a file in it is opened and the listing is older than 30 seconds, so what opens is never older than
-that.
+If a listing is older than 30 seconds when a program opens a file in it, the folder is listed again first. What a
+program opens is therefore never older than that.
 
 ## Copies
 
-Each piece is a file in `~/.cache/spoondrive/copies`, with a checksum. One that was damaged is fetched again. They are written
-after the program has its data, so a slow disk costs no time. When the disk is full, half of them are deleted.
+Each piece is a file in `~/.cache/spoondrive/copies`, with a checksum. A damaged one is fetched again. Copies are
+written after the program has received its data, so a slow disk does not slow down reading. If the disk is full, half of
+the copies are deleted.
 
 ## Errors
 
-What programs show when something cannot be read:
+The drive reports a problem to programs with the error number that fits best:
 
-| Message | What happened |
+| Problem | Error |
 |:---|:---|
-| Key has expired | the sign-in ran out: `spoondrive login` |
-| Connection timed out | SharePoint did not answer |
-| Permission denied | this account has no access |
-| Stale file handle | the file changed while it was read; open it again |
-| Read-only file system | something tried to change a file |
-| Transport endpoint is not connected | the drive crashed, and nothing restarts it here: `spoondrive up` |
-| Input/output error | anything else. From Linux 6.19 on also the first four, when a file was open already. `spoondrive log` says which |
+| the sign-in expired | `EKEYEXPIRED` |
+| SharePoint did not answer | `ETIMEDOUT` |
+| the account has no access | `EACCES` |
+| the file changed while it was read | `ESTALE` |
+| a program tried to write | `EROFS` |
+| anything else | `EIO` |
+
+From Linux 6.19 on, the kernel turns errors of files that are already open into `EIO`. `spoondrive log` always has the
+real reason. [Troubleshooting](troubleshooting.md#reading-files) lists the messages that people see.
 
 ## The service
 
-systemd starts it with `Type=notify` and hears from it every 2 seconds. A service that is silent for a minute is restarted, and so
-is one that crashes, up to 5 times in a minute. Without systemd it runs in the background until the computer is turned off.
+systemd starts the service with `Type=notify`, and expects a sign of life from it. If it is silent for a minute, or if
+it crashes, systemd restarts it, up to 5 times in a minute. Without systemd, the service runs in the background until
+the computer is turned off.
 
-The new one takes the folder of the old one off the system first, which no program could use any more. Only one service runs for each
-person: it holds a lock that is gone with it, however it ends. The lock file says where its socket is, for shells with other
-variables than the one that started it.
+After a crash, the new service first removes the old mount, which no program could use any more. Only one service runs
+per user: it holds a lock that the system releases however the service ends. The lock file also contains the path of the
+socket, for shells whose variables differ from those of the shell that started the drive.
 
-`spoondrive run` is the same service in the foreground, with a small part beside it that signs in from a file and turns on what the
-command names. It asks the server every 10 minutes whether the sign-in still holds, so that `spoondrive status --ready` knows also
-when nobody reads. In a container the libraries are in a folder below the volume and not on it. What a container that was killed
-leaves there would otherwise be in the way of Docker and Kubernetes, which look at the volume before they start the next one.
+`spoondrive run` is the same service in the foreground. A small part next to it signs in from the file and turns on the
+libraries that the command names. Every 10 minutes it asks the server whether the sign-in is still valid, so that
+`spoondrive status --ready` is right even if nobody reads anything.
+
+In a container, the libraries appear in a folder inside the volume and not directly on it. If a container is killed, it
+leaves a broken mount behind. Docker and Kubernetes look at the volume before they start the next container, and would
+fail if the broken mount were the volume itself.
 
 ## Where everything is
 
 | Path | What is in it |
 |:---|:---|
 | `~/SharePoint` | the folder |
-| `~/.config/spoondrive/config.json` | the settings: the folder, the limit of the copies, the accounts, what is on |
-| `~/.config/systemd/user/spoondrive.service` | how systemd starts it, while the drive is up |
+| `~/.config/spoondrive/config.json` | the settings: the folder, the limit of the copies, the accounts, and which libraries are on |
+| `~/.config/systemd/user/spoondrive.service` | the unit for systemd, while the drive is up |
 | `~/.local/state/spoondrive/sessions.json` | the cookies |
-| `~/.local/state/spoondrive/browser` | the browser profile. On WSL it is `%LOCALAPPDATA%\spoondrive\browser` on Windows, and for the Chromium of Ubuntu `~/snap/chromium/common/spoondrive` |
-| `~/.local/state/spoondrive/libraries.json` | the libraries that were found last |
-| `~/.local/state/spoondrive/given` | a sum of what `run --sign-in` took last, and the server it was for |
-| `~/.local/state/spoondrive/log` | the log, 2 MB of it at the most |
-| `~/.local/state/spoondrive/*lock` | keep two commands from writing at once, and two services from running |
-| `$XDG_RUNTIME_DIR/spoondrive/` | the socket on which the service listens. Without that folder it is beside the log |
+| `~/.local/state/spoondrive/browser` | the browser profile. On WSL it is `%LOCALAPPDATA%\spoondrive\browser` on Windows, and for the Chromium snap of Ubuntu `~/snap/chromium/common/spoondrive` |
+| `~/.local/state/spoondrive/libraries.json` | the last list of libraries |
+| `~/.local/state/spoondrive/given` | a checksum of the sign-in that `run --sign-in` used last, and its server |
+| `~/.local/state/spoondrive/log` | the log, up to 2 MB |
+| `~/.local/state/spoondrive/*lock` | locks, so that two commands do not write at the same time and two services do not run |
+| `$XDG_RUNTIME_DIR/spoondrive/` | the socket of the service. If there is no such folder, the socket is next to the log |
 | `~/.cache/spoondrive/copies` | the copies |
 
-`XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` move them, and `SPOONDRIVE_FOLDER` names another folder for a drive that
-has no settings yet. In the image all of it is in `/data/spoondrive`, and the folder is `/mnt/SharePoint`. Everything is for its owner
-alone.
+Only the owner can read these files. `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` move them, and
+`SPOONDRIVE_FOLDER` sets the folder for a drive that has no settings yet. In the image, everything is in
+`/data/spoondrive`, and the folder is `/mnt/SharePoint`.
 
 ## Tests
 
-The tests mount folders, delete copies and kill services, so all of them run on a copy of the repository in a container that is
-gone after. It gets no folder of the machine and no network:
+The tests mount folders, delete copies and kill services. They therefore run on a copy of the repository, in a container
+that is deleted afterwards and has no access to the folders of the computer or to the network.
 
 | Command | What it runs |
 |:---|:---|
 | `make test` | all tests as an ordinary user, and those of the mount as root as well |
 | `make window` | the sign-in with a real Chromium |
-| `make check` | formatting, `go vet`, staticcheck and shellcheck, and then `make test` |
-| `make chart` | the Helm chart: `helm lint`, the schemas of Kubernetes, and the values that it must refuse |
+| `make check` | gofmt, `go vet`, staticcheck, shellcheck, the checks of the release numbers, and then `make test` |
+| `make chart` | the Helm chart: `helm lint`, the schemas of Kubernetes, and values that the chart has to refuse |
 | `make packages` | the packages of `make snapshot`, installed and removed on seven distributions |
 
-The fake SharePoint has the oddities of the real one, refuses what it refuses, and breaks on demand: slow answers, pauses, dropped
-connections, a sign-in page in place of a file. To try spoondrive with it:
-
-```sh
-go run ./internal/fakepoint/run 127.0.0.1:8900
-spoondrive login http://127.0.0.1:8900
-```
+The fake SharePoint has the same quirks as the real one, and refuses the same requests. Tests can make it slow, let it
+ask for pauses, drop connections, or send a sign-in page instead of a file.
+[CONTRIBUTING](../.github/CONTRIBUTING.md#try-it-without-a-sharepoint) shows how to use it by hand.

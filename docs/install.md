@@ -1,41 +1,73 @@
 # Install
 
-spoondrive needs Linux on x64 or arm64, with FUSE 3. For the sign-in it uses Chrome, Edge, Chromium, Brave or Vivaldi.
+- [Requirements](#requirements)
+- [The install script](#the-install-script)
+- [Packages](#packages)
+- [From source](#from-source)
+- [WSL](#wsl)
+- [A server without a screen](#a-server-without-a-screen)
+- [Behind a company proxy](#behind-a-company-proxy)
+- [Without systemd](#without-systemd)
+- [Completion](#completion)
+- [Update](#update)
+- [Remove](#remove)
 
-## The script
+## Requirements
+
+| | |
+|:---|:---|
+| System | Linux on x64 or arm64, or WSL 2 |
+| FUSE 3 | the package `fuse3`, which provides `fusermount3`. The packages below install it |
+| A browser, for the sign-in window | Chrome, Edge, Chromium, Brave or Vivaldi. On WSL the one on Windows is used, and a [server without a screen](#a-server-without-a-screen) needs none |
+| systemd | optional. With it, the drive starts by itself and is restarted after a crash |
+
+spoondrive runs as an ordinary user. For a whole server or a cluster there are also a container image and a Helm chart:
+[Containers and Kubernetes](containers.md).
+
+## The install script
 
 ```sh
 curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.1.0/spoondrive-0.1.0-linux-installer.sh | sh
 ```
 
-It checks the download against the checksums of the release, and puts the program into `~/.local/bin`, with the manual page and
-the completions for bash and fish into `~/.local/share`. It needs no root. When the package `fuse3` or a browser for the sign-in
-is missing, it says how to install it.
+The script downloads the archive for the machine's processor, checks its SHA-256 against the list in the release, and
+puts the program into `~/.local/bin`. The manual page and the completions for bash and fish go into `~/.local/share`. It
+does not need root. If `fuse3` or a browser is missing, or if `~/.local/bin` is not in your `PATH`, it prints the
+command that fixes it.
 
-| Setting | What it does |
+| Variable | What it does |
 |:---|:---|
-| `SPOONDRIVE_BIN_DIR` | put the program somewhere else |
-| `SPOONDRIVE_VERSION` | install another release |
-| `SPOONDRIVE_BASE_URL` | download from a mirror |
+| `SPOONDRIVE_BIN_DIR` | another folder for the program |
+| `SPOONDRIVE_VERSION` | another release, such as `v0.1.0` |
+| `SPOONDRIVE_BASE_URL` | another place to download from, for a mirror |
+
+The variables have to reach the shell that runs the script, so put them after the pipe:
+
+```sh
+curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.1.0/spoondrive-0.1.0-linux-installer.sh | SPOONDRIVE_BIN_DIR=~/bin sh
+```
 
 ## Packages
 
-From the [releases](https://github.com/kanggu12/spoondrive/releases):
+Download the file for your system from the [releases](https://github.com/kanggu12/spoondrive/releases), and install it:
 
 | System | Command |
 |:---|:---|
 | Debian, Ubuntu | `sudo apt install ./spoondrive-0.1.0-linux-x64.deb` |
-| Fedora, RHEL, Rocky | `sudo dnf install ./spoondrive-0.1.0-linux-x64.rpm` |
+| Fedora, RHEL, Rocky Linux | `sudo dnf install ./spoondrive-0.1.0-linux-x64.rpm` |
 | openSUSE | `sudo zypper install --allow-unsigned-rpm ./spoondrive-0.1.0-linux-x64.rpm` |
 | Alpine | `sudo apk add --allow-untrusted ./spoondrive-0.1.0-linux-x64.apk` |
-| Arch | `sudo pacman -U ./spoondrive-0.1.0-linux-x64.pkg.tar.zst` |
+| Arch Linux | `sudo pacman -U ./spoondrive-0.1.0-linux-x64.pkg.tar.zst` |
 
-They bring `fuse3`, the manual page and the completions for bash, zsh and fish. On an arm64 machine the names have `arm64` in place
-of `x64`.
+On an arm64 machine, the names end in `arm64` instead of `x64`. The packages also install `fuse3`, the manual page, and
+the completions for bash, zsh and fish.
 
-## Containers
+Every file of a release is signed with its build record. With the [GitHub CLI](https://cli.github.com) you can check
+that a file was built from this repository:
 
-For a whole machine or a cluster there are an image and a Helm chart: [Containers and Kubernetes](containers.md).
+```sh
+gh attestation verify spoondrive-0.1.0-linux-x64.deb --repo kanggu12/spoondrive
+```
 
 ## From source
 
@@ -45,25 +77,15 @@ With Go 1.26 or newer:
 go install github.com/kanggu12/spoondrive/cmd/spoondrive@latest
 ```
 
-## Completion
-
-The packages bring it for all three shells, and the script for bash and fish. Otherwise add one of these to the file that your shell
-reads at its start:
-
-| Shell | File | Line |
-|:---|:---|:---|
-| bash | `~/.bashrc` | `source <(spoondrive completion bash)` |
-| zsh | `~/.zshrc`, after `compinit` | `source <(spoondrive completion zsh)` |
-| fish | `~/.config/fish/config.fish` | `spoondrive completion fish \| source` |
-
 ## WSL
 
-On WSL 2 everything runs in Linux except the sign-in, which opens a window of your default browser on Windows, or of Edge or Chrome
-when that one cannot be used. `spoondrive open` shows the folder in the Explorer, and other programs of Windows find it under
-`\\wsl.localhost\` with the name of the distribution.
+On WSL 2, everything runs in Linux except the sign-in window. That is your default browser on Windows, or Edge or Chrome
+if the default one cannot be used. `spoondrive open` shows the folder in Explorer. Other Windows programs find it under
+`\\wsl.localhost\`, below the name of the distribution.
 
-The drive comes up by itself when systemd is on, as it is in new installations of Ubuntu. Otherwise add this to `/etc/wsl.conf`
-and run `wsl --shutdown` on Windows, or run `spoondrive up` after each start:
+The drive starts by itself if systemd is on, which is the default in new installations of Ubuntu. To turn it on in
+another distribution, add this to `/etc/wsl.conf` and run `wsl --shutdown` on Windows. Without systemd, run
+`spoondrive up` after each start of WSL.
 
 ```ini
 [boot]
@@ -72,8 +94,16 @@ systemd=true
 
 ## A server without a screen
 
-`spoondrive login` needs neither a window nor a browser there. It shows a line to run on any computer that has a browser, and waits. The
-line opens a window there, and once you are signed in it leaves a code on the clipboard. Paste that, and the server is signed in:
+Run `spoondrive login` there as well. When it finds no screen, it prints a line for another computer, any that has a
+browser. That line opens a sign-in window on that computer, and puts a code on its clipboard once you are signed in.
+Paste the code at the server, and you are done.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/server-sign-in-dark.svg">
+    <img alt="Signing in on a server without a screen, in three steps. On the server, spoondrive login prints one line to copy and waits. On your computer you paste the line: your browser opens to sign in, and a code goes to the clipboard. On the server you paste the code, and it is signed in and lists the libraries." src="assets/server-sign-in-light.svg">
+  </picture>
+</p>
 
 ```
 $ spoondrive login
@@ -106,49 +136,74 @@ Paste it here and press Enter. What you paste is not shown.
   Libraries  14 in 6 sites
 ```
 
-The code is the two cookies of the sign-in. It is as good as your password until it runs out, and the server keeps it in a file that
-only you can read. The two scripts install nothing: [signin.ps1](../scripts/signin.ps1) and [signin.sh](../scripts/signin.sh) open
-Chrome, Edge, Brave, Vivaldi or Chromium with a profile of its own, and the password stays in there. On Windows the code is kept out of the
-history of the clipboard.
+The code contains the two session cookies of your sign-in. Until they expire, anyone who has them can open what you can
+open, so handle the code like a password. The server keeps them in a file that only you can read.
 
-| When | What brings the sign-in to the server |
+The two scripts, [signin.ps1](../scripts/signin.ps1) and [signin.sh](../scripts/signin.sh), install nothing. They open
+Chrome, Edge, Brave, Vivaldi or Chromium with a profile of its own, and never see your password. On Windows the code
+stays out of the clipboard history.
+
+### Other ways to get the sign-in there
+
+| If | Then |
 |:---|:---|
-| ssh reaches the server from there | `spoondrive login --print \| ssh server spoondrive login --stdin`, without a clipboard |
-| the same, without spoondrive on that computer | one of the two lines below the table |
-| the company allows no scripts, or has turned off remote debugging in the browser | Copy as cURL, which the scripts then explain too. Where the browser offers it for cmd and for bash, either will do |
-| the browser there is Firefox or Safari | Copy as cURL |
-| nothing can be pasted at the server, as on some consoles | a file: `spoondrive login --print > code` there, and `spoondrive login --stdin < code` on the server |
-| the server has a screen, but no browser for the window, or one that does not start | the same steps. `spoondrive login` says why, and goes on with them |
+| you can reach the server with SSH | send the sign-in straight there: `spoondrive login --print \| ssh server spoondrive login --stdin` |
+| the same, but the computer with the browser does not have spoondrive | use one of the two lines below this table |
+| that computer has only Firefox or Safari | use the three steps with **Copy as cURL** |
+| your company blocks scripts or the remote control of browsers | use the same three steps. If the browser offers a cmd and a bash format, both work |
+| you cannot paste at the server, as on some consoles | use a file: `spoondrive login --print > code` on the computer with the browser, then `spoondrive login --stdin < code` on the server |
+| the server has a screen but no suitable browser | run `spoondrive login`. It says what is missing and continues with the same steps |
 
-From macOS or Linux, and from Windows, straight to a server that ssh reaches:
+From macOS or Linux:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kanggu12/spoondrive/v0.1.0/scripts/signin.sh | bash -s -- --print | ssh server spoondrive login --stdin
 ```
 
+From Windows:
+
 ```powershell
 powershell -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kanggu12/spoondrive/v0.1.0/scripts/signin.ps1))) -Print" | ssh server spoondrive login --stdin
 ```
 
-## Behind the proxy of a company
+## Behind a company proxy
 
-`spoondrive login` and the drive use `HTTPS_PROXY` and `NO_PROXY` of the shell. The drive takes them over at `spoondrive up`.
+`spoondrive login` and the drive use the variables `HTTPS_PROXY` and `NO_PROXY` of your shell. The drive reads them when
+it is started, so run `spoondrive down` and `spoondrive up` after you change them.
 
-Many of these proxies answer with a certificate of the company. A browser knows it from the company's settings, and the system often does
-not: spoondrive then says `this computer does not know the certificate`. Your IT has the certificate as a file. On Debian and Ubuntu put it
-into `/usr/local/share/ca-certificates/` with the ending `.crt` and run `sudo update-ca-certificates`; on Fedora and RHEL put it into
-`/etc/pki/ca-trust/source/anchors/` and run `sudo update-ca-trust`. Then `spoondrive down` and `spoondrive up`. For a container, mount
-the file and name it in the variable `SSL_CERT_FILE`.
+Many company proxies answer with a certificate of their own. The browser trusts it because of a company setting, but the
+system may not, and then spoondrive says `this computer does not know the certificate`. Ask your IT department for the
+certificate as a file, and add it to the system:
+
+| System | Copy the file to | Then run |
+|:---|:---|:---|
+| Debian, Ubuntu | `/usr/local/share/ca-certificates/`, with a name that ends in `.crt` | `sudo update-ca-certificates` |
+| Fedora, RHEL, Rocky Linux | `/etc/pki/ca-trust/source/anchors/` | `sudo update-ca-trust` |
+
+Run `spoondrive down` and `spoondrive up` afterwards. In a container, mount the file and set `SSL_CERT_FILE` to its
+path.
 
 ## Without systemd
 
-`spoondrive run` keeps the drive up under whatever starts services there, and takes the sign-in from a file:
-[`spoondrive run`](commands.md#spoondrive-run).
+`spoondrive up` runs the drive in the background until the computer is turned off. To let another service manager start
+it and keep it running, use [`spoondrive run`](commands.md#spoondrive-run). It stays in the foreground, and can read the
+sign-in from a file.
+
+## Completion
+
+The packages install the completion for bash, zsh and fish, and the script for bash and fish. For another installation,
+add the line for your shell:
+
+| Shell | File | Line |
+|:---|:---|:---|
+| bash | `~/.bashrc` | `source <(spoondrive completion bash)` |
+| zsh | `~/.zshrc`, after `compinit` | `source <(spoondrive completion zsh)` |
+| fish | `~/.config/fish/config.fish` | `spoondrive completion fish \| source` |
 
 ## Update
 
-Install the new version the same way. A drive that is running stays on the old version until `spoondrive up`, and `spoondrive` tells
-you when that is needed.
+Install the new version the same way as the first one, then run `spoondrive up`. Until then the drive keeps running the
+old version, and `spoondrive` reminds you of it.
 
 ## Remove
 
@@ -157,13 +212,13 @@ spoondrive down
 spoondrive logout
 ```
 
-These stop the drive, take it from systemd, and delete the sign-ins, the browser profile, the list of libraries and the copies.
-Then remove the package, or what the script installed:
+`down` stops the drive and removes it from systemd. `logout` deletes the sign-ins, the browser profile, the list of
+libraries and the copies. Then remove the package, or the files of the script:
 
 ```sh
 rm ~/.local/bin/spoondrive ~/.local/share/man/man1/spoondrive.1.gz \
   ~/.local/share/bash-completion/completions/spoondrive ~/.local/share/fish/vendor_completions.d/spoondrive.fish
 ```
 
-What stays are the settings in `~/.config/spoondrive`, the log and a few files without anything of yours in
-`~/.local/state/spoondrive`, and the empty folder `~/SharePoint`.
+What is left are the settings in `~/.config/spoondrive`, the log in `~/.local/state/spoondrive`, and the empty folder
+`~/SharePoint`.
