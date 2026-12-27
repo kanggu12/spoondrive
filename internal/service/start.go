@@ -60,13 +60,10 @@ func background(self, command string) (<-chan error, error) {
 	system.Outlive(c)
 	// The log has the reason for an end, unless it is the log that cannot be written. A file without
 	// a name takes it then. A pipe would end the service with its first word after this command.
-	said, err := os.CreateTemp("", "spoondrive")
+	said, err := system.Unnamed()
 	if err != nil {
 		return nil, err
 	}
-	// Windows keeps it until it is closed.
-	os.Remove(said.Name())
-	defer os.Remove(said.Name())
 	c.Stderr = said
 	if err := c.Start(); err != nil {
 		said.Close()

@@ -2,9 +2,12 @@ package system
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 	"unsafe"
@@ -39,6 +42,21 @@ func TryLock(f *os.File, shared bool) error {
 // Replace puts a file in the place of another one, in one step. Windows refuses that while somebody reads the old one,
 // and that never takes long.
 func Replace(from, to string) error { return patient(func() error { return os.Rename(from, to) }) }
+
+// Unnamed returns a file that goes when nobody has it open any more.
+func Unnamed() (*os.File, error) {
+	at := filepath.Join(os.TempDir(), "spoondrive-"+strconv.Itoa(os.Getpid())+"-"+strconv.FormatInt(time.Now().UnixNano(), 36))
+	name, err := windows.UTF16PtrFromString(at)
+	if err != nil {
+		return nil, err
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.CREATE_NEW, windows.FILE_ATTRIBUTE_TEMPORARY|windows.FILE_FLAG_DELETE_ON_CLOSE, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "create", Path: at, Err: err}
+	}
+	return os.NewFile(uintptr(h), at), nil
+}
 
 // Remove deletes a file, also one that somebody reads at this moment.
 func Remove(path string) error { return patient(func() error { return os.Remove(path) }) }
@@ -75,6 +93,10 @@ func Elevated() bool {
 // Outlive has a program that is about to start go on when the terminal is closed.
 func Outlive(c *exec.Cmd) {
 	Apart(c)
+	// The folder that a program is in can be neither deleted nor renamed, and a stick with it not taken out.
+	if dir, err := windows.GetSystemDirectory(); err == nil {
+		c.Dir = dir
+	}
 	// Some terminals, and the server for SSH, put all they start into a job, which ends as a whole.
 	var job windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&job)), uint32(unsafe.Sizeof(job)), nil)
@@ -100,11 +122,17 @@ func Kill(pid int) error {
 		return err
 	}
 	defer windows.CloseHandle(h)
+	// One that is ending already refuses.
 	if err := windows.TerminateProcess(h, 1); err != nil && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 		return err
 	}
-	_, err = windows.WaitForSingleObject(h, 5000)
-	return err
+	switch what, err := windows.WaitForSingleObject(h, 5000); {
+	case err != nil:
+		return err
+	case what != windows.WAIT_OBJECT_0:
+		return fmt.Errorf("the process %d does not end", pid)
+	}
+	return nil
 }
 
 // peerPID is SIO_AF_UNIX_GETPEERPID.

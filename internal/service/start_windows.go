@@ -125,23 +125,23 @@ func Keep(ctx context.Context, p place.Places) error {
 		case err == nil || ctx.Err() != nil:
 			return nil
 		case errors.As(err, &left) && left.ExitCode() == RunningCode:
-			return nil
-		}
-		// A drive that never came up says why in the log, and the command that wanted it reads that.
-		if why := failure(p.Log(), 0); why != "" && !Installed(p) {
-			return err
+			return ErrRunning
 		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-time.After(pause):
 		}
+		// Somebody took it down meanwhile, or the command that wanted it saw that it cannot start.
+		if !Installed(p) {
+			return err
+		}
 	}
 }
 
 // watch waits for the end of a service, and ends one that hangs.
 func watch(ctx context.Context, p place.Places, of *os.Process, over <-chan error, log *Log) error {
-	c, heard := Dial(p), time.Now()
+	c, heard, asked := Dial(p), time.Now(), time.Now()
 	ask := time.NewTicker(look)
 	defer ask.Stop()
 	for {
@@ -151,6 +151,11 @@ func watch(ctx context.Context, p place.Places, of *os.Process, over <-chan erro
 		case <-ctx.Done():
 			return <-over
 		case <-ask.C:
+			// The computer slept, and what it slept is no silence. Right after that, everything is slow.
+			if time.Since(asked) > 2*look+answers {
+				heard = time.Now()
+			}
+			asked = time.Now()
 			// One that is not up yet is no other than one that hangs. Both have the same time.
 			if _, err := c.Status(); err == nil {
 				heard = time.Now()

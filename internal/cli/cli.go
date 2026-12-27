@@ -544,7 +544,11 @@ func (a *app) version([]string) error {
 }
 
 func (a *app) serve([]string) error {
-	err := service.Run(a.ctx, a.places, service.Options{Routes: a.routes, Again: &service.Again{SignIn: a.anew, Able: a.able, Notify: a.notify}})
+	return taken(service.Run(a.ctx, a.places, service.Options{Routes: a.routes, Again: &service.Again{SignIn: a.anew, Able: a.able, Notify: a.notify}}))
+}
+
+// taken has whoever started this for the drive see that another one runs.
+func taken(err error) error {
 	if errors.Is(err, service.ErrRunning) {
 		return &problem{code: service.RunningCode, text: err.Error()}
 	}

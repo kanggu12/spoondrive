@@ -94,7 +94,7 @@ func installBrowser() string { return "winget install Microsoft.Edge" }
 func install(pkg string) string { return "install the package " + pkg }
 
 // keep starts the drive, and starts it again when it fails.
-func (a *app) keep([]string) error { return service.Keep(a.ctx, a.places) }
+func (a *app) keep([]string) error { return taken(service.Keep(a.ctx, a.places)) }
 
 // vacant makes sure that the letter can be used. The first time nobody chose it, and another one does as well. After
 // that people have paths with it, and only they can say what should become of those.

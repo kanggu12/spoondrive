@@ -137,3 +137,25 @@ func TestRemove(t *testing.T) {
 		t.Errorf("one that is not there: %v", err)
 	}
 }
+
+// TestUnnamed writes into a file that another program has too, and looks for what is left of it.
+func TestUnnamed(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("TEMP", os.Getenv("TMPDIR"))
+	t.Setenv("TMP", os.Getenv("TMPDIR"))
+	f, err := Unnamed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("why"); err != nil {
+		t.Error(err)
+	}
+	said := make([]byte, 10)
+	if n, _ := f.ReadAt(said, 0); string(said[:n]) != "why" {
+		t.Errorf("%q", said[:n])
+	}
+	f.Close()
+	if left, err := os.ReadDir(os.TempDir()); err != nil || len(left) != 0 {
+		t.Errorf("%v %v", left, err)
+	}
+}
