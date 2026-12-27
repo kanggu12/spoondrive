@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/kanggu12/spoondrive/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/kanggu12/spoondrive/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/kanggu12/spoondrive/releases"><img alt="Release v0.2.0" src="docs/assets/badges/release.svg"></a>
+  <a href="https://github.com/kanggu12/spoondrive/releases"><img alt="Release v0.3.0" src="docs/assets/badges/release.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="docs/assets/badges/license.svg"></a>
   <a href="https://github.com/kanggu12/spoondrive/pkgs/container/spoondrive"><img alt="Container image for x64 and arm64" src="docs/assets/badges/image.svg"></a>
   <a href="docs/containers.md#kubernetes"><img alt="Helm chart" src="docs/assets/badges/chart.svg"></a>
@@ -29,7 +29,7 @@
 </p>
 
 <p align="center">
-  <img alt="A recording of a terminal. spoondrive login opens a window of Chromium, says who signed in, and lists six libraries in four sites. spoondrive on finance/doc design/assets shows two of them in the folder SharePoint of the home folder. ls lists the files of Finance/Documents. Then spoondrive alone shows both libraries being read with their speed, and for each open file a bar with the parts that were read, how much of it that is, and the program that reads it." src="docs/assets/demo-dark.webp">
+  <img alt="A recording of a terminal. spoondrive lists its three steps and waits for Enter. A window of Chromium opens, and it says who signed in and lists six libraries in four sites with a number. The numbers 1 and 3 put two of them into the folder SharePoint of the home folder. ls lists the files of Finance/Documents. Then spoondrive alone shows both libraries being read with their speed, and for each open file a bar with the parts that were read, how much of it that is, and the program that reads it." src="docs/assets/demo-dark.webp">
 </p>
 
 spoondrive puts the document libraries of SharePoint Online into a folder on Linux. You sign in once, in a window of
@@ -43,24 +43,22 @@ This version is read-only: nothing on SharePoint can be changed through it.
 Linux on x64 or arm64, or WSL 2:
 
 ```sh
-curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.2.0/spoondrive-0.2.0-linux-installer.sh | sh
-export PATH="$HOME/.local/bin:$PATH"
-
-spoondrive login             # opens a browser window to sign in
-spoondrive on finance/doc    # Finance/Documents is now in ~/SharePoint
+curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.3.0/spoondrive-0.3.0-linux-installer.sh | sh
 ```
+
+It installs the program and takes you through the rest: you sign in, in a window of your browser, and choose the
+libraries that you want in `~/SharePoint`. You can stop at any point, and `spoondrive` goes on from there.
 
 Docker Compose, for everybody on a server:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.2.0/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.3.0/compose.yaml
 docker compose up -d
-docker compose exec spoondrive spoondrive login
-docker compose exec spoondrive spoondrive on finance/doc   # now in /srv/spoondrive/SharePoint
+docker compose exec spoondrive spoondrive   # sign in, and choose what is in /srv/spoondrive/SharePoint
 ```
 
-If the package `fuse3` or a browser is missing, the installer prints the command for it. A server needs no screen and no
-browser: `login` prints a line to run on your own computer, and takes the code that you get there.
+If the package `fuse3` is missing, spoondrive offers to install it. A server needs no screen and no browser: you get a
+line to run on your own computer, and paste the code that it gives you.
 [Install](docs/install.md) has the packages for each distribution, and [Containers and Kubernetes](docs/containers.md)
 the Helm chart.
 
@@ -72,8 +70,11 @@ spoondrive ls                # the libraries that you can open
 spoondrive on 'https://…'    # turn one on by its address or a sharing link
 spoondrive off finance/doc   # take it out of the folder
 spoondrive doctor            # find out why something does not work
+spoondrive reset             # start over, as after the installation
 ```
 
+- **One command to begin.** It signs you in and lists your libraries. Type their numbers or a part of a name, and they
+  are in the folder. `spoondrive reset` takes everything back.
 - **Signs in the way you do.** The window is your own browser, so passwords, second factors and the sign-in page of your
   company work as always. spoondrive never sees what you type.
 - **Puts every site into one folder.** Libraries, single folders and your OneDrive for work appear as

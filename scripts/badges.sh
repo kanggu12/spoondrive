@@ -19,10 +19,11 @@ sed -i -E \
   -e "s#spoondrive-$n-#spoondrive-$version-#g" \
   -e "s#kanggu12/spoondrive/v$n/#kanggu12/spoondrive/v$version/#g" \
   -e "s#(charts/spoondrive --version )$n#\1$version#g" \
-  -e "s#^spoondrive $n\$#spoondrive $version#" \
+  -e "s#^spoondrive $n(\$|  )#spoondrive $version\1#" \
   -e "s#such as \`v$n\`#such as \`v$version\`#" \
   -e "s#alt=\"Release v$n\"#alt=\"Release v$version\"#" \
-  README.md docs/install.md docs/containers.md docs/commands.md
+  -e "s#\"version\": \"$n\"#\"version\": \"$version\"#" \
+  README.md docs/install.md docs/containers.md docs/commands.md docs/api.md
 sed -i -E "s#(SPOONDRIVE_VERSION=)$n#\1$version#" compose.yaml
 sed -i -E -e "s#^version: $n#version: $version#" -e "s#^appVersion: \"$n\"#appVersion: \"$version\"#" deploy/helm/spoondrive/Chart.yaml
 

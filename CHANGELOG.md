@@ -4,6 +4,40 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [0.3.0] - 2026-12-27
+
+From the installation to the first file in one go, and one command to start over.
+
+### Added
+
+- `spoondrive` alone sets everything up the first time: it signs you in, lists your libraries, and turns on the ones that
+  you choose by number, by a part of the name or by an address. With more than 20 libraries it begins with the 10 that
+  changed last. If you stop in between, the next `spoondrive` goes on from there.
+- The install script goes on with that by itself. `SPOONDRIVE_SETUP=no` ends it after the installation.
+- If the package `fuse3` is missing, spoondrive offers to install it before you sign in.
+- When a sign-in expired, `spoondrive` offers to sign in again.
+- `spoondrive reset` takes everything back to how it was after the installation. It asks first. Agents have it as the tool
+  `reset`.
+- `spoondrive on` without a name lists the libraries to choose from.
+- A container says in its log how to set it up.
+
+### Changed
+
+- `spoondrive login` goes on with the choice of libraries when none is on yet.
+- On a server, the sign-in shows the lines to run on another computer first. The way with nothing but a browser comes
+  after `?`.
+- With Compose, the commands print the paths of the host and not those of the container.
+- If the shell does not look in `~/.local/bin`, the install script prints a line that changes that for good, for bash, zsh
+  and fish.
+
+### Fixed
+
+- `spoondrive logout` no longer refuses for good after the browser profile could be deleted only in part, as when the
+  browser still had a file open.
+- `spoondrive down` takes off what a drive that was killed left behind also when the settings are damaged.
+- [Containers and Kubernetes](https://github.com/kanggu12/spoondrive/blob/v0.3.0/docs/containers.md#on-wsl-and-without-systemd)
+  has what Docker on WSL needs before it can show the folder.
+
 ## [0.2.0] - 2026-12-27
 
 Agents, editors and scripts can now do everything that you do with the commands.
@@ -71,6 +105,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.3.0]: https://github.com/kanggu12/spoondrive/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kanggu12/spoondrive/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/kanggu12/spoondrive/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/kanggu12/spoondrive/releases/tag/v0.1.0
