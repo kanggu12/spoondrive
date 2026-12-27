@@ -180,8 +180,11 @@ func Main(ctx context.Context, args []string, stdin, stdout, stderr *os.File) in
 		return failed
 	}
 	a := &app{ui: u, ctx: ctx, places: p, client: service.Dial(p), stdin: stdin, flags: map[string]string{}}
-	// After a double-click the window would close before anybody has read it.
-	defer a.linger()
+	if len(args) == 0 {
+		// After a double-click the window would close before anybody has read it. With a command it may be a task of
+		// Windows, and nobody is there to press a key.
+		defer a.linger()
+	}
 	err = a.dispatch(args)
 	u.finish()
 	asJSON := a.has("json") || slices.Contains(args, "--json")
