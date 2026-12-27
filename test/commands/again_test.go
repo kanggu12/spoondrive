@@ -4,15 +4,19 @@ package commands
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,7 +27,7 @@ import (
 // browse is a browser as the sign-in needs it, without a screen: it takes questions from its file 3 and
 // answers them on its file 4. In the folder it writes down what it was asked, and a file "asks" there says that
 // Microsoft wants to see the person, which a hidden window cannot do. While there is a file "hold", nobody gets
-// anywhere.
+// anywhere. With a file "shut" the person closes the window that says that the sign-in is done.
 func browse(folder string, args []string) {
 	note := func(what string) {
 		f, err := os.OpenFile(filepath.Join(folder, "browser"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
@@ -48,7 +52,7 @@ func browse(folder string, args []string) {
 	}
 	_, err := os.Stat(filepath.Join(folder, "asks"))
 	asks := err == nil
-	began, cookie := time.Now(), ""
+	began, cookie, last, shut := time.Now(), "", 0, atomic.Bool{}
 	in, out := bufio.NewReader(os.NewFile(3, "questions")), os.NewFile(4, "answers")
 	for {
 		line, err := in.ReadBytes(0)
@@ -58,12 +62,16 @@ func browse(folder string, args []string) {
 		var q struct {
 			ID     int
 			Method string
-			Params struct{ URL string }
+			Params struct{ URL, Body string }
 		}
 		if json.Unmarshal(line[:len(line)-1], &q) != nil {
 			return
 		}
 		var result any = struct{}{}
+		say := func(what map[string]any) {
+			data, _ := json.Marshal(what)
+			out.Write(append(data, 0))
+		}
 		switch q.Method {
 		case "Target.getTargets":
 			at := page
@@ -71,6 +79,10 @@ func browse(folder string, args []string) {
 				at = "https://login.contoso.com/"
 			}
 			result = map[string]any{"targetInfos": []any{map[string]string{"targetId": "1", "type": "page", "url": at}}}
+			if shut.Load() {
+				// Some go on for a while without a window.
+				result = map[string]any{"targetInfos": []any{}}
+			}
 		case "Target.attachToTarget":
 			result = map[string]string{"sessionId": "s"}
 		case "Page.navigate":
@@ -78,8 +90,28 @@ func browse(folder string, args []string) {
 				page, began = q.Params.URL, time.Now()
 				note(word + " " + page)
 			} else {
-				note("shows " + q.Params.URL[:min(20, len(q.Params.URL))])
+				note("goes to " + q.Params.URL)
+				// This request does not leave the browser, and the answer comes when the page is there.
+				last = q.ID
+				say(map[string]any{"method": "Fetch.requestPaused", "sessionId": "s", "params": map[string]any{"requestId": "r"}})
+				continue
 			}
+		case "Fetch.fulfillRequest":
+			body, _ := base64.StdEncoding.DecodeString(q.Params.Body)
+			for _, text := range regexp.MustCompile(`<(?:h1|b|span|p class="who")>([^<]+)`).FindAllSubmatch(body, -1) {
+				note("shows " + html.UnescapeString(string(text[1])))
+			}
+			say(map[string]any{"id": last, "result": struct{}{}})
+		case "Target.setDiscoverTargets":
+			go func() {
+				for ; ; time.Sleep(50 * time.Millisecond) {
+					if _, err := os.Stat(filepath.Join(folder, "shut")); err == nil {
+						shut.Store(true)
+						say(map[string]any{"method": "Target.targetDestroyed", "params": map[string]any{"targetId": "1"}})
+						return
+					}
+				}
+			}()
 		case "Storage.getCookies":
 			_, held := os.Stat(filepath.Join(folder, "hold"))
 			if cookie == "" && page != "" && !(asks && hidden) && held != nil && time.Since(began) > time.Second {
@@ -88,8 +120,7 @@ func browse(folder string, args []string) {
 			u, _ := url.Parse(page)
 			result = map[string]any{"cookies": []any{map[string]string{"name": "FedAuth", "value": cookie, "domain": u.Hostname()}}}
 		}
-		data, _ := json.Marshal(map[string]any{"id": q.ID, "result": result})
-		out.Write(append(data, 0))
+		say(map[string]any{"id": q.ID, "result": result})
 		if q.Method == "Browser.close" {
 			return
 		}
@@ -218,10 +249,16 @@ func TestSomebodyIsAsked(t *testing.T) {
 					t.Fatalf("%s still waits", what)
 				}
 			}
-			p.soon("the window says goodbye and closes", func() bool {
-				_, did, _ := strings.Cut(told(desk, "browser"), "window ")
-				return strings.Contains(did, "shows data:text/html") && strings.Contains(did, "closed")
+			since := func() string { _, did, _ := strings.Cut(told(desk, "browser"), "window "); return did }
+			p.soon("the window says that it is done", func() bool {
+				return strings.Contains(since(), "shows You can close this window\nshows Your libraries are back in ~/SharePoint")
 			})
+			time.Sleep(time.Second)
+			if strings.Contains(since(), "closed") {
+				t.Errorf("it closes by itself: %s", since())
+			}
+			put(t, desk+"/shut")
+			p.soon("the person closes it", func() bool { return strings.Contains(since(), "closed") })
 			if n := strings.Count(told(desk, "notices"), "Sign in to SharePoint again"); n != 1 {
 				t.Errorf("%d notifications", n)
 			}
@@ -426,4 +463,100 @@ func TestNobodyIsAsked(t *testing.T) {
 	p.want(2, "auto, ask or off", "renew", "sometimes")
 	p.want(2, "auto, ask or off", "renew", "")
 	p.want(0, `"renew": "off"`, "renew", "--json")
+}
+
+// TestTheWindowStays leaves the window to the person after the sign-in. Nothing waits for it, and it goes when its
+// profile is needed.
+func TestTheWindowStays(t *testing.T) {
+	p := newPerson(t)
+	desk := p.desk()
+	socket := p.home + "/.local/state/spoondrive/window.socket"
+	did := func() string { return told(desk, "browser") }
+	p.want(0, "Minji Kim", "login", p.host)
+	if got := did(); !strings.Contains(got, "goes to https://spoondrive.localhost/signed-in\nshows You are signed in\nshows Minji Kim\nshows minji@contoso.com\nshows You can close this window\n") || strings.Contains(got, "closed") {
+		t.Errorf("the window: %s", got)
+	}
+	// Another sign-in needs the profile, and two browsers never have it at the same time.
+	p.want(0, "Minji Kim", "login", p.host)
+	if got := strings.Split(did(), "window ")[1:]; len(got) != 2 || !strings.HasSuffix(got[0], "closed\n") || strings.Contains(got[1], "closed") {
+		t.Errorf("the second one: %q", got)
+	}
+	p.want(0, "Signed out", "logout")
+	if n := strings.Count(did(), "closed"); n != 2 {
+		t.Errorf("%d closed after the sign-out: %s", n, did())
+	}
+	p.want(0, "Minji Kim", "login", p.host)
+	put(t, desk+"/shut")
+	p.soon("the person closes it", func() bool { return strings.Count(did(), "closed") == 3 })
+	p.soon("and nothing is left of it", func() bool { _, err := os.Lstat(socket); return err != nil })
+	if err := os.Remove(desk + "/shut"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Where it cannot stay, it closes, and the sign-in counts all the same.
+	if err := os.MkdirAll(socket+"/in the way", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	p.want(0, "Minji Kim", "login", p.host)
+	if n := strings.Count(did(), "closed"); n != 4 || time.Since(began) > 5*time.Second {
+		t.Errorf("%d closed after %s: %s", n, time.Since(began), did())
+	}
+}
+
+// TestWhatTheWindowSays has the window name what comes next, which is not the same after every command.
+func TestWhatTheWindowSays(t *testing.T) {
+	p := newPerson(t)
+	desk := p.desk()
+	did := func() string { return told(desk, "browser") }
+	x := p.terminal(program + " login " + p.host)
+	x.sees("numbers, or part of a name.")
+	if !strings.Contains(did(), "shows Choose your libraries in the terminal\n") {
+		t.Errorf("before the choice: %s", did())
+	}
+	x.types("\x03")
+	if !x.ends(10 * time.Second) {
+		t.Fatalf("it goes on: %s", x.said)
+	}
+	p.want(0, "Signed out", "logout")
+	// Here the library is chosen already.
+	x = p.terminal(program + " on " + p.host + "/sites/finance/Shared%20Documents")
+	x.sees("Finance/Documents is on")
+	if _, last, _ := strings.Cut(did(), "closed\n"); !strings.Contains(last, "shows You can close this window\nshows Go on in the terminal\n") {
+		t.Errorf("after an address: %s", last)
+	}
+
+	// Signed out of this server and not of the other one, the window does not go on saying the opposite.
+	other := fakepoint.New().Sample().Abroad()
+	web := httptest.NewServer(other)
+	defer web.Close()
+	c := p.command("login", web.URL, "--stdin")
+	c.Stdin = strings.NewReader("Cookie: FedAuth=" + other.SignIn() + "\n")
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	p.want(0, "Signed out", "logout", p.host)
+	if n := strings.Count(did(), "closed\n"); n != 2 {
+		t.Errorf("%d closed: %s", n, did())
+	}
+}
+
+// TestTheDriveClosesItsWindow is for systemd, which kills all that a service has started. The browser saves its profile
+// before that.
+func TestTheDriveClosesItsWindow(t *testing.T) {
+	p := newPerson(t)
+	desk := p.desk()
+	p.more = append(p.more, "INVOCATION_ID=1")
+	p.ended("ask")
+	put(t, desk+"/press")
+	if _, err := os.ReadDir(p.file("Finance/Documents/Quarter 3")); err != nil {
+		t.Error(err)
+	}
+	p.soon("the window stays", func() bool { return strings.Contains(told(desk, "browser"), "shows You can close this window") })
+	time.Sleep(500 * time.Millisecond)
+	if did := told(desk, "browser"); strings.Contains(did, "closed") {
+		t.Errorf("it closes by itself: %s", did)
+	}
+	p.want(0, "", "down")
+	p.soon("it closes with the drive", func() bool { return strings.Contains(told(desk, "browser"), "closed") })
 }

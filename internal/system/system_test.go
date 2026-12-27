@@ -114,6 +114,30 @@ func TestProcesses(t *testing.T) {
 }
 
 // TestRemove deletes a file that somebody still reads.
+// TestEnded waits for processes that are not its own to collect. One that nobody collects is over all the same.
+func TestEnded(t *testing.T) {
+	c := exec.Command(os.Args[0], "-test.run", "^TestProcesses$")
+	c.Env = append(os.Environ(), "SPOONDRIVE_WAIT=1")
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	p, err := os.FindProcess(c.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if Ended(p, 200*time.Millisecond) {
+		t.Error("it runs, and counts as ended")
+	}
+	began := time.Now()
+	if err := c.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if !Ended(p, 10*time.Second) || time.Since(began) > 5*time.Second {
+		t.Errorf("not seen after %s", time.Since(began))
+	}
+	_ = c.Wait()
+}
+
 func TestRemove(t *testing.T) {
 	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
 		t.Skip("deletes files: scripts/throwaway.sh runs it")

@@ -144,6 +144,8 @@ WatchdogSec=60
 TimeoutStopSec=15
 # Only the service hears that it should stop. It closes its browser and takes its notification away itself.
 KillMode=mixed
+# A sign-in window can stay open here. When the system runs out of memory and ends a part of it, the drive goes on.
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target

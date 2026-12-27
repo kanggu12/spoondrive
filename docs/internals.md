@@ -40,10 +40,19 @@ through two pipes that only the process that started it has, so no port is opene
 for the cookies. As soon as there is a `FedAuth` cookie for the server, it asks SharePoint with it who is signed in. If
 an old cookie is refused there, the window stays open.
 
-On Windows it is the same with two pipes of Windows. On WSL, the browser runs on Windows, and a Linux program can share only standard input and output with it. A few lines
-of PowerShell start the browser with two Windows pipes, and pass on what goes through them.
+On Windows it is the same with two pipes of Windows. On WSL, the browser runs on Windows, and a Linux program can share
+only standard input and output with it. A few lines of PowerShell start the browser with two Windows pipes, and pass on
+what goes through them.
 
 The profile is kept, so Microsoft recognizes the browser the next time.
+
+The browser ends with the pipes, and a command is done long before a person has read that the sign-in worked. So
+spoondrive hands the two pipes to a small process of its own, `spoondrive hold`, and goes on. That process shows the
+last page and ends when the person closes the window. The page has an address of its own,
+`spoondrive.localhost/signed-in`, which no network ever sees: the process answers the browser's request for it through
+the pipe. While the window is open, it listens on the socket `window.socket` in the folder that has the sign-in. Whoever
+needs the profile next, for a new sign-in or to delete it, connects there, and the window closes. If the process cannot
+start, the window closes right after the sign-in.
 
 ### When it ends
 

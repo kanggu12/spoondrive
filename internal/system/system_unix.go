@@ -7,6 +7,8 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -61,6 +63,25 @@ func Kill(pid int) error {
 	return nil
 }
 
+// Ended waits until a process is gone, which need not be a child of this one, and says whether it is.
+func Ended(p *os.Process, within time.Duration) bool {
+	for end := time.Now().Add(within); p.Signal(syscall.Signal(0)) == nil && !dead(p.Pid); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			return false
+		}
+	}
+	return true
+}
+
+// dead says whether a process has ended and only waits until its parent asks how. Some never do, such as the first one
+// of a container.
+func dead(pid int) bool {
+	about, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	// The state comes after the name, which can have anything in it, a bracket too.
+	_, state, found := strings.Cut(string(about[strings.LastIndexByte(string(about), ')')+1:]), " ")
+	return err == nil && found && strings.HasPrefix(state, "Z")
+}
+
 // Peer returns the number of the process at the other end of a socket. The system knows it, also when that process
 // does nothing any more. It is 0 for one that cannot be seen from here, such as one in a container.
 func Peer(c *net.UnixConn) (int, error) {
@@ -101,6 +122,9 @@ func Unnamed() (*os.File, error) {
 
 // Remove deletes a file.
 func Remove(path string) error { return os.Remove(path) }
+
+// RemoveAll deletes a folder with all that is in it.
+func RemoveAll(path string) error { return os.RemoveAll(path) }
 
 // Busy says whether a file was refused because somebody has it at this moment. Only Windows does that.
 func Busy(error) bool { return false }

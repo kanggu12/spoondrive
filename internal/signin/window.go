@@ -5,13 +5,9 @@ package signin
 import (
 	"bufio"
 	"context"
-	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
-	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -26,23 +22,34 @@ import (
 
 // Window is a browser window that this process opened.
 type Window struct {
-	command *exec.Cmd
-	// to carries questions to the browser and its answers come back in the order they are ready.
-	to io.WriteCloser
+	browser *os.Process
+	// ended waits until the browser has saved its profile and is gone.
+	ended func()
+	// to carries questions to the browser, and from its answers in the order they are ready.
+	to, from *os.File
+	// gone is closed when the browser is.
+	gone chan struct{}
+	// hidden is whether nobody sees it, and left whether another process has it now.
+	hidden, left bool
+	// heard gets what the browser tells without being asked, where somebody listens.
+	heard chan reply
 
 	// mu guards the fields below.
 	mu      sync.Mutex
 	last    int
 	waiting map[int]chan reply
-	// gone is closed when the browser is.
-	gone chan struct{}
-	// hidden is whether nobody sees it.
-	hidden bool
+	// final is the question after whose answer nothing more is read here, or 0.
+	final int
 }
 
-// reply is an answer of the browser.
+// reply is an answer of the browser, or an event, which has a method and no number.
 type reply struct {
 	ID     int             `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params"`
+	// Session is the page that an event comes from.
+	Session string `json:"sessionId"`
+
 	Result json.RawMessage `json:"result"`
 	Error  *struct {
 		Message string `json:"message"`
@@ -152,9 +159,9 @@ func openHere(ctx context.Context, b Browser, profiles string, hidden bool) (*Wi
 }
 
 // run starts to listen to a browser and waits until it answers.
-func run(within context.Context, c *exec.Cmd, to io.WriteCloser, from io.Reader, said *tail, hidden bool) (*Window, error) {
-	w := &Window{command: c, to: to, hidden: hidden, waiting: map[int]chan reply{}, gone: make(chan struct{})}
-	go w.listen(from)
+func run(within context.Context, c *exec.Cmd, to, from *os.File, said *tail, hidden bool) (*Window, error) {
+	w := &Window{browser: c.Process, ended: func() { _ = c.Wait() }, to: to, from: from, hidden: hidden, waiting: map[int]chan reply{}, gone: make(chan struct{})}
+	go w.listen()
 	ctx, cancel := context.WithTimeout(within, 40*time.Second)
 	defer cancel()
 	go func() {
@@ -191,20 +198,27 @@ func run(within context.Context, c *exec.Cmd, to io.WriteCloser, from io.Reader,
 }
 
 // listen hands out the answers. Each ends with a zero byte.
-func (w *Window) listen(from io.Reader) {
-	defer func() {
-		_ = w.command.Wait()
-		close(w.gone)
-	}()
-	r := bufio.NewReader(from)
+func (w *Window) listen() {
+	r := bufio.NewReader(w.from)
 	for {
 		line, err := r.ReadBytes(0)
 		if err != nil {
+			w.ended()
+			close(w.gone)
 			return
 		}
 		var a reply
-		// Events have no number, and nothing here needs them.
-		if json.Unmarshal(line[:len(line)-1], &a) != nil || a.ID == 0 {
+		if json.Unmarshal(line[:len(line)-1], &a) != nil {
+			continue
+		}
+		if a.ID == 0 {
+			// Only these two are of use, and one too many is not waited for: an answer can be right behind it.
+			if w.heard != nil && (a.Method == paused || a.Method == destroyed) {
+				select {
+				case w.heard <- a:
+				default:
+				}
+			}
 			continue
 		}
 		w.mu.Lock()
@@ -212,7 +226,11 @@ func (w *Window) listen(from io.Reader) {
 			to <- a
 			delete(w.waiting, a.ID)
 		}
+		last := a.ID == w.final
 		w.mu.Unlock()
+		if last {
+			return
+		}
 	}
 }
 
@@ -333,8 +351,11 @@ func (w *Window) Cookies(ctx context.Context) ([]Cookie, error) {
 	return got.Cookies, err
 }
 
-// Close closes the window and waits until the browser has saved its profile.
+// Close closes the window and waits until the browser has saved its profile. One that was left to the person stays.
 func (w *Window) Close() {
+	if w.left {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = w.ask(ctx, "Browser.close", nil, nil)
@@ -343,41 +364,9 @@ func (w *Window) Close() {
 	case <-w.gone:
 	case <-ctx.Done():
 		// It hangs. This is the process that was started here, and no other.
-		_ = w.command.Process.Kill()
+		_ = w.browser.Kill()
 	}
 }
-
-// Goodbye shows for a moment that the sign-in is done, so that the window does not just vanish.
-func (w *Window) Goodbye(name string) {
-	if w.hidden {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	session, err := w.attach(ctx)
-	if err != nil {
-		return
-	}
-	var said strings.Builder
-	if goodbye.Execute(&said, name) != nil {
-		return
-	}
-	at := "data:text/html;charset=utf-8;base64," + base64.StdEncoding.EncodeToString([]byte(said.String()))
-	if w.askPage(ctx, session, "Page.navigate", map[string]any{"url": at}, nil) != nil {
-		return
-	}
-	select {
-	// Long enough to read it, and nobody waits for it: the sign-in is in use already.
-	case <-time.After(1600 * time.Millisecond):
-	case <-w.gone:
-	}
-}
-
-//go:embed goodbye.html
-var goodbyePage string
-
-// goodbye takes the name of the person, or "".
-var goodbye = template.Must(template.New("").Parse(goodbyePage))
 
 // SignIn waits until somebody has signed in, and returns the server and its cookies. host is the
 // server that is wanted, or "" for the one that the sign-in leads to. works finds out whether the
@@ -511,7 +500,7 @@ func Forget(profiles string) error {
 	errs := []error{err}
 	for _, e := range entries {
 		if e.Name() != marker {
-			errs = append(errs, os.RemoveAll(filepath.Join(profiles, e.Name())))
+			errs = append(errs, system.RemoveAll(filepath.Join(profiles, e.Name())))
 		}
 	}
 	// The marker goes last. While anything is left, as when a browser still has a file open, it says

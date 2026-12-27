@@ -1,12 +1,17 @@
 package signin
 
 import (
+	"context"
 	"encoding/base64"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"strings"
+	"time"
 	"unicode/utf16"
+
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // powershell is on every Windows since 2016. The full path works also when the PATH of Windows
@@ -56,6 +61,89 @@ func WindowsClipboard() *exec.Cmd {
 	c := exec.Command(shell(), "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encoded(copier))
 	c.Dir = InWindows(`C:\`)
 	return c
+}
+
+// carrier starts the browser with two pipes of Windows and carries what goes through them to the
+// standard input and output, which are all that a program of Windows shares with this Linux.
+// When this Linux program ends, whatever the reason, its pipe does too, and the browser closes.
+// All Linux systems of one person on Windows have the same profile there. A window that one of them has left open after a
+// sign-in closes for the next one, and the browser itself has a file "lockfile" as long as it has the profile.
+// %[1]s is the path of the browser, and %[2]s its flags with the page. Both are Base64, so that
+// nothing in them is ever read as a part of the script: PowerShell ends a text at typographic
+// quotes too. Without the second line, what it writes last is the state of a progress bar, as XML.
+const carrier = `$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('%[1]s'))
+$flags = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('%[2]s'))
+$to = New-Object IO.Pipes.AnonymousPipeServerStream('Out', 'Inheritable')
+$from = New-Object IO.Pipes.AnonymousPipeServerStream('In', 'Inheritable')
+$profiles = Join-Path $env:LOCALAPPDATA 'spoondrive\browser'
+$mine = Join-Path $profiles ([IO.Path]::GetFileNameWithoutExtension($path))
+$null = New-Item -ItemType Directory -Force $mine
+$null = New-Item -ItemType File -Force (Join-Path $profiles '.spoondrive')
+if (Test-Path -LiteralPath (Join-Path $mine 'lockfile')) {
+  foreach ($one in Get-CimInstance Win32_Process -Filter "Name='$([IO.Path]::GetFileName($path))'") {
+    if ($one.ExecutablePath -ne $path -or -not "$($one.CommandLine)".Contains($mine) -or $one.CommandLine.Contains('--type=')) { continue }
+    $other = Get-Process -Id $one.ProcessId -ErrorAction SilentlyContinue
+    if (-not $other) { continue }
+    if ($other.MainWindowTitle -notlike 'You are signed in*') {
+      [Console]::Error.WriteLine('another Linux system on this computer signs in at this moment. Go on in its window, or close it')
+      exit 1
+    }
+    $null = $other.CloseMainWindow()
+    $null = $other.WaitForExit(5000)
+  }
+}
+$start = New-Object Diagnostics.ProcessStartInfo
+$start.FileName = $path
+$start.UseShellExecute = $false
+$start.Arguments = '"--user-data-dir=' + $mine + '" --remote-debugging-io-pipes=' + $to.GetClientHandleAsString() + ',' + $from.GetClientHandleAsString() + ' ' + $flags
+$browser = [Diagnostics.Process]::Start($start)
+$to.DisposeLocalCopyOfClientHandle()
+$from.DisposeLocalCopyOfClientHandle()
+$in = [Console]::OpenStandardInput().CopyToAsync($to)
+$out = $from.CopyToAsync([Console]::OpenStandardOutput())
+$null = [Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]($in, $out))
+$to.Dispose()
+$out.Wait()
+`
+
+// carry opens a window on Windows for a Linux that is a part of it. path is that of the browser.
+func carry(ctx context.Context, path string, hidden bool) (*Window, error) {
+	// In a terminal of an administrator the browser would start itself again, without the pipes.
+	rest := []string{"--do-not-de-elevate"}
+	for _, f := range flags("", hidden) {
+		if !strings.HasPrefix(f, "--user-data-dir") {
+			rest = append(rest, f)
+		}
+	}
+	rest = append(rest, extra()...)
+	c := exec.Command(shell(), "-NoProfile", "-NonInteractive", "-EncodedCommand",
+		encoded(fmt.Sprintf(carrier, base64.StdEncoding.EncodeToString([]byte(path)),
+			base64.StdEncoding.EncodeToString([]byte(strings.Join(append(rest, nothing), " "))))))
+	system.Apart(c)
+	// PowerShell warns about a folder that Windows cannot be in.
+	c.Dir = InWindows(`C:\`)
+	said := &tail{}
+	c.Stderr = said
+	// A helper of the browser can hold on to this output after the browser is gone.
+	c.WaitDelay = 2 * time.Second
+	theirIn, to, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	from, theirOut, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	c.Stdin, c.Stdout = theirIn, theirOut
+	err = c.Start()
+	theirIn.Close()
+	theirOut.Close()
+	if err != nil {
+		return nil, err
+	}
+	return run(ctx, c, to, from, said, hidden)
 }
 
 // extra are flags for a browser under test, such as the one that shows no window.

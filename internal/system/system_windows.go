@@ -41,7 +41,9 @@ func TryLock(f *os.File, shared bool) error {
 
 // Replace puts a file in the place of another one, in one step. Windows refuses that while somebody reads the old one,
 // and that never takes long.
-func Replace(from, to string) error { return patient(func() error { return os.Rename(from, to) }) }
+func Replace(from, to string) error {
+	return patient(2*time.Second, func() error { return os.Rename(from, to) })
+}
 
 // Unnamed returns a file that goes when nobody has it open any more.
 func Unnamed() (*os.File, error) {
@@ -59,10 +61,17 @@ func Unnamed() (*os.File, error) {
 }
 
 // Remove deletes a file, also one that somebody reads at this moment.
-func Remove(path string) error { return patient(func() error { return os.Remove(path) }) }
+func Remove(path string) error {
+	return patient(2*time.Second, func() error { return os.Remove(path) })
+}
 
-func patient(do func() error) error {
-	for until := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+// RemoveAll deletes a folder with all that is in it. The helpers of a browser have a file open for a while after it.
+func RemoveAll(path string) error {
+	return patient(5*time.Second, func() error { return os.RemoveAll(path) })
+}
+
+func patient(most time.Duration, do func() error) error {
+	for until := time.Now().Add(most); ; time.Sleep(10 * time.Millisecond) {
 		err := do()
 		if !Busy(err) || time.Now().After(until) {
 			return err
@@ -97,12 +106,18 @@ func Outlive(c *exec.Cmd) {
 	if dir, err := windows.GetSystemDirectory(); err == nil {
 		c.Dir = dir
 	}
-	// Some terminals, and the server for SSH, put all they start into a job, which ends as a whole.
+	c.SysProcAttr.CreationFlags |= Free()
+}
+
+// Free is the flag that has a program go on when some terminals close, or 0. They, and the server for SSH, put all they
+// start into a job, which ends as a whole.
+func Free() uint32 {
 	var job windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&job)), uint32(unsafe.Sizeof(job)), nil)
 	if err == nil && job.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK != 0 {
-		c.SysProcAttr.CreationFlags |= windows.CREATE_BREAKAWAY_FROM_JOB
+		return windows.CREATE_BREAKAWAY_FROM_JOB
 	}
+	return 0
 }
 
 // Stop ends a program. Windows has no way to ask one without a window.
@@ -133,6 +148,21 @@ func Kill(pid int) error {
 		return fmt.Errorf("the process %d does not end", pid)
 	}
 	return nil
+}
+
+// Ended waits until a process is gone, which need not be a child of this one, and says whether it is.
+func Ended(p *os.Process, within time.Duration) bool {
+	over := make(chan struct{})
+	go func() {
+		_, _ = p.Wait()
+		close(over)
+	}()
+	select {
+	case <-over:
+		return true
+	case <-time.After(within):
+		return false
+	}
 }
 
 // peerPID is SIO_AF_UNIX_GETPEERPID.

@@ -7,12 +7,24 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/fakepoint"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
 )
+
+// TestMain is also the process that keeps a window: that one is started from the program that runs.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 4 && os.Args[1] == Holding {
+		if Hold(context.Background(), os.Args[2:], os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	os.Exit(m.Run())
+}
 
 func TestSessionsAreThoseOfTheWantedServer(t *testing.T) {
 	all := []Cookie{
@@ -33,6 +45,14 @@ func TestSessionsAreThoseOfTheWantedServer(t *testing.T) {
 	}
 	if got := sessions(all, "https://fabrikam.sharepoint.com"); len(got) != 0 {
 		t.Errorf("another company: %v", got)
+	}
+}
+
+// TestTheTitle has PowerShell look for the title that the page has.
+func TestTheTitle(t *testing.T) {
+	const title = "You are signed in"
+	if !strings.Contains(goodbyePage, "<title>"+title+"</title>") || !strings.Contains(carrier, "-notlike '"+title+"*'") {
+		t.Error("the page and the script name different ones")
 	}
 }
 
@@ -104,8 +124,36 @@ func TestWindow(t *testing.T) {
 	fake.SignOut()
 	t.Logf("signed in again after %s", in())
 
-	// A person closes the window.
+	// It stays after the sign-in, without the process that opened it, until its profile is wanted.
 	w, err := Open(context.Background(), b, profile, Start(web.URL, fakepoint.Email), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.SignIn(context.Background(), web.URL, works); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(t.TempDir(), "s")
+	begin := time.Now()
+	w.Leave(socket, Done{Name: "Minji Kim"})
+	t.Logf("left after %s", time.Since(begin))
+	w.Close()
+	select {
+	case <-w.gone:
+		t.Fatal("the window went")
+	case <-time.After(time.Second):
+	}
+	begin = time.Now()
+	Dismiss(socket)
+	select {
+	case <-w.gone:
+		t.Logf("gone after %s", time.Since(begin))
+	case <-time.After(5 * time.Second):
+		t.Error("the window is still there")
+	}
+	t.Logf("signed in once more after %s", in())
+
+	// A person closes the window.
+	w, err = Open(context.Background(), b, profile, Start(web.URL, fakepoint.Email), false)
 	if err != nil {
 		t.Fatal(err)
 	}

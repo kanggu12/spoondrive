@@ -60,7 +60,7 @@ own.
 
 ```
 $ spoondrive
-spoondrive 0.5.0  SharePoint as a folder, signed in through your browser
+spoondrive 0.5.1  SharePoint as a folder, signed in through your browser
 
   1  Sign in    in a browser window
   2  Choose     which libraries you want
@@ -115,10 +115,14 @@ $ spoondrive login
   Libraries  14 in 6 sites
 ```
 
-Opens a window of your default browser, waits until you are signed in, and closes it. If the default browser is not
-based on Chromium, like Firefox, it uses Chrome, Edge, Chromium, Brave or Vivaldi instead. The window has its own
-browser profile, so the first time you have to type your address and password there, even if you are signed in
-elsewhere. If no library is on yet, you can [choose some](#spoondrive) right away.
+Opens a window of your default browser and waits until you are signed in. If the default browser is not based on
+Chromium, like Firefox, it uses Chrome, Edge, Chromium, Brave or Vivaldi instead. The window has its own browser
+profile, so the first time you have to type your address and password there, even if you are signed in elsewhere. If no
+library is on yet, you can [choose some](#spoondrive) right away.
+
+Then the window says that you are signed in, and stays until you close it. Nothing waits for that. If you leave it open,
+it closes when spoondrive needs its browser again: for the next sign-in, also [one without a window](#spoondrive-renew),
+and for `spoondrive logout`.
 
 Without an address you sign in to the SharePoint of your company. To choose another one, add its address:
 `spoondrive login contoso.sharepoint.com`, or `contoso` for short.
@@ -134,7 +138,7 @@ $ spoondrive login
   Folder     ~/SharePoint, and 2 libraries are back
 ```
 
-Ctrl-C closes the window and changes nothing.
+Before you are signed in, Ctrl-C closes the window and changes nothing.
 
 | Option | What it does |
 |:---|:---|
@@ -158,7 +162,7 @@ program waits meanwhile, and reads on when you are signed in.
 | Setting | What happens |
 |:---|:---|
 | `auto` | The browser signs in again without showing a window. This works as long as Microsoft remembers you there, and takes a few seconds. When Microsoft wants to see you, for a password or a second factor, it goes on like `ask` |
-| `ask` | A notification says that your sign-in has ended. Its button opens the sign-in window, and the window closes by itself when you are done |
+| `ask` | A notification says that your sign-in has ended. Its button opens the sign-in window, which tells you when you are done and can close it |
 | `off` | Nothing. The program gets an error, and you run `spoondrive login` |
 
 - **Only while something is read.** If nobody uses the folder, nobody signs in.
@@ -359,7 +363,7 @@ that did not answer, and files that could not be read.
 
 ```
 $ spoondrive doctor
-spoondrive 0.5.0
+spoondrive 0.5.1
   ok    FUSE       /dev/fuse and fusermount3
   ok    Folder     ~/SharePoint
   ok    Start      systemd keeps the drive up

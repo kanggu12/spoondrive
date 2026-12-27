@@ -63,6 +63,9 @@ func (p Places) Renewal() string { return filepath.Join(p.State, "renewal.json")
 // Window is locked by whoever has the browser of the sign-in open, because its profile serves one at a time.
 func (p Places) Window() string { return filepath.Join(p.State, "window.lock") }
 
+// Left is where a sign-in window listens that stays open after the sign-in.
+func (p Places) Left() string { return filepath.Join(p.State, "window.socket") }
+
 // Seen is a path as the host has it, when this runs in a container.
 func (p Places) Seen(path string) string {
 	if rest, below := strings.CutPrefix(path+"/", p.Inside+"/"); below && p.Inside != "" {

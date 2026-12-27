@@ -7,12 +7,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // pipe makes a pipe of which the browser gets one end, and hands both on: ours, and the number of theirs.
@@ -62,7 +65,7 @@ func openOnWindows(ctx context.Context, b Browser, _ string, hidden bool) (*Wind
 	words := append(flags(profile, hidden), "--do-not-de-elevate", fmt.Sprintf("--remote-debugging-io-pipes=%d,%d", theirIn, theirOut))
 	c := exec.Command(b.Path, append(append(words, extra()...), nothing)...)
 	// Ctrl-C in the terminal reaches this process alone, which then closes the window in order.
-	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP,
+	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | system.Free(),
 		AdditionalInheritedHandles: []syscall.Handle{syscall.Handle(theirIn), syscall.Handle(theirOut)}}
 	said := &tail{}
 	c.Stderr = said
@@ -113,4 +116,17 @@ func setting(root, key, name string) string {
 	defer k.Close()
 	v, _, _ := k.GetStringValue(name)
 	return v
+}
+
+// hand gives a program that is about to start the two ends of the browser, and tells it their numbers.
+func hand(c *exec.Cmd, to, from *os.File) error {
+	for _, f := range []*os.File{to, from} {
+		h := windows.Handle(f.Fd())
+		if err := windows.SetHandleInformation(h, windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT); err != nil {
+			return err
+		}
+		c.SysProcAttr.AdditionalInheritedHandles = append(c.SysProcAttr.AdditionalInheritedHandles, syscall.Handle(h))
+		c.Args = append(c.Args, strconv.FormatUint(uint64(h), 10))
+	}
+	return nil
 }

@@ -93,6 +93,7 @@ func (a *app) login(words []string) error {
 	if err := a.prepare(); err != nil {
 		return err
 	}
+	a.chooses = true
 	host, who, err := a.signIn(host)
 	if err != nil {
 		return err
@@ -189,6 +190,9 @@ func (a *app) anew(ctx context.Context, host string, hidden bool) error {
 	ended, err := a.sessions().Cookie(host)
 	if err != nil {
 		return err
+	}
+	if !hidden {
+		a.showed.Store(true)
 	}
 	q := &app{ui: &ui{out: io.Discard, err: io.Discard, now: time.Now}, ctx: ctx, places: a.places, client: a.client, alone: true, hidden: hidden, ended: ended, flags: map[string]string{}}
 	if _, _, err = q.signIn(host); errors.Is(err, signin.ErrPerson) {
@@ -297,6 +301,7 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 			return host, now, who, nil
 		}
 	}
+	signin.Dismiss(a.places.Left())
 	most := signInTime
 	if a.hidden {
 		most = alone
@@ -359,9 +364,34 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 				return "", "", who, err
 			}
 		}
-		w.Goodbye(who.Name)
+		w.Leave(a.places.Left(), signin.Done{Name: who.Name, Email: who.Email, Next: a.after(at)})
 	}
 	return at, cookie, who, err
+}
+
+// after says in the window what there is for the person once the sign-in is done, or "".
+func (a *app) after(host string) string {
+	c, err := config.Load(a.places)
+	if err != nil {
+		return ""
+	}
+	if a.done != nil && slices.ContainsFunc(c.On, func(l config.Library) bool { return l.Host == host }) {
+		if _, err := a.client.Status(); err == nil {
+			return "Your libraries are back in " + a.places.Short(c.Folder)
+		}
+	}
+	switch {
+	case !a.asks():
+		return ""
+	case a.chooses && len(c.On) == 0:
+		return "Choose your libraries in the terminal"
+	}
+	return "Go on in the terminal"
+}
+
+// hold keeps the window of a sign-in open for a command that has ended, or for the drive.
+func (a *app) hold(words []string) error {
+	return signin.Hold(a.ctx, words, a.stdin, os.Stdout)
 }
 
 // onlyWindow waits until no other command, and not the drive, has the browser of the sign-in open. The
@@ -603,6 +633,7 @@ func (a *app) logout(words []string) error {
 	if leave, _, err := a.onlyWindow(""); err == nil {
 		defer leave()
 	}
+	signin.Dismiss(a.places.Left())
 	errs = append(errs, signin.ForgetAll(a.places.Browser()), notice.Forget())
 	// The list names all sites that this account can open.
 	errs = append(errs, config.ChangeFound(a.places, func(f *config.Found) { *f = config.Found{} }), a.leftOnPurpose())
@@ -636,6 +667,8 @@ func (a *app) logout(words []string) error {
 
 // leave signs out of one server of several. The browser profile belongs to all of them and stays.
 func (a *app) leave(host string) error {
+	// A window that is still open says that somebody is signed in.
+	signin.Dismiss(a.places.Left())
 	errs := []error{a.sessions().Save(host, "")}
 	_, err := config.Change(a.places, func(c *config.Config) error {
 		c.Accounts = slices.DeleteFunc(c.Accounts, func(one config.Account) bool { return one.Host == host })

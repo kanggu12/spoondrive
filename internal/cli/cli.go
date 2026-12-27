@@ -10,12 +10,14 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
+	"github.com/kanggu12/spoondrive/internal/signin"
 	"github.com/kanggu12/spoondrive/internal/system"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
@@ -88,6 +90,10 @@ type app struct {
 	hidden bool
 	// ended is the sign-in that a new one takes the place of, when the drive renews it by itself, and otherwise "".
 	ended string
+	// showed is whether the drive has opened a window for a sign-in.
+	showed *atomic.Bool
+	// chooses is whether a list of the libraries to choose from follows the sign-in.
+	chooses bool
 	// guessed is whether the server of a sign-in is one that nobody named.
 	guessed bool
 	flags   map[string]string
@@ -150,10 +156,11 @@ func init() {
 		{"Help", "help", "[COMMAND]", "show this list, or more about one command", "", forPrograms, (*app).help},
 		{"Help", "version", "", "print the version", "", forPrograms, (*app).version},
 		{"Help", "completion", "SHELL", "print the completion script for a shell", "SHELL is bash, zsh, fish or powershell.", nil, (*app).completion},
-		// Without a group they are not in the help: the first is run by systemd, or by the second on Windows,
-		// and the others at a press of Tab and when a release is made.
+		// Without a group they are not in the help: the first is run by systemd, or by the second on Windows, the third
+		// by a sign-in, and the others at a press of Tab and when a release is made.
 		{"", "serve", "", "", "", nil, (*app).serve},
 		{"", "keep", "", "", "", nil, (*app).keep},
+		{"", signin.Holding, "TO FROM", "", "", nil, (*app).hold},
 		{"", "__complete", "", "", "", nil, (*app).complete},
 		{"", "__man", "", "", "", nil, (*app).man},
 	}
@@ -179,7 +186,7 @@ func Main(ctx context.Context, args []string, stdin, stdout, stderr *os.File) in
 		fmt.Fprintln(stderr, "spoondrive:", err)
 		return failed
 	}
-	a := &app{ui: u, ctx: ctx, places: p, client: service.Dial(p), stdin: stdin, flags: map[string]string{}}
+	a := &app{ui: u, ctx: ctx, places: p, client: service.Dial(p), stdin: stdin, showed: new(atomic.Bool), flags: map[string]string{}}
 	if len(args) == 0 {
 		// After a double-click the window would close before anybody has read it. With a command it may be a task of
 		// Windows, and nobody is there to press a key.
@@ -547,7 +554,12 @@ func (a *app) version([]string) error {
 }
 
 func (a *app) serve([]string) error {
-	return taken(service.Run(a.ctx, a.places, service.Options{Routes: a.routes, Again: &service.Again{SignIn: a.anew, Able: a.able, Notify: a.notify}}))
+	err := service.Run(a.ctx, a.places, service.Options{Routes: a.routes, Again: &service.Again{SignIn: a.anew, Able: a.able, Notify: a.notify}})
+	if a.showed.Load() && os.Getenv("INVOCATION_ID") != "" {
+		// systemd kills all that the drive has started. A window that is still open saves its profile first.
+		signin.Dismiss(a.places.Left())
+	}
+	return taken(err)
 }
 
 // taken has whoever started this for the drive see that another one runs.

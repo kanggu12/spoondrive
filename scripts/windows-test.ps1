@@ -28,7 +28,8 @@ $cookie = (curl.exe -fsS http://127.0.0.1:8900/fake/cookie) -join ''
 $out = $cookie | & $s login http://127.0.0.1:8900 --stdin 2>&1 | Out-String; Check 'sign in' ($out -match 'Minji Kim') $out
 $out = Run on finance/doc; Check 'a library is on' ($code -eq 0 -and $out -match 'is on') $out
 Check 'its file can be read' (Reads) (Run log)
-$out = Run status; Check 'the status' ($code -eq 0 -and $out -match 'Finance/Documents\s+on') $out
+# "reading" is as right as "on": the file was read a moment ago.
+$out = Run status; Check 'the status' ($code -eq 0 -and $out -match 'Finance/Documents\s+(on|reading)') $out
 $out = Run status --json; Check 'the status for programs' (($out | ConvertFrom-Json).running) $out
 $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').spoondrive
 Check 'Windows starts it at the sign-in' ($run -match 'spoondrivew\.exe" keep$') $run
@@ -81,6 +82,16 @@ if ($Update) { Check 'and installs nothing' ($out -match 'this window runs as an
 $out = Run logout; Check 'sign out' ($code -eq 0) $out
 $w = [Diagnostics.Stopwatch]::StartNew()
 $out = Run login http://127.0.0.1:8900; Check "sign in with a window of the browser, in $([Math]::Round($w.Elapsed.TotalSeconds, 1)) s" ($code -eq 0 -and $out -match 'Minji Kim') $out
+# The window is there until the person closes it, or until the browser is needed again.
+function Browser { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'spoondrive\\profile' -and $_.CommandLine -notmatch '--type=' }) }
+function Holder { @(Get-CimInstance Win32_Process -Filter "Name='spoondrive.exe'" | Where-Object CommandLine -match ' hold ') }
+Start-Sleep 1
+Check 'the window stays after the sign-in' (@(Browser).Count -eq 1 -and @(Holder).Count -eq 1) "$(Browser | Out-String)$(Holder | Out-String)"
+$shut = (Get-Process -Id @(Browser)[0].ProcessId).CloseMainWindow(); Check 'the person closes it' $shut
+Until 'nothing is left of it' 10 { -not (Browser) -and -not (Holder) }
+$out = Run login http://127.0.0.1:8900; $n = @(Browser).Count; $out += Run logout
+Check 'signing out closes it and deletes what it knew' ($n -eq 1 -and $code -eq 0 -and -not (Browser) -and -not (Test-Path "$env:LOCALAPPDATA\spoondrive\profile")) "$n $out"
+$out = Run login http://127.0.0.1:8900; Check 'sign in again' ($code -eq 0 -and $out -match 'Minji Kim' -and @(Browser).Count -eq 1) $out
 $out = Run on finance/doc; Check 'the library is on again' (Reads) $out
 $out = Run renew auto; Check 'renew by itself' ($code -eq 0) $out
 [void](curl.exe -fsS http://127.0.0.1:8900/fake/signout)
