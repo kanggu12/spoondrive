@@ -26,17 +26,17 @@ The image is `ghcr.io/kanggu12/spoondrive`, for x64 and arm64. It contains only 
 docker run -d --name spoondrive --restart unless-stopped \
   --device /dev/fuse --cap-drop ALL --cap-add SYS_ADMIN --cap-add DAC_OVERRIDE --security-opt apparmor=unconfined \
   -v spoondrive:/data -v /srv/spoondrive:/mnt:rshared \
+  -e SPOONDRIVE_ON_HOST=/srv/spoondrive/SharePoint \
   ghcr.io/kanggu12/spoondrive
 
-docker exec -it spoondrive spoondrive login
-docker exec spoondrive spoondrive on finance/documents
+docker exec -it spoondrive spoondrive
 
 ls /srv/spoondrive/SharePoint/Finance/Documents
 ```
 
-`login` prints a line to run on a computer with a browser, and waits for the code that you get there:
-[A server without a screen](install.md#a-server-without-a-screen). If that computer has spoondrive, one line does
-everything, also for a container on another server:
+[`spoondrive`](commands.md#spoondrive) without a command sets it up. It prints a line to run on a computer with a
+browser, waits for the code that you [get there](install.md#a-server-without-a-screen), and lets you choose libraries.
+If that computer has spoondrive, one line signs in, also for a container on another server:
 
 ```sh
 spoondrive login --print | docker exec -i spoondrive spoondrive login --stdin
@@ -52,6 +52,7 @@ All other [commands](commands.md) work the same way after `docker exec spoondriv
 | `--security-opt apparmor=unconfined` | on Debian and Ubuntu, AppArmor otherwise forbids containers to mount |
 | `-v spoondrive:/data` | keeps the settings, the sign-in and the copies |
 | `-v /srv/spoondrive:/mnt:rshared` | the folder of the host. With `rshared`, the host sees what the container mounts |
+| `-e SPOONDRIVE_ON_HOST=…` | so that the commands print the paths of the host. The files are there without it as well |
 
 To update, run `docker pull ghcr.io/kanggu12/spoondrive` and `docker rm -f spoondrive`, then the first command again.
 The volume keeps the sign-in and the libraries that are on.
@@ -59,17 +60,32 @@ The volume keeps the sign-in and the libraries that are on.
 The host has to be Linux. On Docker Desktop, containers run in a virtual machine, and the libraries do not appear
 outside of it.
 
+### On WSL and without systemd
+
+There, a container cannot show its mounts to the host unless a folder is marked for that, and Docker says that the path
+"is not a shared mount". This marks it, now and after each restart:
+
+```sh
+sudo mkdir -p /srv/spoondrive
+echo '/srv/spoondrive /srv/spoondrive none bind,rshared 0 0' | sudo tee -a /etc/fstab
+sudo mount /srv/spoondrive
+```
+
+On WSL you rarely need the container. [Installed directly](install.md#wsl), spoondrive opens the sign-in window on
+Windows and the folder in Explorer.
+
 ## Compose
 
 [compose.yaml](../compose.yaml) contains all of the above, and is the only file you need:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.2.0/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.3.0/compose.yaml
 docker compose up -d
 
-docker compose exec spoondrive spoondrive login
-docker compose exec spoondrive spoondrive on finance/documents
+docker compose exec spoondrive spoondrive
 ```
+
+The last line signs in and lets you choose libraries.
 
 | Variable, in the shell or in `.env` | What it sets |
 |:---|:---|
@@ -140,7 +156,8 @@ Docker reports the container as healthy when the drive is signed in and all of i
 | `docker exec spoondrive spoondrive status --ready` | why the container is not healthy |
 
 [Agents](mcp.md#connect-a-client) reach the drive with `docker exec -i spoondrive spoondrive mcp`. The paths in the
-answers are those in the container: `/mnt/SharePoint` is `/srv/spoondrive/SharePoint` on the host.
+answers for programs are those in the container: `/mnt/SharePoint` is `/srv/spoondrive/SharePoint` on the host. What the
+commands print without `--json` has the paths of the host, because of `SPOONDRIVE_ON_HOST`.
 
 ## Kubernetes
 
@@ -173,7 +190,7 @@ Helm 3.14 or newer or Helm 4. Pods read the libraries through a volume claim.
 3. Install the chart, and wait until every node has the libraries:
 
    ```sh
-   helm install spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version 0.2.0 --namespace spoondrive -f values.yaml
+   helm install spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version 0.3.0 --namespace spoondrive -f values.yaml
    kubectl rollout status --namespace spoondrive daemonset/spoondrive
    ```
 

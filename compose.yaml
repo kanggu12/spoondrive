@@ -1,13 +1,12 @@
 # spoondrive with Docker Compose. This file is all it needs:
 #
 #   docker compose up -d
-#   docker compose exec spoondrive spoondrive login
-#   docker compose exec spoondrive spoondrive on finance/documents
+#   docker compose exec spoondrive spoondrive     signs in, and lets you choose libraries
 #   ls /srv/spoondrive/SharePoint
 #
 # These come from the shell or from a file named .env beside this one:
 #
-#   SPOONDRIVE_VERSION=0.2.0            the release, without a v; latest by default
+#   SPOONDRIVE_VERSION=0.3.0            the release, without a v; latest by default
 #   SPOONDRIVE_FOLDER=/srv/spoondrive   the folder on this machine in which SharePoint appears
 #
 # docs/containers.md has the rest.
@@ -29,6 +28,9 @@ services:
     # sign-in beside this file, and the libraries are those at the end. This makes the file on a
     # computer with spoondrive and a browser: spoondrive login --print > cookie
     # command: [run, --others, --server, contoso.sharepoint.com, --sign-in, /sign-in/cookie, finance/documents]
+    # So that the commands say where the libraries are on this machine, and not in the container.
+    environment:
+      SPOONDRIVE_ON_HOST: ${SPOONDRIVE_FOLDER:-/srv/spoondrive}/SharePoint
     volumes:
       # - ./sign-in:/sign-in:ro
       - data:/data
