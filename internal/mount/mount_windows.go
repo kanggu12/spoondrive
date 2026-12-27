@@ -242,7 +242,7 @@ func (m *Mount) Close(now bool) error {
 	// A read that waits for the server would hold it up.
 	m.letters.end()
 	if !m.host.Unmount() {
-		return errors.New("Windows did not give the letter back")
+		return errors.New("the letter was not given back")
 	}
 	<-m.over
 	return nil
@@ -573,7 +573,9 @@ func (l *letters) failed(lib Library, p string, err error) int {
 	if err == nil {
 		return 0
 	}
-	number := -fuse.EIO
+	// What Windows says about EIO sounds like a broken disk. Of a connection that was cut, people know what it means, and
+	// programs that it can work the next time.
+	number := -fuse.ECONNRESET
 	switch {
 	case errors.Is(err, context.Canceled):
 		return -fuse.EINTR
@@ -584,7 +586,8 @@ func (l *letters) failed(lib Library, p string, err error) int {
 	case errors.Is(err, drive.ErrNotFile):
 		number = -fuse.EISDIR
 	case errors.Is(err, drive.ErrSignedOut), errors.Is(err, drive.ErrOffline):
-		number = -fuse.ETIMEDOUT
+		// "The remote system is not available."
+		number = -fuse.ENETDOWN
 	}
 	l.tree.trouble(lib.Name, p, err)
 	return number

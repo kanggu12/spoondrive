@@ -69,7 +69,8 @@ $big = 'S:\Finance\Documents\2026 budget.xlsx'
 $w = [Diagnostics.Stopwatch]::StartNew()
 $got = try { $f = [IO.File]::OpenRead($big); $n = $f.Read([byte[]]::new(100), 0, 100); $f.Close(); $n } catch { "$_" }
 Check "a file that was opened after the sign-in had ended opens, in $([Math]::Round($w.Elapsed.TotalSeconds, 1)) s" ($got -eq 100) "$got`n$(Run log)"
-Check 'no browser is left' (-not (Get-CimInstance Win32_Process | Where-Object CommandLine -match 'spoondrive\\browser')) (Get-CimInstance Win32_Process | Where-Object CommandLine -match 'spoondrive\\browser' | Select-Object ProcessId, CommandLine | Out-String)
+# The file does not wait for the browser to close.
+Until 'no browser is left' 10 { -not (Get-CimInstance Win32_Process | Where-Object CommandLine -match 'spoondrive\\browser') }
 
 if ($Update) {
   $before = @(Drive)[0].ProcessId
@@ -80,6 +81,19 @@ if ($Update) {
   $f.Close()
   Check 'an update leaves a drive alone that is in use' ($said -match 'in use' -and (Reads)) $said
 }
+
+# What people read when a sign-in has ended and nothing renews it, and when they try to change something.
+$out = Run renew off
+[void](curl.exe -fsS http://127.0.0.1:8900/fake/signout)
+$quarter = 'S:\Finance\Documents\Quarter 3\[draft] plan #2 100%.docx'
+$out = cmd.exe /c "type `"$quarter`" >nul" 2>&1 | Out-String
+Check "a file after the sign-in has ended: $($out.Trim())" ($out -match 'remote system is not available') $out
+$out = cmd.exe /c 'del S:\Finance\Documents\Notes.txt' 2>&1 | Out-String
+Check "deleting: $($out.Trim())" ($out -match 'Access is denied' -and (Test-Path $notes)) $out
+$out = cmd.exe /c 'copy C:\Windows\win.ini S:\Finance\Documents\' 2>&1 | Out-String
+Check "copying there: $($out.Trim())" ($out -match 'Access is denied') $out
+$out = curl.exe -sS --unix-socket (Run status --json | ConvertFrom-Json).socket http://localhost/api/status 2>&1 | Out-String
+Check 'a program asks through the socket' ($out -match '"signed') $out
 
 # Without a network, what was seen before is there, also after a start.
 Stop-Process $sharepoint.Id
