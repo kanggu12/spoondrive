@@ -41,6 +41,7 @@ others() {
 others README.md 'releases/download/v%s/' 'spoondrive-%s-' 'kanggu12/spoondrive/v%s/' 'alt="Release v%s"'
 others docs/install.md 'releases/download/v%s/' 'spoondrive-%s-' 'kanggu12/spoondrive/v%s/'
 others docs/containers.md 'kanggu12/spoondrive/v%s/' 'charts/spoondrive --version %s'
+others docs/commands.md 'spoondrive %s'
 others docs/assets/badges/release.svg 'release: v%s'
 others compose.yaml 'SPOONDRIVE_VERSION=%s'
 others deploy/helm/spoondrive/Chart.yaml 'version: %s' 'appVersion: "%s"'

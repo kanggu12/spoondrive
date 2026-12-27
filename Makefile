@@ -4,7 +4,7 @@ STATICCHECK := honnef.co/go/tools/cmd/staticcheck@v0.8.2
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
 GORELEASER := build/tools/goreleaser
 
-.PHONY: build image chart packages check fmt tidy vet lint test window vuln notices snapshot clean
+.PHONY: build image chart packages check fmt tidy vet lint test window vuln notices badges snapshot clean
 
 ## build: the program, in dist/
 build:
@@ -56,6 +56,10 @@ vuln:
 ## notices: docs/THIRD_PARTY_NOTICES.md from what the program is built from
 notices:
 	sh scripts/third-party-notices.sh
+
+## badges: the newest release of CHANGELOG.md in the README's badge, the guides, compose.yaml and the chart
+badges:
+	sh scripts/badges.sh
 
 ## snapshot: a local release build in dist/
 snapshot: $(GORELEASER)
