@@ -2,48 +2,112 @@ name: Windows
 
 on:
   push:
-    branches: [windows]
+    branches: [main, windows]
+  pull_request:
   workflow_dispatch:
+  # The checks of a release, see release.yml.
+  workflow_call:
 
 permissions:
   contents: read
 
+env:
+  # A runner is thrown away after this.
+  SPOONDRIVE_THROWAWAY: 1
+
 jobs:
-  letter:
-    name: the drive on a letter
-    runs-on: windows-latest
+  tests:
+    name: tests on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
     env:
-      # A runner is thrown away after this.
-      SPOONDRIVE_THROWAWAY: 1
       CGO_ENABLED: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: "1.26.x"
           check-latest: true
       - name: WinFsp
-        shell: pwsh
+        shell: bash
         run: |
-          $file = 'winfsp-2.2.26323.msi'
-          Invoke-WebRequest "https://github.com/winfsp/winfsp/releases/download/v2.2/$file" -OutFile $file
-          $sign = Get-AuthenticodeSignature $file
-          "$($sign.Status) $($sign.SignerCertificate.Subject)"
-          (Get-FileHash $file).Hash
-          if ($sign.Status -ne 'Valid') { throw 'the installer of WinFsp is not signed' }
-          $p = Start-Process msiexec -ArgumentList "/i $file /qn /norestart" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "msiexec: $($p.ExitCode)" }
+          sh scripts/windows-resources.sh 0.0.0
+          cmd //c "msiexec /i $(cygpath -w build/winfsp/winfsp-*.msi) /qn /norestart"
+      - run: go vet ./...
       - name: the engine
-        run: go test -count=1 ./internal/drive ./internal/sharepoint ./internal/config ./internal/place ./internal/system
+        shell: bash
+        run: go test -count=1 $(go list ./internal/... | grep -v internal/mount)
       - name: the letter
         if: always()
         run: go test -count=1 -v ./internal/mount
-      - name: the whole way
-        if: always()
-        shell: pwsh
+
+  package:
+    name: the archives of a release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.19.0
+          args: release --snapshot --clean --skip=docker,nfpm --config .github/goreleaser.yaml
+      - name: laid out as a release is
         run: |
-          New-Item -ItemType Directory bin | Out-Null
-          go build -o bin/spoondrive.exe ./cmd/spoondrive
-          go build -ldflags -H=windowsgui -o bin/spoondrivew.exe ./cmd/spoondrive
-          go build -o bin/fakepoint.exe ./internal/fakepoint/run
-          ./scripts/windows-test.ps1 bin
+          v=$(sed -n "s/^  \$release = 'v\(.*\)'$/\1/p" build/installers/windows-installer.ps1)
+          mkdir -p "site/v$v"
+          cp dist/*-windows-*.zip dist/*-checksums.txt "site/v$v/"
+          cp build/installers/windows-installer.ps1 site/
+          for arch in amd64 arm64; do GOOS=windows GOARCH=$arch CGO_ENABLED=0 go build -o "site/fakepoint-$arch.exe" ./internal/fakepoint/run; done
+          ls -l site "site/v$v"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: site
+          retention-days: 3
+
+  # The whole way as people go it, on a computer that has never seen the program or the driver.
+  installed:
+    name: installed on ${{ matrix.os }}, ${{ matrix.shell }}
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, shell: pwsh, arch: amd64 }
+          - { os: windows-2022, shell: powershell, arch: amd64 }
+          - { os: windows-11-arm, shell: pwsh, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    env:
+      SPOONDRIVE_BASE_URL: http://127.0.0.1:8901
+      SPOONDRIVE_SETUP: "no"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: site
+      - name: install, and go the whole way
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $server = Start-Process python '-m http.server 8901 --bind 127.0.0.1 --directory site' -PassThru -WindowStyle Hidden
+          Start-Sleep 3
+          $install = { Invoke-Expression (Get-Content -Raw site/windows-installer.ps1) }
+          & $install
+          ./scripts/windows-test.ps1 -Bin "$env:LOCALAPPDATA\Programs\spoondrive" -Fake site/fakepoint-${{ matrix.arch }}.exe -Update $install
+          Stop-Process $server.Id

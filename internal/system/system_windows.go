@@ -54,7 +54,15 @@ func Apart(c *exec.Cmd) {
 }
 
 // Outlive has a program that is about to start go on when the terminal is closed.
-func Outlive(c *exec.Cmd) { Apart(c) }
+func Outlive(c *exec.Cmd) {
+	Apart(c)
+	// Some terminals, and the server for SSH, put all they start into a job, which ends as a whole.
+	var job windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&job)), uint32(unsafe.Sizeof(job)), nil)
+	if err == nil && job.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK != 0 {
+		c.SysProcAttr.CreationFlags |= windows.CREATE_BREAKAWAY_FROM_JOB
+	}
+}
 
 // Stop ends a program. Windows has no way to ask one without a window.
 func Stop(p *os.Process) { _ = p.Kill() }

@@ -1,7 +1,7 @@
 #!/bin/sh
-# Write the install script a release carries: scripts/install.sh with the
-# release it installs written in, so it installs the release it came with and
-# says so in its usage line. goreleaser runs it before a build
+# Write the install scripts a release carries: scripts/install.sh and
+# scripts/install.ps1 with the release they install written in, so each installs
+# the release it came with and says so in its usage line. goreleaser runs it before a build
 # (.github/goreleaser.yaml), with the release and the folder to write to, and
 # puts the name and the version before the file's name:
 #
@@ -42,4 +42,10 @@ grep -qF "releases/download/$version/spoondrive-$plain-linux-installer.sh | sh" 
   { echo "installers: install.sh has no usage line" >&2; exit 1; }
 ! grep -q 'X\.Y\.Z' "$out/linux-installer.sh" || { echo "installers: X.Y.Z left in the script" >&2; exit 1; }
 ! grep -q "$(printf '\r')" "$out/linux-installer.sh" || { echo "installers: a carriage return left in the script" >&2; exit 1; }
-echo "wrote $out/linux-installer.sh for $version"
+sed -e 's/\r$//' -e "s/^  \\\$release = ''\$/  \$release = '$version'/" -e "s/vX\.Y\.Z/$version/g" -e "s/X\.Y\.Z/$plain/g" \
+  "$root/scripts/install.ps1" >"$out/windows-installer.ps1"
+grep -qx "  \$release = '$version'" "$out/windows-installer.ps1" || { echo "installers: install.ps1 has no release line" >&2; exit 1; }
+grep -qF "releases/download/$version/spoondrive-$plain-windows-installer.ps1 | iex" "$out/windows-installer.ps1" ||
+  { echo "installers: install.ps1 has no usage line" >&2; exit 1; }
+! grep -q 'X\.Y\.Z' "$out/windows-installer.ps1" || { echo "installers: X.Y.Z left in the script for Windows" >&2; exit 1; }
+echo "wrote $out/linux-installer.sh and windows-installer.ps1 for $version"

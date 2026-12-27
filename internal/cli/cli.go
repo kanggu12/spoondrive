@@ -16,6 +16,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
+	"github.com/kanggu12/spoondrive/internal/system"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
 
@@ -159,6 +160,10 @@ func init() {
 }
 
 func find(name string) *command {
+	if name == "letter" {
+		// What it is on Windows.
+		name = "folder"
+	}
 	if i := slices.IndexFunc(commands, func(c command) bool { return c.name == name }); i >= 0 {
 		return &commands[i]
 	}
@@ -174,6 +179,8 @@ func Main(ctx context.Context, args []string, stdin, stdout, stderr *os.File) in
 		return failed
 	}
 	a := &app{ui: u, ctx: ctx, places: p, client: service.Dial(p), stdin: stdin, flags: map[string]string{}}
+	// After a double-click the window would close before anybody has read it.
+	defer a.linger()
 	err = a.dispatch(args)
 	u.finish()
 	asJSON := a.has("json") || slices.Contains(args, "--json")
@@ -196,6 +203,14 @@ func Main(ctx context.Context, args []string, stdin, stdout, stderr *os.File) in
 		_ = (&ui{out: u.err}).json(why.Told())
 	}
 	return why.code
+}
+
+// linger keeps a window open that closes with this program, until somebody has read what it says.
+func (a *app) linger() {
+	if system.Alone() && a.asks() && a.ctx.Err() == nil {
+		a.say("")
+		_, _ = a.ask("Press Enter to close this window.")
+	}
 }
 
 // explain turns any error into one that says what helps.
@@ -521,6 +536,9 @@ func (a *app) version([]string) error {
 		line += a.paint(dim, fmt.Sprintf(" (%s, %s)", version.Commit, version.Date))
 	}
 	a.say("%s", line)
+	if driverNotice != "" {
+		a.say("%s", a.paint(dim, driverNotice))
+	}
 	return nil
 }
 

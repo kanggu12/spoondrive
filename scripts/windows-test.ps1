@@ -1,6 +1,7 @@
 # The whole way on Windows, with a fake SharePoint: sign in, a library on a letter, reading, a drive that is killed or
-# hangs, and the end. Only for a computer that is thrown away. The three programs are in the folder that is given.
-param([Parameter(Mandatory)][string]$Bin)
+# hangs, and the end. Only for a computer that is thrown away. $Bin has the two programs, $Fake is the fake SharePoint, and
+# $Update installs the program once more while the drive is up.
+param([Parameter(Mandatory)][string]$Bin, [Parameter(Mandatory)][string]$Fake, [scriptblock]$Update)
 $ErrorActionPreference = 'Stop'
 if (-not $env:SPOONDRIVE_THROWAWAY) { throw 'this runs only on a computer that is thrown away' }
 $s = Join-Path $Bin 'spoondrive.exe'
@@ -15,12 +16,13 @@ function Until([string]$what, [int]$seconds, [scriptblock]$is) {
   while ($w.Elapsed.TotalSeconds -lt $seconds) { if (& $is) { "ok      $what, after $([Math]::Round($w.Elapsed.TotalSeconds, 1)) s"; return }; Start-Sleep -Milliseconds 100 }
   Check "$what in $seconds s" $false (Run log)
 }
-$fake = Start-Process (Join-Path $Bin 'fakepoint.exe') 127.0.0.1:8900 -PassThru -WindowStyle Hidden
+$sharepoint = Start-Process $Fake 127.0.0.1:8900 -PassThru -WindowStyle Hidden
 Start-Sleep 1
 $notes = 'S:\Finance\Documents\Notes.txt'
 function Reads { try { (Get-Content -Raw $notes -ErrorAction Stop) -match 'Friday' } catch { $false } }
-function Drive { @(Get-CimInstance Win32_Process -Filter "Name like 'spoondrive%'" | Where-Object CommandLine -match 'serve"?$') }
+function Drive { $ErrorActionPreference = 'Continue'; @(Get-CimInstance Win32_Process -Filter "Name like 'spoondrive%'" | Where-Object CommandLine -match 'serve"?$') }
 
+$out = Run version; Check 'the version names WinFsp' ($code -eq 0 -and $out -match 'Bill Zissimopoulos') $out
 $out = Run doctor; Check 'the doctor finds WinFsp' ($out -match 'ok\s+WinFsp') $out
 $cookie = (curl.exe -fsS http://127.0.0.1:8900/fake/cookie) -join ''
 $out = $cookie | & $s login http://127.0.0.1:8900 --stdin 2>&1 | Out-String; Check 'sign in' ($out -match 'Minji Kim') $out
@@ -35,6 +37,16 @@ Check 'one drive runs' ((Drive).Count -eq 1) (Drive | Out-String)
 Stop-Process -Force (Drive)[0].ProcessId
 Until 'it is back after it was killed' 20 { Reads }
 
+if ($Update) {
+  $before = (Drive)[0].ProcessId
+  & $Update
+  Check 'an update brings the drive back' ((Reads) -and (Drive).Count -eq 1 -and (Drive)[0].ProcessId -ne $before) (Run log)
+  $f = [IO.File]::OpenRead($notes)
+  $said = try { & $Update; '' } catch { "$_" }
+  $f.Close()
+  Check 'an update leaves a drive alone that is in use' ($said -match 'in use' -and (Reads)) $said
+}
+
 $out = Run off finance/doc; Check 'the library is off' ($code -eq 0 -and -not (Test-Path $notes)) $out
 $out = Run on finance/doc; Check 'and on again' (Reads) $out
 $f = [IO.File]::OpenRead($notes)
@@ -46,5 +58,5 @@ $out = Run logout; Check 'sign out' ($code -eq 0) $out
 $out = Run down; Check 'down' ($code -eq 0 -and -not (Test-Path 'S:\')) $out
 Check 'nothing runs any more' (@(Get-Process spoondrive* -ErrorAction SilentlyContinue).Count -eq 0) (Get-Process spoondrive* -ErrorAction SilentlyContinue | Out-String)
 Check 'Windows starts it no more' (-not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').spoondrive) ''
-Stop-Process $fake.Id
+Stop-Process $sharepoint.Id
 if ($failed) { ''; Run log; throw "$failed failed" }

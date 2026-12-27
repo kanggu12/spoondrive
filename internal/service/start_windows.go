@@ -39,7 +39,7 @@ func Kept() string { return "Windows starts the drive when you sign in" }
 // Environment returns nothing: a program of Windows has all that there is.
 func Environment() map[string]string { return nil }
 
-// windowless returns the program that is the same as this one and shows no window of a terminal.
+// windowless returns the program that runs this one and shows no window of a terminal.
 func windowless(self string) string {
 	w := filepath.Join(filepath.Dir(self), "spoondrivew.exe")
 	if _, err := os.Stat(w); err != nil {
@@ -69,7 +69,7 @@ func bring(_ place.Places, self string) (<-chan error, error) {
 	if err := k.SetStringValue(name, `"`+windowless(self)+`" keep`); err != nil {
 		return nil, err
 	}
-	return background(windowless(self), "keep")
+	return background(self, "keep")
 }
 
 // Uninstall has Windows start the drive no more. The keeper ends when the service does.

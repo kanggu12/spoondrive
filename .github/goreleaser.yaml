@@ -1,4 +1,4 @@
-# Release build: static binaries for Linux, their archives, packages and checksums, and the image.
+# Release build: static programs for Linux and Windows, their archives, packages and checksums, and the image.
 version: 2
 
 project_name: spoondrive
@@ -12,13 +12,16 @@ snapshot:
 
 before:
   hooks:
-    # The install script with the release written in: it installs the release it came with.
+    # The install scripts with the release written in: each installs the release it came with.
     - sh scripts/installers.sh v{{ .Version }} build/installers
+    # The icon and the version that Windows shows, and the driver for it.
+    - sh scripts/windows-resources.sh {{ .Version }}
     # The manual page and the completions, written by the program itself.
     - sh scripts/extras.sh {{ .Version }} {{ .CommitDate }} build/extras
 
 builds:
-  - main: ./cmd/spoondrive
+  - id: linux
+    main: ./cmd/spoondrive
     binary: spoondrive
     env:
       - CGO_ENABLED=0
@@ -31,9 +34,55 @@ builds:
       - -X github.com/kanggu12/spoondrive/internal/version.Commit={{ .ShortCommit }}
       - -X github.com/kanggu12/spoondrive/internal/version.Date={{ slice .CommitDate 0 10 }}
     mod_timestamp: "{{ .CommitTimestamp }}"
+  - id: windows
+    main: ./cmd/spoondrive
+    binary: spoondrive
+    env:
+      - CGO_ENABLED=0
+    goos: [windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/kanggu12/spoondrive/internal/version.Version={{ .Version }}
+      - -X github.com/kanggu12/spoondrive/internal/version.Commit={{ .ShortCommit }}
+      - -X github.com/kanggu12/spoondrive/internal/version.Date={{ slice .CommitDate 0 10 }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+  # Runs the other one at the sign-in to the computer, without the window of a terminal.
+  - id: windowless
+    main: ./cmd/spoondrivew
+    binary: spoondrivew
+    env:
+      - CGO_ENABLED=0
+    goos: [windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -H=windowsgui
+    mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
-  - formats: [tar.gz]
+  - id: windows
+    ids: [windows, windowless]
+    formats: [zip]
+    # scripts/install.ps1 downloads this exact name.
+    name_template: >-
+      {{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ if eq .Arch "amd64" }}x64{{ else }}{{ .Arch }}{{ end }}
+    wrap_in_directory: true
+    files:
+      - LICENSE
+      - README.md
+      - CHANGELOG.md
+      - src: docs/THIRD_PARTY_NOTICES.md
+        dst: THIRD_PARTY_NOTICES.md
+      # The driver as its author signed it, with its license.
+      - src: build/winfsp/*.msi
+        strip_parent: true
+      - src: packaging/windows/WinFsp-License.txt
+        dst: WinFsp-License.txt
+  - id: linux
+    ids: [linux]
+    formats: [tar.gz]
     # scripts/install.sh downloads this exact name, and takes the files out of the folder of the
     # same name that the archive holds.
     name_template: >-
@@ -51,7 +100,8 @@ archives:
         strip_parent: true
 
 nfpms:
-  - formats: [deb, rpm, apk, archlinux]
+  - ids: [linux]
+    formats: [deb, rpm, apk, archlinux]
     file_name_template: >-
       {{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ if eq .Arch "amd64" }}x64{{ else }}{{ .Arch }}{{ end }}
     maintainer: J.-G. Kang <kanggu12@users.noreply.github.com>
@@ -91,7 +141,8 @@ nfpms:
 
 # For x64 and arm64 in one go, pushed with a manifest for both.
 dockers_v2:
-  - dockerfile: .github/Dockerfile
+  - ids: [linux]
+    dockerfile: .github/Dockerfile
     # The licenses, which have to go along with the program.
     extra_files:
       - LICENSE
@@ -127,10 +178,12 @@ dockers_v2:
 
 checksum:
   name_template: "{{ .ProjectName }}-{{ .Version }}-checksums.txt"
-  # The install script too: people pipe it into a shell.
+  # The install scripts too: people pipe them into a shell.
   extra_files:
     - glob: build/installers/linux-installer.sh
       name_template: "{{ .ProjectName }}-{{ .Version }}-linux-installer.sh"
+    - glob: build/installers/windows-installer.ps1
+      name_template: "{{ .ProjectName }}-{{ .Version }}-windows-installer.ps1"
 
 # The release notes are the CHANGELOG.md section that the release workflow passes with
 # --release-notes.
@@ -146,3 +199,5 @@ release:
   extra_files:
     - glob: build/installers/linux-installer.sh
       name_template: "{{ .ProjectName }}-{{ .Version }}-linux-installer.sh"
+    - glob: build/installers/windows-installer.ps1
+      name_template: "{{ .ProjectName }}-{{ .Version }}-windows-installer.ps1"

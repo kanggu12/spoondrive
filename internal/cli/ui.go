@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -61,7 +62,9 @@ func newUI(stdout, stderr *os.File) *ui {
 	}
 	u.many = strings.Contains(os.Getenv("TERM"), "256color") || os.Getenv("COLORTERM") != ""
 	// Windows Terminal says who it is, and WSL hands nothing else on.
-	u.all = os.Getenv("COLORTERM") == "truecolor" || os.Getenv("COLORTERM") == "24bit" || os.Getenv("WT_SESSION") != ""
+	u.all = os.Getenv("COLORTERM") == "truecolor" || os.Getenv("COLORTERM") == "24bit" || os.Getenv("WT_SESSION") != "" || runtime.GOOS == "windows"
+	// Windows takes text as it is, and the fonts of its terminals have the blocks.
+	u.blocks = runtime.GOOS == "windows"
 	// The first of these that is set decides, as in the C library.
 	for _, name := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
 		if v := strings.ToLower(os.Getenv(name)); v != "" {

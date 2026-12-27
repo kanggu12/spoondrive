@@ -12,6 +12,9 @@ import (
 // driverPage is where the driver comes from, for somebody who has the program without the installer.
 const driverPage = "winget install WinFsp.WinFsp"
 
+// driverNotice names whoever made the driver, as its license asks for.
+const driverNotice = "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos\nhttps://github.com/winfsp/winfsp"
+
 // driver is the line of the doctor about what the system has to have.
 func driver() (string, bool, string, string) {
 	const about = "WinFsp"

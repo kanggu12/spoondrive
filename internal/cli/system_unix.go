@@ -13,6 +13,9 @@ import (
 	"github.com/kanggu12/spoondrive/internal/mount"
 )
 
+// driverNotice is for Windows, where the drive needs a driver that is not a part of the system.
+const driverNotice = ""
+
 // driver is the line of the doctor about what the system has to have.
 func driver() (string, bool, string, string) {
 	const about = "FUSE"

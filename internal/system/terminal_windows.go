@@ -2,6 +2,7 @@ package system
 
 import (
 	"os"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -56,4 +57,14 @@ func Space(folder string) (int64, error) {
 	var free uint64
 	err = windows.GetDiskFreeSpaceEx(name, &free, nil, nil)
 	return int64(free), err
+}
+
+var consoleProcesses = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleProcessList")
+
+// Alone says whether the window of the terminal was opened for this program, and closes with it. That is so after a
+// double-click.
+func Alone() bool {
+	var all [2]uint32
+	n, _, _ := consoleProcesses.Call(uintptr(unsafe.Pointer(&all[0])), uintptr(len(all)))
+	return n == 1
 }

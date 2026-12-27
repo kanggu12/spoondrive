@@ -55,3 +55,6 @@ func Space(folder string) (int64, error) {
 	err := syscall.Statfs(folder, &s)
 	return int64(s.Bavail) * int64(s.Bsize), err
 }
+
+// Alone says whether the window of the terminal closes with this program. Here that is up to the terminal.
+func Alone() bool { return false }

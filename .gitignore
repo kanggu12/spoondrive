@@ -1,6 +1,7 @@
 # Built files.
 /dist/
 /build/
+/cmd/*/rsrc_windows_*.syso
 # Local tools and notes that are not part of the project.
 /_work/
 *.swp
