@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -142,9 +143,12 @@ func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 	// Without this Windows says that a file is deleted, and it is still there.
 	m.host.SetCapDeleteAccess(true)
 	failed := make(chan error, 1)
+	share := freeShare()
+	dress(letter, share)
 	go func() {
 		defer close(m.over)
 		defer up.Delete(letter)
+		defer undress(letter)
 		// cgofuse panics when the DLL is not there.
 		defer func() {
 			if r := recover(); r != nil {
@@ -152,6 +156,8 @@ func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 			}
 		}()
 		if !m.host.Mount(letter, []string{
+			// As a drive in the network, Explorer reads no files for their previews, and nothing indexes it.
+			"-o", "VolumePrefix=" + share,
 			"-o", "volname=SharePoint",
 			"-o", "FileSystemName=spoondrive",
 			// Files belong to whoever runs this.
@@ -182,6 +188,46 @@ func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 	}
 	up.Store(letter, l)
 	return m, nil
+}
+
+// server is the name of the computer that the drive seems to be on.
+const server = `\spoondrive\`
+
+// freeShare returns the name under which the drive is in the network of this computer alone. Two people who are signed in at
+// the same time need two.
+func freeShare() string {
+	if _, err := os.Stat(`\` + server + "SharePoint" + `\`); err != nil {
+		return server + "SharePoint"
+	}
+	return server + "SharePoint-" + strconv.Itoa(os.Getpid())
+}
+
+// Where Explorer has the picture of a drive, and its name in the place of that of a computer.
+const (
+	pictures = `Software\Classes\Applications\Explorer.exe\Drives\`
+	labels   = `Software\Microsoft\Windows\CurrentVersion\Explorer\MountPoints2\`
+)
+
+// dress has Explorer show the drive as "SharePoint" with the picture of this program. It works without.
+func dress(letter, share string) {
+	self, err := os.Executable()
+	if err != nil || !strings.EqualFold(filepath.Base(self), "spoondrive.exe") {
+		return
+	}
+	set := func(key, name, value string) {
+		if k, _, err := registry.CreateKey(registry.CURRENT_USER, key, registry.SET_VALUE); err == nil {
+			_ = k.SetStringValue(name, value)
+			k.Close()
+		}
+	}
+	set(pictures+letter[:1]+`\DefaultIcon`, "", `"`+self+`",0`)
+	set(labels+"#"+strings.ReplaceAll(share, `\`, "#"), "_LabelFromReg", "SharePoint")
+}
+
+// undress takes the picture away, so that the next drive with the letter has its own.
+func undress(letter string) {
+	_ = registry.DeleteKey(registry.CURRENT_USER, pictures+letter[:1]+`\DefaultIcon`)
+	_ = registry.DeleteKey(registry.CURRENT_USER, pictures+letter[:1])
 }
 
 // Folder returns the letter with the root of the drive.
@@ -402,9 +448,10 @@ func (l *letters) Getattr(p string, s *fuse.Stat_t, fh uint64) int {
 }
 
 func (l *letters) fill(s *fuse.Stat_t, e drive.Entry) {
-	s.Mode, s.Nlink, s.Size = fuse.S_IFREG|0o644, 1, e.Size
+	// Others on this computer reach the drive under its name in the network, and may not read it.
+	s.Mode, s.Nlink, s.Size = fuse.S_IFREG|0o600, 1, e.Size
 	if e.Folder {
-		s.Mode = fuse.S_IFDIR | 0o755
+		s.Mode = fuse.S_IFDIR | 0o700
 	}
 	s.Blksize, s.Blocks = 4096, (e.Size+511)/512
 	at := e.Modified

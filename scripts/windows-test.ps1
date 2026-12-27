@@ -34,6 +34,21 @@ $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').
 Check 'Windows starts it at the sign-in' ($run -match 'spoondrivew\.exe" keep$') $run
 Check 'one drive runs' (@(Drive).Count -eq 1) (Drive | Out-String)
 
+# How Explorer names it, and that nobody else on this computer reads it.
+$self = (New-Object -ComObject Shell.Application).NameSpace('S:\').Self
+Check 'Explorer calls it SharePoint' ($self.Name -eq 'SharePoint (S:)') "$($self.Name), $($self.Type)"
+Check 'its name in the network leads there too' (Test-Path '\\spoondrive\SharePoint\Finance\Documents\Notes.txt') (Get-PSDrive | Out-String)
+$word = 'Sp00n-' + [Guid]::NewGuid().ToString('N')
+[void](net.exe user somebody $word /add /y)
+$as = [Management.Automation.PSCredential]::new('somebody', (ConvertTo-SecureString $word -AsPlainText -Force))
+$there = Join-Path $env:PUBLIC 'somebody'
+# The first line shows that the other person can read at all.
+$job = "@echo off`r`ntype C:\Windows\win.ini >nul 2>&1 && echo reads > $there.txt`r`ntype \\spoondrive\SharePoint\Finance\Documents\Notes.txt >> $there.txt 2>&1`r`ndir \\spoondrive\SharePoint\Finance >> $there.txt 2>&1`r`n"
+[IO.File]::WriteAllText("$there.cmd", $job)
+Start-Process cmd.exe "/c $there.cmd" -Credential $as -WorkingDirectory C:\ -Wait -WindowStyle Hidden
+$out = if (Test-Path "$there.txt") { Get-Content -Raw "$there.txt" } else { 'it did not run' }
+Check 'another person on this computer cannot read it' ($out -match 'reads' -and $out -notmatch 'Friday|Documents') $out
+
 Stop-Process -Force @(Drive)[0].ProcessId
 Until 'it is back after it was killed' 20 { Reads }
 
@@ -50,7 +65,7 @@ $out = Run login http://127.0.0.1:8900; Check "sign in with a window of the brow
 $out = Run on finance/doc; Check 'the library is on again' (Reads) $out
 $out = Run renew auto; Check 'renew by itself' ($code -eq 0) $out
 [void](curl.exe -fsS http://127.0.0.1:8900/fake/signout)
-$big = 'S:\Finance\Documents\Recording.bin'
+$big = 'S:\Finance\Documents\2026 budget.xlsx'
 $w = [Diagnostics.Stopwatch]::StartNew()
 $got = try { $f = [IO.File]::OpenRead($big); $n = $f.Read([byte[]]::new(100), 0, 100); $f.Close(); $n } catch { "$_" }
 Check "a file that was opened after the sign-in had ended opens, in $([Math]::Round($w.Elapsed.TotalSeconds, 1)) s" ($got -eq 100) "$got`n$(Run log)"
