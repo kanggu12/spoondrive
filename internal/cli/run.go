@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -129,12 +130,27 @@ func (a *app) foreground(words []string) error {
 // beside is how to run the commands while the drive runs in the foreground.
 func beside() string {
 	if _, err := os.Stat("/.dockerenv"); err == nil {
-		// Docker names the host after the container.
-		if name, err := os.Hostname(); err == nil {
+		// Docker names the host after the container, but not one that is in the network of the host.
+		name, err := os.Hostname()
+		if mounts, _ := os.ReadFile("/proc/self/mountinfo"); containerIn(string(mounts)) != "" {
+			name, err = containerIn(string(mounts)), nil
+		}
+		if err == nil {
 			return "docker exec -it " + name + " spoondrive"
 		}
 	}
 	return "spoondrive, in another terminal"
+}
+
+// ownFile is a file that Docker makes for each container, in a folder with the name of it.
+var ownFile = regexp.MustCompile(`/containers/([0-9a-f]{12})[0-9a-f]{52}/hostname `)
+
+// containerIn finds the name of the container that has these mounts, or "".
+func containerIn(mounts string) string {
+	if found := ownFile.FindStringSubmatch(mounts); found != nil {
+		return found[1]
+	}
+	return ""
 }
 
 // mayMean says whether a name can be that of a library, as far as that is known without looking it up.

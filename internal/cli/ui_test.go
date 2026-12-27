@@ -264,3 +264,15 @@ func TestStepsForAnotherComputer(t *testing.T) {
 		}
 	}
 }
+
+// TestTheContainerHasAName reads what Docker mounts into a container.
+func TestTheContainerHasAName(t *testing.T) {
+	id := strings.Repeat("0123456789abcdef", 4)
+	line := "643 632 8:48 /var/lib/docker/containers/" + id + "/hostname /etc/hostname rw,relatime - ext4 /dev/sdd rw\n"
+	if got := containerIn("1 2 0:1 / / rw - overlay overlay rw\n" + line); got != "0123456789ab" {
+		t.Errorf("%q", got)
+	}
+	if got := containerIn("1 2 0:1 / / rw - ext4 /dev/sda rw\n"); got != "" {
+		t.Errorf("%q", got)
+	}
+}

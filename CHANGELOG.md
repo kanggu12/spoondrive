@@ -4,6 +4,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## Unreleased
+
+### Fixed
+
+- In a container with the network of the host, the log names the container in the command that sets it up, and not the
+  host.
+
 ## [0.3.0] - 2026-12-27
 
 From the installation to the first file in one go, and one command to start over.
