@@ -15,6 +15,7 @@ SharePoint on a drive letter: spoondrive runs on Windows, with the same sign-in,
   drive its letter.
 - Files have no limit of size there. Only what a program reads is downloaded, as on Linux.
 - The drive starts when you sign in to Windows, without a window, and comes back after a crash and when it hangs.
+- It goes through the proxy that is in the settings of Windows, also one that comes from a script of your company.
 - "Installed apps" removes it, with the sign-in, the settings and the copies.
 - `spoondrive completion powershell`: Tab completes commands and the names of libraries.
 

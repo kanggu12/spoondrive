@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
-	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -203,7 +201,7 @@ func away(host string, err error) string {
 	case errors.As(err, &refused):
 		return "the certificate that " + name + " answers with is not accepted: " + refused.Err.Error()
 	case errors.As(err, &on) && on.Op == "proxyconnect":
-		return "the proxy " + proxy(host) + " does not answer. It comes from HTTPS_PROXY"
+		return "the proxy " + proxy(host) + " does not answer. It comes from " + sharepoint.ProxySource()
 	case strings.Contains(err.Error(), "Proxy Authentication Required"):
 		return "the proxy " + proxy(host) + " wants a name and a password. They belong into HTTPS_PROXY: http://NAME:PASSWORD@" + proxy(host)
 	case errors.As(err, &lookup):
@@ -217,10 +215,8 @@ func proxy(host string) string {
 	if host == "" {
 		host = "https://sharepoint.com"
 	}
-	if to, err := url.Parse(host); err == nil {
-		if by, err := http.ProxyFromEnvironment(&http.Request{URL: to}); err == nil && by != nil {
-			return by.Host
-		}
+	if by := sharepoint.Proxy(host); by != nil {
+		return by.Host
 	}
 	return "of this computer"
 }

@@ -70,9 +70,10 @@ explains the messages, in the order in which you may meet them.
 
 - **"this computer does not know the certificate"**: a company proxy answers with a certificate of its own, which the
   system does not trust yet. [Behind a company proxy](install.md#behind-a-company-proxy) has the steps.
-- **"the proxy … does not answer"**: the address comes from the variable `HTTPS_PROXY`. Check it, and run
-  `spoondrive down` and `spoondrive up` after a change, because the drive reads it when it starts.
-- **"the proxy … wants a name and a password"**: put them into the variable:
+- **"the proxy … does not answer"**: the message says where the address comes from. If that is the variable
+  `HTTPS_PROXY`, check it, and run `spoondrive down` and `spoondrive up` after a change, because the drive reads it when
+  it starts. If it is the proxy settings of Windows, the browser uses the same ones.
+- **"the proxy … wants a name and a password"**: put them into the variable `HTTPS_PROXY`:
   `http://NAME:PASSWORD@proxy.contoso.com:8080`.
 - **"there is no server …, or this computer has no network"**: check the spelling of the address, then the network.
   `curl -I https://contoso.sharepoint.com` shows whether the server can be reached at all.

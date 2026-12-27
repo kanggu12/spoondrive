@@ -216,11 +216,15 @@ powershell -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/k
 
 ## Behind a company proxy
 
-`spoondrive login` and the drive use the variables `HTTPS_PROXY` and `NO_PROXY` of your shell. The drive reads them when
-it is started, so run `spoondrive down` and `spoondrive up` after you change them.
+On Windows, spoondrive takes the proxy from the settings of Windows, as the browser does: the address that is written
+there, or the script of your company. It notices a change within a minute.
 
-Many company proxies answer with a certificate of their own. The browser trusts it because of a company setting, but the
-system may not, and then spoondrive says `this computer does not know the certificate`. Ask your IT department for the
+On Linux, `spoondrive login` and the drive use the variables `HTTPS_PROXY` and `NO_PROXY` of your shell. The drive reads
+them when it is started, so run `spoondrive down` and `spoondrive up` after you change them. On Windows, these variables
+come before the settings if they are there.
+
+Many company proxies answer with a certificate of their own. On Windows, spoondrive trusts the same ones as the browser.
+On Linux the browser trusts it because of a company setting, but the system may not, and then spoondrive says `this computer does not know the certificate`. Ask your IT department for the
 certificate as a file, and add it to the system:
 
 | System | Copy the file to | Then run |

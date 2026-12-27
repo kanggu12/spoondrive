@@ -35,8 +35,8 @@ nothing has to run before. Most clients take this form, each in a file of its ow
 | VS Code | the form above in `~/.copilot/mcp-config.json`, or in `.mcp.json` of a workspace |
 
 If the client does not find the program, give it the whole path. `command -v spoondrive` prints it, and in PowerShell
-`(Get-Command spoondrive).Source`. Some clients hand on
-only a few environment variables, so behind a proxy, `HTTPS_PROXY` has to be in the settings of the client as well.
+`(Get-Command spoondrive).Source`. Some clients hand on only a few environment variables, so behind a proxy on Linux,
+`HTTPS_PROXY` has to be in the settings of the client as well.
 
 | Where spoondrive runs | Command and arguments for the client |
 |:---|:---|

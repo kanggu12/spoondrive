@@ -98,9 +98,23 @@ type finding struct {
 	at          time.Time
 }
 
+// proxyFunc says for a request which proxy it takes, or nil for none.
+type proxyFunc = func(*http.Request) (*url.URL, error)
+
+// Proxy is the one that leads to a server, or nil.
+func Proxy(host string) *url.URL {
+	to, err := url.Parse(host)
+	if err != nil {
+		return nil
+	}
+	by, _ := newProxy(host)(&http.Request{URL: to})
+	return by
+}
+
 // NewServer makes the way to a server. The version goes into the name it gives the server.
 func NewServer(host string, s *Sessions, version string) *Server {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = newProxy(host)
 	// By default two connections are kept, and every other request would open one of its own.
 	transport.MaxIdleConnsPerHost = atOnce
 	// A server that can be reached answers this in far less. The default waits half a minute.
