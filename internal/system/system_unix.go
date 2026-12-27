@@ -123,8 +123,5 @@ func Unnamed() (*os.File, error) {
 // Remove deletes a file.
 func Remove(path string) error { return os.Remove(path) }
 
-// RemoveAll deletes a folder with all that is in it.
-func RemoveAll(path string) error { return os.RemoveAll(path) }
-
 // Busy says whether a file was refused because somebody has it at this moment. Only Windows does that.
 func Busy(error) bool { return false }

@@ -500,7 +500,7 @@ func Forget(profiles string) error {
 	errs := []error{err}
 	for _, e := range entries {
 		if e.Name() != marker {
-			errs = append(errs, system.RemoveAll(filepath.Join(profiles, e.Name())))
+			errs = append(errs, remove(filepath.Join(profiles, e.Name())))
 		}
 	}
 	// The marker goes last. While anything is left, as when a browser still has a file open, it says
@@ -509,6 +509,16 @@ func Forget(profiles string) error {
 		return err
 	}
 	return os.RemoveAll(profiles)
+}
+
+// remove deletes a profile. On Windows, also as WSL sees it, the helpers of a browser have a file open for a while after
+// it, and nobody can delete that one then.
+func remove(profile string) error {
+	for until := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if err := os.RemoveAll(profile); err == nil || time.Now().After(until) {
+			return err
+		}
+	}
 }
 
 // tail keeps the end of what a program says, for when it fails.

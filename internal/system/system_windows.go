@@ -41,9 +41,7 @@ func TryLock(f *os.File, shared bool) error {
 
 // Replace puts a file in the place of another one, in one step. Windows refuses that while somebody reads the old one,
 // and that never takes long.
-func Replace(from, to string) error {
-	return patient(2*time.Second, func() error { return os.Rename(from, to) })
-}
+func Replace(from, to string) error { return patient(func() error { return os.Rename(from, to) }) }
 
 // Unnamed returns a file that goes when nobody has it open any more.
 func Unnamed() (*os.File, error) {
@@ -61,17 +59,10 @@ func Unnamed() (*os.File, error) {
 }
 
 // Remove deletes a file, also one that somebody reads at this moment.
-func Remove(path string) error {
-	return patient(2*time.Second, func() error { return os.Remove(path) })
-}
+func Remove(path string) error { return patient(func() error { return os.Remove(path) }) }
 
-// RemoveAll deletes a folder with all that is in it. The helpers of a browser have a file open for a while after it.
-func RemoveAll(path string) error {
-	return patient(5*time.Second, func() error { return os.RemoveAll(path) })
-}
-
-func patient(most time.Duration, do func() error) error {
-	for until := time.Now().Add(most); ; time.Sleep(10 * time.Millisecond) {
+func patient(do func() error) error {
+	for until := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		err := do()
 		if !Busy(err) || time.Now().After(until) {
 			return err

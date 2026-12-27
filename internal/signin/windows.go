@@ -67,7 +67,10 @@ func WindowsClipboard() *exec.Cmd {
 // standard input and output, which are all that a program of Windows shares with this Linux.
 // When this Linux program ends, whatever the reason, its pipe does too, and the browser closes.
 // All Linux systems of one person on Windows have the same profile there. A window that one of them has left open after a
-// sign-in closes for the next one, and the browser itself has a file "lockfile" as long as it has the profile.
+// sign-in closes for the next one, and one that is closing, or that has no window, gets the time to end by itself.
+// The browser has a file "lockfile" as long as it has the profile, which a busy computer takes up to 20 seconds to give
+// back after the window has closed. Its helpers get its standard output and can live even longer. So that is not the one
+// of this script, whose end says that the window is over.
 // %[1]s is the path of the browser, and %[2]s its flags with the page. Both are Base64, so that
 // nothing in them is ever read as a part of the script: PowerShell ends a text at typographic
 // quotes too. Without the second line, what it writes last is the state of a progress bar, as XML.
@@ -81,24 +84,32 @@ $profiles = Join-Path $env:LOCALAPPDATA 'spoondrive\browser'
 $mine = Join-Path $profiles ([IO.Path]::GetFileNameWithoutExtension($path))
 $null = New-Item -ItemType Directory -Force $mine
 $null = New-Item -ItemType File -Force (Join-Path $profiles '.spoondrive')
-if (Test-Path -LiteralPath (Join-Path $mine 'lockfile')) {
+$lock = Join-Path $mine 'lockfile'
+if (Test-Path -LiteralPath $lock) {
   foreach ($one in Get-CimInstance Win32_Process -Filter "Name='$([IO.Path]::GetFileName($path))'") {
     if ($one.ExecutablePath -ne $path -or -not "$($one.CommandLine)".Contains($mine) -or $one.CommandLine.Contains('--type=')) { continue }
     $other = Get-Process -Id $one.ProcessId -ErrorAction SilentlyContinue
     if (-not $other) { continue }
-    if ($other.MainWindowTitle -notlike 'You are signed in*') {
-      [Console]::Error.WriteLine('another Linux system on this computer signs in at this moment. Go on in its window, or close it')
-      exit 1
+    $most = 5000
+    if ($other.MainWindowTitle -like 'You are signed in*') { $null = $other.CloseMainWindow(); $most = 25000 }
+    if (-not $other.MainWindowTitle) { $most = 25000 }
+    $end = [DateTime]::Now.AddMilliseconds($most)
+    while ((Test-Path -LiteralPath $lock) -and -not $other.WaitForExit(50)) {
+      if ([DateTime]::Now -gt $end) {
+        [Console]::Error.WriteLine('another sign-in window of spoondrive is open, maybe from another Linux system on this computer. Go on in it, or close it')
+        exit 1
+      }
     }
-    $null = $other.CloseMainWindow()
-    $null = $other.WaitForExit(5000)
   }
 }
 $start = New-Object Diagnostics.ProcessStartInfo
 $start.FileName = $path
 $start.UseShellExecute = $false
+$start.RedirectStandardInput = $true
+$start.RedirectStandardOutput = $true
 $start.Arguments = '"--user-data-dir=' + $mine + '" --remote-debugging-io-pipes=' + $to.GetClientHandleAsString() + ',' + $from.GetClientHandleAsString() + ' ' + $flags
 $browser = [Diagnostics.Process]::Start($start)
+$null = $browser.StandardOutput.BaseStream.CopyToAsync([IO.Stream]::Null)
 $to.DisposeLocalCopyOfClientHandle()
 $from.DisposeLocalCopyOfClientHandle()
 $in = [Console]::OpenStandardInput().CopyToAsync($to)
@@ -106,6 +117,8 @@ $out = $from.CopyToAsync([Console]::OpenStandardOutput())
 $null = [Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]($in, $out))
 $to.Dispose()
 $out.Wait()
+$end = [DateTime]::Now.AddSeconds(5)
+while ((Test-Path -LiteralPath $lock) -and [DateTime]::Now -lt $end -and -not $browser.WaitForExit(50)) { }
 `
 
 // carry opens a window on Windows for a Linux that is a part of it. path is that of the browser.

@@ -34,7 +34,7 @@ func TestWindowForLinux(t *testing.T) {
 	t.Logf("refused after %s", time.Since(began))
 	if none := (*NotStarted)(nil); !errors.As(err, &none) {
 		t.Errorf("beside a sign-in: %v %v", two, err)
-	} else if !strings.HasPrefix(none.Said, "another Linux system") || !strings.Contains(none.Said, "signs in at this moment") {
+	} else if !strings.HasPrefix(none.Said, "another sign-in window") || !strings.HasSuffix(none.Said, "or close it") {
 		t.Errorf("beside a sign-in it says %q", none.Said)
 	}
 	if _, err := one.page(ctx); err != nil {

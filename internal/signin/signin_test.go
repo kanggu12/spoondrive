@@ -51,7 +51,7 @@ func TestSessionsAreThoseOfTheWantedServer(t *testing.T) {
 // TestTheTitle has PowerShell look for the title that the page has.
 func TestTheTitle(t *testing.T) {
 	const title = "You are signed in"
-	if !strings.Contains(goodbyePage, "<title>"+title+"</title>") || !strings.Contains(carrier, "-notlike '"+title+"*'") {
+	if !strings.Contains(goodbyePage, "<title>"+title+"</title>") || !strings.Contains(carrier, "-like '"+title+"*'") {
 		t.Error("the page and the script name different ones")
 	}
 }
