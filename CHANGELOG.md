@@ -142,6 +142,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.4.0]: https://github.com/kanggu12/spoondrive/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/kanggu12/spoondrive/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/kanggu12/spoondrive/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kanggu12/spoondrive/compare/v0.1.1...v0.2.0

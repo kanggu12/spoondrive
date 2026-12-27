@@ -29,7 +29,7 @@
 </p>
 
 <p align="center">
-  <img alt="A recording of a terminal. spoondrive lists its three steps and waits for Enter. A window of Chromium opens, and it says who signed in and lists six libraries in four sites with a number. The numbers 1 and 3 put two of them into the folder SharePoint of the home folder. ls lists the files of Finance/Documents. Then spoondrive alone shows both libraries being read with their speed, and for each open file a bar with the parts that were read, how much of it that is, and the program that reads it." src="docs/assets/demo-dark.webp">
+  <img alt="A recording of a terminal. spoondrive shows its logo, lists its three steps and waits for Enter. A window of Chromium opens, and it says who signed in and lists six libraries in four sites with a number. The numbers 1 and 3 put two of them into the folder SharePoint of the home folder. ls lists the files of Finance/Documents. Then spoondrive alone shows both libraries being read with their speed, and for each open file a bar with the parts that were read, how much of it that is, and the program that reads it." src="docs/assets/demo-dark.webp">
 </p>
 
 spoondrive puts the document libraries of SharePoint Online into a folder on Linux. You sign in once, in a window of
