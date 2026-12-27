@@ -257,6 +257,9 @@ type File struct {
 	entry Entry
 
 	seen *Seen
+	// quiet is a file that is read for its words. Nothing follows from it for the files beside it, and little
+	// for what comes next in it.
+	quiet bool
 
 	// mu guards last, since a system reads ahead with several threads.
 	mu sync.Mutex
@@ -312,14 +315,16 @@ func (f *File) ReadAt(ctx context.Context, buf []byte, off int64) (int, error) {
 	first := !f.begun
 	f.begun = true
 	f.mu.Unlock()
-	if first {
+	if first && !f.quiet {
 		f.drive.step(f.path, false)
 	}
 	n := 0
+	// to is the last block that this is about.
+	to := (off + int64(len(buf)) - 1) / blockSize
 	for n < len(buf) && off < f.entry.Size {
 		index := off / blockSize
 		b := f.drive.blocks.get(f.key(index), true)
-		f.readAhead(index)
+		f.readAhead(index, to)
 		select {
 		case <-b.done:
 		case <-ctx.Done():
@@ -359,17 +364,20 @@ func (f *File) check(b *block) error {
 	return err
 }
 
-// readAhead starts the next blocks when a file is read in order. A file manager that looks at the
-// start of each file for a preview does not set it off.
-func (f *File) readAhead(index int64) {
+// readAhead starts the next blocks when a file is read in order, and those up to to in any case. A file manager
+// that looks at the start of each file for a preview does not set it off.
+func (f *File) readAhead(index, to int64) {
 	f.mu.Lock()
 	inOrder := index == f.last+1 && f.last >= 0
 	f.last = index
 	f.mu.Unlock()
-	if !inOrder {
-		return
+	switch {
+	case inOrder && f.quiet:
+		to = max(to, index+1)
+	case inOrder:
+		to = max(to, index+ahead)
 	}
-	for i := index + 1; i <= index+ahead && i*blockSize < f.entry.Size; i++ {
+	for i := index + 1; i <= min(to, index+ahead) && i*blockSize < f.entry.Size; i++ {
 		f.drive.blocks.expect(f.key(i), f.drive.blocks.room)
 	}
 }

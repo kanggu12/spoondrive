@@ -160,6 +160,16 @@ func (d *Drive) List(ctx context.Context, p string) ([]Entry, error) {
 	return f.entries, nil
 }
 
+// Latest returns what is in a folder now, as far as can be found out: for somebody who asks once and does not come
+// back a moment later for what is newer.
+func (d *Drive) Latest(ctx context.Context, p string) ([]Entry, error) {
+	f, err := d.folder(ctx, p, fresh)
+	if err != nil {
+		return nil, err
+	}
+	return f.entries, nil
+}
+
 // Lookup returns one entry. It comes out of the listing of its folder, so that a program that
 // asks about every file of a folder, as ls -l does, costs one request and not one for each.
 func (d *Drive) Lookup(ctx context.Context, p string) (Entry, error) {

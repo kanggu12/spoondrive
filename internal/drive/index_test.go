@@ -80,12 +80,17 @@ func (w *town) answer(n *int, took time.Duration) error {
 
 func (w *town) tag(i Item) string { return fmt.Sprintf(`"{%d},%d"`, i.ID, w.version[i.ID]) }
 
-func (w *town) List(_ context.Context, folder string) (all []Entry, _ error) {
+func (w *town) List(_ context.Context, folder string) ([]Entry, error) {
 	if err := w.answer(&w.lists, 800*time.Millisecond); err != nil {
 		return nil, err
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.in(folder)
+}
+
+// in returns what is in a folder. mu is held.
+func (w *town) in(folder string) (all []Entry, _ error) {
 	if _, there := w.items[folder]; folder != "" && !there {
 		return nil, ErrNotFound
 	}

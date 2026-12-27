@@ -456,8 +456,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, p string) {
 		}
 		answer(map[string]any{"value": all})
 	case "search/query":
-		if words, at, in := strings.Cut(strings.Trim(r.URL.Query().Get("querytext"), "'"), ` path:"`); in {
-			s.search(r, strings.ReplaceAll(words, "''", "'"), strings.ReplaceAll(strings.TrimSuffix(at, `"`), "''", "'"), answer)
+		if text := strings.Trim(r.URL.Query().Get("querytext"), "'"); strings.Contains(text, `path:"`) {
+			s.search(r, strings.ReplaceAll(text, "''", "'"), answer)
 			return
 		}
 		// Like the real one it sends no more than 500 at once, or fewer when asked for fewer.

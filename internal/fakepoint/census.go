@@ -1,6 +1,7 @@
 package fakepoint
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"path"
@@ -145,42 +146,66 @@ func (s *Server) census(w http.ResponseWriter, r *http.Request, what string, ans
 	answer(next)
 }
 
-// search finds files in a library by words in their names and in what is in them. The lock is held.
-func (s *Server) search(r *http.Request, words, at string, answer func(any)) {
+// kql is the part of a query that is a property with a value in quotes.
+var kql = regexp.MustCompile(`(path|filetype):"([^"]*)"`)
+
+// search finds files by words in their names and in what is in them, in the folders and of the kinds that the
+// query names. The lock is held.
+func (s *Server) search(r *http.Request, query string, answer func(any)) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("rowlimit"))
 	start, _ := strconv.Atoi(r.URL.Query().Get("startrow"))
 	scheme := "http://"
 	if r.TLS != nil {
 		scheme = "https://"
 	}
-	in := strings.TrimPrefix(at, scheme+r.Host)
-	var found []string
-	for p, f := range s.files {
-		text := strings.ToLower(path.Base(p) + "\n" + string(f.Data))
-		if strings.HasPrefix(p, in+"/") && !slices.ContainsFunc(strings.Fields(strings.ToLower(words)), func(w string) bool { return !strings.Contains(text, strings.Trim(w, `"`)) }) {
-			found = append(found, p)
+	in, kinds := []string{}, []string{}
+	for _, m := range kql.FindAllStringSubmatch(query, -1) {
+		if m[1] == "path" {
+			in = append(in, strings.ToLower(strings.TrimPrefix(m[2], scheme+r.Host))+"/")
+		} else {
+			kinds = append(kinds, "."+m[2])
 		}
 	}
-	slices.Sort(found)
+	words := strings.FieldsFunc(strings.ToLower(query[:strings.Index(query, ") ")]), func(r rune) bool { return strings.ContainsRune(` ()"`, r) })
+	type hit struct {
+		path  string
+		times int
+	}
+	var found []hit
+	for p, f := range s.files {
+		text := strings.ToLower(path.Base(p) + "\n" + string(f.Data))
+		lower := strings.ToLower(p)
+		if !slices.ContainsFunc(in, func(at string) bool { return strings.HasPrefix(lower, at) }) ||
+			len(kinds) > 0 && !slices.Contains(kinds, path.Ext(lower)) || slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) }) {
+			continue
+		}
+		times := 0
+		for _, w := range words {
+			times += strings.Count(text, w)
+		}
+		found = append(found, hit{p, times})
+	}
+	slices.SortFunc(found, func(a, b hit) int { return cmp.Or(b.times-a.times, strings.Compare(a.path, b.path)) })
 	total := len(found)
 	found = found[min(start, total):]
 	found = found[:min(limit, 500, len(found))]
 	hits := []any{}
-	for _, p := range found {
-		f := s.files[p]
+	for _, h := range found {
+		f := s.files[h.path]
 		line := ""
 		for l := range strings.Lines(string(f.Data)) {
-			for _, w := range strings.Fields(words) {
-				if i := strings.Index(strings.ToLower(l), strings.ToLower(w)); i >= 0 && line == "" {
-					line = l[:i] + "<c0>" + l[i:i+len(w)] + "</c0>" + strings.TrimSpace(l[i+len(w):]) + "<ddd/>"
+			for _, w := range words {
+				if i := strings.Index(strings.ToLower(l), w); i >= 0 && line == "" {
+					line = l[:i] + "<c0>" + l[i:i+len(w)] + "</c0>" + strings.TrimRight(l[i+len(w):], "\r\n") + "<ddd/>"
 				}
 			}
 		}
 		hits = append(hits, map[string]any{"Cells": []any{
-			map[string]any{"Key": "Path", "Value": scheme + r.Host + p},
+			map[string]any{"Key": "Path", "Value": scheme + r.Host + h.path},
 			map[string]any{"Key": "Size", "Value": strconv.FormatInt(f.Size, 10)},
 			map[string]any{"Key": "LastModifiedTime", "Value": f.Modified.UTC().Format("2006-01-02T15:04:05.0000000Z")},
 			map[string]any{"Key": "HitHighlightedSummary", "Value": line},
+			map[string]any{"Key": "Rank", "Value": strconv.Itoa(h.times)},
 		}})
 	}
 	answer(map[string]any{"PrimaryQueryResult": map[string]any{"RelevantResults": map[string]any{
