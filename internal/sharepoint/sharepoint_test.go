@@ -505,6 +505,26 @@ func TestLooksDoNotWaitForReaders(t *testing.T) {
 	}
 }
 
+// TestSmallFilesPassLongOnes reads a small file while several programs read long ones with long requests.
+func TestSmallFilesPassLongOnes(t *testing.T) {
+	fake, c, _ := start(t)
+	files := c.Files(docs, "/sites/finance")
+	var readers sync.WaitGroup
+	defer readers.Wait()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	fake.Break(fakepoint.Faults{Mute: reading})
+	for range 2 * reading {
+		readers.Go(func() { _, _, _ = files.Read(ctx, "2026 budget.xlsx", 0, 8<<20) })
+	}
+	time.Sleep(200 * time.Millisecond)
+	fake.Break(fakepoint.Faults{})
+	began := time.Now()
+	if _, _, err := files.Read(context.Background(), "2026 budget.xlsx", 0, 1000); err != nil || time.Since(began) > time.Second {
+		t.Errorf("%v after %s", err, time.Since(began))
+	}
+}
+
 func TestRefusalThatPasses(t *testing.T) {
 	fake, c, s := start(t)
 	c.anew = 200 * time.Millisecond

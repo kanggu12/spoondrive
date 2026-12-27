@@ -125,9 +125,44 @@ func TestTableFits(t *testing.T) {
 func TestNamesGiveNoOrders(t *testing.T) {
 	var out strings.Builder
 	u := &ui{out: &out}
-	u.table([]column{{title: "FILE"}}, [][]cell{{{"a\x1b[2Jb\r\n\u009b31mc", ""}}})
-	if got := out.String(); strings.ContainsAny(got, "\x1b\r\u009b") || strings.Count(got, "\n") != 2 {
+	// The last one turns the letters after it around, and shows "exe.doc" for a name that ends in "cod.exe".
+	u.table([]column{{title: "FILE"}}, [][]cell{{{"a\x1b[2Jb\r\n\u009b31mc\u202ecod.exe", ""}}})
+	if got := out.String(); strings.ContainsAny(got, "\x1b\r\u009b\u202e") || strings.Count(got, "\n") != 2 {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestTheWordsOfASearchStandOut(t *testing.T) {
+	a := &app{ui: &ui{out: &strings.Builder{}, colour: true}}
+	words := []string{"travel", "OR", `"summer party"`}
+	got := a.marked("Travel costs for the summer party", words)
+	if want := a.paint(copper, "Travel") + " costs for the " + a.paint(copper, "summer") + " " + a.paint(copper, "party"); got != want {
+		t.Errorf("%q", got)
+	}
+	if a.colour = false; a.marked("Travel", words) != "Travel" {
+		t.Error("a colour where none is wanted")
+	}
+}
+
+func TestWhatFollowsAnOption(t *testing.T) {
+	a := &app{ui: &ui{out: &strings.Builder{}}}
+	for _, c := range []struct{ command, option, typed, want string }{
+		{"find", "--sort", "l", "largest"},
+		{"find", "--count-by", "", "type folder month year"},
+		{"find", "--type", "docx,p", "docx,pptx docx,pdf"},
+		{"find", "--type", "fo", "folder"},
+		{"search", "--type", "fo", ""},
+		{"find", "-n", "", ""},
+		{"find", "--newer", "", ""},
+		{"find", "", "--la", "--larger"},
+	} {
+		before := []string{"budget"}
+		if c.option != "" {
+			before = append(before, c.option)
+		}
+		if got := strings.Join(a.candidates(named(c.command), before, c.typed), " "); got != c.want {
+			t.Errorf("%s %s %s: %q", c.command, c.option, c.typed, got)
+		}
 	}
 }
 
