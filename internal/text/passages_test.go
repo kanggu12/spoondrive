@@ -44,8 +44,25 @@ func TestPassages(t *testing.T) {
 	if found := Passages(text, " ?!", 1500); found != nil {
 		t.Errorf("%v", found)
 	}
+	// Words that are in every line bring nothing by themselves.
+	if found := Passages(text, "budget 예산 building and other things", 6000); len(found) != 2 || !strings.Contains(found[0].Text, "4 million") || !strings.Contains(found[1].Text, "예산안을") {
+		t.Errorf("%d passages: %+v", len(found), found)
+	}
+	// One place that repeats the question does not push out the one with the answer.
+	everyday := strings.Repeat("the weather and the people of the town were fine that day, 날씨가 좋았고 사람들이 모였다.\n", 200)
+	for _, c := range [][3]string{
+		{"개인정보보호위원회 예산", "개인정보보호위원회 개인정보보호위원회는 신고를 받는다.\n", "올해 예산은 4억 원이다.\n"},
+		{"출장비 정산 기한은 언제까지인가요", "자주 묻는 질문: 출장비 정산 기한은 언제까지인가요? 다음 쪽을 보세요.\n", "정산은 다음 달 5일까지 한다.\n"},
+		{"travel cost approval limit for foreign business trips", "Contents: travel cost approval limit for foreign business trips ..... page 12\n", "A limit of 300 euros a night applies abroad.\n"},
+		{"travel budget", "travel travel travel\n", "The budget is 4 million.\n"},
+	} {
+		found := Passages(everyday+c[1]+everyday+c[2]+everyday, c[0], 8000)
+		if !slices.ContainsFunc(found, func(p Passage) bool { return strings.Contains(p.Text, c[2]) }) {
+			t.Errorf("%s: the answer is not among %d passages", c[0], len(found))
+		}
+	}
 	// In the order of the text, and what follows each other in one piece.
-	found := Passages(text, "budget 예산 building", 6000)
+	found := Passages(text, "building", 6000)
 	size := 0
 	for i, p := range found {
 		size += len(p.Text)

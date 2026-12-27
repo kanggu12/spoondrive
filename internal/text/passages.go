@@ -44,6 +44,8 @@ func Passages(text string, words string, most int) []Passage {
 		length   float64
 		has      map[string]float64
 		score    float64
+		// rare is how rare the rarest of its words is.
+		rare float64
 	}
 	var parts []*part
 	in, all := map[string]float64{}, 0.0
@@ -71,12 +73,16 @@ func Passages(text string, words string, most int) []Passage {
 		from = to
 	}
 	const k, b = 1.2, 0.75
-	n := float64(len(parts))
+	n, rarest := float64(len(parts)), 0.0
 	for _, p := range parts {
 		for t, times := range p.has {
 			rare := math.Log(1 + (n-in[t]+0.5)/(in[t]+0.5))
 			p.score += rare * times * (k + 1) / (times + k*(1-b+b*p.length/(all/n)))
+			p.rare = max(p.rare, rare)
 		}
+	}
+	for _, p := range parts {
+		rarest = max(rarest, p.rare)
 	}
 	best := slices.Clone(parts)
 	slices.SortStableFunc(best, func(a, b *part) int {
@@ -90,6 +96,10 @@ func Passages(text string, words string, most int) []Passage {
 	})
 	var chosen []*part
 	for _, p := range best {
+		// One that has only the words of the question that are everywhere, such as "and", is about something else.
+		if p.score > 0 && p.rare < rarest/4 {
+			continue
+		}
 		if p.score == 0 || len(chosen) > 0 && most < p.to-p.from {
 			break
 		}
