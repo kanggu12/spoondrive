@@ -7,6 +7,7 @@
 - [Versions](#versions)
 - [Copies](#copies)
 - [Errors](#errors)
+- [Names, words and search](#names-words-and-search)
 - [The service](#the-service)
 - [Where everything is](#where-everything-is)
 - [Tests](#tests)
@@ -17,6 +18,7 @@
 |:---|:---|
 | `internal/sharepoint` | talks to a server: listings, pieces of files, the search for libraries. It can send `GET` and `PROPFIND`, and nothing else |
 | `internal/drive` | keeps listings, pieces in memory and on disk, and versions. It knows nothing about SharePoint or the system |
+| `internal/text` | takes the words out of documents: Office files, PDFs and plain text, and finds the passages about something |
 | `internal/mount` | shows libraries as folders, with FUSE on Linux and WinFsp on Windows |
 | `internal/signin` | opens the browser window and takes the cookies of the sign-in |
 | `internal/service` | keeps running in the background, and answers the commands |
@@ -97,8 +99,10 @@ spoondrive repeats this one request every minute.
 |:---|:---|
 | A folder | one `PROPFIND` for everything in it. The listing is used for 30 seconds. After that, for up to 10 minutes, it is shown at once while a new one is fetched. An older one is shown only if the server does not answer within 2 seconds |
 | A file | pieces of 2 MB. If a program reads a file in order, the next 3 are fetched ahead. If several programs want the same piece, it is fetched once |
+| A long file from start to end | after 16 MB in order, one request brings 4 pieces, and two such requests are ahead of the program |
 | Many small files | once a program has read 3 files in the order of the folder, the next ones are fetched ahead: 4 at a time, and at most 16 in total. The same goes for folders |
 | Requests at the same time | 6 for each server. 5 of them are for files, so a folder still opens quickly while large files are read |
+| Requests in 5 minutes | at most 2,400 for each server. Microsoft takes 3,000 from one person, and slows down or blocks whoever sends more. The first 1,200 go out as fast as they can, and then 4 each second. Folders go before the contents of files |
 | A pause that the server asks for (429, 503) | all requests to this server wait |
 | A broken connection, or an answer 408, 500, 502 or 504 | the request is repeated, 3 times |
 | A server that sends nothing | the request ends after 60 seconds. A slow connection that still delivers data is not cut off |
@@ -130,6 +134,9 @@ spoondrive 0.1.1, with 8 cores of an AMD Ryzen 9 9950X. All rows except the two 
 one request at a time, the 1,000 small files in the last column would take at least 150 seconds. Fetching ahead brings
 that down to 32.
 
+Since 0.6.0, a long file takes a quarter of the requests, and comes faster. With 330 ms before each answer, as far away
+as SharePoint Online was in our tests, the fake one sent 3 GB in order at 62 to 72 MB/s. Before, it was 24 to 28.
+
 ## Versions
 
 When a file changes on SharePoint, it gets a new inode number, as if it had been replaced on this computer. A program
@@ -145,6 +152,12 @@ program opens is therefore never older than that.
 Each piece is a file in `~/.cache/spoondrive/copies`, with a checksum. A damaged one is fetched again. Copies are
 written after the program has received its data, so a slow disk does not slow down reading. If the disk is full, half of
 the copies are deleted.
+
+When the limit is reached, those that were read only once leave first, in the order in which they came. What was read
+again stays, and so does what is wanted again soon after it left. (The method is S3-FIFO, by Yang and others, 2023.) We
+replayed 90 days of made-up use of a library with 3,600 files, 20 files a day, with a program that reads all documents
+once a week. With 5 GB of copies, 44% of what people opened was still on the disk. It was 38% when the ones used longest
+ago left first, as before 0.6.0. With a program that reads everything every two weeks, it was 37%, and 28% before.
 
 The lists of folders are among them, each with the time at which SharePoint gave it. After a restart, a list that is not
 older than 30 seconds is used as it is, and one of up to 10 minutes is shown at once while a new one is on its way. For an
@@ -178,6 +191,25 @@ specified network name is no longer available." With `EIO`, Windows would speak 
 
 From Linux 6.19 on, the kernel turns errors of files that are already open into `EIO`. `spoondrive log` always has the
 real reason. [Troubleshooting](troubleshooting.md#reading-files) lists the messages that people see.
+
+## Names, words and search
+
+**Names.** `find` and its tools ask an index of all names in a library. SharePoint sends them in one answer, with the
+type, size and date of each: 4,700 of them in 3 to 5 seconds, where a walk through 1,100 folders takes 1,100 requests.
+The index is kept on this disk, and used again while the mark of the library is the same. SharePoint changes this mark
+with every change, and asking for it takes one small request, at most every 30 seconds. An index of 100,000 names takes
+24 MB of memory, is read from the disk in 12 ms, and answers in 4 ms.
+
+**Words.** Office files and PDFs have a table that says where each part is. spoondrive reads this table and then only
+the parts with words in them, through the same pieces and copies as every program. The text is kept beside the copies
+under the version of the file, so a changed file is read anew. If a page has no font in it, it has no text, and a scan
+is given up after 20 such pages.
+
+**Passages.** `--about` cuts the text into paragraphs and ranks them with BM25, the usual formula of search engines.
+Korean, Chinese and Japanese, which are not cut into words by spaces, count by pairs of letters.
+
+**Search.** `search` hands the words to the search of SharePoint, for the libraries that are on, and takes its order.
+This is one request for all libraries of a server.
 
 ## The service
 

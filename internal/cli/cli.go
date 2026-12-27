@@ -146,7 +146,7 @@ func init() {
 			"SharePoint searches what it has read of all files, also in PDFs. Nothing is downloaded. What was saved a few minutes ago may not be in there yet.\n\n  spoondrive search budget 2026\n  spoondrive search '\"exact words\"' --in finance/documents",
 			[]flag{{"in", "PLACE", "only in this library or folder"}, {"type", "TYPES", "only these endings, such as docx,pdf"}, {"n", "COUNT", "show so many, and not the first 50"}, {"offset", "COUNT", "pass over so many"}, asJSON}, (*app).contents},
 		{"Files", "read", "FILE", "print the text of a document",
-			"Of Word, Excel and PowerPoint files, and of all that is text already. Only the parts of the file with text in them are downloaded. FILE is a path as find prints it, or one on this computer.\n\n  spoondrive read 'Finance/Documents/2026 budget.xlsx'\n  spoondrive read Finance/Documents/Plan.docx --about 'dates and costs'",
+			"Of Word, Excel, PowerPoint and PDF files, and of all that is text already. Only the parts of the file with text in them are downloaded. FILE is a path as find prints it, or one on this computer.\n\n  spoondrive read 'Finance/Documents/2026 budget.xlsx'\n  spoondrive read Finance/Documents/Plan.docx --about 'dates and costs'",
 			[]flag{{"about", "WORDS", "only the passages that say the most about these words"}, {"n", "BYTES", "print so much"}, {"offset", "BYTES", "begin there"}, asJSON}, (*app).read},
 		{"Drive", "status", "", "show what is on and what is being read",
 			"PARTS shows a file from its start to its end, filled where it was read.", []flag{asJSON,

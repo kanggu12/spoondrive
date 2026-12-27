@@ -4,6 +4,30 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [0.6.0] - 2026-12-28
+
+Find, search and read files in large libraries, from the terminal and for agents, with a few requests instead of
+thousands.
+
+### Added
+
+- `spoondrive find` finds files by name, type, age and size in all libraries, and counts them by type, folder, month or
+  year. The names of a library come with one request, stay on this disk, and are asked for again only after a change.
+- `spoondrive search` finds files by what is in them, also in PDFs, with the search of SharePoint. Nothing is
+  downloaded.
+- `spoondrive read` prints the text of Word, Excel, PowerPoint and PDF files, and of all that is text already. It
+  downloads only the parts with text in them, and with `--about` it prints only the passages about something.
+- The same for programs: the tools `find_files`, `list_folder`, `count_files`, `search_text` and `read_file`, and
+  `GET /api/files`, `/api/folder`, `/api/count`, `/api/search` and `/api/text`.
+- spoondrive sends no more than 2,400 requests in 5 minutes to a server. Microsoft takes 3,000 from one person, and
+  slows down or blocks whoever sends more. `spoondrive status --json` says how many there were.
+
+### Changed
+
+- A long file that is read from start to end takes a quarter of the requests, and came 2.5 times as fast in our tests.
+- When the copies reach their limit, those that were read only once are deleted first. A program that goes through a
+  whole library no longer pushes out what you open every day.
+
 ## [0.5.2] - 2026-12-27
 
 The sign-in window stays open until you close it, and says what comes next. There is no 0.5.1: its release was stopped

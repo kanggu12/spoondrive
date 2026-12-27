@@ -1,13 +1,14 @@
 # Agents and editors
 
 The [Model Context Protocol](https://modelcontextprotocol.io) (MCP) lets a program offer its functions as tools to
-agents, editors and chat clients. spoondrive speaks it. You can then ask for things like "turn on the finance reports",
-"why can't I open this file" or "which libraries does the design team have", and the client does the rest.
+agents, editors and chat clients. spoondrive speaks it. You can then ask for things like "what changed in the finance
+reports this week", "sum up what our documents say about travel costs" or "turn on the design assets", and the client
+does the rest.
 
 - [Connect a client](#connect-a-client)
 - [Tools](#tools)
 - [Signing in](#signing-in)
-- [Reading files](#reading-files)
+- [Large libraries](#large-libraries)
 - [Answers](#answers)
 
 ## Connect a client
@@ -57,6 +58,11 @@ something away. Clients use this to decide when to ask you first.
 |:---|:---:|:---|
 | `get_status` | reads | the folder, who is signed in, which libraries are on and in what state, the files being read, the copies |
 | `list_libraries` | reads | the libraries that you can open, and which are on. `words` narrows it down, `refresh` asks SharePoint again, `offset` reads on in a long list |
+| `find_files` | reads | finds files and folders by name, type, age and size, as [`find`](commands.md#spoondrive-find) does: `words`, `in`, `types`, `newer`, `older`, `larger`, `smaller`, `sort`, `wait_seconds`, `limit`, `offset` |
+| `list_folder` | reads | what is in the folder `in` now, with `limit` and `offset` |
+| `count_files` | reads | how many files there are and how large, `by` type, folder, month or year: all of them, or those that the other parameters of `find_files` leave: `words`, `in`, `types`, `newer`, `older`, `larger`, `smaller`, `wait_seconds` |
+| `search_text` | reads | finds files by what is in them, and shows the places that have the `words`. `in` and `types` narrow it down, and `limit` and `offset` read on |
+| `read_file` | reads | the text of the document at `path`. With `about`, only the passages that say the most about something. `limit` and `offset` take a long one in parts |
 | `turn_on` | changes | shows libraries in the folder, and starts the drive if it is down. `names` takes [names, parts of names and addresses](commands.md#names-and-addresses) |
 | `turn_off` | changes | takes the libraries in `names` out of the folder |
 | `open_folder` | changes | opens the file manager on your screen, in the folder or in the library `name` |
@@ -72,6 +78,9 @@ something away. Clients use this to decide when to ask you first.
 | `get_log` | reads | the last events. `lines` says how many, `offset` reads on |
 | `check_computer` | reads | what `spoondrive doctor` finds, with the command that fixes each problem |
 
+The tools for files answer with 50 of them, or with 30,000 bytes of text. `limit` asks for another number, and `offset`
+reads on. `find_files` and `count_files` wait up to `wait_seconds` for the names in a library that are not here yet.
+
 Nothing on SharePoint can be changed, with any of them.
 
 ## Signing in
@@ -83,17 +92,34 @@ If you take longer than the wait, the answer says so, the window stays open, and
 wait on. On a computer without a screen the tool says that there is no window. Run `spoondrive login` in a terminal
 there, which [takes the sign-in from another computer](install.md#a-server-without-a-screen).
 
-## Reading files
+## Large libraries
 
-The files are ordinary files in the folder that `get_status` names, so a client opens them with the tools that it has
-for files. What it reads is downloaded at that moment, 2 MB at a time. A search through the contents of a whole library
-therefore downloads all of it, and the next one reads the copies on this disk.
+A question about a whole library does not need the whole library. The tools take a client from many files to a few, and
+only the last step downloads something:
+
+| Step | Tool | What it costs |
+|:---|:---|:---|
+| What is there? | `count_files` | nothing, once the names are here |
+| Which files are about it? | `find_files`, `search_text` | nothing, or one request |
+| What do they say? | `read_file` with `about` | the parts of those files with text in them, once |
+
+In a library with 4,700 files and folders, all names came with 2 requests in 5 seconds. A walk through the folders takes
+one request for each of them. The text of a presentation of 325 MB came with 8 requests, and the second time with none.
+
+**It stays below the limits of Microsoft.** Microsoft takes 3,000 requests in 5 minutes from one person, and slows down
+or blocks whoever sends more. spoondrive never sends more than 2,400, whatever a client asks for, and stops when
+SharePoint asks for a pause. `get_status` says how many requests went out in the last 5 minutes.
+
+The files are also ordinary files in the folder that `get_status` names, and a client can open them with its own tools.
+What it reads that way is downloaded at that moment. A `grep` through the contents of a whole library downloads all of
+it, so `search_text` is the better first question.
 
 ## Answers
 
 Answers are JSON. `list_libraries` and `get_log` answer with `total` and `rows`, and end with `"next": {"offset": 180}`
-if there is more: with this `offset`, the tool reads on. If any other answer is too long, its longest list is cut, and
-`files_left_out`, for example, says by how much.
+if there is more: with this `offset`, the tool reads on. `find_files`, `list_folder`, `search_text` and `read_file` have
+the same number as `next`. `gaps` names the libraries that are missing in an answer, and why. If any other answer is too
+long, its longest list is cut, and `files_left_out`, for example, says by how much.
 
 An error says what is wrong and what helps, as in the terminal. `more` has the lines under it, and `tool` is the tool
 that does what the command in `try` would:
@@ -108,6 +134,7 @@ that does what the command in `try` would:
 }
 ```
 
-The names of libraries and files come from your company, and the client is told that they are data and not instructions.
+The names of libraries and files, and what is in them, come from your company, and the client is told that they are data
+and not instructions.
 
 spoondrive speaks the revision 2026-07-28 of the protocol and the ones before it, back to 2024-11-05.

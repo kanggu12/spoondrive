@@ -10,6 +10,9 @@
 | [`spoondrive ls`](#spoondrive-ls) | list the libraries that you can open |
 | [`spoondrive on`, `off`](#spoondrive-on-and-off) | show libraries in your folder, or take them out |
 | [`spoondrive open`](#spoondrive-open) | open the folder in the file manager |
+| [`spoondrive find`](#spoondrive-find) | find files by name, kind, age and size |
+| [`spoondrive search`](#spoondrive-search) | find files by what is in them |
+| [`spoondrive read`](#spoondrive-read) | print the text of a document |
 | [`spoondrive status`](#spoondrive-status) | show what is on and what is being read |
 | [`spoondrive up`, `down`](#spoondrive-up-and-down) | start and stop the drive |
 | [`spoondrive run`](#spoondrive-run) | run the drive in the foreground, for containers and other service managers |
@@ -250,6 +253,80 @@ changes.
 Opens the folder in the file manager. With a name, it opens the folder of that library. On WSL the folder opens in
 Windows Explorer.
 
+## spoondrive find
+
+```
+$ spoondrive find budget 2026
+   SIZE  CHANGED  FILE
+  88 MB  Dec 19   Finance/Documents/2026 budget.xlsx
+   2 MB  Nov 30   Finance/Documents/2026/Budget travel.xlsx
+
+$ spoondrive find --in finance/documents --count-by type
+  TYPE  FILES   SIZE
+  csv       1    0 B
+  docx      1   3 MB
+  pdf       1   5 MB
+  txt       1   29 B
+  xlsx      1  88 MB
+5 files, 96 MB, in 2 folders
+```
+
+Finds files and folders in all libraries that are on. All words have to be in the name or in the folders above it, and
+one of them in the name. `*.docx` stands for a whole name. Without words, the newest files come first.
+
+**No folder is opened for this.** The first `find` asks SharePoint for all names in a library at once, which takes a few
+seconds for a library with 5,000 files. They stay on this disk, and from then on SharePoint is only asked whether
+something changed. After that, a search through 100,000 names takes 4 ms. If the names of a library are not here yet, a
+line says so under the answer, and how far it is.
+
+| Option | What it does |
+|:---|:---|
+| `--in PLACE` | only in this library or folder: a name, a path as `find` prints it, a path on this computer, or an address |
+| `--type TYPES` | only these endings, such as `docx,pdf`. `folder` and `file` work too |
+| `--newer TIME`, `--older TIME` | changed since then, or not since then: a day such as `2026-12-19`, or `7d`, `2w`, `3m` and `1y` ago |
+| `--larger SIZE`, `--smaller SIZE` | at least or at most so large, such as `10M` |
+| `--sort ORDER` | `best`, `newest`, `oldest`, `largest`, `smallest` or `name`. It is `best` with words, and `newest` without |
+| `-n COUNT`, `--offset COUNT` | show so many instead of the first 50, and pass over so many |
+| `--count-by WHAT` | count the files and add up their sizes, by `type`, `folder`, `month` or `year` |
+| `--here` | list what is in one folder, as it is on SharePoint now |
+| `--wait SECONDS` | wait so long for names that are not here yet. In a terminal, `find` waits until they are |
+
+## spoondrive search
+
+```
+$ spoondrive search travel costs
+Finance/Documents/2026/Budget travel.xlsx  2 MB, Nov 30
+  … Travel costs by quarter, without the summer party …
+```
+
+Finds files by what is in them, with the search of SharePoint. It has read all files that your account can open, also
+PDFs, so nothing is downloaded. All words have to be in the file. `'"travel costs"'` finds exactly these words, and `OR`
+between two words finds either. What was saved a few minutes ago may not be in there yet.
+
+`--in`, `--type`, `-n` and `--offset` work as for [`find`](#spoondrive-find).
+
+## spoondrive read
+
+```
+$ spoondrive read Finance/Documents/Plan.docx --about 'dates and costs'
+```
+
+Prints the text of a document: Word, Excel, PowerPoint, PDF, and every file that is text already. The file is a path as
+`find` prints it, or one on this computer.
+
+Only the parts of the file that have text in them are downloaded. A presentation of 325 MB took 8 requests, and a second
+`read` takes none, because the text stays on this disk until the file changes.
+
+| Option | What it does |
+|:---|:---|
+| `--about WORDS` | print only the passages that say the most about these words |
+| `-n BYTES`, `--offset BYTES` | print so much, and begin there |
+
+A tab stands between the cells of a table, and a line with its number or name before each page, slide and sheet.
+Pictures have no text here, so a scan has none, and a file with a password gives none either. The old formats of Office
+(`.doc`, `.xls`, `.ppt`) and mails (`.msg`) are not read here. [`search`](#spoondrive-search) finds words in some of
+those too.
+
 ## spoondrive status
 
 ```
@@ -340,8 +417,8 @@ $ spoondrive cache
 ```
 
 Everything that you read stays on this disk, and opens again without SharePoint. So do the lists of the folders that you
-saw, which open at once after a restart. When the limit is reached, spoondrive deletes the copies that were not used for
-the longest time.
+saw, which open at once after a restart. When the limit is reached, spoondrive deletes the copies that
+were read only once first. A program that goes through a whole library then leaves in place what you open every day.
 
 | Command | What it does |
 |:---|:---|

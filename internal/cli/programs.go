@@ -141,7 +141,7 @@ func init() {
 			}
 			return append(words, "--offset", strconv.Itoa(g.Number("offset", 0)), "-n", strconv.Itoa(cmp.Or(g.Number("limit", 0), most)), "--", g.Text("path"))
 		}, Tool: mcp.Tool{Name: "read_file", Title: "Read a document", Reads: true, Outside: true,
-			About: "Returns the text of a document: Word, Excel, PowerPoint, and all that is text already. Only the parts with text in them are downloaded, and kept on this disk. With about, it returns only the passages that say the most about something, which is enough for most questions about a long document.",
+			About: "Returns the text of a document: Word, Excel, PowerPoint, PDF, and all that is text already. Only the parts with text in them are downloaded, and kept on this disk. With about, it returns only the passages that say the most about something, which is enough for most questions about a long document.",
 			Takes: []mcp.Param{{Name: "path", Kind: mcp.Text, Needs: true, What: "the file, as a path from another answer"},
 				{Name: "about", Kind: mcp.Text, What: "words; only the passages that say the most about them come back"},
 				{Name: "limit", Kind: mcp.Number, What: "at most so many bytes of text; 30000 if left out, and 8000 with about"},

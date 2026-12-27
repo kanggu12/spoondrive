@@ -37,6 +37,9 @@ The answer goes to standard output, in one piece and with nothing else. All comm
 | `on`, `off` | the libraries that were turned on or off, with the `folder` of each |
 | `status`, `up` | [the status](#the-status) |
 | `down` | `running`, which is `false` |
+| `find`, `find --here`, `search` | [the files](#files) |
+| `find --count-by` | the number of `files` and `folders`, their `bytes`, and the `groups`, each with `name`, `files` and `bytes` |
+| `read` | [the text](#files) |
 | `open`, `folder` | the path of the `folder` |
 | `cache`, `cache size` | the `folder` of the copies, how many `bytes` they have, and their `limit` |
 | `cache clear` | how many `bytes` were deleted |
@@ -63,7 +66,9 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
       "host": "https://contoso.sharepoint.com",
       "name": "Minji Kim",
       "email": "minji@contoso.com",
-      "state": "ok"
+      "state": "ok",
+      "requests": 212,
+      "requests_allowed": 2400
     }
   ],
   "libraries": [
@@ -103,12 +108,44 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 | Field | What it is |
 |:---|:---|
 | `state` of an account | `ok`, `signed out`, `offline`, `waiting` or `checking`. While it is `waiting`, `wait` has the seconds that are left |
+| `requests` | how many requests went to this server in the last 5 minutes, and `requests_allowed` how many spoondrive lets through in that time. Microsoft takes 3,000 |
 | `state` of a library | `on`, `reading` or `down`, or the state of its account if that is not `ok`: [what they mean](commands.md#spoondrive-status) |
 | `pace` | the `speed` in bytes per second, and how many bytes came from the server and from this disk since the start |
 | `parts` | a 1 or a 0 for each 2 MB of the file, in order: was it read? |
 | `have`, `received` | how many bytes of the file were read, and how many of them came from the server |
 | `renew` | what happens when a sign-in ends: [`auto`, `ask` or `off`](commands.md#spoondrive-renew) |
 | `missing` | the libraries that `spoondrive run` was started with and that are not on yet |
+
+### Files
+
+```
+$ spoondrive find budget --json -n 1
+{
+  "folder": "/home/minji/SharePoint",
+  "total": 2,
+  "files": [
+    {
+      "path": "Finance/Documents/2026 budget.xlsx",
+      "type": "xlsx",
+      "size": 92274688,
+      "modified": "2026-12-19T14:02:00Z"
+    }
+  ],
+  "next": 1
+}
+```
+
+| Field | What it is |
+|:---|:---|
+| `folder` | where the libraries are on this computer. A `path` goes on from there, and every command takes it as it is |
+| `total` | how many there are. `next` is the `offset` for the ones after these, if there are more |
+| `type` | the ending of the name in small letters, or `folder`. An empty file has no `size` |
+| `summary` | with `search`, the places in the file that have the words |
+| `gaps` | the libraries that are missing in the answer, or that may have changed since: `library` and `why`. `as_of` says how old their names are, and `done` and `of` how many of them are here while they arrive |
+
+`read` answers with the file and its `text`. `length` is how many bytes of text there are in all, and `next` the
+`offset` where this answer ended. With `--about` there are `passages` instead, each with its `offset` and `text`. `cut`
+is `true` for a document with more than 8 MB of text, which ends there.
 
 ### Errors
 
@@ -163,6 +200,11 @@ curl.exe --unix-socket $socket http://localhost/api/status
 |:---|:---|:---|
 | `GET /api/status` | | [the status](#the-status), without asking SharePoint |
 | `GET /api/libraries` | `words`, `refresh` | the libraries that you can open |
+| `GET /api/files` | `words`, `in`, `types`, `newer`, `older`, `larger`, `smaller`, `sort`, `limit`, `offset`, `wait_seconds` | [files](#files) by name, type, age and size, as with [`find`](commands.md#spoondrive-find) |
+| `GET /api/folder` | `in`, `limit`, `offset` | what is in a folder now |
+| `GET /api/count` | `by`, `words`, `in`, `types`, `newer`, `older`, `larger`, `smaller`, `wait_seconds` | how many files there are and how large, by `type`, `folder`, `month` or `year` |
+| `GET /api/search` | `words`, `in`, `types`, `limit`, `offset` | files by what is in them |
+| `GET /api/text` | `path`, `about`, `limit`, `offset` | the text of a document |
 | `POST /api/on` | `names` | show libraries in the folder |
 | `POST /api/off` | `names` | take libraries out |
 | `PUT /api/copies` | `size` | limit the copies, such as `10G` |

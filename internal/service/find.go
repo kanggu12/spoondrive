@@ -239,18 +239,20 @@ func (s *service) targets(place string) ([]target, error) {
 // below returns what of a path comes after a folder. SharePoint knows no difference between large and small
 // letters, and neither do people.
 func below(p, folder string) (rest string, in bool) {
-	n := len(folder)
-	if len(p) < n || drive.Fold(p[:n]) != drive.Fold(folder) {
-		// An accent can take more room in the one than in the other.
-		if p, folder = drive.Fold(p), drive.Fold(folder); len(p) < len(folder) || p[:len(folder)] != folder {
-			return "", false
+	// By the number of names and not of bytes: an accent can take more room in the one than in the other.
+	n := 0
+	for left := strings.Count(folder, "/"); n < len(p); n++ {
+		if p[n] == '/' {
+			if left == 0 {
+				break
+			}
+			left--
 		}
-		n = len(folder)
 	}
-	if rest = p[n:]; rest != "" && rest[0] != '/' {
+	if drive.Fold(p[:n]) != drive.Fold(folder) {
 		return "", false
 	}
-	return strings.Trim(rest, "/"), true
+	return strings.Trim(p[n:], "/"), true
 }
 
 // indexed is a target with its index.
@@ -665,8 +667,12 @@ func (s *service) search(ctx context.Context, q question) (Files, error) {
 	}
 	each.Wait()
 	out := Files{Folder: s.folder.Folder(), Offset: q.offset, Files: []File{}}
-	var results []sharepoint.Result
-	of := map[string][]target{}
+	// Two servers can have the same paths.
+	type result struct {
+		sharepoint.Result
+		host string
+	}
+	var results []result
 	failed := 0
 	for _, p := range parts {
 		if p.err != nil {
@@ -678,25 +684,28 @@ func (s *service) search(ctx context.Context, q question) (Files, error) {
 			continue
 		}
 		out.Total += p.total
-		results = append(results, p.found...)
-		of[p.host] = append(of[p.host], p.of...)
+		for _, r := range p.found {
+			results = append(results, result{r, p.host})
+		}
 	}
 	if failed == len(parts) {
 		return Files{}, err
 	}
 	if len(parts) > 1 {
-		slices.SortStableFunc(results, func(a, b sharepoint.Result) int { return cmp.Compare(b.Rank, a.Rank) })
+		slices.SortStableFunc(results, func(a, b result) int { return cmp.Compare(b.Rank, a.Rank) })
 		results = results[min(q.offset, len(results)):]
 	}
-	for _, r := range results[:min(q.max, len(results))] {
+	results = results[:min(q.max, len(results))]
+	for _, r := range results {
 		for _, t := range all {
-			if rest, in := below(r.Path, t.Root); in && rest != "" {
+			if rest, in := below(r.Path, t.Root); in && rest != "" && t.Host == r.host {
 				out.Files = append(out.Files, File{Path: t.name(rest), Type: drive.Entry{Name: path.Base(rest)}.Kind(), Size: r.Size, Modified: r.Modified, Summary: r.Summary})
 				break
 			}
 		}
 	}
-	if end := q.offset + len(out.Files); end < out.Total && len(out.Files) > 0 {
+	// It goes on behind those of the server, also when one of them was left out here.
+	if end := q.offset + len(results); end < out.Total && len(results) > 0 {
 		out.Next = end
 	}
 	return out, nil

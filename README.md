@@ -76,6 +76,9 @@ spoondrive                   # what is on, and what is being read right now
 spoondrive ls                # the libraries that you can open
 spoondrive on 'https://…'    # turn one on by its address or a sharing link
 spoondrive off finance/doc   # take it out of the folder
+spoondrive find budget 2026  # files by name, in all of it, without opening a folder
+spoondrive search 'travel'   # files by what is in them, also PDFs
+spoondrive read FILE         # the text of a document, without its pictures
 spoondrive folder T:         # another letter on Windows, or another folder on Linux
 spoondrive doctor            # find out why something does not work
 spoondrive help              # all commands. man spoondrive has every detail
@@ -91,6 +94,10 @@ spoondrive reset             # start over, as after the installation
 - **Downloads only what is read**, in pieces of 2 MB, from files of any size. They stay on this disk, up to 5 GB unless
   you change it, and open again without the network.
 - **Remembers the folders that you saw.** They open at once after a restart, and also without a network.
+- **Finds files in large libraries.** `spoondrive find` goes through 100,000 names in 4 ms, `search` finds files by what
+  is in them, and `read` prints the text of Office files and PDFs. None of them downloads more than it needs.
+- **Stays below the limits of Microsoft.** It never sends more than 2,400 requests in 5 minutes, whatever your programs
+  do. Microsoft takes 3,000 from one person before it slows them down.
 - **Fetches ahead.** `grep -r`, `find` and `cp -r` open thousands of small files one after another. spoondrive sees the
   order and has the next ones ready.
 - **Renews your sign-in.** When it ends while you work, the browser signs in again without a window. If Microsoft wants
@@ -100,8 +107,9 @@ spoondrive reset             # start over, as after the installation
 - **Never mixes two versions.** When someone saves a file while you read it, the read ends with an error instead of
   returning half of each.
 - **Shows what is going on.** For each open file: which parts were read, how fast, and by which program.
-- **Works for agents and scripts too.** An [MCP server](docs/mcp.md) with a tool for everything above, JSON from every
-  command, and [HTTP on a Unix socket](docs/api.md). An agent can ask you to sign in, and never sees the sign-in.
+- **Works for agents and scripts too.** An agent can answer a question about a whole library with a few requests,
+  through an [MCP server](docs/mcp.md) with a tool for everything above. Scripts have JSON from every command, and [HTTP
+  on a Unix socket](docs/api.md). An agent can ask you to sign in, and never sees the sign-in.
 - **Comes back by itself.** The drive starts when you sign in to the computer, and again after a crash or when it hangs.
 - **Fits servers and clusters.** `spoondrive run` works without systemd, and the Helm chart gives the libraries to pods
   as a volume.
@@ -116,9 +124,10 @@ spoondrive reset             # start over, as after the installation
 </p>
 
 The same program is the command that you type and a small service that runs as you. The service mounts the folder with
-FUSE, or the drive with [WinFsp](https://github.com/winfsp/winfsp), and talks to SharePoint over WebDAV, with the session
-of your sign-in: one request for a folder when it is opened, and one for each 2 MB of a file as it is read. No more than
-6 requests run at a time, and when SharePoint asks for a pause, all of them wait.
+FUSE, or the drive with [WinFsp](https://github.com/winfsp/winfsp), and talks to SharePoint over WebDAV, with the
+session of your sign-in: one request for a folder when it is opened, and one for each 2 MB of a file as it is read, or
+for each 8 MB of a long one. No more than 6 requests run at a time, and when SharePoint asks for a pause, all of them
+wait.
 
 The browser hands the session over through a pipe between the two programs, so no port is opened. It is kept in a file
 that only you can read, and `spoondrive logout` deletes it together with the copies.

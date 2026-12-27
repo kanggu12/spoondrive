@@ -121,7 +121,7 @@ func TestFindAndRead(t *testing.T) {
 	p.want(1, "nothing in it is about", "read", "Finance/Documents/Quarter 3/Plan.docx", "--about", "elephants")
 	p.want(1, "is a folder", "read", "Finance/Documents/Quarter 3")
 	p.want(1, `there is no "Quarter 3/No.docx"`, "read", "Finance/Documents/Quarter 3/No.docx")
-	p.want(1, "its text cannot be taken out", "read", "Finance/Documents/Quarter 3/보고서 최종.pdf")
+	p.want(1, "the file is damaged", "read", "Finance/Documents/Quarter 3/보고서 최종.pdf")
 	p.want(1, "The file itself is "+p.file("Finance/Documents/Quarter 3/보고서 최종.pdf"), "read", "Finance/Documents/Quarter 3/보고서 최종.pdf")
 	p.want(2, "read needs a file", "read")
 	var text service.Text
