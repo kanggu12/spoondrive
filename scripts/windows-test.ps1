@@ -58,6 +58,25 @@ $hung = @(Drive)[0].ProcessId
 [void][Test.Native]::NtSuspendProcess((Get-Process -Id $hung).Handle)
 Until 'it is back after it hung' 110 { $now = @(Drive); $now.Count -eq 1 -and $now[0].ProcessId -ne $hung -and (Reads) }
 
+# Taken down while it hangs it stays down, and two who start it at the same time both have it.
+[void][Test.Native]::NtSuspendProcess((Get-Process -Id @(Drive)[0].ProcessId).Handle)
+$out = Run down --now; Check 'one that hangs is taken down' ($code -eq 0) $out
+Start-Sleep 6
+Check 'and stays down' (-not (Test-Path 'S:\') -and @(Get-Process spoondrive* -ErrorAction SilentlyContinue).Count -eq 0) (Run log)
+$two = @(1..2 | ForEach-Object { $p = Start-Process $s up -PassThru -WindowStyle Hidden -RedirectStandardError "$env:PUBLIC\up$_.txt"; [void]$p.Handle; $p })
+$two | Wait-Process -Timeout 60
+Check 'two start it at the same time' (@($two | Where-Object ExitCode -ne 0).Count -eq 0 -and @(Drive).Count -eq 1 -and (Reads)) "$(Get-Content "$env:PUBLIC\up?.txt")`n$(Run log)"
+
+# In a terminal of an administrator it says why Explorer would not see the drive, and starts none.
+[void](net.exe localgroup administrators somebody /add)
+$install = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("`$ProgressPreference = 'SilentlyContinue'; $Update"))
+[IO.File]::WriteAllText("$there-up.cmd", "@echo off`r`ncd /d `"$PWD`"`r`n`"$s`" up > $there-up.txt 2>&1`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $install >> $there-up.txt 2>&1`r`n")
+[IO.File]::WriteAllText("$there.cmd", "@powershell.exe -NoProfile -Command `"Start-Process cmd.exe '/c $there-up.cmd' -Verb RunAs -Wait -WindowStyle Hidden`"`r`n")
+Start-Process cmd.exe "/c $there.cmd" -Credential $as -WorkingDirectory C:\ -Wait -WindowStyle Hidden
+$out = if (Test-Path "$there-up.txt") { Get-Content -Raw "$there-up.txt" } else { 'it did not run' }
+Check 'an administrator is told about Explorer' ($out -match 'this terminal runs as an administrator') $out
+if ($Update) { Check 'and installs nothing' ($out -match 'this window runs as an\s+administrator' -and $out -notmatch 'Downloading') $out }
+
 # The sign-in ends, and the browser signs in again without a window, as it knows the person.
 $out = Run logout; Check 'sign out' ($code -eq 0) $out
 $w = [Diagnostics.Stopwatch]::StartNew()
@@ -70,7 +89,7 @@ $w = [Diagnostics.Stopwatch]::StartNew()
 $got = try { $f = [IO.File]::OpenRead($big); $n = $f.Read([byte[]]::new(100), 0, 100); $f.Close(); $n } catch { "$_" }
 Check "a file that was opened after the sign-in had ended opens, in $([Math]::Round($w.Elapsed.TotalSeconds, 1)) s" ($got -eq 100) "$got`n$(Run log)"
 # The file does not wait for the browser to close.
-Until 'no browser is left' 10 { -not (Get-CimInstance Win32_Process | Where-Object CommandLine -match 'spoondrive\\browser') }
+Until 'no browser is left' 10 { -not (Get-CimInstance Win32_Process | Where-Object CommandLine -match 'spoondrive\\profile') }
 
 if ($Update) {
   $before = @(Drive)[0].ProcessId
@@ -83,14 +102,16 @@ if ($Update) {
 }
 
 # What people read when a sign-in has ended and nothing renews it, and when they try to change something.
+# In Windows PowerShell, what a command writes to the other output would end this.
+function Cmd([string]$line) { $ErrorActionPreference = 'Continue'; cmd.exe /c $line 2>&1 | Out-String }
 $out = Run renew off
 [void](curl.exe -fsS http://127.0.0.1:8900/fake/signout)
 $quarter = 'S:\Finance\Documents\Quarter 3\[draft] plan #2 100%.docx'
-$out = cmd.exe /c "type `"$quarter`" >nul" 2>&1 | Out-String
+$out = Cmd "type `"$quarter`" >nul"
 Check "a file after the sign-in has ended: $($out.Trim())" ($out -match 'remote system is not available') $out
-$out = cmd.exe /c 'del S:\Finance\Documents\Notes.txt' 2>&1 | Out-String
+$out = Cmd 'del S:\Finance\Documents\Notes.txt'
 Check "deleting: $($out.Trim())" ($out -match 'Access is denied' -and (Test-Path $notes)) $out
-$out = cmd.exe /c 'copy C:\Windows\win.ini S:\Finance\Documents\' 2>&1 | Out-String
+$out = Cmd 'copy C:\Windows\win.ini S:\Finance\Documents\'
 Check "copying there: $($out.Trim())" ($out -match 'Access is denied') $out
 $out = curl.exe -sS --unix-socket (Run status --json | ConvertFrom-Json).socket http://localhost/api/status 2>&1 | Out-String
 Check 'a program asks through the socket' ($out -match '"signed') $out
@@ -127,11 +148,16 @@ if ($Update) {
   $out = Run on finance/doc; Check 'on before it is removed' (Reads) $out
   $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\spoondrive'
   $run = (Get-ItemProperty $entry).UninstallString
-  $out = 'no' | cmd.exe /c $run 2>&1 | Out-String
+  # An agent that has it running does not keep it on the computer.
+  $agent = New-Object Diagnostics.ProcessStartInfo $s, 'mcp'
+  $agent.UseShellExecute = $false; $agent.RedirectStandardInput = $true; $agent.RedirectStandardOutput = $true
+  $agent = [Diagnostics.Process]::Start($agent)
+  $out = & { $ErrorActionPreference = 'Continue'; 'no' | cmd.exe /c $run 2>&1 | Out-String }
   Check 'it is removed' ($out -match 'is removed') $out
   $left = @(foreach ($p in $Bin, "$env:LOCALAPPDATA\spoondrive", $entry, 'S:\', "$([Environment]::GetFolderPath('Programs'))\spoondrive.lnk", 'HKCU:\Software\Classes\AppUserModelId\spoondrive') { if (Test-Path $p) { $p; Get-ChildItem -Recurse -Force $p -ErrorAction SilentlyContinue | Select-Object -First 20 | ForEach-Object FullName } })
   if ([Environment]::GetEnvironmentVariable('Path', 'User') -match 'spoondrive') { $left += 'Path' }
   if (Get-Process spoondrive* -ErrorAction SilentlyContinue) { $left += 'a process' }
+  $left += @(Get-ChildItem $env:TEMP -Filter 'spoondrive*' | ForEach-Object FullName)
   Check 'nothing is left' ($left.Count -eq 0) ($left -join "`n")
 }
 Stop-Process $sharepoint.Id

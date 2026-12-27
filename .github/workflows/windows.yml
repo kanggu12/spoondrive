@@ -2,7 +2,7 @@ name: Windows
 
 on:
   push:
-    branches: [main, windows]
+    branches: [main]
   pull_request:
   workflow_dispatch:
   # The checks of a release, see release.yml.
