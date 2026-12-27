@@ -139,8 +139,8 @@ Docker reports the container as healthy when the drive is signed in and all of i
 | `docker exec spoondrive spoondrive status` | what is being read |
 | `docker exec spoondrive spoondrive status --ready` | why the container is not healthy |
 
-Agents reach the drive in the container with `docker exec -i spoondrive spoondrive mcp`:
-[Agents and editors](mcp.md#connect-a-client).
+[Agents](mcp.md#connect-a-client) reach the drive with `docker exec -i spoondrive spoondrive mcp`. The paths in the
+answers are those in the container: `/mnt/SharePoint` is `/srv/spoondrive/SharePoint` on the host.
 
 ## Kubernetes
 
