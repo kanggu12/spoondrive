@@ -22,10 +22,13 @@ sleep 1
 # The first call does not wait for the person, and the second does.
 mkdir bin
 ln -s "$SPOONDRIVE_TEST_BROWSER" bin/chromium
+# A client may hand on nothing about the screen, and systemd knows it.
+printf '#!/bin/sh\n[ "$2" = show-environment ] && echo DISPLAY=:9\n' > bin/systemctl
+chmod +x bin/systemctl
 sign_in() {
   printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"sign_in","arguments":{"address":"http://127.0.0.1:8900","wait_seconds":%s}}}\n' "$1" "$2"
 }
-{ sign_in 1 0; sleep 1; sign_in 2 60; } | DISPLAY=:9 PATH="$PWD/bin:$PATH" ./spoondrive mcp >said
+{ sign_in 1 0; sleep 1; sign_in 2 60; } | PATH="$PWD/bin:$PATH" ./spoondrive mcp >said
 grep '"id":1' said | grep -q waiting
 grep '"id":2' said | grep -q minji@
 ./spoondrive status --json | grep -q '"state": "ok"'

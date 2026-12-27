@@ -125,7 +125,7 @@ func (a *app) quietly(ctx context.Context, command string, words []string) (any,
 	if p.told {
 		return q.answer, q.notes, nil
 	}
-	p.answer = q.answer
+	p.answer, p.notes = q.answer, q.notes
 	return nil, nil, &p
 }
 
@@ -183,13 +183,8 @@ func (a *app) routes(m *http.ServeMux) {
 
 // parameters reads what a request gives: in the query, or for POST and PUT also as a form.
 func parameters(o operation, r *http.Request) (mcp.Given, error) {
-	if err := r.ParseForm(); err != nil {
+	if err := service.Form(r); err != nil {
 		return nil, err
-	}
-	// What is in another body would be passed over, and without it a request can mean everything.
-	form := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
-	if r.ContentLength != 0 && (r.Method == http.MethodDelete || r.Method == http.MethodGet || !form) {
-		return nil, errors.New("the parameters go into the query, or for POST and PUT into a form")
 	}
 	all := map[string]any{}
 	for name, values := range r.Form {

@@ -30,8 +30,8 @@ type signedIn struct {
 	Host  string `json:"host"`
 	Name  string `json:"name"`
 	Email string `json:"email"`
-	// Libraries is how many the search found.
-	Libraries int `json:"libraries"`
+	// Libraries is how many the search found, or nothing when it did not look.
+	Libraries *int `json:"libraries,omitempty"`
 }
 
 // login signs in and shows what can be opened.
@@ -96,7 +96,7 @@ func (a *app) login(words []string) error {
 	if err != nil && len(found) == 0 {
 		return err
 	}
-	in.Libraries = len(found)
+	in.Libraries = new(len(found))
 	sites := map[string]bool{}
 	for _, k := range found {
 		sites[k.Web] = true
@@ -191,7 +191,7 @@ func (a *app) copyOver(host string) error {
 	if err := toClipboard(to, strings.TrimSpace(sharepoint.Written(host, cookie))); err != nil {
 		return err
 	}
-	a.answer = service.Account{Host: host, Name: who.Name, Email: who.Email, State: service.Good}
+	a.answer = signedIn{Host: host, Name: who.Name, Email: who.Email}
 	a.line("Copied", plain, person(who.Name, who.Email, host))
 	a.next("paste it where spoondrive login waits")
 	return nil

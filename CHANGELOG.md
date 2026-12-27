@@ -21,7 +21,12 @@ Agents, editors and scripts can now do everything that you do with the commands.
 
 ### Changed
 
-- With `--json`, errors go to standard error as JSON and no longer as text.
+- With `--json`, errors go to standard error as JSON and no longer as text. Times are in UTC and whole seconds.
+
+### Fixed
+
+- `spoondrive cache size NaN` was taken for a size, and deleted the copies.
+- When a library is on a server that nobody is signed in to, the command that the error names now signs in to that server.
 
 ## [0.1.1] - 2026-12-27
 

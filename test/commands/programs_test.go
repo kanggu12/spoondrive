@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -125,7 +126,7 @@ func TestAnswersForPrograms(t *testing.T) {
 		Text string
 	}
 	p.json(0, &lines, "log", "-n", "2")
-	if len(lines) != 2 || time.Since(lines[1].At) > time.Hour || lines[1].Text == "" {
+	if len(lines) != 2 || time.Since(lines[1].At) > time.Hour || lines[1].At.Location() != time.UTC || lines[1].Text == "" {
 		t.Errorf("%+v", lines)
 	}
 	var checks []struct {
@@ -184,7 +185,12 @@ type client struct {
 
 func (p *person) connect(more ...string) *client {
 	p.Helper()
-	c := &client{person: p, run: p.command(append([]string{"mcp"}, more...)...)}
+	return p.start(p.command(append([]string{"mcp"}, more...)...))
+}
+
+func (p *person) start(run *exec.Cmd) *client {
+	p.Helper()
+	c := &client{person: p, run: run}
 	in, err := c.run.StdinPipe()
 	if err != nil {
 		p.Fatal(err)
@@ -289,6 +295,17 @@ func TestMCP(t *testing.T) {
 	if fault = (object{}); !c.call(&fault, "sign_out", object{"address": ""}) || fault["kind"] != "usage" {
 		t.Errorf("an empty address signs out: %v", fault)
 	}
+	// What a variable that nobody set becomes in JSON.
+	if fault = (object{}); !c.call(&fault, "sign_out", object{"address": nil}) || fault["kind"] != "usage" {
+		t.Errorf("null signs out: %v", fault)
+	}
+	// Two names are two names. Only a person at a shell forgets the quotes around one.
+	if fault = (object{}); !c.call(&fault, "turn_on", object{"names": []string{"finance", "doc"}}) || !strings.Contains(fault["error"].(string), "match \"finance\"") {
+		t.Errorf("%v", fault)
+	}
+	if fault = (object{}); !c.call(&fault, "limit_copies", object{"size": "NaNG"}) || fault["kind"] != "usage" {
+		t.Errorf("%v", fault)
+	}
 	if fault = (object{}); !c.call(&fault, "set_folder", object{"path": "Elsewhere"}) || fault["kind"] != "usage" {
 		t.Errorf("%v", fault)
 	}
@@ -363,6 +380,97 @@ func TestMCPThatOnlyReads(t *testing.T) {
 	}
 	if line, err := c.out.ReadString('\n'); err != nil || !strings.Contains(line, "Unknown tool") {
 		t.Errorf("%v: %s", err, line)
+	}
+	c.next = 100
+	// It names no tool that is not there.
+	fault := object{}
+	if !c.call(&fault, "list_libraries", nil) || fault["kind"] != "sign-in" || fault["tool"] != nil {
+		t.Errorf("%v", fault)
+	}
+}
+
+// TestAnotherServer has a library on a server that nobody is signed in to.
+func TestAnotherServer(t *testing.T) {
+	p, q := newPerson(t), newServer(t)
+	p.signIn()
+	fault := object{}
+	if !p.connect().call(&fault, "turn_on", object{"names": []string{q.host + "/sites/finance/Shared%20Documents"}}) || fault["tool"] != "sign_in" ||
+		!strings.HasSuffix(fault["try"].(string), strings.TrimPrefix(q.host, "http://")) {
+		t.Errorf("the error does not say where to sign in: %v", fault)
+	}
+}
+
+// TestAnOldListForPrograms has a list from before the server went away. That is said as JSON too.
+func TestAnOldListForPrograms(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.web.CloseClientConnections()
+	p.web.Close()
+	file := p.home + "/.local/state/spoondrive/libraries.json"
+	data, err := os.ReadFile(file)
+	all := object{}
+	if err != nil || json.Unmarshal(data, &all) != nil {
+		t.Fatalf("%v: %s", err, data)
+	}
+	all["at"] = time.Now().Add(-time.Hour)
+	if err := os.WriteFile(file, []byte(asText(all)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"ls", "--json"}, {"on", "nosuch", "--json"}} {
+		c := p.command(args...)
+		var errs bytes.Buffer
+		c.Stderr = &errs
+		out, _ := c.Output()
+		said := object{}
+		if err := json.Unmarshal(errs.Bytes(), &said); err != nil || len(said["notes"].([]any)) != 1 || json.Valid(out) != (args[0] == "ls") {
+			t.Errorf("%v: %v: %s, and %s", args, err, out, &errs)
+		}
+	}
+	c := p.connect()
+	content := c.ask("tools/call", object{"name": "list_libraries"})["content"].([]any)
+	if len(content) != 2 || !strings.Contains(asText(content[1]), "This is the list from") {
+		t.Errorf("%v", content)
+	}
+}
+
+// TestAFileManagerThatStays runs for as long as its window is open, which is no reason to wait.
+func TestAFileManagerThatStays(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	bin := p.home + "/bin"
+	if err := errors.Join(os.Mkdir(bin, 0o755), os.WriteFile(bin+"/xdg-open", []byte("#!/bin/sh\nexec sleep 60\n"), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	run := p.command("mcp")
+	run.Env = append(run.Env, "DISPLAY=:9", "PATH="+bin+":"+os.Getenv("PATH"))
+	c := p.start(run)
+	one := object{}
+	if c.call(&one, "open_folder", object{"name": "finance/doc"}) || one["folder"] != p.file("Finance/Documents") {
+		t.Errorf("%v", one)
+	}
+	c.in.Close()
+	if !ending(c.run)(5 * time.Second) {
+		t.Error("it waits for the file manager")
+	}
+}
+
+// TestAnOldProgramWithANewDrive goes on with the one from before an update, as clients do for days.
+func TestAnOldProgramWithANewDrive(t *testing.T) {
+	p := newPerson(t)
+	old := p.home + "/old"
+	if out, err := exec.Command("go", "build", "-ldflags", "-X github.com/kanggu12/spoondrive/internal/version.Version=1.2.2", "-o", old, "../../cmd/spoondrive").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	run := p.command("mcp")
+	run.Path = old
+	c := p.start(run)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	before := p.services()
+	one := object{}
+	if c.call(&one, "start_drive", nil) || one["version"] != "1.2.3" || !slices.Equal(p.services(), before) {
+		t.Errorf("the drive was started again: %v", one)
 	}
 }
 
@@ -452,6 +560,8 @@ func TestTheSocket(t *testing.T) {
 		{404, "GET", "/api/nothing", nil}, {404, "GET", "/", nil}, {404, "GET", "/api/on", nil},
 		{400, "POST", "/api/on", nil}, {400, "POST", "/api/on", url.Values{"name": {"finance/doc"}}}, {400, "POST", "/api/off?names=", nil},
 		{400, "DELETE", "/api/accounts", url.Values{"address": {"contoso"}}}, {400, "DELETE", "/api/accounts?address=", nil},
+		{400, "DELETE", "/api/copies?library=design", nil}, {400, "DELETE", "/api/copies", url.Values{"library": {"design"}}}, {400, "GET", "/api/status?x=1", nil},
+		{400, "POST", "/api/on?names=finance&names=", nil}, {422, "POST", "/api/on?names=finance&names=doc", nil},
 		{422, "POST", "/api/on?names=doc", nil}, {400, "POST", "/api/stop?force=1", nil}, {400, "POST", "/api/stop?now=perhaps", nil},
 	} {
 		one = nil

@@ -40,6 +40,7 @@ const (
 	notRequest     = -32600
 	noMethod       = -32601
 	wrongParams    = -32602
+	internal       = -32603
 	unknownVersion = -32022
 )
 

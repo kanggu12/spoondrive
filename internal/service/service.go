@@ -371,7 +371,7 @@ func (s *service) status() Status {
 	if s.folder != nil {
 		folder = s.folder.Folder()
 	}
-	st := Status{Version: version.Version, Commit: version.Commit, Running: true, Since: s.since, Folder: folder,
+	st := Status{Version: version.Version, Commit: version.Commit, Running: true, Since: seconds(s.since), Folder: folder,
 		Socket: s.places.Socket,
 		Copies: Copies{Folder: s.places.Copies, Bytes: has, Limit: limit}, Accounts: []Account{}, Libraries: []Library{}}
 	if s.missing != nil {
@@ -388,6 +388,10 @@ func (s *service) status() Status {
 		one := Library{Name: l.Name, Folder: filepath.Join(folder, l.Name), Host: l.Host, State: states[l.Host], Files: []drive.Reading{}}
 		if d := s.drives[l.ID()]; d != nil {
 			one.Pace, one.Files = d.Pace(), append(one.Files, d.Readings()...)
+			one.Pace.Last = seconds(one.Pace.Last)
+			for i := range one.Files {
+				one.Files[i].Last = seconds(one.Files[i].Last)
+			}
 		}
 		if one.State == Good || one.State == "" {
 			one.State = On
@@ -400,6 +404,9 @@ func (s *service) status() Status {
 	return st
 }
 
+// seconds is a time as the answers have it.
+func seconds(t time.Time) time.Time { return t.UTC().Truncate(time.Second) }
+
 // Send answers a request with JSON.
 func Send(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -410,11 +417,21 @@ func Send(w http.ResponseWriter, code int, v any) {
 	_ = e.Encode(v)
 }
 
+// Form reads the parameters of a request into r.Form. What is in another body would be passed over,
+// and without it a request can mean everything.
+func Form(r *http.Request) error {
+	form := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
+	if r.ContentLength != 0 && (r.Method != http.MethodPost && r.Method != http.MethodPut || !form) {
+		return errors.New("the parameters go into the query, or for POST and PUT into a form")
+	}
+	return r.ParseForm()
+}
+
 // yes says whether a parameter of a request is true. Any other parameter, or one that is neither true
-// nor false, is refused.
+// nor false, is refused. Without a name, all are.
 func yes(w http.ResponseWriter, r *http.Request, name string) (is, ok bool) {
 	why := ""
-	if err := r.ParseForm(); err != nil {
+	if err := Form(r); err != nil {
 		why = err.Error()
 	}
 	for given := range r.Form {
@@ -440,12 +457,16 @@ func (s *service) handler() http.Handler {
 	m := http.NewServeMux()
 	send := Send
 	fault := func(w http.ResponseWriter, err error) {
-		send(w, http.StatusInternalServerError, map[string]string{"error": err.Error(), "kind": "failed"})
+		send(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error(), "kind": "failed"})
 	}
 	if s.routes != nil {
 		s.routes(m)
 	}
-	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) { send(w, http.StatusOK, s.status()) })
+	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := yes(w, r, ""); ok {
+			send(w, http.StatusOK, s.status())
+		}
+	})
 	// The settings changed, or with ?signed-in=1 somebody signed in.
 	m.HandleFunc("POST /api/reload", func(w http.ResponseWriter, r *http.Request) {
 		in, ok := yes(w, r, "signed-in")
@@ -466,6 +487,9 @@ func (s *service) handler() http.Handler {
 		send(w, http.StatusOK, s.status())
 	})
 	m.HandleFunc("DELETE /api/copies", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := yes(w, r, ""); !ok {
+			return
+		}
 		had := int64(0)
 		if s.copies != nil {
 			had = s.copies.Clear()
@@ -487,6 +511,10 @@ func (s *service) handler() http.Handler {
 				fault(w, err)
 			}
 			return
+		}
+		// Stopped by somebody, it does not come up again by itself.
+		if err := forget(s.places); err != nil {
+			s.log.Say("systemd still has the drive: %v", err)
 		}
 		send(w, http.StatusOK, map[string]bool{"running": false})
 		// The answer has to be out before this process goes.

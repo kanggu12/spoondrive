@@ -35,6 +35,25 @@ func systemctl(args ...string) error {
 	return nil
 }
 
+// Environment returns the variables that systemd has for this person. A desktop puts those of its
+// screen there.
+func Environment() map[string]string {
+	c := exec.Command("systemctl", "--user", "show-environment")
+	c.Env = append(os.Environ(), "XDG_RUNTIME_DIR="+place.Runtime())
+	said, err := c.Output()
+	if err != nil {
+		return nil
+	}
+	all := map[string]string{}
+	for line := range strings.Lines(string(said)) {
+		// What has to be quoted for a shell is written another way, and none of these needs it.
+		if name, value, is := strings.Cut(strings.TrimSpace(line), "="); is && !strings.HasPrefix(value, "$'") {
+			all[name] = value
+		}
+	}
+	return all
+}
+
 // Systemd says whether systemd can keep the drive up for this person.
 func Systemd() bool {
 	return place.Runtime() != "" && systemctl("show-environment") == nil
@@ -207,7 +226,17 @@ func Uninstall(p place.Places) error {
 	if !Installed(p) {
 		return nil
 	}
-	_ = systemctl("disable", "--now", unit)
+	_ = systemctl("stop", unit)
+	return forget(p)
+}
+
+// forget is Uninstall while the service still runs. It is also for the service itself, which cannot
+// wait for its own end.
+func forget(p place.Places) error {
+	if !Installed(p) {
+		return nil
+	}
+	_ = systemctl("disable", unit)
 	for _, f := range files(p) {
 		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err

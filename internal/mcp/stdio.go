@@ -73,7 +73,11 @@ reading:
 	case <-ctx.Done():
 	}
 	cancel()
-	<-ended
+	select {
+	case <-ended:
+	case <-time.After(goodbye):
+		// Something does not hear that it should stop. The end of the program ends it.
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return errors.Join(bad, p.err)
@@ -162,6 +166,11 @@ func (p *pipe) inTurn(ctx context.Context, m *message, in *params) *reply {
 	case p.turn <- struct{}{}:
 		defer func() { <-p.turn }()
 	case <-ctx.Done():
+		// It never began, and it must not begin because somebody gave it up.
+		return refuse(m.ID, internal, "The call was canceled before it began.")
+	}
+	if ctx.Err() != nil {
+		return refuse(m.ID, internal, "The call was canceled before it began.")
 	}
 	return p.server.answer(ctx, m, in)
 }

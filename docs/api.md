@@ -30,7 +30,7 @@ The answer goes to standard output, in one piece and with nothing else. All comm
 
 | Command | Answer |
 |:---|:---|
-| `login` | `host`, `name`, `email`, and the number of `libraries` |
+| `login` | `host`, `name`, `email`, and the number of `libraries`. With `--copy`, without the last |
 | `logout` | the `hosts` that you were signed in to, and how many `bytes` of copies were deleted |
 | `ls` | a list of libraries: `name`, `host`, `web`, `root`, `items`, `changed`, and whether it is `on` |
 | `on`, `off` | the libraries that were turned on or off, with the `folder` of each |
@@ -131,7 +131,9 @@ $ spoondrive on doc --json
 | `sign-in` | 3 | 401 | somebody has to sign in first |
 | `running` | 4 | | `run` found that the drive is already up |
 
-`more` has details, such as the names that match. `try` is a command that helps.
+`more` has details, such as the names that match. `try` is a command that helps. `notes` is there if something has to be
+said beside it, mostly that the list of libraries is an old one because SharePoint did not answer. If the command worked
+all the same, standard error has `{"notes": [...]}`.
 
 ## HTTP on a Unix socket
 
@@ -162,8 +164,7 @@ curl --unix-socket "$socket" -X POST 'http://localhost/api/off?names=design/asse
 
 - **Parameters** go into the query, or for `POST` and `PUT` also into a form. For several `names`, repeat the parameter.
   An unknown one is an error, and so is an empty name or address: nothing changes then.
-- **Answers** are those of the commands. If the list of libraries is an old one because SharePoint did not answer, the
-  header `Note` says so.
+- **Answers** are those of the commands. A note is in the header `Note`.
 - **`GET /api`** lists all requests with their parameters, for a program that finds its way by itself.
 
 Signing in, starting the drive and moving the folder are not here, because they need your browser or the drive to be

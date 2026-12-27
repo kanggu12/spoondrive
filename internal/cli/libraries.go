@@ -61,7 +61,7 @@ func (a *app) known(again bool) ([]config.Known, error) {
 	}
 	a.note("%s. This is the list from %s.", why, a.day(have.At))
 	var p *problem
-	if errors.As(problems[0], &p) && p.try != "" {
+	if errors.As(problems[0], &p) && p.try != "" && !a.has("json") {
 		fmt.Fprintf(a.err, "%s %s\n\n", a.mark(dim, "Try:"), p.try)
 	}
 	return have.Libraries, nil
@@ -90,11 +90,17 @@ func (a *app) erase() {
 	}
 }
 
-// note writes something beside the answer, where a program that reads the answer does not see it.
+// note writes something beside the answer, where a program that reads the answer does not see it. With
+// --json it comes at the end.
 func (a *app) note(format string, args ...any) {
 	a.finish()
 	text := fmt.Sprintf(format, args...)
-	a.notes = append(a.notes, text)
+	if a.has("json") {
+		if !slices.Contains(a.notes, text) {
+			a.notes = append(a.notes, text)
+		}
+		return
+	}
 	fmt.Fprintf(a.err, "%s\n", a.mark(yellow, text))
 }
 
@@ -227,9 +233,10 @@ func filled(command string, words []string) error {
 
 // asOne puts words together that are one name without its quotes, as in: on Human Resources. By
 // themselves, such words could also fit libraries that nobody meant.
-func asOne(all []config.Known, words []string) []string {
+func (a *app) asOne(all []config.Known, words []string) []string {
 	joined := strings.Join(words, " ")
-	if len(words) < 2 || slices.ContainsFunc(words, sharepoint.IsAddress) {
+	// A program has a list, and no spaces to forget the quotes for.
+	if a.alone || len(words) < 2 || slices.ContainsFunc(words, sharepoint.IsAddress) {
 		return words
 	}
 	switch found := len(config.Match(all, joined)); {
@@ -246,7 +253,7 @@ func (a *app) on(words []string) error {
 		return err
 	}
 	if len(words) > 1 {
-		words = asOne(config.LoadFound(a.places).Libraries, words)
+		words = a.asOne(config.LoadFound(a.places).Libraries, words)
 	}
 	// All names first: one that is wrong then leaves everything as it was.
 	var want []config.Library
@@ -417,7 +424,7 @@ func (a *app) address(raw string) (config.Library, error) {
 	s := a.server(host)
 	if s.SignedOut() {
 		if a.alone {
-			return none, &problem{code: needLogin, text: "nobody is signed in to " + bare(host), try: "spoondrive login"}
+			return none, &problem{code: needLogin, text: "nobody is signed in to " + bare(host), try: "spoondrive login " + quoted(short(host))}
 		}
 		if _, _, err := a.signIn(host); err != nil {
 			return none, err
@@ -509,7 +516,7 @@ func (a *app) off(words []string) error {
 		return err
 	}
 	var gone []config.Library
-	for _, w := range asOne(asKnown(c.On), words) {
+	for _, w := range a.asOne(asKnown(c.On), words) {
 		found := amongOn(c.On, w)
 		if len(found) == 0 {
 			// Taking out what is not in there is done already.
@@ -592,7 +599,7 @@ func (a *app) open(words []string) error {
 			return err
 		}
 		x := exec.Command("/mnt/c/Windows/explorer.exe", strings.TrimSpace(string(at)))
-		if err := x.Run(); err != nil && x.ProcessState == nil {
+		if err := a.launch(x); err != nil && x.ProcessState == nil {
 			return err
 		}
 	} else {
@@ -600,12 +607,29 @@ func (a *app) open(words []string) error {
 			return wrong("cd "+quoted(folder), "this computer has no screen for a file manager")
 		}
 		// What it writes when there is none is about the programs that it tried, and helps nobody.
-		if err := exec.Command("xdg-open", folder).Run(); err != nil {
+		if err := a.launch(exec.Command("xdg-open", folder)); err != nil {
 			return wrong("cd "+quoted(folder), "no file manager opened on this computer")
 		}
 	}
 	a.answer = where{folder}
 	a.say("Opened %s", a.places.Short(folder))
+	return nil
+}
+
+// launch starts a program that shows a window. Some end at once and leave it open, and others stay for
+// as long as it is there: one that is still running after a while is taken for open.
+func (a *app) launch(c *exec.Cmd) error {
+	if err := c.Start(); err != nil {
+		return err
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- c.Wait() }()
+	select {
+	case err := <-ended:
+		return err
+	case <-time.After(5 * time.Second):
+	case <-a.ctx.Done():
+	}
 	return nil
 }
 

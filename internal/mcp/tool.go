@@ -114,6 +114,12 @@ func (t *Tool) take(raw json.RawMessage) (Given, error) {
 			return nil, fmt.Errorf("the arguments of %s are not a JSON object", t.Name)
 		}
 	}
+	for name, v := range all {
+		if v == nil && t.Destroys {
+			// It can be a variable that nobody set, and left out it can mean everything.
+			return nil, fmt.Errorf("%s is null, and %s takes no chances with that", name, t.Name)
+		}
+	}
 	return Take(t.Name, t.params(), all)
 }
 
@@ -200,17 +206,76 @@ func meant(k Kind, v any) (any, bool) {
 // most is how many bytes an answer has at most. A model reads all of it.
 const most = 40_000
 
-// short writes a value as JSON of at most that size, or so.
+// short writes a value as JSON of at most that size, or so. What is too long loses the ends of its
+// lists, the longest ones first, and says how many are left out.
 func short(v any) string {
-	said := string(encode(v))
+	said := encode(v)
 	if len(said) <= most {
-		return said
+		return string(said)
+	}
+	var all any
+	d := json.NewDecoder(bytes.NewReader(said))
+	// Sizes stay as they are written.
+	d.UseNumber()
+	if d.Decode(&all) == nil {
+		if list, is := all.([]any); is {
+			all = map[string]any{"rows": list}
+		}
+		for len(said) > most {
+			in, name := longestList(all)
+			if in == nil {
+				break
+			}
+			list := in[name].([]any)
+			before, _ := in[name+"_left_out"].(int)
+			in[name], in[name+"_left_out"] = list[:len(list)/2], before+len(list)-len(list)/2
+			said = encode(all)
+		}
+	}
+	if len(said) <= most {
+		return string(said)
 	}
 	at := most
 	for !utf8.RuneStart(said[at]) {
 		at--
 	}
-	return said[:at] + fmt.Sprintf(" ... and %d bytes more", len(said)-at)
+	return string(said[:at]) + fmt.Sprintf(" ... and %d bytes more", len(said)-at)
+}
+
+// longestList finds the list that takes the most room, and what it is in. When most of that is one list
+// inside of it, it is that one: a library with thousands of files does not cost the other libraries.
+func longestList(v any) (in map[string]any, name string) {
+	size := 0
+	var look func(any)
+	look = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for key, one := range v {
+				if list, is := one.([]any); is && len(list) > 0 {
+					if n := len(encode(list)); n > size {
+						in, name, size = v, key, n
+					}
+				} else {
+					look(one)
+				}
+			}
+		case []any:
+			for _, one := range v {
+				look(one)
+			}
+		}
+	}
+	look(v)
+	if in == nil {
+		return nil, ""
+	}
+	outer, outerName, whole := in, name, size
+	in, size = nil, 0
+	look(outer[outerName])
+	if in != nil && size > whole/2 {
+		return in, name
+	}
+	return outer, outerName
 }
 
 // rows writes a list from a row on, up to that size, and how to get the rest.

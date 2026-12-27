@@ -29,6 +29,13 @@ func server() *Server {
 			return rows, nil, nil
 		}},
 		{Name: "long", Do: func(context.Context, Given) (any, []string, error) { return strings.Repeat("é", most), nil, nil }},
+		{Name: "deep", Do: func(context.Context, Given) (any, []string, error) {
+			return object{"running": true, "libraries": []object{{"name": "a", "files": []string{"x"}}, {"name": "b", "files": strings.Fields(strings.Repeat("abcdefghij ", 9000))}}}, nil, nil
+		}},
+		{Name: "wide", Do: func(context.Context, Given) (any, []string, error) {
+			return strings.Fields(strings.Repeat("abcdefghij ", 9000)), nil, nil
+		}},
+		{Name: "delete", Destroys: true, Takes: []Param{{Name: "text", Kind: Text}}, Do: func(context.Context, Given) (any, []string, error) { return "all", nil, nil }},
 		{Name: "wait", Do: func(ctx context.Context, _ Given) (any, []string, error) { <-ctx.Done(); return nil, nil, ctx.Err() }},
 		{Name: "fail", Do: func(context.Context, Given) (any, []string, error) { return nil, nil, errors.New("no luck") }},
 		{Name: "break", Do: func(context.Context, Given) (any, []string, error) { panic("oh") }},
@@ -146,6 +153,12 @@ func TestArguments(t *testing.T) {
 			t.Errorf("%s: %s, want %s", given, text, want)
 		}
 	}
+	// Left out it means everything, and nobody may mean that without knowing.
+	for given, bad := range map[string]bool{`{}`: false, `{"text":"a"}`: false, `{"text":null}`: true} {
+		if text, is := said(t, talk(t, server(), call(1, "delete", given))[0]); is != bad {
+			t.Errorf("%s: %s", given, text)
+		}
+	}
 	if text, bad := said(t, talk(t, server(), call(1, "fail", `{"x":1}`))[0]); !bad || !strings.Contains(text, "takes no parameters") {
 		t.Errorf("%s", text)
 	}
@@ -180,6 +193,13 @@ func TestLongAnswers(t *testing.T) {
 	}
 	if text, _ := said(t, talk(t, server(), call(1, "count", `{"offset":9999}`))[0]); text != `{"total":2500,"rows":[]}` {
 		t.Errorf("%.200s", text)
+	}
+	if text, _ := said(t, talk(t, server(), call(1, "deep", "{}"))[0]); len(text) > most || !json.Valid([]byte(text)) ||
+		!strings.Contains(text, `"running":true`) || !strings.Contains(text, `"files_left_out":`) || strings.Contains(text, "libraries_left_out") {
+		t.Errorf("%d bytes: %.300s", len(text), text)
+	}
+	if text, _ := said(t, talk(t, server(), call(1, "wide", "{}"))[0]); len(text) > most || !json.Valid([]byte(text)) || !strings.Contains(text, `"rows_left_out":`) {
+		t.Errorf("%d bytes: %.300s", len(text), text)
 	}
 	if text, _ := said(t, talk(t, server(), call(1, "long", "{}"))[0]); len(text) > most+100 || strings.ContainsRune(text, '\uFFFD') || !strings.HasSuffix(text, "bytes more") {
 		t.Errorf("%d bytes, and at the end %q", len(text), text[len(text)-40:])
@@ -246,3 +266,42 @@ func TestNobodyListens(t *testing.T) {
 type broken struct{}
 
 func (broken) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+// TestCanceledInTheQueue gives up a call that waits for its turn. It must not begin because of that.
+func TestCanceledInTheQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		free, ran := make(chan struct{}), false
+		s := &Server{Name: "test", Tools: []Tool{
+			{Name: "slow", Do: func(context.Context, Given) (any, []string, error) { <-free; return "ok", nil, nil }},
+			{Name: "delete", Do: func(context.Context, Given) (any, []string, error) { ran = true; return "gone", nil, nil }}}}
+		in, to := io.Pipe()
+		ended := make(chan error, 1)
+		go func() { ended <- s.Serve(t.Context(), in, io.Discard) }()
+		for i := range atOnce {
+			fmt.Fprintln(to, call(i, "slow", "{}"))
+		}
+		synctest.Wait()
+		fmt.Fprintln(to, call("late", "delete", "{}"))
+		synctest.Wait()
+		fmt.Fprintln(to, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"late"}}`)
+		synctest.Wait()
+		close(free)
+		to.Close()
+		if err := <-ended; err != nil || ran {
+			t.Errorf("%v, and it ran: %v", err, ran)
+		}
+	})
+}
+
+// TestAToolThatDoesNotStop does not keep the program from ending.
+func TestAToolThatDoesNotStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		free := make(chan struct{})
+		s := &Server{Name: "test", Tools: []Tool{{Name: "deaf", Do: func(context.Context, Given) (any, []string, error) { <-free; return nil, nil, nil }}}}
+		start := time.Now()
+		if err := s.Serve(t.Context(), strings.NewReader(call(1, "deaf", "{}")), io.Discard); err != nil || time.Since(start) != 2*goodbye {
+			t.Errorf("%v after %v", err, time.Since(start))
+		}
+		close(free)
+	})
+}

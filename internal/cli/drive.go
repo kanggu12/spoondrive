@@ -233,7 +233,8 @@ func (a *app) up([]string) error {
 		a.say("The drive did not answer and is restarted.")
 	}
 	was := err == nil
-	if was && st.Older() {
+	// What a program started long ago can itself be the old one, and would take the new one down.
+	if was && st.Older() && !a.alone {
 		// Another version was installed, and the one before it still runs.
 		if err := a.takeDown(false); err != nil {
 			return err
@@ -473,7 +474,8 @@ func parseSize(text string) (int64, error) {
 	if err == nil && unit == 1 && n > 0 {
 		return 0, fmt.Errorf("%q has no unit. Write %sG or %sM", text, s, s)
 	}
-	if err != nil || n <= 0 || n > 1<<20 {
+	// Written so that it also refuses what is no number at all, which ParseFloat knows by name.
+	if err != nil || !(n > 0 && n <= 1<<20) {
 		return 0, fmt.Errorf("%q is not a size. Write 10G or 500M", text)
 	}
 	return int64(n * float64(unit)), nil
@@ -493,7 +495,7 @@ func events(lines []string) []event {
 		e := event{Text: l}
 		if day, rest, found := strings.Cut(l, "  "); found {
 			if at, err := time.ParseInLocation(service.LogTime, day, time.Local); err == nil {
-				e = event{at, rest}
+				e = event{at.UTC(), rest}
 			}
 		}
 		out = append(out, e)

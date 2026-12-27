@@ -36,8 +36,10 @@ type problem struct {
 	try string
 	// told is whether the answer of the command has it all, for a program that reads that.
 	told bool
-	// answer is what was done all the same, for a program that asks over MCP or the socket.
+	// answer is what was done all the same, for a program that asks over MCP or the socket, and notes
+	// are what was said beside it.
 	answer any
+	notes  []string
 }
 
 func (p *problem) Error() string { return p.text }
@@ -167,9 +169,13 @@ func Main(ctx context.Context, args []string, stdin, stdout, stderr *os.File) in
 		err = errors.Join(err, u.json(a.answer))
 	}
 	if err == nil {
+		if len(a.notes) > 0 {
+			_ = (&ui{out: u.err}).json(map[string][]string{"notes": a.notes})
+		}
 		return done
 	}
 	why := explain(err)
+	why.notes = a.notes
 	switch {
 	case !asJSON:
 		a.report(why)
@@ -209,14 +215,16 @@ type told struct {
 	// More are lines under it, such as the names that were meant.
 	More []string `json:"more,omitempty"`
 	// Try is a command that helps, and Tool the tool that does the same.
-	Try    string `json:"try,omitempty"`
-	Tool   string `json:"tool,omitempty"`
-	Answer any    `json:"answer,omitempty"`
+	Try  string `json:"try,omitempty"`
+	Tool string `json:"tool,omitempty"`
+	// Notes are said beside it, such as that a list is an old one.
+	Notes  []string `json:"notes,omitempty"`
+	Answer any      `json:"answer,omitempty"`
 }
 
 // Told is the problem for a program.
 func (p *problem) Told() any {
-	return told{Error: p.text, Kind: kinds[p.code], More: p.more, Try: p.try, Answer: p.answer}
+	return told{Error: p.text, Kind: kinds[p.code], More: p.more, Try: p.try, Notes: p.notes, Answer: p.answer}
 }
 
 // report writes an error: what is wrong, and what to type.

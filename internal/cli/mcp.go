@@ -3,12 +3,15 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/mcp"
+	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
 
@@ -20,8 +23,11 @@ func (a *app) mcp([]string) error {
 	if isTerminal(a.stdin) {
 		return &problem{code: misused, text: "an MCP client starts this, and talks to it over its input and output", try: "spoondrive help mcp"}
 	}
+	findScreen(service.Environment)
 	ctx, cancel := context.WithCancel(a.ctx)
-	window := &window{app: a, ctx: ctx}
+	window := &window{ctx: ctx, login: func(ctx context.Context, words []string) (any, []string, error) {
+		return a.quietly(ctx, "login", words)
+	}}
 	s := &mcp.Server{Name: "spoondrive", Version: version.Version, About: about, Tools: a.tools(window, a.has("read-only")),
 		// Standard output is for the client alone, and what goes to the errors it keeps in its log.
 		Broke: func(tool string, why any) { fmt.Fprintf(a.err, "spoondrive: %s broke: %v\n", tool, why) }}
@@ -35,6 +41,21 @@ func (a *app) mcp([]string) error {
 	return err
 }
 
+// findScreen looks for the screen of the person when the client did not say which it is. Many hand on
+// only a few variables, and systemd knows those of the desktop.
+func findScreen(environment func() map[string]string) {
+	// Over ssh, the person sits somewhere else and not in front of this computer.
+	if screen() || os.Getenv("SSH_CONNECTION") != "" {
+		return
+	}
+	known := environment()
+	for _, name := range []string{"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP"} {
+		if known[name] != "" && os.Getenv(name) == "" {
+			_ = os.Setenv(name, known[name])
+		}
+	}
+}
+
 // tools makes the tools out of the operations.
 func (a *app) tools(w *window, readOnly bool) (all []mcp.Tool) {
 	for _, o := range operations {
@@ -44,11 +65,18 @@ func (a *app) tools(w *window, readOnly bool) (all []mcp.Tool) {
 		t := o.Tool
 		t.Do = func(ctx context.Context, g mcp.Given) (any, []string, error) {
 			if o.Name == "sign_in" {
-				return w.signIn(ctx, o.words(g), time.Duration(min(g.Number("wait_seconds", 50), 600))*time.Second)
+				answer, notes, err := w.signIn(ctx, o.words(g), time.Duration(min(g.Number("wait_seconds", 50), 600))*time.Second)
+				if err != nil {
+					err = withTool(err, readOnly)
+				}
+				return answer, notes, err
 			}
 			answer, notes, err := a.quietly(ctx, o.runs, o.words(g))
+			if p := (*problem)(nil); o.runs == "logout" || errors.As(err, &p) && p.code == needLogin {
+				w.forget()
+			}
 			if err != nil {
-				return nil, nil, withTool(err)
+				return nil, nil, withTool(err, readOnly)
 			}
 			if o.Name == "get_status" {
 				answer = withoutParts(answer)
@@ -72,14 +100,15 @@ func (p asked) Told() any {
 	return told
 }
 
-func withTool(err error) error {
+// withTool finds the tool for the command that a problem names, among those that are offered.
+func withTool(err error, readOnly bool) error {
 	p := explain(err)
 	words, is := strings.CutPrefix(p.try, "spoondrive ")
 	if !is {
 		return asked{p, ""}
 	}
 	for _, o := range operations {
-		if o.Name != "" && (words == o.runs || strings.HasPrefix(words, o.runs+" ")) {
+		if o.Name != "" && (o.Reads || !readOnly) && (words == o.runs || strings.HasPrefix(words, o.runs+" ")) {
 			return asked{p, o.Name}
 		}
 	}
@@ -113,8 +142,8 @@ func withoutParts(status any) any {
 // window is a sign-in that goes on while the client asks for other things: a person takes longer than
 // many clients wait for an answer.
 type window struct {
-	app *app
-	ctx context.Context
+	login func(ctx context.Context, words []string) (any, []string, error)
+	ctx   context.Context
 
 	mu sync.Mutex
 	// open is the sign-in that goes on, or nil.
@@ -125,9 +154,32 @@ type window struct {
 type visit struct {
 	words  string
 	ended  chan struct{}
+	at     time.Time
 	answer any
 	notes  []string
 	err    error
+}
+
+// news is how long the end of a sign-in is worth telling. Whoever asks later wants another one.
+const news = 2 * time.Minute
+
+// over says whether a sign-in has ended.
+func (v *visit) over() bool {
+	select {
+	case <-v.ended:
+		return true
+	default:
+		return false
+	}
+}
+
+// forget lets go of a sign-in that has ended. Somebody signed out since, or a server did it.
+func (w *window) forget() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.open != nil && w.open.over() {
+		w.open = nil
+	}
 }
 
 // waiting is the answer while a person is at it.
@@ -140,7 +192,11 @@ type waiting struct {
 func (w *window) signIn(ctx context.Context, words []string, wait time.Duration) (any, []string, error) {
 	w.mu.Lock()
 	now := w.open
-	if now != nil && len(words) > 0 && now.words != strings.Join(words, " ") {
+	other := now != nil && len(words) > 0 && now.words != strings.Join(words, " ")
+	if now != nil && now.over() && (other || time.Since(now.at) > news) {
+		now, other = nil, false
+	}
+	if other {
 		w.mu.Unlock()
 		return nil, nil, &problem{code: failed, text: "a window for another sign-in is open, and the person has to sign in there or close it first"}
 	}
@@ -148,7 +204,8 @@ func (w *window) signIn(ctx context.Context, words []string, wait time.Duration)
 		now = &visit{words: strings.Join(words, " "), ended: make(chan struct{})}
 		w.open = now
 		go func() {
-			now.answer, now.notes, now.err = w.app.quietly(w.ctx, "login", words)
+			now.answer, now.notes, now.err = w.login(w.ctx, words)
+			now.at = time.Now()
 			close(now.ended)
 		}()
 	}
@@ -163,7 +220,7 @@ func (w *window) signIn(ctx context.Context, words []string, wait time.Duration)
 		}
 		w.mu.Unlock()
 		if now.err != nil {
-			return nil, nil, withTool(now.err)
+			return nil, nil, now.err
 		}
 		return now.answer, now.notes, nil
 	case <-late.C:

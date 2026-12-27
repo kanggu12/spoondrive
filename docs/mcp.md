@@ -34,7 +34,8 @@ nothing has to run before. Most clients take this form, each in a file of its ow
 | Cursor | the form above in `~/.cursor/mcp.json` |
 | VS Code | the form above in `~/.copilot/mcp-config.json`, or in `.mcp.json` of a workspace |
 
-If the client does not find the program, give it the whole path. `command -v spoondrive` prints it.
+If the client does not find the program, give it the whole path. `command -v spoondrive` prints it. Some clients hand on
+only a few environment variables, so behind a proxy, `HTTPS_PROXY` has to be in the settings of the client as well.
 
 | Where spoondrive runs | Command and arguments for the client |
 |:---|:---|
@@ -87,8 +88,9 @@ therefore downloads all of it, and the next one reads the copies on this disk.
 
 ## Answers
 
-Answers are JSON. A list has `total` and `rows`, and one that is too long for a single answer ends with
-`"next": {"offset": 180}`: with this `offset`, the tool reads on.
+Answers are JSON. `list_libraries` and `get_log` answer with `total` and `rows`, and end with `"next": {"offset": 180}`
+if there is more: with this `offset`, the tool reads on. If any other answer is too long, its longest list is cut, and
+`files_left_out`, for example, says by how much.
 
 An error says what is wrong and what helps, as in the terminal. `more` has the lines under it, and `tool` is the tool
 that does what the command in `try` would:
