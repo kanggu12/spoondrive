@@ -71,12 +71,15 @@ Check 'two start it at the same time' (@($two | Where-Object ExitCode -ne 0).Cou
 # In a terminal of an administrator it says why Explorer would not see the drive, and starts none.
 [void](net.exe localgroup administrators somebody /add)
 $install = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("`$ProgressPreference = 'SilentlyContinue'; $Update"))
-[IO.File]::WriteAllText("$there-up.cmd", "@echo off`r`ncd /d `"$PWD`"`r`n`"$s`" up > $there-up.txt 2>&1`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $install >> $there-up.txt 2>&1`r`n")
+# The same where PowerShell may not compile anything.
+$bare = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("`$ProgressPreference = 'SilentlyContinue'; function Add-Type { throw 'not here' }; $Update"))
+[IO.File]::WriteAllText("$there-up.cmd", "@echo off`r`ncd /d `"$PWD`"`r`n`"$s`" up > $there-up.txt 2>&1`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $install >> $there-up.txt 2>&1`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $bare > $there-bare.txt 2>&1`r`n")
 [IO.File]::WriteAllText("$there.cmd", "@powershell.exe -NoProfile -Command `"Start-Process cmd.exe '/c $there-up.cmd' -Verb RunAs -Wait -WindowStyle Hidden`"`r`n")
 Start-Process cmd.exe "/c $there.cmd" -Credential $as -WorkingDirectory C:\ -Wait -WindowStyle Hidden
 $out = if (Test-Path "$there-up.txt") { Get-Content -Raw "$there-up.txt" } else { 'it did not run' }
 Check 'an administrator is told about Explorer' ($out -match 'this terminal runs as an administrator') $out
 if ($Update) { Check 'and installs nothing' ($out -match 'this window runs as an\s+administrator' -and $out -notmatch 'Downloading') $out }
+if ($Update) { $out = Get-Content -Raw "$there-bare.txt"; Check 'nor where PowerShell compiles nothing' ($out -match 'this window runs as an\s+administrator' -and $out -notmatch 'Downloading') $out }
 
 # The sign-in ends, and the browser signs in again without a window, as it knows the person.
 $out = Run logout; Check 'sign out' ($code -eq 0) $out

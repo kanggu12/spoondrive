@@ -19,10 +19,17 @@
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
   # The drives of an administrator and those of the desktop do not see each other, and Explorer would not show this one.
   $kind = 0; $n = 0
+  $me = [Security.Principal.WindowsIdentity]::GetCurrent()
   try {
     Add-Type -Namespace Spoondrive -Name Token -MemberDefinition '[DllImport("advapi32.dll")] public static extern bool GetTokenInformation(IntPtr token, int what, out int value, int size, out int needed);'
-    [void][Spoondrive.Token]::GetTokenInformation([Security.Principal.WindowsIdentity]::GetCurrent().Token, 18, [ref]$kind, 4, [ref]$n)
+    [void][Spoondrive.Token]::GetTokenInformation($me.Token, 18, [ref]$kind, 4, [ref]$n)
   } catch { }
+  if ($kind -eq 0 -and ([Security.Principal.WindowsPrincipal]$me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    # Not every computer lets PowerShell compile that. Without UAC, and for the account that Windows itself made, there is
+    # only one kind of window.
+    $split = [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System', 'EnableLUA', 1)
+    if ($split -ne 0 -and -not $me.User.IsWellKnown([Security.Principal.WellKnownSidType]::AccountAdministratorSid)) { $kind = 2 }
+  }
   if ($kind -eq 2) { throw 'spoondrive install: this window runs as an administrator, and nothing was installed. Run the same line in an ordinary PowerShell window' }
   $repo = 'kanggu12/spoondrive'
   # The release this script installs, written in by scripts/installers.sh.
