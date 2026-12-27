@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/kanggu12/spoondrive/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/kanggu12/spoondrive/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/kanggu12/spoondrive/releases"><img alt="Release v0.1.1" src="docs/assets/badges/release.svg"></a>
+  <a href="https://github.com/kanggu12/spoondrive/releases"><img alt="Release v0.2.0" src="docs/assets/badges/release.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="docs/assets/badges/license.svg"></a>
   <a href="https://github.com/kanggu12/spoondrive/pkgs/container/spoondrive"><img alt="Container image for x64 and arm64" src="docs/assets/badges/image.svg"></a>
   <a href="docs/containers.md#kubernetes"><img alt="Helm chart" src="docs/assets/badges/chart.svg"></a>
@@ -43,7 +43,7 @@ This version is read-only: nothing on SharePoint can be changed through it.
 Linux on x64 or arm64, or WSL 2:
 
 ```sh
-curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.1.1/spoondrive-0.1.1-linux-installer.sh | sh
+curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.2.0/spoondrive-0.2.0-linux-installer.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 
 spoondrive login             # opens a browser window to sign in
@@ -53,7 +53,7 @@ spoondrive on finance/doc    # Finance/Documents is now in ~/SharePoint
 Docker Compose, for everybody on a server:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.1.1/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.2.0/compose.yaml
 docker compose up -d
 docker compose exec spoondrive spoondrive login
 docker compose exec spoondrive spoondrive on finance/doc   # now in /srv/spoondrive/SharePoint

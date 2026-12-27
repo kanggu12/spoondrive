@@ -4,7 +4,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-27
 
 Agents, editors and scripts can now do everything that you do with the commands.
 
@@ -13,10 +13,10 @@ Agents, editors and scripts can now do everything that you do with the commands.
 - `spoondrive mcp`, a server for the [Model Context Protocol](https://modelcontextprotocol.io) with 14 tools: the status, the
   libraries, turning them on and off, signing in through a window of your browser, the drive, the copies, the log and the check for
   problems. `--read-only` offers only the tools that change nothing.
-  [Agents and editors](https://github.com/kanggu12/spoondrive/blob/main/docs/mcp.md) shows how to connect a client.
+  [Agents and editors](https://github.com/kanggu12/spoondrive/blob/v0.2.0/docs/mcp.md) shows how to connect a client.
 - `--json` for every command that has an answer. Errors are JSON then too, with what is wrong and what helps.
 - HTTP on the Unix socket of the drive, with the same answers:
-  [Scripts and programs](https://github.com/kanggu12/spoondrive/blob/main/docs/api.md). The status now says where the socket is.
+  [Scripts and programs](https://github.com/kanggu12/spoondrive/blob/v0.2.0/docs/api.md). The status now says where the socket is.
 - `spoondrive log -n COUNT` prints as many lines as you want.
 
 ### Changed
@@ -71,5 +71,6 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.2.0]: https://github.com/kanggu12/spoondrive/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/kanggu12/spoondrive/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/kanggu12/spoondrive/releases/tag/v0.1.0

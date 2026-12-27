@@ -236,7 +236,7 @@ files that could not be read.
 
 ```
 $ spoondrive doctor
-spoondrive 0.1.1
+spoondrive 0.2.0
   ok    FUSE       /dev/fuse and fusermount3
   ok    Folder     ~/SharePoint
   ok    Start      systemd keeps the drive up

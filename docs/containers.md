@@ -64,7 +64,7 @@ outside of it.
 [compose.yaml](../compose.yaml) contains all of the above, and is the only file you need:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.1.1/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.2.0/compose.yaml
 docker compose up -d
 
 docker compose exec spoondrive spoondrive login
@@ -173,7 +173,7 @@ Helm 3.14 or newer or Helm 4. Pods read the libraries through a volume claim.
 3. Install the chart, and wait until every node has the libraries:
 
    ```sh
-   helm install spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version 0.1.1 --namespace spoondrive -f values.yaml
+   helm install spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version 0.2.0 --namespace spoondrive -f values.yaml
    kubectl rollout status --namespace spoondrive daemonset/spoondrive
    ```
 
