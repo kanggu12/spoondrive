@@ -1,17 +1,12 @@
 package signin
 
 import (
-	"context"
 	"encoding/base64"
-	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"strings"
-	"time"
 	"unicode/utf16"
-
-	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // powershell is on every Windows since 2016. The full path works also when the PATH of Windows
@@ -37,73 +32,6 @@ func InWindows(p string) string {
 		return p
 	}
 	return "/mnt/c" + strings.TrimRight(strings.ReplaceAll(strings.TrimPrefix(p, "C:"), `\`, "/"), "/")
-}
-
-// carrier starts the browser with two pipes of Windows and carries what goes through them to the
-// standard input and output, which are all that a program of Windows shares with this Linux.
-// When this Linux program ends, whatever the reason, its pipe does too, and the browser closes.
-// %[1]s is the path of the browser, and %[2]s its flags with the page. Both are Base64, so that
-// nothing in them is ever read as a part of the script: PowerShell ends a text at typographic
-// quotes too.
-const carrier = `$ErrorActionPreference = 'Stop'
-$path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('%[1]s'))
-$flags = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('%[2]s'))
-$to = New-Object IO.Pipes.AnonymousPipeServerStream('Out', 'Inheritable')
-$from = New-Object IO.Pipes.AnonymousPipeServerStream('In', 'Inheritable')
-$profiles = Join-Path $env:LOCALAPPDATA 'spoondrive\browser'
-$mine = Join-Path $profiles ([IO.Path]::GetFileNameWithoutExtension($path))
-$null = New-Item -ItemType Directory -Force $mine
-$null = New-Item -ItemType File -Force (Join-Path $profiles '.spoondrive')
-$start = New-Object Diagnostics.ProcessStartInfo
-$start.FileName = $path
-$start.UseShellExecute = $false
-$start.Arguments = '"--user-data-dir=' + $mine + '" --remote-debugging-io-pipes=' + $to.GetClientHandleAsString() + ',' + $from.GetClientHandleAsString() + ' ' + $flags
-$browser = [Diagnostics.Process]::Start($start)
-$to.DisposeLocalCopyOfClientHandle()
-$from.DisposeLocalCopyOfClientHandle()
-$in = [Console]::OpenStandardInput().CopyToAsync($to)
-$out = $from.CopyToAsync([Console]::OpenStandardOutput())
-$null = [Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]($in, $out))
-$to.Dispose()
-$out.Wait()
-`
-
-// openOnWindows opens the window with a browser of Windows.
-func openOnWindows(ctx context.Context, b Browser, _ string, hidden bool) (*Window, error) {
-	path, err := ToWindows(b.Path)
-	if err != nil {
-		return nil, err
-	}
-	// In a terminal of an administrator the browser would start itself again, without the pipes.
-	rest := []string{"--do-not-de-elevate"}
-	for _, f := range flags("", hidden) {
-		if !strings.HasPrefix(f, "--user-data-dir") {
-			rest = append(rest, f)
-		}
-	}
-	rest = append(rest, extra()...)
-	c := exec.Command(shell(), "-NoProfile", "-NonInteractive", "-EncodedCommand",
-		encoded(fmt.Sprintf(carrier, base64.StdEncoding.EncodeToString([]byte(path)),
-			base64.StdEncoding.EncodeToString([]byte(strings.Join(append(rest, nothing), " "))))))
-	system.Apart(c)
-	// PowerShell warns about a folder that Windows cannot be in.
-	c.Dir = InWindows(`C:\`)
-	said := &tail{}
-	c.Stderr = said
-	// A helper of the browser can hold on to this output after the browser is gone.
-	c.WaitDelay = 2 * time.Second
-	to, err := c.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	from, err := c.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := c.Start(); err != nil {
-		return nil, err
-	}
-	return run(ctx, c, to, from, said, hidden)
 }
 
 // copier puts what it reads on the clipboard of Windows, and keeps it out of the history that
@@ -163,16 +91,4 @@ func translate(how, p string) (string, error) {
 	}
 	out, err := exec.Command("wslpath", how, p).Output()
 	return strings.TrimSpace(string(out)), err
-}
-
-// windowsProfiles returns the folder of the profiles on Windows, as this Linux sees it.
-func windowsProfiles() (string, error) {
-	c := exec.Command(shell(), "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Join-Path $env:LOCALAPPDATA 'spoondrive\\browser'")
-	c.Dir = InWindows(`C:\`)
-	system.Apart(c)
-	out, err := c.Output()
-	if err != nil {
-		return "", err
-	}
-	return fromWindows(strings.TrimSpace(string(out)))
 }

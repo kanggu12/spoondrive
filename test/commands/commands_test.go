@@ -342,7 +342,8 @@ func TestLogoutLeavesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, copies := p.home+"/.local/state/spoondrive", p.home+"/.cache/spoondrive/copies"
-	p.soon("a copy", func() bool { all, _ := filepath.Glob(copies + "/*/*"); return len(all) == 1 })
+	// The part of the file, and the listing of its folder.
+	p.soon("the copies", func() bool { all, _ := filepath.Glob(copies + "/*/*"); return len(all) == 2 })
 	p.want(0, "is down", "down")
 	// The copies are on a larger disk by now, the settings were deleted, and a program was killed
 	// while it wrote.

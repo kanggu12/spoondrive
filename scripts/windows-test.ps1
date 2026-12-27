@@ -32,20 +32,48 @@ $out = Run status; Check 'the status' ($code -eq 0 -and $out -match 'Finance/Doc
 $out = Run status --json; Check 'the status for programs' (($out | ConvertFrom-Json).running) $out
 $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').spoondrive
 Check 'Windows starts it at the sign-in' ($run -match 'spoondrivew\.exe" keep$') $run
-Check 'one drive runs' ((Drive).Count -eq 1) (Drive | Out-String)
+Check 'one drive runs' (@(Drive).Count -eq 1) (Drive | Out-String)
 
-Stop-Process -Force (Drive)[0].ProcessId
+Stop-Process -Force @(Drive)[0].ProcessId
 Until 'it is back after it was killed' 20 { Reads }
 
+# One that hangs answers nobody, and the one that watches it starts another.
+Add-Type -Namespace Test -Name Native -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);'
+$hung = @(Drive)[0].ProcessId
+[void][Test.Native]::NtSuspendProcess((Get-Process -Id $hung).Handle)
+Until 'it is back after it hung' 110 { $now = @(Drive); $now.Count -eq 1 -and $now[0].ProcessId -ne $hung -and (Reads) }
+
+# The sign-in ends, and the browser signs in again without a window, as it knows the person.
+$out = Run logout; Check 'sign out' ($code -eq 0) $out
+$w = [Diagnostics.Stopwatch]::StartNew()
+$out = Run login http://127.0.0.1:8900; Check "sign in with a window of the browser, in $([Math]::Round($w.Elapsed.TotalSeconds, 1)) s" ($code -eq 0 -and $out -match 'Minji Kim') $out
+$out = Run on finance/doc; Check 'the library is on again' (Reads) $out
+$out = Run renew auto; Check 'renew by itself' ($code -eq 0) $out
+[void](curl.exe -fsS http://127.0.0.1:8900/fake/signout)
+$big = 'S:\Finance\Documents\Recording.bin'
+$w = [Diagnostics.Stopwatch]::StartNew()
+$got = try { $f = [IO.File]::OpenRead($big); $n = $f.Read([byte[]]::new(100), 0, 100); $f.Close(); $n } catch { "$_" }
+Check "a file that was opened after the sign-in had ended opens, in $([Math]::Round($w.Elapsed.TotalSeconds, 1)) s" ($got -eq 100) "$got`n$(Run log)"
+Check 'no browser is left' (-not (Get-CimInstance Win32_Process | Where-Object CommandLine -match 'spoondrive\\browser')) (Get-CimInstance Win32_Process | Where-Object CommandLine -match 'spoondrive\\browser' | Select-Object ProcessId, CommandLine | Out-String)
+
 if ($Update) {
-  $before = (Drive)[0].ProcessId
+  $before = @(Drive)[0].ProcessId
   & $Update
-  Check 'an update brings the drive back' ((Reads) -and (Drive).Count -eq 1 -and (Drive)[0].ProcessId -ne $before) (Run log)
+  Check 'an update brings the drive back' ((Reads) -and @(Drive).Count -eq 1 -and @(Drive)[0].ProcessId -ne $before) (Run log)
   $f = [IO.File]::OpenRead($notes)
   $said = try { & $Update; '' } catch { "$_" }
   $f.Close()
   Check 'an update leaves a drive alone that is in use' ($said -match 'in use' -and (Reads)) $said
 }
+
+# Without a network, what was seen before is there, also after a start.
+Stop-Process $sharepoint.Id
+$out = Run down; $out += Run up; Check 'it starts without a network' ($code -eq 0) $out
+$out = (Get-ChildItem 'S:\Finance\Documents' -ErrorAction SilentlyContinue | Out-String); Check 'the folder that was seen before is there' ($out -match 'Notes\.txt' -and (Reads)) "$out`n$(Run log)"
+$sharepoint = Start-Process $Fake 127.0.0.1:8900 -PassThru -WindowStyle Hidden
+Start-Sleep 1
+$cookie = (curl.exe -fsS http://127.0.0.1:8900/fake/cookie) -join ''
+$out = $cookie | & $s login http://127.0.0.1:8900 --stdin 2>&1 | Out-String; Check 'sign in with a code' ($out -match 'Minji Kim') $out
 
 $out = Run off finance/doc; Check 'the library is off' ($code -eq 0 -and -not (Test-Path $notes)) $out
 $out = Run on finance/doc; Check 'and on again' (Reads) $out
@@ -54,7 +82,7 @@ $out = Run down; Check 'a program that uses it is named' ($code -ne 0 -and $out 
 $f.Close()
 $out = Run folder T:; Check 'another letter' ($code -eq 0 -and (Test-Path 'T:\Finance\Documents\Notes.txt') -and -not (Test-Path 'S:\')) $out
 $out = Run folder S:; Check 'and back' (Reads) $out
-$out = Run logout; Check 'sign out' ($code -eq 0) $out
+$out = Run logout; Check 'sign out at the end' ($code -eq 0) $out
 $out = Run down; Check 'down' ($code -eq 0 -and -not (Test-Path 'S:\')) $out
 Check 'nothing runs any more' (@(Get-Process spoondrive* -ErrorAction SilentlyContinue).Count -eq 0) (Get-Process spoondrive* -ErrorAction SilentlyContinue | Out-String)
 Check 'Windows starts it no more' (-not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').spoondrive) ''

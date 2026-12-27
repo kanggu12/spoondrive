@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // Browser is a browser on this machine that can be used.
@@ -182,35 +180,20 @@ var rules = map[string]string{
 // here nobody hears what a browser of Windows says about it.
 func barredOnWindows(b Browser) bool {
 	for _, root := range []string{"HKLM", "HKCU"} {
-		if off(registry(root+`\SOFTWARE\Policies\`+rules[b.Name], "/v", "RemoteDebuggingAllowed")) {
+		if turnedOff(root, `SOFTWARE\Policies\`+rules[b.Name], "RemoteDebuggingAllowed") {
 			return true
 		}
 	}
 	return false
 }
 
-// off reads a switch out of what reg.exe says.
-func off(said string) bool {
-	_, v, found := strings.Cut(said, "REG_DWORD")
-	return found && strings.TrimSpace(v) == "0x0"
-}
-
-// registry asks Windows for a setting, and returns what its program for that says.
-func registry(args ...string) string {
-	c := exec.Command(InWindows(`C:\Windows\System32\reg.exe`), append([]string{"query"}, args...)...)
-	c.Dir = InWindows(`C:\`)
-	system.Apart(c)
-	out, _ := c.Output()
-	return string(out)
-}
-
 // windowsDefault returns the browser that Windows opens web pages with, when it can be used here.
 func windowsDefault() (Browser, bool) {
-	kind := value(registry(`HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice`, "/v", "ProgId"))
+	kind := setting("HKCU", `Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice`, "ProgId")
 	if kind == "" {
 		return Browser{}, false
 	}
-	path := program(value(registry(`HKCR\`+kind+`\shell\open\command`, "/ve")))
+	path := program(setting("HKCR", kind+`\shell\open\command`, ""))
 	name := onWindows[strings.ToLower(path[strings.LastIndexByte(path, '\\')+1:])]
 	if name == "" {
 		return Browser{}, false
@@ -222,16 +205,6 @@ func windowsDefault() (Browser, bool) {
 	b := Browser{Name: name, Path: at, Windows: true}
 	_, err = os.Stat(b.Path)
 	return b, err == nil
-}
-
-// value takes the value out of what reg.exe says: a line with a name, a type and the value.
-func value(said string) string {
-	for line := range strings.Lines(said) {
-		if _, v, found := strings.Cut(line, "REG_SZ"); found {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
 }
 
 // program takes the path of the program out of a command: "C:\...\chrome.exe" --single-argument %1

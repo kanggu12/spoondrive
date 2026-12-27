@@ -42,6 +42,12 @@ jobs:
       - name: the engine
         shell: bash
         run: go test -count=1 $(go list ./internal/... | grep -v internal/mount)
+      - name: the sign-in, with the browser that is here
+        if: always()
+        shell: bash
+        run: |
+          export SPOONDRIVE_TEST_BROWSER='C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+          go test -count=1 -v -run TestWindow ./internal/signin
       - name: the letter
         if: always()
         run: go test -count=1 -v ./internal/mount

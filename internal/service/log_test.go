@@ -3,6 +3,7 @@ package service
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -25,7 +26,7 @@ func TestLog(t *testing.T) {
 	if got := string(data); strings.Count(got, "\n") != 3 || strings.Contains(got, "\x1b") || strings.Count(got, "failed") != 1 {
 		t.Errorf("%q", got)
 	}
-	if i, _ := os.Stat(p); i.Mode().Perm() != 0o600 {
+	if i, _ := os.Stat(p); i.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
 		t.Errorf("others can read it: %o", i.Mode().Perm())
 	}
 	// It never grows past two files of its size.
