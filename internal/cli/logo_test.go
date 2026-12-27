@@ -93,3 +93,20 @@ func TestTheManualHasEveryCommand(t *testing.T) {
 		}
 	}
 }
+
+// TestNarrow has the help on a terminal beside another window. No line runs past its edge.
+func TestNarrow(t *testing.T) {
+	for _, columns := range []int{40, 47, 52, 60, 80} {
+		var out strings.Builder
+		a := &app{ui: &ui{out: &out, live: true, width: columns, colour: true}}
+		if err := a.help(nil); err != nil {
+			t.Fatal(err)
+		}
+		a.next("spoondrive ls WORD      find libraries by a word in their names")
+		for line := range strings.Lines(out.String()) {
+			if n := width(strings.TrimSuffix(line, "\n")); n > columns {
+				t.Errorf("%d columns on a terminal of %d: %q", n, columns, line)
+			}
+		}
+	}
+}

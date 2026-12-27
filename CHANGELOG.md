@@ -28,6 +28,11 @@ A sign-in that ends no longer stops your work, and the terminal looks like spoon
   does not answer. Windows made "A device attached to the system is not functioning" out of it before.
 - `spoondrive status` shows who was signed in also when the sign-in has ended.
 
+### Fixed
+
+- A message that begins with a long path no longer begins with a row of `x`.
+- `spoondrive help` stays readable in a narrow terminal: what a command does stands below it there.
+
 ## [0.3.1] - 2026-12-27
 
 Word, Excel and PowerPoint on Windows open documents from the folder on WSL.

@@ -69,7 +69,11 @@ func (u *ui) drawn(columns int) []string {
 // one line everywhere else.
 func (u *ui) banner() {
 	if !u.live || !u.blocks || u.width < 2+folderWide+3+30 {
-		u.say("%s  %s", u.paint(bold, "spoondrive "+version.Version), slogan)
+		between := "  "
+		if name := "spoondrive " + version.Version; u.width > 0 && width(name+between+slogan) > u.width {
+			between = "\n"
+		}
+		u.say("%s%s%s", u.paint(bold, "spoondrive "+version.Version), between, u.fit(slogan, 0, 0))
 		return
 	}
 	u.say("")

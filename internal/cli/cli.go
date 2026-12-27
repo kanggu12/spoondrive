@@ -416,7 +416,7 @@ func (a *app) help(words []string) error {
 				if f.value != "" {
 					flag += " " + a.paint(dim, f.value)
 				}
-				a.say("  %s%s%s", flag, strings.Repeat(" ", wide+2-len(dashed(f))), a.wrap(f.what, wide+4))
+				a.beside(flag, wide, f.what)
 			}
 		}
 		return nil
@@ -438,10 +438,20 @@ func (a *app) help(words []string) error {
 			group = c.group
 			a.say("\n%s", a.paint(bold, group))
 		}
-		a.say("  %s %s%s  %s", a.paint(copper, c.name), a.paint(dim, c.args), strings.Repeat(" ", wide-len(c.name+" "+c.args)), a.wrap(c.what, wide+4))
+		a.beside(a.paint(copper, c.name)+" "+a.paint(dim, c.args), wide, c.what)
 	}
-	a.say("\n%s", a.typed(dim, "spoondrive help COMMAND shows more about a command."))
+	a.say("\n%s", a.typed(dim, a.fit("spoondrive help COMMAND shows more about a command.", 0, 0)))
 	return nil
+}
+
+// beside writes what something means beside it, or below it where the terminal is too narrow for two columns. wide
+// is the width of the first one.
+func (u *ui) beside(name string, wide int, what string) {
+	if u.width > 0 && u.width < wide+4+20 {
+		u.say("  %s\n      %s", strings.TrimRight(name, " "), u.wrap(what, 6))
+		return
+	}
+	u.say("  %s%s  %s", name, strings.Repeat(" ", wide-width(name)), u.wrap(what, wide+4))
 }
 
 // example writes an indented line of the help: a command to copy, or one word of the command and what it means.

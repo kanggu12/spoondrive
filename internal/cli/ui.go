@@ -234,7 +234,8 @@ func (u *ui) fit(text string, indent, first int) string {
 	if first == 0 {
 		return broken
 	}
-	return strings.TrimPrefix(broken, strings.Repeat("x", first-1)+" ")
+	// A first word that is too long for the line, such as a path, stays on it all the same.
+	return strings.TrimLeft(strings.TrimPrefix(broken, strings.Repeat("x", first-1)), " \n")
 }
 
 // isOn says where a library is. A path that does not fit beside the name gets a line of its own, so that
@@ -248,7 +249,13 @@ func (u *ui) isOn(name, at string) {
 }
 
 // next says what to type now.
-func (u *ui) next(command string) { u.say("\n%s %s", u.paint(dim, "Next:"), u.typed(plain, command)) }
+func (u *ui) next(command string) {
+	if word, what, two := strings.Cut(command, "  "); two && u.width > 0 && width("Next: "+command) > u.width {
+		// What it does goes below it.
+		command = word + "\n      " + u.wrap(strings.TrimSpace(what), 6)
+	}
+	u.say("\n%s %s", u.paint(dim, "Next:"), u.typed(plain, command))
+}
 
 // column is one column of a table.
 type column struct {
