@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	iofs "io/fs"
 	"net/http/httptest"
@@ -319,12 +320,24 @@ func TestLibrariesComeAndGo(t *testing.T) {
 
 func TestCloseWaitsForPrograms(t *testing.T) {
 	folder, m, _, _ := setup(t)
-	c := exec.Command("sleep", "60")
-	c.Dir = folder + "/Finance"
+	// It goes into the folder by itself. With Dir the start would wait for the folder, and this process is the one
+	// that answers for the folder: when the garbage collector wants to stop it at that moment, both wait for ever.
+	c := exec.Command("sh", "-c", `cd "$1" && exec sleep 60`, "sh", folder+"/Finance")
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { c.Process.Kill(); c.Wait() }()
+	proc := fmt.Sprintf("/proc/%d/", c.Process.Pid)
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		at, _ := os.Readlink(proc + "cwd")
+		name, _ := os.ReadFile(proc + "comm")
+		if at == folder+"/Finance" && string(name) == "sleep\n" {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("%q is in %q", name, at)
+		}
+	}
 	if err := m.Close(false); !errors.Is(err, ErrBusy) {
 		t.Errorf("under a program: %v", err)
 	}
