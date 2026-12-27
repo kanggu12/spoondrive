@@ -27,8 +27,12 @@ jobs:
     needs: tag
     uses: ./.github/workflows/ci.yml
 
+  windows:
+    needs: tag
+    uses: ./.github/workflows/windows.yml
+
   release:
-    needs: ci
+    needs: [ci, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -158,3 +162,22 @@ jobs:
           curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v$v/spoondrive-$v-linux-installer.sh" | sh
           ~/.local/bin/spoondrive version | grep -qF "spoondrive $v "
           docker run --rm "ghcr.io/$GITHUB_REPOSITORY:$v" version | grep -qF "spoondrive $v "
+
+  # The same on Windows, with the PowerShell that it comes with.
+  installed-windows:
+    needs: release
+    strategy:
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    env:
+      SPOONDRIVE_SETUP: "no"
+    steps:
+      - shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = $env:GITHUB_REF_NAME.TrimStart('v')
+          irm "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$v/spoondrive-$v-windows-installer.ps1" | iex
+          $said = & "$env:LOCALAPPDATA\Programs\spoondrive\spoondrive.exe" version | Out-String
+          $said
+          if ($said -notmatch [regex]::Escape("spoondrive $v ") -or $said -notmatch 'WinFsp') { throw 'it is not what was released' }
