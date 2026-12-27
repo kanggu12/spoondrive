@@ -171,7 +171,11 @@ func TestItSignsInAgainByItself(t *testing.T) {
 	if n := told(desk, "notices"); n != "" {
 		t.Errorf("somebody was asked: %s", n)
 	}
-	p.want(0, "again without a window, in", "log")
+	// Whoever waited goes on at once, and the line follows when the browser has closed.
+	p.soon("the log says so", func() bool {
+		out, code := p.run("log")
+		return code == 0 && strings.Contains(out, "again without a window, in")
+	})
 	if st := p.status(); st.Accounts[0].State != "ok" || st.Accounts[0].Email != fakepoint.Email || st.Renew != "auto" {
 		t.Errorf("%+v", st)
 	}
