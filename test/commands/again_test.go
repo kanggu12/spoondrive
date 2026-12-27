@@ -63,7 +63,11 @@ func browse(folder string, args []string) {
 		var result any = struct{}{}
 		switch q.Method {
 		case "Target.getTargets":
-			result = map[string]any{"targetInfos": []any{map[string]string{"targetId": "1", "type": "page", "url": page}}}
+			at := page
+			if asks && hidden && page != "" {
+				at = "https://login.contoso.com/"
+			}
+			result = map[string]any{"targetInfos": []any{map[string]string{"targetId": "1", "type": "page", "url": at}}}
 		case "Target.attachToTarget":
 			result = map[string]string{"sessionId": "s"}
 		case "Page.navigate":
@@ -211,7 +215,7 @@ func TestSomebodyIsAsked(t *testing.T) {
 				_, did, _ := strings.Cut(told(desk, "browser"), "window ")
 				return strings.Contains(did, "shows data:text/html") && strings.Contains(did, "closed")
 			})
-			if n := strings.Count(told(desk, "notices"), "Sign in to"); n != 1 {
+			if n := strings.Count(told(desk, "notices"), "Sign in to SharePoint again"); n != 1 {
 				t.Errorf("%d notifications", n)
 			}
 		})

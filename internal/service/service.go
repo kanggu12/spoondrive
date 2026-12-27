@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -76,6 +77,8 @@ type service struct {
 	probed map[string]time.Time
 	// agains are the new sign-ins, by server.
 	agains map[string]*again
+	// keeping is held by whoever writes down what is to outlive the service about them.
+	keeping sync.Mutex
 }
 
 // Options are what a service in a container has, and one of a person mostly not.
@@ -188,6 +191,9 @@ func run(ctx context.Context, p place.Places, log *Log, o Options) error {
 	s.folder, err = mount.New(c.Folder, o.Others, s.trouble)
 	if err != nil {
 		return err
+	}
+	if s.again != nil {
+		s.recall()
 	}
 	s.apply(c)
 
@@ -464,25 +470,36 @@ func Form(r *http.Request) error {
 // yes says whether a parameter of a request is true. Any other parameter, or one that is neither true
 // nor false, is refused. Without a name, all are.
 func yes(w http.ResponseWriter, r *http.Request, name string) (is, ok bool) {
-	why := ""
-	if err := Form(r); err != nil {
-		why = err.Error()
-	}
-	for given := range r.Form {
-		if given != name {
-			why = fmt.Sprintf("%s %s has no parameter %q", r.Method, r.URL.Path, given)
-		}
+	if !only(w, r, name) {
+		return false, false
 	}
 	if text, there := r.Form[name]; there {
 		var err error
 		if is, err = strconv.ParseBool(text[0]); err != nil {
-			why = name + " has to be true or false"
+			refuse(w, name+" has to be true or false")
+			return false, false
 		}
 	}
-	if why != "" {
-		Send(w, http.StatusBadRequest, map[string]string{"error": why, "kind": "usage", "try": "GET /api"})
+	return is, true
+}
+
+// only reads what came with a request, and refuses it when there is more than the one parameter.
+func only(w http.ResponseWriter, r *http.Request, name string) bool {
+	if err := Form(r); err != nil {
+		refuse(w, err.Error())
+		return false
 	}
-	return is, why == ""
+	for given := range r.Form {
+		if given != name {
+			refuse(w, fmt.Sprintf("%s %s has no parameter %q", r.Method, r.URL.Path, given))
+			return false
+		}
+	}
+	return true
+}
+
+func refuse(w http.ResponseWriter, why string) {
+	Send(w, http.StatusBadRequest, map[string]string{"error": why, "kind": "usage", "try": "GET /api"})
 }
 
 // handler answers the commands and other programs. The socket stands in a folder that only its owner
@@ -501,24 +518,27 @@ func (s *service) handler() http.Handler {
 			send(w, http.StatusOK, s.status())
 		}
 	})
-	// The settings changed, or with ?signed-in=1 somebody signed in.
+	// The settings changed, or with ?signed-in=SERVER somebody signed in there.
 	m.HandleFunc("POST /api/reload", func(w http.ResponseWriter, r *http.Request) {
-		in, ok := yes(w, r, "signed-in")
-		if !ok {
+		if !only(w, r, "signed-in") {
 			return
 		}
-		if in {
-			s.mu.Lock()
-			for _, server := range s.servers {
+		s.mu.Lock()
+		at := r.Form.Get("signed-in")
+		for host, server := range s.servers {
+			// "1" is what commands before 0.4.0 say, and means all.
+			if at == host || at == "1" {
 				server.SignedIn()
 			}
-			s.mu.Unlock()
 		}
+		s.mu.Unlock()
 		if err := s.reload(); err != nil {
 			fault(w, err)
 			return
 		}
 		s.signedIn()
+		// Somebody can have signed out, and then nothing is remembered.
+		s.keep()
 		send(w, http.StatusOK, s.status())
 	})
 	m.HandleFunc("DELETE /api/copies", func(w http.ResponseWriter, r *http.Request) {
@@ -647,10 +667,15 @@ func (c *Client) Reload() (Status, error) {
 	return s, c.ask(http.MethodPost, "/api/reload", &s)
 }
 
-// SignedIn tells the service that somebody signed in.
-func (c *Client) SignedIn() (Status, error) {
+// SignedIn tells the service that somebody signed in to a server.
+func (c *Client) SignedIn(host string) (Status, error) {
 	var s Status
-	return s, c.ask(http.MethodPost, "/api/reload?signed-in=1", &s)
+	err := c.ask(http.MethodPost, "/api/reload?signed-in="+url.QueryEscape(host), &s)
+	if err != nil && !errors.Is(err, ErrDown) {
+		// A drive from before 0.4.0 that is still up knows no names there.
+		err = c.ask(http.MethodPost, "/api/reload?signed-in=1", &s)
+	}
+	return s, err
 }
 
 // ClearCopies deletes the copies and returns how many bytes they had.

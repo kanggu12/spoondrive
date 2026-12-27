@@ -24,6 +24,9 @@ import (
 // signInTime is how long a window waits for somebody. A second factor can take a while.
 const signInTime = 10 * time.Minute
 
+// alone is how long a sign-in without a window may take, from when its browser starts.
+const alone = 40 * time.Second
+
 // few is how many libraries fit under the lines of a sign-in.
 const few = 20
 
@@ -290,8 +293,14 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 			return host, now, who, nil
 		}
 	}
+	most := signInTime
+	if a.hidden {
+		most = alone
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, most)
+	defer cancel()
 	a.wait("Window", "opening "+b.Name)
-	w, err := signin.Open(b, profiles, signin.Start(host, a.email(host)), a.hidden)
+	w, err := signin.Open(ctx, b, profiles, signin.Start(host, a.email(host)), a.hidden)
 	if errors.Is(err, signin.ErrNoScreen) {
 		return a.noScreen(host)
 	}
@@ -312,12 +321,10 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 	defer w.Close()
 	a.line("Window", plain, "opened "+b.Name)
 	a.wait("Sign-in", "waiting for you in the window")
-	ctx, cancel := context.WithTimeout(a.ctx, signInTime)
-	defer cancel()
 	// silent is a server that the browser reaches and this program does not, and why is the reason.
 	silent, why := "", error(nil)
 	at, cookie, err = w.SignIn(ctx, host, func(at, k string) (bool, error) {
-		p, err := sharepoint.Try(a.ctx, at, k, version.Version, a.webs(at)...)
+		p, err := sharepoint.Try(ctx, at, k, version.Version, a.webs(at)...)
 		if errors.Is(err, drive.ErrSignedOut) {
 			return false, nil
 		}
@@ -332,6 +339,8 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 	switch {
 	case errors.Is(err, context.DeadlineExceeded) && silent != "":
 		err = wrong("curl -I "+silent, "the browser reaches %s and spoondrive does not: %s", bare(silent), away(silent, why))
+	case errors.Is(err, context.DeadlineExceeded) && a.hidden:
+		err = fmt.Errorf("the sign-in page took longer than %d s", int(alone.Seconds()))
 	case errors.Is(err, context.DeadlineExceeded):
 		err = &problem{code: failed, text: fmt.Sprintf("nobody signed in for %d minutes", int(signInTime.Minutes())), more: []string{withoutWindow}, try: again}
 	case errors.Is(err, signin.ErrClosed):
@@ -377,6 +386,11 @@ func (a *app) onlyWindow(again string) (leave func(), waited bool, err error) {
 		most, what := otherWindow, "another one is about to close"
 		if string(said[:n]) == withoutOne {
 			most, what = otherHidden, "the drive tries it without one"
+		}
+		if a.ended != "" {
+			// The drive has all the time that somebody needs for another server. After that this one often
+			// goes by itself.
+			most = signInTime
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) || time.Since(began) > most || a.ctx.Err() != nil {
 			f.Close()
@@ -456,7 +470,7 @@ func (a *app) settle(host, cookie string, who sharepoint.Person) error {
 		return err
 	}
 	// A drive that is up goes on with the new sign-in at once.
-	if _, err := a.client.SignedIn(); err != nil && !errors.Is(err, service.ErrDown) {
+	if _, err := a.client.SignedIn(host); err != nil && !errors.Is(err, service.ErrDown) {
 		return err
 	}
 	return nil

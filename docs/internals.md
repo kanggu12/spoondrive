@@ -49,7 +49,8 @@ The profile is kept, so Microsoft recognizes the browser the next time.
 A request that comes back as [signed out](#when-a-sign-in-has-ended) makes the service renew the sign-in, unless
 [`spoondrive renew`](commands.md#spoondrive-renew) says otherwise. It starts the same browser with the same profile and
 `--headless=new`, and opens SharePoint. As long as Microsoft remembers the person, that alone leads to new cookies. If
-the browser stops at a page for 10 seconds, that page waits for a person, and the browser is closed.
+the browser stops at a page of another server for 10 seconds, that page waits for a person, and the browser is closed.
+Other than that it has 40 seconds.
 
 Then the service shows a notification. On Linux that is `notify-send`. On WSL a few lines of C#, compiled in memory by
 the PowerShell of Windows, show one of Windows and wait for a press. Windows shows the name and the picture of a program
@@ -59,7 +60,7 @@ only if it knows both, so spoondrive has an entry for them in the registry of th
 There is one try without a window for each sign-in that has ended, and no more than 6 in a day. After two in a row that
 came to a page for a person there is none for a week, because such a page can send a request to a phone. A person is
 asked 3 times, 10 minutes apart, and then again after 4 hours. All of this happens only while a program waits for a file
-or a folder.
+or a folder. The limits hold after a restart too.
 
 A new sign-in replaces only the one that has ended. If somebody signed out or signed in meanwhile, it is thrown away. The
 browser starts with an empty page and is led to SharePoint through the pipe, because the address has the email in it, and
@@ -153,7 +154,7 @@ it too. Word, Excel and PowerPoint first ask for the right to write. If the disk
 is denied they open the file for reading. So there the drive itself refuses, with `EACCES`.
 
 Windows also has no words for most errors of Linux, and tells people that a device is not functioning. To its programs
-the drive therefore reports a server that is gone, slow or signed out as `EAGAIN`, which Windows shows as "The operation
+the drive therefore reports every error of the table except a refusal as `EAGAIN`, which Windows shows as "The operation
 could not be completed. A retry should be performed." Programs of Linux get the errors of the table.
 
 From Linux 6.19 on, the kernel turns errors of files that are already open into `EIO`. `spoondrive log` always has the
@@ -187,6 +188,7 @@ fail if the broken mount were the volume itself.
 | `~/.local/state/spoondrive/sessions.json` | the cookies |
 | `~/.local/state/spoondrive/browser` | the browser profile. On WSL it is `%LOCALAPPDATA%\spoondrive\browser` on Windows, and for the Chromium snap of Ubuntu `~/snap/chromium/common/spoondrive` |
 | `~/.local/state/spoondrive/libraries.json` | the last list of libraries |
+| `~/.local/state/spoondrive/renewal.json` | when the drive signed in by itself, and when it asked somebody, so that the limits hold after a restart. The sign-in is in it as a checksum only |
 | `~/.local/state/spoondrive/given` | a checksum of the sign-in that `run --sign-in` used last, and its server |
 | `~/.local/state/spoondrive/log` | the log, up to 2 MB |
 | `~/.local/state/spoondrive/*lock` | locks, so that two commands do not write at the same time, two services do not run and the browser profile is open only once |

@@ -1,6 +1,7 @@
 package signin
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"os"
@@ -17,6 +18,7 @@ const powershell = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.ex
 
 // carrier starts the browser with two pipes of Windows and carries what goes through them to the
 // standard input and output, which are all that a program of Windows shares with this Linux.
+// When this Linux program ends, whatever the reason, its pipe does too, and the browser closes.
 // %[1]s is the path of the browser, and %[2]s its flags with the page. Both are Base64, so that
 // nothing in them is ever read as a part of the script: PowerShell ends a text at typographic
 // quotes too.
@@ -36,12 +38,15 @@ $start.Arguments = '"--user-data-dir=' + $mine + '" --remote-debugging-io-pipes=
 $browser = [Diagnostics.Process]::Start($start)
 $to.DisposeLocalCopyOfClientHandle()
 $from.DisposeLocalCopyOfClientHandle()
-$null = [Console]::OpenStandardInput().CopyToAsync($to)
-$from.CopyTo([Console]::OpenStandardOutput())
+$in = [Console]::OpenStandardInput().CopyToAsync($to)
+$out = $from.CopyToAsync([Console]::OpenStandardOutput())
+$null = [Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]($in, $out))
+$to.Dispose()
+$out.Wait()
 `
 
 // openOnWindows opens the window with a browser of Windows.
-func openOnWindows(b Browser, _ string, hidden bool) (*Window, error) {
+func openOnWindows(ctx context.Context, b Browser, _ string, hidden bool) (*Window, error) {
 	path, err := toWindows(b.Path)
 	if err != nil {
 		return nil, err
@@ -75,7 +80,7 @@ func openOnWindows(b Browser, _ string, hidden bool) (*Window, error) {
 	if err := c.Start(); err != nil {
 		return nil, err
 	}
-	return run(c, to, from, said, hidden)
+	return run(ctx, c, to, from, said, hidden)
 }
 
 // copier puts what it reads on the clipboard of Windows, and keeps it out of the history that

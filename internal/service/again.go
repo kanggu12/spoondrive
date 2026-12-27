@@ -2,19 +2,25 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"maps"
+	"os"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/config"
+	"github.com/kanggu12/spoondrive/internal/place"
 )
 
 // Again is how the service gets a new sign-in when one has ended while programs read. All of it runs
 // only when a program wants something: nobody signs in while the folder rests.
 type Again struct {
 	// SignIn signs in to a server with the browser and keeps what comes out. A hidden one shows no window,
-	// and fails with ErrPerson when Microsoft wants to see the person.
+	// ends by itself after a while, and fails with ErrPerson when Microsoft wants to see the person.
 	SignIn func(ctx context.Context, host string, hidden bool) error
 	// Able says whether a window can be shown here.
 	Able func() bool
@@ -26,8 +32,6 @@ type Again struct {
 var ErrPerson = errors.New("the sign-in page waits for a person")
 
 const (
-	// alone is how long a sign-in without a window may take.
-	alone = 40 * time.Second
 	// shown is how long the notification stays.
 	shown = 30 * time.Minute
 	// apart is how long nobody is asked again after that.
@@ -39,6 +43,8 @@ const (
 	// aDay is how many sign-ins without a window there are in one day. A server that ends them all the
 	// time has a reason.
 	aDay = 6
+	// unable is how long nobody looks for a screen again where there is none.
+	unable = time.Minute
 	// known is how long none is tried after two in a row came to a page for a person. Such a page can send a
 	// request to a phone, and nobody expects one there. After the first the person signs in, and Microsoft
 	// can remember that.
@@ -56,18 +62,32 @@ type again struct {
 	// for it any more, and is nil from then on.
 	stop context.CancelFunc
 	over chan struct{}
-	// ended is the sign-in that this is about. A new one begins at zero.
-	ended string
-	// tried is whether it was tried without a window, asked how often somebody was asked, and rests until
+	// blind is until when nobody looks for a screen again. Each look asks the system.
+	blind time.Time
+	record
+}
+
+// record is what outlives the service. A computer that is started anew ten times a day must not sign in or ask
+// more often than another one.
+type record struct {
+	// Ended is a checksum of the sign-in that this is about. A new one begins at zero.
+	Ended string
+	// Tried is whether it was tried without a window, Asked how often somebody was asked, and Rests until
 	// when nobody is.
-	tried bool
-	asked int
-	rests time.Time
-	// persons is how often in a row Microsoft wanted to see the person, and person when it last did. times are
-	// the last sign-ins without a window.
-	persons int
-	person  time.Time
-	times   []time.Time
+	Tried bool      `json:",omitzero"`
+	Asked int       `json:",omitzero"`
+	Rests time.Time `json:",omitzero"`
+	// Persons is how often in a row Microsoft wanted to see the person, and Person when it last did. Times
+	// are the last sign-ins without a window.
+	Persons int         `json:",omitzero"`
+	Person  time.Time   `json:",omitzero"`
+	Times   []time.Time `json:",omitzero"`
+}
+
+// sum stands for a sign-in where the sign-in itself has no business.
+func sum(cookie string) string {
+	all := sha256.Sum256([]byte(cookie))
+	return hex.EncodeToString(all[:16])
 }
 
 // free lets the programs go on that wait.
@@ -85,20 +105,31 @@ func now() time.Time { return time.Now().Round(0) }
 
 // next says what is to be done about a sign-in that has ended, and notes that it is. mu is held.
 func (g *again) next(cookie, mode string, at time.Time) (hidden, ask bool) {
-	if g.ended != cookie {
-		g.ended, g.tried, g.asked, g.rests = cookie, false, 0, time.Time{}
+	if g.Ended != sum(cookie) {
+		g.Ended, g.Tried, g.Asked, g.Rests = sum(cookie), false, 0, time.Time{}
 	}
-	if g.asked >= asks && at.After(g.rests.Add(quiet)) {
-		g.asked = 0
+	if g.Asked >= asks && at.After(g.Rests.Add(quiet)) {
+		g.Asked = 0
 	}
-	for len(g.times) > 0 && at.Sub(g.times[0]) > 24*time.Hour {
-		g.times = g.times[1:]
+	// What lies ahead was noted while the clock of this computer was wrong, and must not stop this for years.
+	if g.Rests.Sub(at) > apart {
+		g.Rests = time.Time{}
 	}
-	hidden = mode == config.AgainAuto && !g.tried && len(g.times) < aDay && (g.persons < 2 || at.Sub(g.person) > known)
+	if g.Person.After(at) {
+		g.Person = at
+	}
+	var today []time.Time
+	for _, t := range g.Times {
+		if ago := at.Sub(t); ago >= 0 && ago <= 24*time.Hour {
+			today = append(today, t)
+		}
+	}
+	g.Times = today
+	hidden = mode == config.AgainAuto && !g.Tried && len(g.Times) < aDay && (g.Persons < 2 || at.Sub(g.Person) > known)
 	if hidden {
-		g.tried, g.times = true, append(g.times, at)
+		g.Tried, g.Times = true, append(g.Times, at)
 	}
-	return hidden, g.asked < asks && at.After(g.rests)
+	return hidden, g.Asked < asks && at.After(g.Rests)
 }
 
 // help is called by programs that wait for a server. It returns a channel that closes when there is
@@ -116,21 +147,36 @@ func (s *service) help(host string) <-chan struct{} {
 		return nil
 	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	if g.stop != nil || s.ctx.Err() != nil {
+		defer g.mu.Unlock()
 		return g.over
 	}
+	if time.Now().Before(g.blind) {
+		g.mu.Unlock()
+		return nil
+	}
+	before := g.record
 	hidden, ask := g.next(cookie, mode, now())
 	if !hidden && !ask {
+		g.mu.Unlock()
 		return nil
 	}
 	ctx, stop := context.WithCancel(s.ctx)
 	over := make(chan struct{})
 	g.stop, g.over = stop, over
+	g.mu.Unlock()
 	go func() {
-		s.renew(ctx, host, g, hidden, ask)
+		if s.again.Able() {
+			s.renew(ctx, host, g, hidden, ask)
+		} else {
+			// Nobody sits here, and nobody signed in with a browser of this computer.
+			g.mu.Lock()
+			g.record, g.blind = before, time.Now().Add(unable)
+			g.mu.Unlock()
+		}
 		stop()
 		g.free()
+		s.keep()
 		g.mu.Lock()
 		g.stop = nil
 		g.mu.Unlock()
@@ -140,38 +186,46 @@ func (s *service) help(host string) <-chan struct{} {
 
 // renew tries it without a window, and then asks the person.
 func (s *service) renew(ctx context.Context, host string, g *again, hidden, ask bool) {
+	note := func(f func()) {
+		g.mu.Lock()
+		f()
+		g.mu.Unlock()
+		s.keep()
+	}
 	if hidden {
+		// First, so that it counts whatever happens to this computer now.
+		s.keep()
 		began := time.Now()
-		c, cancel := context.WithTimeout(ctx, alone)
-		err := s.again.SignIn(c, host, true)
-		cancel()
-		if err == nil {
-			g.mu.Lock()
-			g.persons = 0
-			g.mu.Unlock()
+		err := s.again.SignIn(ctx, host, true)
+		switch {
+		case err == nil:
+			note(func() { g.Persons = 0 })
 			s.log.Say("Signed in to %s again without a window, in %.1f s", bare(host), time.Since(began).Seconds())
 			return
-		}
-		if ctx.Err() != nil || s.fresh(host, g) {
+		case ctx.Err() != nil:
+			// It was cut off, and says nothing about the sign-in.
+			note(func() { g.Tried = false })
 			return
-		}
-		if errors.Is(err, ErrPerson) {
-			g.mu.Lock()
-			g.persons, g.person = g.persons+1, now()
-			g.mu.Unlock()
+		case s.good(host, g):
+			return
+		case errors.Is(err, ErrPerson):
+			note(func() { g.Persons, g.Person = g.Persons+1, now() })
 		}
 		s.log.Say("Not signed in to %s without a window: %v", bare(host), err)
 	}
-	if !ask || !s.again.Able() {
+	if !ask {
 		return
 	}
-	g.mu.Lock()
-	g.asked++
-	g.mu.Unlock()
+	note(func() { g.Asked++ })
 	defer func() {
-		g.mu.Lock()
-		g.rests = now().Add(apart)
-		g.mu.Unlock()
+		note(func() {
+			if ctx.Err() != nil {
+				// The drive took the notification away itself.
+				g.Asked--
+				return
+			}
+			g.Rests = now().Add(apart)
+		})
 	}()
 	c, cancel := context.WithTimeout(ctx, shown)
 	watched := make(chan struct{})
@@ -187,8 +241,9 @@ func (s *service) renew(ctx context.Context, host string, g *again, hidden, ask 
 			case <-tired.C:
 				g.free()
 			case <-look.C:
-				// Somebody signed in another way, and there is nothing to press any more.
-				if s.fresh(host, g) {
+				// Somebody signed in another way, or the old sign-in works again, as in the network of the
+				// company. There is nothing to press any more.
+				if s.good(host, g) {
 					cancel()
 				}
 			}
@@ -218,12 +273,16 @@ func (s *service) renew(ctx context.Context, host string, g *again, hidden, ask 
 	}
 }
 
-// fresh says whether there is another sign-in than the one that has ended.
-func (s *service) fresh(host string, g *again) bool {
+// good says whether nothing is to be done any more: there is another sign-in than the one that has ended, or
+// that one works again.
+func (s *service) good(host string, g *again) bool {
 	cookie, err := s.sessions.Cookie(host)
+	s.mu.Lock()
+	out := s.server(host).SignedOut()
+	s.mu.Unlock()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return err == nil && cookie != g.ended
+	return err == nil && (!out || sum(cookie) != g.Ended)
 }
 
 // signedIn lets the programs go on that waited for a sign-in that is there now. The window can still be open.
@@ -232,9 +291,61 @@ func (s *service) signedIn() {
 	all := maps.Clone(s.agains)
 	s.mu.Unlock()
 	for host, g := range all {
-		if s.fresh(host, g) {
+		if s.good(host, g) {
 			g.free()
 		}
+	}
+}
+
+// keep writes down what outlives the service, for the servers that somebody is signed in to.
+func (s *service) keep() {
+	if s.again == nil {
+		return
+	}
+	s.keeping.Lock()
+	defer s.keeping.Unlock()
+	all := map[string]record{}
+	s.mu.Lock()
+	agains := maps.Clone(s.agains)
+	s.mu.Unlock()
+	for host, g := range agains {
+		if _, err := s.sessions.Cookie(host); err != nil {
+			continue
+		}
+		g.mu.Lock()
+		if g.Ended != "" {
+			one := g.record
+			one.Times = slices.Clone(one.Times)
+			all[host] = one
+		}
+		g.mu.Unlock()
+	}
+	path := s.places.Renewal()
+	if len(all) == 0 {
+		_ = os.Remove(path)
+		return
+	}
+	data, err := json.Marshal(all)
+	if err == nil {
+		err = place.Write(path, data)
+	}
+	if err != nil {
+		s.log.Again("What the drive did about sign-ins cannot be written down: %v", err)
+	}
+}
+
+// recall reads what an earlier service wrote down. A file that says nothing is as good as none.
+func (s *service) recall() {
+	data, err := os.ReadFile(s.places.Renewal())
+	if err != nil {
+		return
+	}
+	var all map[string]record
+	if json.Unmarshal(data, &all) != nil {
+		return
+	}
+	for host, was := range all {
+		s.agains[host] = &again{record: was}
 	}
 }
 

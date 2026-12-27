@@ -170,6 +170,8 @@ RestartSec=2
 WatchdogSec=60
 # Programs may still use the folder at a shutdown, and it goes from under them.
 TimeoutStopSec=15
+# Only the service hears that it should stop. It closes its browser and takes its notification away itself.
+KillMode=mixed
 
 [Install]
 WantedBy=default.target

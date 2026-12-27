@@ -87,6 +87,9 @@ func (p Places) Lock() string { return filepath.Join(p.State, "lock") }
 // Browser is the browser profile of the sign-in window.
 func (p Places) Browser() string { return filepath.Join(p.State, "browser") }
 
+// Renewal is what the service remembers about its own sign-ins, so that a restart does not begin them anew.
+func (p Places) Renewal() string { return filepath.Join(p.State, "renewal.json") }
+
 // Window is locked by whoever has the browser of the sign-in open, because its profile serves one at a time.
 func (p Places) Window() string { return filepath.Join(p.State, "window.lock") }
 

@@ -94,16 +94,16 @@ func flags(profile string, hidden bool) []string {
 // Open opens a window with a page. The browser keeps a profile in the folder for the next time, so
 // that Microsoft knows it again. Each browser has its own there, since they do not read each other's.
 // A hidden one shows nothing on the screen, and can only go on with what Microsoft remembers.
-func Open(b Browser, profiles, page string, hidden bool) (*Window, error) {
+func Open(ctx context.Context, b Browser, profiles, page string, hidden bool) (*Window, error) {
 	open := openHere
 	if b.Windows {
 		open = openOnWindows
 	}
-	w, err := open(b, profiles, hidden)
+	w, err := open(ctx, b, profiles, hidden)
 	if err != nil {
 		return nil, err
 	}
-	if err := w.visit(page); err != nil {
+	if err := w.visit(ctx, page); err != nil {
 		w.Close()
 		return nil, err
 	}
@@ -115,7 +115,7 @@ func Open(b Browser, profiles, page string, hidden bool) (*Window, error) {
 const nothing = "about:blank"
 
 // openHere opens the window with a browser of this Linux.
-func openHere(b Browser, profiles string, hidden bool) (*Window, error) {
+func openHere(ctx context.Context, b Browser, profiles string, hidden bool) (*Window, error) {
 	profile := filepath.Join(profiles, filepath.Base(b.Path))
 	if err := os.MkdirAll(profile, 0o700); err != nil {
 		return nil, err
@@ -147,14 +147,14 @@ func openHere(b Browser, profiles string, hidden bool) (*Window, error) {
 	if err != nil {
 		return nil, err
 	}
-	return run(c, ourOut, ourIn, said, hidden)
+	return run(ctx, c, ourOut, ourIn, said, hidden)
 }
 
 // run starts to listen to a browser and waits until it answers.
-func run(c *exec.Cmd, to io.WriteCloser, from io.Reader, said *tail, hidden bool) (*Window, error) {
+func run(within context.Context, c *exec.Cmd, to io.WriteCloser, from io.Reader, said *tail, hidden bool) (*Window, error) {
 	w := &Window{command: c, to: to, hidden: hidden, waiting: map[int]chan reply{}, gone: make(chan struct{})}
 	go w.listen(from)
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	ctx, cancel := context.WithTimeout(within, 40*time.Second)
 	defer cancel()
 	go func() {
 		for ctx.Err() == nil && !said.has(barred) {
@@ -168,6 +168,16 @@ func run(c *exec.Cmd, to io.WriteCloser, from io.Reader, said *tail, hidden bool
 			_ = c.Process.Signal(syscall.SIGTERM)
 			w.Close()
 			return nil, ErrBarred
+		}
+		if errors.Is(within.Err(), context.Canceled) {
+			// Nobody wants it any more. It does not answer yet, but it sees the end of its pipe.
+			w.to.Close()
+			select {
+			case <-w.gone:
+			case <-time.After(3 * time.Second):
+				_ = c.Process.Kill()
+			}
+			return nil, within.Err()
 		}
 		w.Close()
 		// An old terminal can name a screen that is gone. The browser says so among much else.
@@ -283,8 +293,8 @@ func (w *Window) attach(ctx context.Context) (session string, err error) {
 }
 
 // visit leads the window to a page.
-func (w *Window) visit(page string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (w *Window) visit(ctx context.Context, page string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	session, err := w.attach(ctx)
 	// The browser answers before its first tab is there.
@@ -384,7 +394,9 @@ func (w *Window) SignIn(ctx context.Context, host string, works func(host, cooki
 			if err != nil {
 				return "", "", err
 			}
-			if p.URL != at {
+			// SharePoint itself asks nobody for anything. A page of it that stays is slow, and so is the empty
+			// one at the beginning.
+			if p.URL != at || !elsewhere(p.URL, host) {
 				at, since = p.URL, time.Now()
 			} else if time.Since(since) > still {
 				return "", "", ErrPerson
@@ -414,6 +426,13 @@ func (w *Window) SignIn(ctx context.Context, host string, works func(host, cooki
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
+}
+
+// elsewhere says whether a page is one of another server.
+func elsewhere(page, host string) bool {
+	u, err := url.Parse(page)
+	h, herr := url.Parse(host)
+	return err == nil && herr == nil && u.Host != "" && !strings.EqualFold(u.Host, h.Host)
 }
 
 // sessions picks the sign-ins to SharePoint out of all cookies, by server.

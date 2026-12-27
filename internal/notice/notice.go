@@ -45,7 +45,7 @@ func onLinux(ctx context.Context, n Notice) (bool, error) {
 	}
 	program, err := exec.LookPath("notify-send")
 	if err != nil {
-		return false, ErrNowhere
+		return false, errors.New("the program notify-send is not installed")
 	}
 	// A press on the notification itself is one on the button too. With an action it waits for that.
 	args := []string{"--app-name=spoondrive", "--icon=folder-remote", "--action=default=" + n.Button, "--action=yes=" + n.Button, "--wait"}
