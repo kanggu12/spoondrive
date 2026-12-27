@@ -115,3 +115,55 @@ func TestTheWalkLetsGo(t *testing.T) {
 		}
 	})
 }
+
+// TestAWalkThatGoesElsewhere goes through folders one at a time, as a loop in a shell does. At the end of each
+// the next files are fetched of a folder that the program never comes to, and they must not be in the way.
+func TestAWalkThatGoesElsewhere(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &forest{folders: map[string][]Entry{"": {{Name: "a", Folder: true}, {Name: "b", Folder: true}}}}
+		for i := range 100 {
+			f.folders["b"] = append(f.folders["b"], Entry{Name: fmt.Sprintf("%d.txt", i), Size: 1000, ETag: "1"})
+		}
+		for i := range 10 {
+			in := fmt.Sprintf("a/%d", i)
+			f.folders["a"] = append(f.folders["a"], Entry{Name: fmt.Sprint(i), Folder: true})
+			for j := range 100 {
+				f.folders[in] = append(f.folders[in], Entry{Name: fmt.Sprintf("%d.txt", j), Size: 1000, ETag: "1"})
+			}
+		}
+		d := New(f, NewMemory(64<<20), nil, "x")
+		all := func(folder string) time.Duration {
+			began := time.Now()
+			// The system looks at each folder on the way, and so they are all known.
+			for _, p := range []string{"a", folder} {
+				if _, err := d.Lookup(t.Context(), p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			entries, err := d.List(t.Context(), folder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				file, err := d.Open(t.Context(), folder+"/"+e.Name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := file.ReadAt(t.Context(), make([]byte, e.Size), 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return time.Since(began)
+		}
+		all("b")
+		for _, i := range []int{0, 1, 2, 3, 7, 5, 6} {
+			if took, alone := all(fmt.Sprintf("a/%d", i)), 100*300*time.Millisecond; took > alone/3 {
+				t.Errorf("folder %d took %s, and one by one its files would take %s", i, took, alone)
+			} else {
+				t.Logf("folder %d took %s", i, took)
+			}
+		}
+		// Until those are here that nobody asked for.
+		time.Sleep(time.Second)
+	})
+}

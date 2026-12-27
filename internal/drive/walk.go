@@ -3,6 +3,7 @@ package drive
 import (
 	"cmp"
 	"hash/fnv"
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -81,8 +82,12 @@ func (d *Drive) Number(p string, e Entry) uint64 {
 	return Number("file", d.blocks.id, p, e.ETag, strconv.FormatInt(e.Size, 10), strconv.FormatInt(e.Modified.UnixNano(), 10))
 }
 
-// begin forgets the program that was followed. mu is held.
-func (w *walk) begin() {
+// begin forgets the program that was followed. The lock of the walk is held.
+func (d *Drive) begin() {
+	w := &d.walk
+	for _, b := range w.blocks {
+		d.blocks.letGo(b)
+	}
 	w.files, w.folders, w.top, w.fits = 0, 0, false, [orders]bool{true, true, true}
 	w.last, w.kinds = map[string]string{}, map[string]bool{}
 	w.blocks, w.listings = map[string]*block{}, map[string]*folder{}
@@ -123,9 +128,11 @@ func (d *Drive) step(p string, isFolder bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.last == nil || time.Since(w.at) > apart || len(w.last) > manyFolders {
-		w.begin()
+		d.begin()
 	}
 	w.at = time.Now()
+	// Whether the program came to what was expected, or went somewhere else.
+	expected := w.blocks[p] != nil || w.listings[p] != nil
 	delete(w.blocks, p)
 	delete(w.listings, p)
 	if p == "" {
@@ -146,7 +153,7 @@ func (d *Drive) step(p string, isFolder bool) {
 			}
 			if w.fits == [orders]bool{} {
 				// Somebody looks around, or two programs do at the same time.
-				w.begin()
+				d.begin()
 			}
 		}
 		w.last[in] = name
@@ -159,10 +166,10 @@ func (d *Drive) step(p string, isFolder bool) {
 	}
 	order := slices.Index(w.fits[:], true)
 	if w.folders >= inRow {
-		d.fetchFolders(p, isFolder, order)
+		d.fetchFolders(p, isFolder, order, expected)
 	}
 	if w.files >= inRow {
-		d.fetchFiles(p, isFolder, order)
+		d.fetchFiles(p, isFolder, order, expected)
 	}
 }
 
@@ -200,27 +207,53 @@ func (d *Drive) after(p string, isFolder bool, order int, f func(p string, e Ent
 	}
 }
 
+// stop is a file or a folder on the way of a program.
+type stop struct {
+	path  string
+	entry Entry
+}
+
+// soon returns the first stops after a place that count, as many as may be here ahead of the
+// program. The lock of the walk is held.
+func (d *Drive) soon(p string, isFolder bool, order int, counts func(e Entry) bool) []stop {
+	var all []stop
+	d.after(p, isFolder, order, func(q string, e Entry) bool {
+		if counts(e) {
+			all = append(all, stop{q, e})
+		}
+		return len(all) < waiting
+	})
+	return all
+}
+
 // fetchFolders fetches the next listings. The lock of the walk is held.
-func (d *Drive) fetchFolders(p string, isFolder bool, order int) {
+func (d *Drive) fetchFolders(p string, isFolder bool, order int, expected bool) {
 	w := &d.walk
+	all := d.soon(p, isFolder, order, func(e Entry) bool { return e.Folder })
+	if !expected {
+		// See fetchFiles.
+		maps.DeleteFunc(w.listings, func(q string, f *folder) bool {
+			return ended(f.done) && !slices.ContainsFunc(all, func(n stop) bool { return n.path == q })
+		})
+	}
 	busy := 0
 	for _, f := range w.listings {
 		if !ended(f.done) {
 			busy++
 		}
 	}
-	d.after(p, isFolder, order, func(q string, e Entry) bool {
+	for _, n := range all {
 		if busy >= wide || len(w.listings) >= waiting {
-			return false
+			return
 		}
-		if e.Folder && w.listings[q] == nil {
-			if f := d.fetchAhead(q); f != nil {
-				w.listings[q] = f
-				busy++
-			}
+		if w.listings[n.path] != nil {
+			continue
 		}
-		return true
-	})
+		if f := d.fetchAhead(n.path); f != nil {
+			w.listings[n.path] = f
+			busy++
+		}
+	}
 }
 
 // fetchAhead starts the request for a listing that is not here and not on its way.
@@ -235,29 +268,43 @@ func (d *Drive) fetchAhead(p string) *folder {
 
 // fetchFiles fetches the next small files. A large one is read in order, and that has its own way
 // of being ahead. The lock of the walk is held.
-func (d *Drive) fetchFiles(p string, isFolder bool, order int) {
+func (d *Drive) fetchFiles(p string, isFolder bool, order int, expected bool) {
 	w := &d.walk
+	all := d.soon(p, isFolder, order, func(e Entry) bool {
+		return !e.Folder && e.Size > 0 && e.Size <= blockSize && w.kinds[path.Ext(e.Name)]
+	})
+	if !expected {
+		// The program went on elsewhere, as at the end of a folder when the next grep of a loop is for
+		// another one. What was fetched for the way it did not take would keep its places for good, and
+		// nothing would be fetched ahead any more. What is still on its way counts as busy until it is here.
+		for q, b := range w.blocks {
+			if ended(b.done) && !slices.ContainsFunc(all, func(n stop) bool { return n.path == q }) {
+				d.blocks.letGo(b)
+				delete(w.blocks, q)
+			}
+		}
+	}
 	busy := 0
 	for _, b := range w.blocks {
 		if !ended(b.done) {
 			busy++
 		}
 	}
-	d.after(p, isFolder, order, func(q string, e Entry) bool {
+	for _, n := range all {
 		if busy >= wide || len(w.blocks) >= waiting {
-			return false
+			return
 		}
-		if !e.Folder && e.Size > 0 && e.Size <= blockSize && w.kinds[path.Ext(q)] && w.blocks[q] == nil {
-			// Half of the room stays for programs that read a large file meanwhile or next.
-			b := d.blocks.expect(d.blocks.key(q, e, 0), d.blocks.room/2)
-			if b == nil {
-				return false
-			}
-			w.blocks[q] = b
-			busy++
+		if w.blocks[n.path] != nil {
+			continue
 		}
-		return true
-	})
+		// Half of the room stays for programs that read a large file meanwhile or next.
+		b := d.blocks.expect(d.blocks.key(n.path, n.entry, 0), d.blocks.room/2)
+		if b == nil {
+			return
+		}
+		w.blocks[n.path] = b
+		busy++
+	}
 }
 
 // ended says whether a request is done.

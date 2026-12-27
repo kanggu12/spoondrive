@@ -119,7 +119,7 @@ func (d *Drive) Rest() {
 	defer d.walk.mu.Unlock()
 	// What was fetched ahead for a program that went on elsewhere. The walk would hold on to it.
 	if d.walk.last != nil && time.Since(d.walk.at) > apart {
-		d.walk.begin()
+		d.begin()
 	}
 }
 
@@ -128,7 +128,7 @@ func (d *Drive) Rest() {
 func (d *Drive) Close() {
 	d.blocks.closed.Store(true)
 	d.walk.mu.Lock()
-	d.walk.begin()
+	d.begin()
 	d.walk.mu.Unlock()
 	d.blocks.forget()
 	d.mu.Lock()

@@ -45,7 +45,8 @@ type block struct {
 	etag string
 	err  error
 	// used is when it was asked for last, and wanted is whether a program did that, or only somebody
-	// who thinks that it will. The lock of the blocks guards both.
+	// who thinks that it will. The second keeps it here until the program comes, or letGo says that it
+	// will not. The lock of the blocks guards both.
 	used   time.Time
 	wanted bool
 }
@@ -150,6 +151,13 @@ func (b *blocks) expect(k blockKey, most int) *block {
 		return nil
 	}
 	return b.get(k, false)
+}
+
+// letGo takes back that somebody will ask for a block. It stays for as long as any other that was used.
+func (b *Memory) letGo(n *block) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n.wanted = true
 }
 
 // Rest gives back the memory of parts that nobody reads any more. It is called now and then.
