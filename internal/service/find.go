@@ -313,7 +313,7 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 			if !there && (errors.Is(g.err, drive.ErrMaking) || errors.Is(g.err, drive.ErrNoAnswer)) {
 				// It can be a new one, and nobody knows yet.
 				unfinished = true
-				gaps = append(gaps, Gap{Library: t.Name, Why: g.err.Error(), AsOf: seconds(g.at)})
+				gaps = append(gaps, Gap{Library: t.Name, Why: why(g.err), AsOf: seconds(g.at)})
 				continue
 			}
 			if !there {
@@ -328,9 +328,9 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 		}
 		switch {
 		case g.err != nil && g.index != nil:
-			gaps = append(gaps, Gap{Library: t.Name, Why: g.err.Error(), AsOf: seconds(g.at)})
+			gaps = append(gaps, Gap{Library: t.Name, Why: why(g.err), AsOf: seconds(g.at)})
 		case g.err != nil:
-			gaps = append(gaps, Gap{Library: t.Name, Why: g.err.Error()})
+			gaps = append(gaps, Gap{Library: t.Name, Why: why(g.err)})
 		case g.index == nil:
 			unfinished = true
 			done, of := t.drive.Making()
@@ -341,6 +341,17 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 		err = nil
 	}
 	return have, gaps, err
+}
+
+// why says in a line what went wrong. The log has the rest, such as the address that did not answer.
+func why(err error) string {
+	for _, known := range []error{drive.ErrSignedOut, drive.ErrOffline, drive.ErrDenied} {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	line, _, _ := strings.Cut(err.Error(), "\n")
+	return line
 }
 
 // Unfinished is why a gap is there when the names in a library are still on their way.
@@ -495,7 +506,7 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 		// Above the libraries there is nothing but them.
 		for _, t := range all {
 			if t.drive == nil {
-				gaps = append(gaps, Gap{Library: t.Name, Why: drive.ErrSignedOut.Error()})
+				gaps = append(gaps, Gap{Library: t.Name, Why: why(drive.ErrSignedOut)})
 				continue
 			}
 			files = append(files, File{Path: t.Name, Type: "folder"})
@@ -524,7 +535,7 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 			return Files{}, err
 		}
 		if old != nil {
-			gaps = append(gaps, Gap{Library: t.Name, Why: old.Error(), AsOf: seconds(at)})
+			gaps = append(gaps, Gap{Library: t.Name, Why: why(old), AsOf: seconds(at)})
 		}
 		for _, e := range entries {
 			files = append(files, file(t.name(path.Join(p, e.Name)), e))
@@ -719,7 +730,7 @@ func (s *service) search(ctx context.Context, q question) (Files, error) {
 	var gaps []Gap
 	for _, t := range all {
 		if t.drive == nil {
-			gaps = append(gaps, Gap{Library: t.Name, Why: drive.ErrSignedOut.Error()})
+			gaps = append(gaps, Gap{Library: t.Name, Why: why(drive.ErrSignedOut)})
 			continue
 		}
 		root := t.Root
@@ -777,7 +788,7 @@ func (s *service) search(ctx context.Context, q question) (Files, error) {
 		if p.err != nil {
 			err = p.err
 			for _, t := range p.of {
-				out.Gaps = append(out.Gaps, Gap{Library: t.Name, Why: p.err.Error()})
+				out.Gaps = append(out.Gaps, Gap{Library: t.Name, Why: why(p.err)})
 			}
 			continue
 		}
@@ -833,7 +844,7 @@ func (s *service) answering(m *http.ServeMux) {
 		}
 		var r *Refusal
 		if !errors.As(err, &r) {
-			r = &Refusal{Text: err.Error(), Kind: "failed"}
+			r = &Refusal{Text: why(err), Kind: "failed"}
 		}
 		code := http.StatusUnprocessableEntity
 		switch {

@@ -101,7 +101,7 @@ func TestSmallFilesThatAreLargeInside(t *testing.T) {
 		"a row of long cells with nothing in them": {"a.xlsx", func() *bytes.Reader {
 			return workbook(one, "<si><t>"+many("\n", 4<<20)+"</t></si>", "<row>"+many(`<c t="s"><v>0</v></c>`, 100_000)+"</row>")
 		}, false, nil},
-		"empty texts": {"a.xlsx", func() *bytes.Reader { return workbook(one, many("<si/>", 30<<20), "") }, false, nil},
+		"empty texts": {"a.xlsx", func() *bytes.Reader { return workbook(one, many("<si/>", 30<<20), "") }, true, nil},
 		"the same sheet a thousand times": {"a.xlsx", func() *bytes.Reader {
 			return workbook(many(one, 1000), "", many("<c/>", 1<<20))
 		}, false, nil},

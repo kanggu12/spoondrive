@@ -59,6 +59,7 @@ func TestPDF(t *testing.T) {
 		"drawn twice":                      {"BT /F 10 Tf 50 700 Td (Bold ll) Tj ET BT /F 10 Tf 50.3 700 Td (Bold ll) Tj ET BT /F 10 Tf 50 600 Td (Bold) Tj ET", "Bold ll\nBold\n"},
 		"turned":                           {"q 0 1 -1 0 300 100 cm BT /F 10 Tf 10 0 Td (up) Tj 15 0 Td (the side) Tj ET Q BT /F 10 Tf 0 1 -1 0 50 50 Tm (more) Tj ET", "up the side\nmore\n"},
 		"said instead":                     {"BT /F 10 Tf 50 700 Td (No ) Tj /Span <</ActualText <FEFFD55CAE00>>> BDC (xy) Tj (z) Tj EMC ( and) Tj /P /M BDC ( so on) Tj EMC ET", "No 한글 and so on\n"},
+		"more of it instead":               {"BT /F 10 Tf 50 700 Td /Span <</ActualText (Hello there)>> BDC (xyzxy) Tj (zxyzx) Tj EMC ( and ) Tj /Span <</ActualText (l)>> BDC (abcd) Tj EMC (o) Tj ET", "Hello there and lo\n"},
 		"a part":                           {"q 2 0 0 2 0 0 cm /X Do Q /Y Do BT /F 10 Tf 50 100 Td (after) Tj ET", "inside\nafter\n"},
 		"a picture between":                {"BT /F 10 Tf 50 700 Td (a) Tj ET BI /W 2 /H 1 ID x)EI(Tj EI BT /F 10 Tf 50 600 Td (b) Tj ET", "a\nb\n"},
 		"a picture without room behind it": {"BT /F 10 Tf 50 700 Td (a) Tj ET BI /W 1 /H 1 /BPC 8 /CS /G ID xEI Q BI /W 4 /H 1 /BPC 8 /CS /RGB ID x EI Q (no) EI BI /F /A85 /W 1 /H 1 ID a EI b~> EI BT /F 10 Tf 50 600 Td (b) Tj ET", "a\nb\n"},
@@ -124,6 +125,17 @@ func TestTablesThatAreWrong(t *testing.T) {
 	wrong := bytes.Clone(data)
 	copy(wrong[at:], "0000000011")
 	same(t, of(t, "a.pdf", bytes.NewReader(wrong)), want)
+	// No table at all, and two packs with the same page in them. The later one counts.
+	pack := func(number, contents int) string {
+		in := fmt.Sprintf("3 0 <</Type /Page /Contents %d 0 R /Resources <<%s>>>>", contents, plain)
+		return fmt.Sprintf("%d 0 obj\n<</Type /ObjStm /N 1 /First 4 /Length %d>>\nstream\n%s\nendstream\nendobj\n", number, len(in), in)
+	}
+	draws := func(number int, said string) string {
+		return fmt.Sprintf("%d 0 obj\n<<>>\nstream\nBT /F 10 Tf 50 700 Td (%s) Tj ET\nendstream\nendobj\n", number, said)
+	}
+	packed := "%PDF-1.5\n1 0 obj\n<</Type /Catalog /Pages 2 0 R>>\nendobj\n2 0 obj\n<</Kids [3 0 R]>>\nendobj\n5 0 obj\n" + helvetica[0] + "\nendobj\n" +
+		draws(6, "before") + pack(7, 6) + draws(8, "after") + pack(9, 8) + "trailer\n<</Root 1 0 R>>\n"
+	same(t, of(t, "a.pdf", strings.NewReader(packed)), "--- Page 1 ---\nafter\n")
 	// The length of what draws the page: none, too much and too little.
 	for _, length := range []string{"", "/Length 9999999", "/Length 5"} {
 		other := bytes.Replace(data, fmt.Appendf(nil, "/Length %d", len(content)), []byte(length), 1)

@@ -61,9 +61,9 @@ const (
 	// rests is how many times as long as the last census took nobody asks for another one.
 	rests = 4
 	// futile is how long after a failure, or a change that has to wait for its census, nobody asks again. After
-	// a census that failed it is as long as after one that did not, when that is longer.
+	// a census that failed it is as long as after one that did not, when that is longer, up to tedious.
 	futile = 10 * time.Second
-	// tedious is how long nobody asks for tags at the most when the server has failed to send them.
+	// tedious is how long nobody asks again at the most when the server has failed to send names or tags.
 	tedious = 10 * time.Minute
 	// inMemory is how long an index stays in memory after its last use.
 	inMemory = 5 * time.Minute
@@ -395,7 +395,7 @@ func (x *indexer) run(c *check, begun int, mark *Mark) {
 	// always fails near its end.
 	next := time.Now().Add(futile)
 	if ended(c.marked) {
-		next = began.Add(max(futile, (rests+1)*spent))
+		next = began.Add(max(futile, min((rests+1)*spent, spent+tedious)))
 	}
 	if hidden {
 		x.behind = nil

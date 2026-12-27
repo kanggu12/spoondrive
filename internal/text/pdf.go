@@ -97,7 +97,7 @@ func ofPDF(r *watched, size int64) (string, bool, error) {
 	if err == nil {
 		err = d.pages(w)
 	}
-	if d.wrong && size <= mostRebuilt && r.went == nil && !errors.Is(err, ErrLocked) {
+	if d.wrong && size <= mostRebuilt && r.went == nil {
 		// Something is not where the table says, and a page may be missing for that. Whatever has more words is right.
 		again, more := fresh(), &writer{}
 		found := again.rebuild()
@@ -343,7 +343,7 @@ func (d *pdf) rebuild() error {
 	if err := d.unlock(); err != nil {
 		return err
 	}
-	for _, n := range packs {
+	for _, n := range slices.Backward(packs) {
 		if p := d.pack(n); p != nil {
 			for i, number := range p.numbers {
 				d.add(number, where{in: n, index: i})

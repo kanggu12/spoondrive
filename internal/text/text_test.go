@@ -41,7 +41,10 @@ func relations(all ...string) string {
 	return b.String() + `</Relationships>`
 }
 
-func of(t *testing.T, name string, r *bytes.Reader) string {
+func of(t *testing.T, name string, r interface {
+	io.ReaderAt
+	Size() int64
+}) string {
 	t.Helper()
 	text, cut, err := Of(name, r, r.Size())
 	if err != nil || cut {
@@ -156,6 +159,8 @@ func TestPlain(t *testing.T) {
 		"\x80 5 \x96 \x93it\x92s\x94": "€ 5 – “it’s”",
 		// A degree and a letter are no Korean one.
 		"Lab;20 \xb0C\nHall;18 \xb0C": "Lab;20 °C\nHall;18 °C",
+		// Old Korean in which half a letter is missing.
+		strings.Repeat("\xb0\xa1", 30) + "\xb0\n" + strings.Repeat("\xb0\xa1", 30): strings.Repeat("가", 30) + "\ufffd\n" + strings.Repeat("가", 30),
 		// One byte of something else in a log.
 		"한글 로그\n\xff\n끝": "한글 로그\n\ufffd\n끝",
 	} {
@@ -186,6 +191,8 @@ func TestNoWords(t *testing.T) {
 		{"a.docx", bytes.NewReader([]byte("this is not a document at all")), ErrDamaged},
 		{"a.docx", bytes.NewReader(nil), ErrDamaged},
 		{"a.docx", broken(), ErrDamaged},
+		{"a.docx", pack(t, "notes/readme.txt", "another packed file"), ErrDamaged},
+		{"a.xlsx", pack(t), ErrDamaged},
 		{"a.docx", bytes.NewReader(misplaced), ErrDamaged},
 	} {
 		if text, _, err := Of(c.name, c.data, c.data.Size()); !errors.Is(err, c.want) {

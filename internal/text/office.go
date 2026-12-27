@@ -208,6 +208,9 @@ func word(z *archive, w *writer) error {
 	if err != nil {
 		return err
 	}
+	if !z.has(main) {
+		return ErrDamaged
+	}
 	if err := paragraphs(z, main, w); err != nil {
 		return err
 	}
@@ -235,6 +238,9 @@ func slides(z *archive, w *writer) error {
 	main, err := first(z, "", "officeDocument", "ppt/presentation.xml")
 	if err != nil {
 		return err
+	}
+	if !z.has(main) {
+		return ErrDamaged
 	}
 	byID, _, err := related(z, main, "")
 	if err != nil {
@@ -293,6 +299,9 @@ func sheets(z *archive, w *writer) error {
 	if err != nil {
 		return err
 	}
+	if !z.has(main) {
+		return ErrDamaged
+	}
 	byID, _, err := related(z, main, "")
 	if err != nil {
 		return err
@@ -328,7 +337,9 @@ func sheets(z *archive, w *writer) error {
 		return err
 	}
 	shared, err := sharedTexts(z, texts)
-	if err != nil {
+	// With too many of them the cells at the end have none, and the answer says that something is missing.
+	short := errors.Is(err, errFull)
+	if err != nil && !short {
 		return err
 	}
 	looks, err := first(z, main, "styles", "xl/styles.xml")
@@ -348,10 +359,13 @@ func sheets(z *archive, w *writer) error {
 			return err
 		}
 	}
+	if short {
+		return errFull
+	}
 	return nil
 }
 
-// sharedTexts are the texts that cells point to.
+// sharedTexts are the texts that cells point to, or as many of them as fit and errFull.
 func sharedTexts(z *archive, part string) (all []string, err error) {
 	var one strings.Builder
 	inText, phonetic, size := false, false, 0
@@ -376,7 +390,7 @@ func sharedTexts(z *archive, part string) (all []string, err error) {
 				// An empty one takes memory too.
 				size += one.Len() + 32
 				one.Reset()
-				if size > unpacked/4 {
+				if size > unpacked/2 {
 					return errFull
 				}
 			}
@@ -389,9 +403,6 @@ func sharedTexts(z *archive, part string) (all []string, err error) {
 		}
 		return nil
 	})
-	if errors.Is(err, errFull) {
-		err = nil
-	}
 	return all, err
 }
 

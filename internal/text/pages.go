@@ -622,7 +622,7 @@ func (p *painter) show(text string, s *state, now matrix) matrix {
 		} else {
 			now = matrix{1, 0, 0, 1, step, 0}.times(now)
 		}
-		if said != "" {
+		if said != "" || p.instead != nil && p.began {
 			p.began, p.size = true, size
 			p.x, p.y = x+math.Abs(wide*s.size*s.scale)*length, y
 			if s.font.down {

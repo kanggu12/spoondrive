@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"time"
 
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
@@ -24,6 +25,11 @@ func (s *service) resume(host string, c *sharepoint.Server) {
 		}
 	}
 	if was, there := s.left[host]; there {
+		if now := time.Now(); was.At.After(now) {
+			// The clock was set back since. From now on it counts again, or the disk would never hear of it.
+			was.At = now.Round(0)
+			s.left[host] = was
+		}
 		c.Resume(was)
 	}
 }

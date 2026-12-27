@@ -255,3 +255,42 @@ func TestFindForAgents(t *testing.T) {
 		t.Errorf("%v", fault)
 	}
 }
+
+// TestFindInTrouble looks for files while the server is slow, and after the sign-in has ended.
+func TestFindInTrouble(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	p.fake.Break(fakepoint.Faults{Slow: 1500 * time.Millisecond})
+	// At first the names are on their way, and then they are here, and nobody waits for more.
+	began := time.Now()
+	p.terminal(program + " find budget; echo end-$?").sees("end-0")
+	if took := time.Since(began); took > 15*time.Second {
+		t.Errorf("it took %v", took)
+	}
+	p.want(0, "budget", "find", "--here", "--in", "finance/documents")
+	p.fake.Break(fakepoint.Faults{})
+	p.fake.SignOut()
+	// This is how long nobody asks whether something changed.
+	time.Sleep(31 * time.Second)
+	for _, args := range [][]string{{"find", "budget"}, {"find", "--here", "--in", "finance/documents"}} {
+		// What was there is there still. That it is old is not among the files.
+		c := p.command(args...)
+		var out, other strings.Builder
+		c.Stdout, c.Stderr = &out, &other
+		if err := c.Run(); err != nil || !strings.Contains(out.String(), "2026 budget.xlsx") || strings.Contains(out.String(), "signed out") || !strings.Contains(other.String(), "signed out. This is how it was") {
+			t.Errorf("%v: %v, %q, %q", args, err, out.String(), other.String())
+		}
+	}
+}
+
+func TestFindWithoutNetwork(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	p.web.Close()
+	// No names are here from before, and nobody has to read an address of the program's own.
+	if out := p.want(1, "Try: spoondrive doctor", "find", "budget"); strings.Contains(out, "http") {
+		t.Error(out)
+	}
+}

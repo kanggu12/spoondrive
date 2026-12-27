@@ -109,6 +109,9 @@ func words(name string, r *watched, size int64) (text string, cut bool, err erro
 		}
 		return "", false, ErrDamaged
 	}
+	if len(z.File) == 0 {
+		return "", false, ErrDamaged
+	}
 	a := &archive{files: make(map[string]*zip.File, len(z.File)), read: map[string]bool{}, left: unpacked}
 	for _, f := range z.File {
 		// Some programs write the names with other letters than Office does.
@@ -226,7 +229,8 @@ func decoded(data []byte, cut bool) (string, bool) {
 		}
 	}
 	if high*4 >= pairs*3 && pairs > 0 {
-		if s, err := korean.EUCKR.NewDecoder().Bytes(data[:last]); err == nil && !bytes.ContainsRune(s, utf8.RuneError) {
+		// A letter that is damaged here and there does not make it another kind.
+		if s, err := korean.EUCKR.NewDecoder().Bytes(data[:last]); err == nil && bytes.Count(s, []byte("\ufffd"))*20 <= pairs {
 			return string(s), cut
 		}
 	}
@@ -292,6 +296,8 @@ type archive struct {
 func (a *archive) part(name string) string {
 	return strings.ToLower(strings.TrimPrefix(path.Clean("/"+name), "/"))
 }
+
+func (a *archive) has(name string) bool { return a.files[a.part(name)] != nil }
 
 // once says whether a part is read for the first time.
 func (a *archive) once(name string) bool {
