@@ -70,8 +70,11 @@ func init() {
 				case "types":
 					value = strings.Join(g.Texts(name), ",")
 				case "limit", "offset", "wait_seconds":
-					if _, there := g[name]; there {
+					// A limit of 0 is an answer with nothing in it, which nobody asks for.
+					if _, there := g[name]; there && (name != "limit" || g.Number(name, 0) > 0) {
 						value = strconv.Itoa(g.Number(name, 0))
+					} else {
+						value = ""
 					}
 				}
 				if strings.TrimSpace(value) != "" {
@@ -111,7 +114,7 @@ func init() {
 			Takes: []mcp.Param{{Name: "names", Kind: mcp.Texts, Needs: true, What: "libraries that are on, by name or address"}}}},
 		{at: "GET /api/files", own: true, runs: "find", words: options(filters("sort", "limit", "offset")), Tool: mcp.Tool{Name: "find_files", Title: "Find files", Reads: true, Outside: true,
 			About: "Finds files and folders by name, type, age and size, in all libraries that are on or in one place. It asks an index of the names on this computer: no folder is opened and no file read, so it is the way to look through large libraries. Without words, the newest files come first.",
-			Takes: append([]mcp.Param{{Name: "words", Kind: mcp.Text, What: "words that all have to be in the name or in the folders above it, and one of them in the name; *.docx stands for a whole name"}}, append(which,
+			Takes: append([]mcp.Param{{Name: "words", Kind: mcp.Text, What: "words that all have to be in the name or in the folders and the library above it, and one of them in the name; *.docx stands for a whole name"}}, append(which,
 				mcp.Param{Name: "sort", Kind: mcp.Text, What: "best, newest, oldest, largest, smallest or name; best with words, and newest without"}, limit, offset)...)}},
 		{at: "GET /api/folder", own: true, runs: "find", words: func(g mcp.Given) []string {
 			return append([]string{"--here"}, options([]string{"in", "limit", "offset"})(g)...)
@@ -129,8 +132,8 @@ func init() {
 			Takes: append([]mcp.Param{{Name: "by", Kind: mcp.Text, What: "type, folder, month or year"},
 				{Name: "words", Kind: mcp.Text, What: "only files that find_files would find with these words"}}, which...)}},
 		{at: "GET /api/search", own: true, runs: "search", words: options([]string{"in", "types", "limit", "offset"}), Tool: mcp.Tool{Name: "search_text", Title: "Search in files", Reads: true, Outside: true,
-			About: "Finds files by what is in them, also in PDFs, with the search of SharePoint. The best come first, each with the places that have the words. Nothing is downloaded, so ask this before reading many files. What was saved a few minutes ago may be missing.",
-			Takes: []mcp.Param{{Name: "words", Kind: mcp.Text, Needs: true, What: "words that all have to be in the file; \"in quotes\" for exactly these, and OR between words for one of them"}, which[0], which[1], limit, offset}}},
+			About: "Finds files by what is in them, also in PDFs, with the search of SharePoint. The best come first, at most 500 in one answer, each with the places that have the words. Nothing is downloaded, so ask this before reading many files. What was saved a few minutes ago may be missing.",
+			Takes: []mcp.Param{{Name: "words", Kind: mcp.Text, Needs: true, What: "words that all have to be in the file; \"in quotes\" for exactly these, and OR between words for one of them"}, which[0], {Name: "types", Kind: mcp.Texts, What: "only these endings, such as docx"}, limit, offset}}},
 		{at: "GET /api/text", own: true, runs: "read", words: func(g mcp.Given) (words []string) {
 			if g.Text("about") != "" {
 				words = append(words, "--about", g.Text("about"))
@@ -145,7 +148,7 @@ func init() {
 			Takes: []mcp.Param{{Name: "path", Kind: mcp.Text, Needs: true, What: "the file, as a path from another answer"},
 				{Name: "about", Kind: mcp.Text, What: "words; only the passages that say the most about them come back"},
 				{Name: "limit", Kind: mcp.Number, What: "at most so many bytes of text; 30000 if left out, and 8000 with about"},
-				{Name: "offset", Kind: mcp.Number, What: "begin at this byte, to read on where an answer ended: its next"}}}},
+				{Name: "offset", Kind: mcp.Number, What: "begin at this byte, to read on where an answer ended: its next; not with about"}}}},
 		{runs: "open", words: optional("name"), Tool: mcp.Tool{Name: "open_folder", Title: "Open the file manager", Repeats: true,
 			About: "Opens the folder, or a library in it, in the file manager on the screen of the person.",
 			Takes: []mcp.Param{{Name: "name", Kind: mcp.Text, What: "a library that is on"}}}},

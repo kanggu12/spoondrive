@@ -134,17 +134,17 @@ func init() {
 		{"Libraries", "off", "NAME...", "remove libraries from your folder",
 			"Nothing on SharePoint changes. Files that are open can be read to their end.", forPrograms, (*app).off},
 		{"Libraries", "open", "[NAME]", "open the folder in the file manager", "", forPrograms, (*app).open},
-		{"Files", "find", "[WORDS]", "find files by name, kind, age and size",
-			"All WORDS have to be in the name or in the folders above it, and one of them in the name. *.docx stands for a whole name. Without any, the newest files come first.\n\nThe names in a library are read once and kept on this disk, so that no folder is opened for it. Times are days such as 2026-12-19, or 7d, 2w, 3m and 1y ago.\n\n  spoondrive find budget 2026\n  spoondrive find --type xlsx,pptx --newer 7d\n  spoondrive find --in finance/documents --count-by folder",
+		{"Files", "find", "[WORDS]", "find files by name, type, age and size",
+			"All WORDS have to be in the name or in the folders and the library above it, and one of them in the name. *.docx stands for a whole name. Without any, the newest files come first.\n\nThe names in a library are read once and kept on this disk, so that no folder is opened for it. Times are days such as 2026-12-19, or 7d, 2w, 3m and 1y ago.\n\n  spoondrive find budget 2026\n  spoondrive find --type xlsx,pptx --newer 7d\n  spoondrive find --in finance/documents --count-by folder",
 			[]flag{{"in", "PLACE", "only in this library or folder"}, {"type", "TYPES", "only these endings, such as docx,pdf; or folder, or file"},
 				{"newer", "TIME", "changed since then"}, {"older", "TIME", "not changed since then"},
 				{"larger", "SIZE", "at least so large, such as 10M"}, {"smaller", "SIZE", "at most so large"},
-				{"sort", "ORDER", "best, newest, oldest, largest, smallest or name"}, {"n", "COUNT", "show so many, and not the first 50"}, {"offset", "COUNT", "pass over so many"},
+				{"sort", "ORDER", "best, newest, oldest, largest, smallest or name"}, {"n", "COUNT", "show so many, up to 5000, and not the first 50"}, {"offset", "COUNT", "pass over so many"},
 				{"count-by", "WHAT", "count them by type, folder, month or year"}, {"here", "", "list what is in one folder now"},
 				{"wait", "SECONDS", "wait so long for the names in a library that are not here yet"}, asJSON}, (*app).find},
 		{"Files", "search", "WORDS", "find files by what is in them",
 			"SharePoint searches what it has read of all files, also in PDFs. Nothing is downloaded. What was saved a few minutes ago may not be in there yet.\n\n  spoondrive search budget 2026\n  spoondrive search '\"exact words\"' --in finance/documents",
-			[]flag{{"in", "PLACE", "only in this library or folder"}, {"type", "TYPES", "only these endings, such as docx,pdf"}, {"n", "COUNT", "show so many, and not the first 50"}, {"offset", "COUNT", "pass over so many"}, asJSON}, (*app).contents},
+			[]flag{{"in", "PLACE", "only in this library or folder"}, {"type", "TYPES", "only these endings, such as docx,pdf"}, {"n", "COUNT", "show so many, up to 500, and not the first 50"}, {"offset", "COUNT", "pass over so many"}, asJSON}, (*app).contents},
 		{"Files", "read", "FILE", "print the text of a document",
 			"Of Word, Excel, PowerPoint and PDF files, and of all that is text already. Only the parts of the file with text in them are downloaded. FILE is a path as find prints it, or one on this computer.\n\n  spoondrive read 'Finance/Documents/2026 budget.xlsx'\n  spoondrive read Finance/Documents/Plan.docx --about 'dates and costs'",
 			[]flag{{"about", "WORDS", "only the passages that say the most about these words"}, {"n", "BYTES", "print so much"}, {"offset", "BYTES", "begin there"}, asJSON}, (*app).read},
@@ -358,7 +358,7 @@ func (a *app) parse(c *command, args []string) (words []string, err error) {
 		}
 		if c.flags[at].value != "" && !given {
 			if i++; i == len(args) {
-				return nil, &problem{code: misused, text: fmt.Sprintf("%s needs a %s after it", word, c.flags[at].value), try: "spoondrive help " + c.name}
+				return nil, &problem{code: misused, text: fmt.Sprintf("%s needs %s after it", word, c.flags[at].value), try: "spoondrive help " + c.name}
 			}
 			value = args[i]
 		}

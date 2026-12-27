@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -117,6 +118,32 @@ func (a *app) candidates(c *command, before []string, last string) (all []string
 			if strings.HasPrefix(n, last) {
 				all = append(all, n)
 			}
+		}
+	}
+	if len(before) > 0 {
+		option := before[len(before)-1]
+		switch at := slices.IndexFunc(c.flags, func(f flag) bool { return f.value != "" && "--"+f.name == option }); {
+		case at < 0 && option != "-n":
+		case option == "--type":
+			// The last of several with commas between them.
+			head := last[:strings.LastIndexByte(last, ',')+1]
+			for _, t := range []string{"docx", "xlsx", "pptx", "pdf", "txt", "csv", "folder", "file"} {
+				if c.name == "find" || t != "folder" && t != "file" {
+					from(head + t)
+				}
+			}
+			return all
+		case option == "--sort":
+			from("best", "newest", "oldest", "largest", "smallest", "name")
+			return all
+		case option == "--count-by":
+			from("type", "folder", "month", "year")
+			return all
+		case option == "--in":
+			return a.candidates(named("off"), nil, last)
+		default:
+			// A number, a time or a size.
+			return nil
 		}
 	}
 	switch c.name {

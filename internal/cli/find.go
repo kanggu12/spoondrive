@@ -18,7 +18,7 @@ import (
 
 // asking puts the words and options of a command into a question to the drive. names are its options and what the
 // drive calls them.
-func (a *app) asking(words []string, names map[string]string) (url.Values, error) {
+func (a *app) asking(command string, words []string, names map[string]string) (url.Values, error) {
 	q := url.Values{}
 	if len(words) > 0 {
 		q.Set("words", strings.Join(words, " "))
@@ -29,11 +29,11 @@ func (a *app) asking(words []string, names map[string]string) (url.Values, error
 		}
 		// An empty one is a variable that nobody set, and without it the answer is about something else.
 		if strings.TrimSpace(a.flags[option]) == "" {
-			return nil, &problem{code: misused, text: dashed(flag{name: option}) + " is empty", try: "spoondrive help"}
+			return nil, &problem{code: misused, text: dashed(flag{name: option}) + " is empty", try: "spoondrive help " + command}
 		}
 		if name == "limit" || name == "offset" || name == "wait_seconds" {
 			if _, err := strconv.ParseUint(a.flags[option], 10, 31); err != nil {
-				return nil, &problem{code: misused, text: fmt.Sprintf("%q is not a number", a.flags[option]), try: "spoondrive help"}
+				return nil, &problem{code: misused, text: fmt.Sprintf("%q is not a number", a.flags[option]), try: "spoondrive help " + command}
 			}
 		}
 		q.Set(name, a.flags[option])
@@ -42,7 +42,7 @@ func (a *app) asking(words []string, names map[string]string) (url.Values, error
 }
 
 // answered turns what the drive said into a problem that says what helps.
-func (a *app) answered(err error) error {
+func (a *app) answered(command string, err error) error {
 	var r *service.Refusal
 	switch {
 	case err == nil:
@@ -56,36 +56,49 @@ func (a *app) answered(err error) error {
 	case errors.As(err, &r):
 		p := &problem{code: failed, text: r.Text, more: r.More, try: r.Try}
 		if r.Kind == "usage" {
-			p.code, p.try = misused, "spoondrive help"
+			p.code, p.try = misused, "spoondrive help "+command
 		}
 		return p
 	}
 	return err
 }
 
+// patience is how long somebody at a terminal waits to hear whether a library changed. After that they get what was
+// there before, and the time when it was.
+const patience = 20 * time.Second
+
 // askDrive asks the drive about files. While it is still reading the names in a library, somebody at a terminal sees how
 // far it is.
 func (a *app) askDrive(at string, q url.Values, into any, gaps func() []service.Gap) error {
-	if !a.live || a.alone {
-		return a.answered(a.client.Ask(a.ctx, at, q, into))
+	if !a.live || a.alone || at == "folder" {
+		return a.answered("find", a.client.Ask(a.ctx, at, q, into))
 	}
-	for until := time.Now().Add(10 * time.Minute); ; {
-		q.Set("wait_seconds", "1")
+	began, most := time.Now(), 10*time.Minute
+	if n, err := strconv.Atoi(q.Get("wait_seconds")); err == nil {
+		most = min(most, time.Duration(n)*time.Second)
+	}
+	for {
+		left := most - time.Since(began)
+		q.Set("wait_seconds", strconv.Itoa(int(min(max(left, 0)+time.Second-1, time.Second)/time.Second)))
 		if err := a.client.Ask(a.ctx, at, q, into); err != nil {
-			return a.answered(err)
+			return a.answered("find", err)
 		}
-		done, of, unfinished := 0, 0, false
+		done, of, first, pending := 0, 0, false, false
 		for _, g := range gaps() {
+			pending = pending || g.Pending()
 			if g.Why == service.Unfinished {
-				done, of, unfinished = done+g.Done, of+g.Of, true
+				done, of, first = done+g.Done, of+g.Of, true
 			}
 		}
-		if !unfinished || time.Now().After(until) {
+		if took := time.Since(began); !pending || took >= most || !first && took >= patience {
 			return nil
 		}
-		said := "reading them for the first time"
-		if of > 0 {
+		said := "looking whether they changed"
+		switch {
+		case of > 0:
 			said = fmt.Sprintf("%s of %s, for the first time", count(done), count(of))
+		case first:
+			said = "reading them for the first time"
 		}
 		a.wait("Names", said)
 	}
@@ -95,6 +108,9 @@ func (a *app) askDrive(at string, q url.Values, into any, gaps func() []service.
 func (a *app) missing(gaps []service.Gap) {
 	for _, g := range gaps {
 		text := g.Library + ": " + g.Why
+		if g.Of > 0 {
+			text += fmt.Sprintf(", %s of %s", count(g.Done), count(g.Of))
+		}
 		if !g.AsOf.IsZero() {
 			text += ". This is how it was " + a.when(g.AsOf)
 		}
@@ -117,7 +133,7 @@ func (a *app) find(words []string) error {
 	names := map[string]string{"in": "in", "type": "types", "newer": "newer", "older": "older", "larger": "larger", "smaller": "smaller", "wait": "wait_seconds"}
 	switch {
 	case a.has("here"):
-		for _, f := range []string{"type", "newer", "older", "larger", "smaller", "sort", "count-by"} {
+		for _, f := range []string{"type", "newer", "older", "larger", "smaller", "sort", "count-by", "wait"} {
 			if a.has(f) {
 				return &problem{code: misused, text: "--here lists a folder, and --" + f + " does not go with it", try: "spoondrive help find"}
 			}
@@ -136,7 +152,7 @@ func (a *app) find(words []string) error {
 	default:
 		names["sort"], names["n"], names["offset"] = "sort", "limit", "offset"
 	}
-	q, err := a.asking(words, names)
+	q, err := a.asking("find", words, names)
 	if err != nil {
 		return err
 	}
@@ -162,25 +178,45 @@ func (a *app) find(words []string) error {
 	if len(rows) > 0 {
 		a.table([]column{{title: "SIZE", right: true}, {title: "CHANGED"}, {title: "FILE"}}, rows)
 	}
-	a.ending(got, "find", words)
+	a.ending(got, 5000)
 	return nil
 }
 
-// ending says how much of an answer is not there.
-func (a *app) ending(got service.Files, command string, words []string) {
+// ending says how much of an answer is not there. most is how many files one can have.
+func (a *app) ending(got service.Files, most int) {
 	a.missing(got.Gaps)
-	switch shown := got.Offset + len(got.Files); {
+	switch {
 	case got.Total == 0 && len(got.Gaps) == 0:
 		a.say("Nothing fits.")
-	case got.Next > 0 && a.live:
-		a.say("\n%s", a.paint(dim, fmt.Sprintf("%s of %s. More with -n %d", count(shown), count(got.Total), min(5000, max(500, 2*shown)))))
+	case got.Total > 0 && got.Offset >= got.Total:
+		a.say("Only %s fit.", count(got.Total))
+	case got.Next > 0:
+		more := fmt.Sprintf("--offset %d", got.Next)
+		if n := len(got.Files); got.Offset == 0 && n < most {
+			more = fmt.Sprintf("-n %d", min(most, max(500, 2*n)))
+		}
+		said := fmt.Sprintf("%s of %s. More with %s", count(got.Next), count(got.Total), more)
+		if a.live {
+			a.say("\n%s", a.paint(dim, said))
+		} else if !a.has("json") {
+			// Not among the files: a program reads those.
+			fmt.Fprintln(a.err, said)
+		}
+	}
+}
+
+// arrived takes away the line that somebody saw while they waited.
+func (a *app) arrived() {
+	if a.ui.open {
+		fmt.Fprint(a.ui.out, "\r\x1b[K")
+		a.ui.open = false
 	}
 }
 
 // counted answers how many files there are.
 func (a *app) counted(words []string, names map[string]string) error {
 	names["count-by"] = "by"
-	q, err := a.asking(words, names)
+	q, err := a.asking("find", words, names)
 	if err != nil {
 		return err
 	}
@@ -196,6 +232,9 @@ func (a *app) counted(words []string, names map[string]string) error {
 	if len(rows) > 0 {
 		a.table([]column{{title: strings.ToUpper(a.flags["count-by"]), shrink: true}, {title: "FILES", right: true}, {title: "SIZE", right: true}}, rows)
 	}
+	if got.More > 0 {
+		a.say("%s", a.paint(dim, "and "+count(got.More)+" more"))
+	}
 	a.missing(got.Gaps)
 	a.say("%s, %s, in %s", plural(got.Files, "file", "files"), bytes(got.Bytes), plural(got.Folders, "folder", "folders"))
 	return nil
@@ -206,20 +245,18 @@ func (a *app) contents(words []string) error {
 	if strings.TrimSpace(strings.Join(words, " ")) == "" {
 		return &problem{code: misused, text: "search needs words", try: "spoondrive help search"}
 	}
-	q, err := a.asking(words, map[string]string{"in": "in", "type": "types", "n": "limit", "offset": "offset"})
+	q, err := a.asking("search", words, map[string]string{"in": "in", "type": "types", "n": "limit", "offset": "offset"})
 	if err != nil {
 		return err
 	}
 	var got service.Files
 	a.wait("Search", "asking SharePoint")
-	if err := a.answered(a.client.Ask(a.ctx, "search", q, &got)); err != nil {
+	err = a.answered("search", a.client.Ask(a.ctx, "search", q, &got))
+	a.arrived()
+	if err != nil {
 		return err
 	}
 	a.answer = got
-	if a.ui.open {
-		fmt.Fprint(a.ui.out, "\r\x1b[K")
-		a.ui.open = false
-	}
 	for i, f := range got.Files {
 		if i > 0 {
 			a.say("")
@@ -229,7 +266,7 @@ func (a *app) contents(words []string) error {
 			a.say("  %s", a.marked(a.wrap(clean(f.Summary), 2), words))
 		}
 	}
-	a.ending(got, "search", words)
+	a.ending(got, 500)
 	return nil
 }
 
@@ -237,7 +274,10 @@ func (a *app) contents(words []string) error {
 func (a *app) marked(text string, words []string) string {
 	var all []string
 	for _, w := range strings.FieldsFunc(strings.Join(words, " "), func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"()*:`, r) }) {
-		all = append(all, regexp.QuoteMeta(w))
+		// These three stand between words, and are not looked for.
+		if w != "OR" && w != "AND" && w != "NOT" {
+			all = append(all, regexp.QuoteMeta(w))
+		}
 	}
 	if !a.colour || len(all) == 0 {
 		return text
@@ -250,7 +290,7 @@ func (a *app) read(words []string) error {
 	if strings.TrimSpace(path) == "" {
 		return &problem{code: misused, text: "read needs a file", try: "spoondrive find"}
 	}
-	q, err := a.asking(nil, map[string]string{"about": "about", "n": "limit", "offset": "offset"})
+	q, err := a.asking("read", nil, map[string]string{"about": "about", "n": "limit", "offset": "offset"})
 	if err != nil {
 		return err
 	}
@@ -259,7 +299,10 @@ func (a *app) read(words []string) error {
 		q.Set("limit", strconv.Itoa(text.Most+1<<20))
 	}
 	var got service.Text
-	if err := a.answered(a.client.Ask(a.ctx, "text", q, &got)); err != nil {
+	a.wait("Text", "taking it out of the document")
+	err = a.answered("read", a.client.Ask(a.ctx, "text", q, &got))
+	a.arrived()
+	if err != nil {
 		return err
 	}
 	a.answer = got
@@ -267,7 +310,7 @@ func (a *app) read(words []string) error {
 		if a.live {
 			// A document comes from other people, and could give orders to the terminal.
 			s = strings.Map(func(r rune) rune {
-				if unicode.IsControl(r) && r != '\n' && r != '\t' {
+				if unicode.IsControl(r) && r != '\n' && r != '\t' || turns(r) {
 					return -1
 				}
 				return r

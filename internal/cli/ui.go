@@ -299,12 +299,16 @@ func clean(s string) string {
 		if r == '\n' || r == '\t' {
 			return ' '
 		}
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || turns(r) {
 			return -1
 		}
 		return r
 	}, s)
 }
+
+// turns says whether a letter only changes the direction in which others are written. With it in its name, a
+// program looks like a document: "budget exe.xlsx".
+func turns(r rune) bool { return unicode.Is(unicode.Bidi_Control, r) }
 
 // table writes rows under titles. Columns with nothing in them are left out.
 func (u *ui) table(columns []column, rows [][]cell) {

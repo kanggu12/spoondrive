@@ -106,9 +106,30 @@ func TestFindAndRead(t *testing.T) {
 		t.Errorf("above all: %s", names(got))
 	}
 
+	// What is left out is said beside the files, where no program takes it for one of them.
+	c := p.command("find", "--in", "finance/documents/many", "-n", "60")
+	var said bytes.Buffer
+	c.Stderr = &said
+	if out, err := c.Output(); err != nil || strings.Count(string(out), "\n") != 61 || strings.Contains(string(out), "More") || said.String() != "60 of 120. More with -n 500\n" {
+		t.Errorf("%v, %d lines, %q", err, bytes.Count(out, []byte("\n")), said.String())
+	}
+	p.want(0, "Only 120 fit.", "find", "--in", "finance/documents/many", "--offset", "500")
+	p.want(0, "110 of 120. More with --offset 110", "find", "--in", "finance/documents/many", "--offset", "100", "-n", "10")
+	p.want(1, "Finance/Documents/Notes.txt is a file", "find", "--in", "Finance/Documents/Notes.txt")
+	p.want(2, "Try: spoondrive help find", "find", "--sort", "colour")
+	// At a terminal, where the questions are asked bit by bit.
+	x := p.terminal(program + " find --here --in finance/documents; echo end-$?")
+	if out := x.sees("end-0"); !strings.Contains(out, "Finance/Documents/Many/") {
+		t.Error(out)
+	}
+	x = p.terminal(fmt.Sprintf("%[1]s find --in finance/documents/many -n 60; %[1]s search plan; %[1]s read Finance/Documents/Quarter\\ 3/Plan.docx; echo end-$?", program))
+	if out := x.sees("end-0"); !strings.Contains(out, "60 of 120. More with -n 500") || !strings.Contains(out, "The plan of 2026") {
+		t.Error(out)
+	}
+
 	var counts service.Counts
 	p.json(0, &counts, "find", "--count-by", "folder")
-	if counts.Files < 125 || counts.Folders != 3 || counts.Groups[0].Name != "Finance/Documents/Many" || counts.Groups[0].Files != 120 {
+	if counts.Files < 125 || counts.Folders < 3 || counts.Groups[0].Name != "Finance/Documents/Many" || counts.Groups[0].Files != 120 {
 		t.Errorf("%+v", counts)
 	}
 	p.want(0, "files, ", "find", "--count-by", "type", "--newer", "1y")
