@@ -316,6 +316,9 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 		if g.index != nil {
 			// The path is one that somebody typed.
 			p, there := g.index.Folder(t.path)
+			if !there && g.index.Has(t.path) {
+				return nil, nil, isFile(t)
+			}
 			if !there && g.err != nil {
 				// It can be a new one, and nobody knows yet: these names are old.
 				unfinished = true
@@ -324,9 +327,6 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 			}
 			if !there {
 				// Only one library has a path, and then it is the only one.
-				if g.index.Has(t.path) {
-					return nil, nil, isFile(t)
-				}
 				return nil, nil, notThere(t)
 			}
 			t.path = p
