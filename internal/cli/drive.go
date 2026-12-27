@@ -25,7 +25,35 @@ func (a *app) home() error {
 	if err != nil {
 		return err
 	}
-	if len(c.Accounts) > 0 {
+	switch asks := a.asks(); {
+	case asks && len(c.Accounts) == 0:
+		return a.welcome(c)
+	case asks:
+		st, err := a.standing()
+		if err != nil {
+			return err
+		}
+		if at := slices.IndexFunc(st.Accounts, func(one service.Account) bool { return one.State == service.SignedOut }); at >= 0 {
+			a.tell(st)
+			return a.again([]string{st.Accounts[at].Host})
+		}
+		if len(c.On) > 0 {
+			next := a.tell(st)
+			if next == "" {
+				a.say("\n%s", a.paint(dim, "spoondrive on adds more, and spoondrive help lists all commands."))
+			} else {
+				a.next(next)
+			}
+			return nil
+		}
+		one := c.Accounts[0]
+		a.line("Account", plain, person(one.Name, one.Email, one.Host))
+		all, err := a.known(false)
+		if err != nil {
+			return err
+		}
+		return a.choose(all)
+	case len(c.Accounts) > 0:
 		return a.status(nil)
 	}
 	a.say("%s  SharePoint as a folder, signed in through your browser", a.paint(bold, "spoondrive "+version.Version))
@@ -36,6 +64,15 @@ func (a *app) home() error {
 	}
 	a.say("\nspoondrive help lists all commands.")
 	return nil
+}
+
+// again offers to sign in again, with the words for the command.
+func (a *app) again(words []string) error {
+	if line, ok := a.ask("\nPress Enter to sign in again."); !ok || line != "" {
+		return nil
+	}
+	a.say("")
+	return a.login(words)
 }
 
 // colours of the states.
@@ -74,16 +111,28 @@ func (a *app) status([]string) error {
 	if a.has("up") || a.has("ready") {
 		return a.check(a.has("ready"))
 	}
-	st, err := a.client.Status()
-	if errors.Is(err, service.ErrDown) {
-		if st, err = a.resting(); err != nil {
-			return err
-		}
-	} else if err != nil {
+	st, err := a.standing()
+	if err != nil {
 		return err
 	}
 	a.answer = st
-	next := ""
+	if next := a.tell(st); next != "" {
+		a.next(next)
+	}
+	return nil
+}
+
+// standing is how everything stands, whether the drive is up or not.
+func (a *app) standing() (service.Status, error) {
+	st, err := a.client.Status()
+	if errors.Is(err, service.ErrDown) {
+		return a.resting()
+	}
+	return st, err
+}
+
+// tell writes a status, and returns the command that helps, if there is something to do.
+func (a *app) tell(st service.Status) (next string) {
 	for _, one := range st.Accounts {
 		who := one.Email
 		if who == "" {
@@ -150,10 +199,7 @@ func (a *app) status([]string) error {
 		a.showLibraries(st)
 	}
 	a.showFiles(st)
-	if next != "" {
-		a.next(next)
-	}
-	return nil
+	return next
 }
 
 // resting is the status while no service runs.
@@ -268,24 +314,25 @@ type running struct {
 }
 
 func (a *app) down([]string) error {
-	if err := a.goDown(); err != nil {
+	a.wait("Drive", "stopping")
+	_, err := a.client.Status()
+	a.erase()
+	if err := a.goDown(err); err != nil {
 		return err
 	}
 	a.answer = running{false}
 	return nil
 }
 
-func (a *app) goDown() error {
-	a.wait("Drive", "stopping")
-	_, err := a.client.Status()
-	a.erase()
+// goDown stops the drive. err is what came of asking it how it is.
+func (a *app) goDown(err error) error {
 	if errors.Is(err, service.ErrSilent) {
 		// It would not hear that it should stop either.
 		if !a.has("now") {
 			return wrong("spoondrive down --now", "%v", err)
 		}
 		c, err := config.Load(a.places)
-		if err != nil {
+		if err != nil && !errors.Is(err, config.ErrDamaged) {
 			return err
 		}
 		if err := errors.Join(a.client.Kill(c.Folder), service.Uninstall(a.places)); err != nil {
@@ -300,7 +347,7 @@ func (a *app) goDown() error {
 		}
 		// A service that died leaves a folder behind that answers nothing.
 		left := false
-		if c, err := config.Load(a.places); err == nil {
+		if c, err := config.Load(a.places); err == nil || errors.Is(err, config.ErrDamaged) {
 			if left, err = mount.Clean(c.Folder); err != nil {
 				return err
 			}
@@ -339,6 +386,31 @@ func above() (all []string) {
 	return all
 }
 
+// inUse says which programs are in the way of a command.
+func (a *app) inUse(programs []string, command string) *problem {
+	p := &problem{code: failed, text: "programs still use the folder", try: "spoondrive " + command + " --now"}
+	// Few people see that the shell they type in is one of them.
+	mine, others := above(), 0
+	if a.alone {
+		mine = nil
+	}
+	for _, name := range programs {
+		if at := strings.LastIndexByte(name, '('); at >= 0 && slices.Contains(mine, strings.Trim(name[at:], "()")) {
+			name += ", this terminal"
+		} else {
+			others++
+		}
+		p.more = append(p.more, name)
+	}
+	if others == 0 && len(p.more) > 0 {
+		p.try = "cd && spoondrive " + command
+	}
+	if len(p.more) == 0 {
+		p.more = []string{"a program that does not show its name, such as a file manager"}
+	}
+	return p
+}
+
 // takeDown stops the service and waits until it is gone.
 func (a *app) takeDown(now bool) error {
 	// This program would itself be in the way when it was typed in the folder.
@@ -346,27 +418,7 @@ func (a *app) takeDown(now bool) error {
 	err := a.client.Stop(now)
 	var busy *service.BusyError
 	if errors.As(err, &busy) {
-		p := &problem{code: failed, text: "programs still use the folder", try: "spoondrive down --now"}
-		// Few people see that the shell they type in is one of them.
-		mine, others := above(), 0
-		if a.alone {
-			mine = nil
-		}
-		for _, name := range busy.Programs {
-			if at := strings.LastIndexByte(name, '('); at >= 0 && slices.Contains(mine, strings.Trim(name[at:], "()")) {
-				name += ", this terminal"
-			} else {
-				others++
-			}
-			p.more = append(p.more, name)
-		}
-		if others == 0 && len(p.more) > 0 {
-			p.try = "cd && spoondrive down"
-		}
-		if len(p.more) == 0 {
-			p.more = []string{"a program that does not show its name, such as a file manager"}
-		}
-		return p
+		return a.inUse(busy.Programs, "down")
 	}
 	if err != nil && !errors.Is(err, service.ErrDown) {
 		return err

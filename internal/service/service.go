@@ -51,6 +51,7 @@ type service struct {
 	folder   *mount.Mount
 	missing  func() []string
 	routes   func(*http.ServeMux)
+	settings func(*config.Config) error
 	ask      time.Duration
 	// stop ends the service, and stopping is set when a command wants that.
 	stop     context.CancelFunc
@@ -82,7 +83,8 @@ type Options struct {
 	Missing func() []string
 	// Routes adds what programs can ask for on the socket beside what the service answers by itself.
 	Routes func(*http.ServeMux)
-	// Settings changes the settings before anything starts, once it is sure that no other service runs.
+	// Settings changes the settings before anything starts, once it is sure that no other service runs,
+	// and again when somebody starts over while it runs.
 	Settings func(*config.Config) error
 	// Ask is how often a server is asked whether the sign-in still holds, or 0 for not at all. A
 	// person finds out by reading, and what looks after a container cannot.
@@ -159,7 +161,7 @@ func run(ctx context.Context, p place.Places, log *Log, o Options) error {
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	s := &service{places: p, log: log, missing: o.Missing, routes: o.Routes, ask: o.Ask, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, memory: drive.NewMemory(memory), stop: stop,
+	s := &service{places: p, log: log, missing: o.Missing, routes: o.Routes, settings: o.Settings, ask: o.Ask, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, memory: drive.NewMemory(memory), stop: stop,
 		servers: map[string]*sharepoint.Server{}, drives: map[string]*drive.Drive{}, states: map[string]string{}, probed: map[string]time.Time{}}
 	s.folder, err = mount.New(c.Folder, o.Others, s.trouble)
 	if err != nil {
@@ -248,6 +250,13 @@ func (s *service) reload() error {
 	s.applying.Lock()
 	defer s.applying.Unlock()
 	c, err := config.Load(s.places)
+	if _, gone := os.Stat(s.places.Config); err == nil && s.settings != nil && errors.Is(gone, os.ErrNotExist) {
+		c, err = config.Change(s.places, func(c *config.Config) error {
+			// It is mounted there, whatever is usual.
+			c.Folder = s.folder.Folder()
+			return s.settings(c)
+		})
+	}
 	if err != nil {
 		return err
 	}

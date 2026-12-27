@@ -3,10 +3,18 @@ package cli
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/kanggu12/spoondrive/internal/mcp"
+	"github.com/kanggu12/spoondrive/internal/place"
+	"github.com/kanggu12/spoondrive/internal/service"
 )
 
 // TestTheWindowOfASignIn has a person who takes longer than the client waits.
@@ -79,4 +87,37 @@ func TestTheWindowOfASignIn(t *testing.T) {
 			t.Errorf("it took %v", time.Since(begin))
 		}
 	})
+}
+
+// TestAResetForgetsTheWindow asks for a sign-in after one that nobody asked about any more.
+func TestAResetForgetsTheWindow(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
+		t.Skip("this signs out for real: scripts/throwaway.sh")
+	}
+	for _, command := range []string{"sign_out", "reset"} {
+		t.Setenv("HOME", t.TempDir())
+		t.Setenv("XDG_RUNTIME_DIR", "")
+		p, err := place.Find()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &app{ui: &ui{out: io.Discard, err: io.Discard, now: time.Now}, ctx: t.Context(), places: p, client: service.Dial(p), flags: map[string]string{}}
+		var opened atomic.Int32
+		w := &window{ctx: t.Context(), login: func(context.Context, []string) (any, []string, error) {
+			opened.Add(1)
+			time.Sleep(1200 * time.Millisecond)
+			return "signed in", nil, nil
+		}}
+		do := func(name string, g mcp.Given) {
+			at := slices.IndexFunc(a.tools(w, false), func(one mcp.Tool) bool { return one.Name == name })
+			_, _, _ = a.tools(w, false)[at].Do(t.Context(), g)
+		}
+		do("sign_in", mcp.Given{"wait_seconds": 1})
+		time.Sleep(500 * time.Millisecond)
+		do(command, mcp.Given{})
+		do("sign_in", mcp.Given{"wait_seconds": 1})
+		if n := opened.Load(); n != 2 {
+			t.Errorf("after %s: %d windows, want 2", command, n)
+		}
+	}
 }

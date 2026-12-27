@@ -178,8 +178,10 @@ func isOn(c config.Config, l config.Library) bool {
 }
 
 // list writes libraries as a table.
-func (a *app) list(all []config.Known, c config.Config) {
-	var rows [][]cell
+func (a *app) list(all []config.Known, c config.Config) { a.table(a.rows(all, c)) }
+
+// rows are libraries as a table has them.
+func (a *app) rows(all []config.Known, c config.Config) (columns []column, rows [][]cell) {
 	for _, k := range all {
 		state := cell{}
 		if isOn(c, k.Library) {
@@ -187,7 +189,7 @@ func (a *app) list(all []config.Known, c config.Config) {
 		}
 		rows = append(rows, []cell{{k.Name, plain}, {count(k.Items), plain}, {a.day(k.Changed), plain}, state})
 	}
-	a.table([]column{{title: "LIBRARY", shrink: true}, {title: "ITEMS", right: true, drop: 1}, {title: "CHANGED", drop: 2}, {title: "STATE"}}, rows)
+	return []column{{title: "LIBRARY", shrink: true}, {title: "ITEMS", right: true, drop: 1}, {title: "CHANGED", drop: 2}, {title: "STATE"}}, rows
 }
 
 func (u *ui) json(v any) error {
@@ -249,6 +251,13 @@ func (a *app) asOne(all []config.Known, words []string) []string {
 }
 
 func (a *app) on(words []string) error {
+	if len(words) == 0 && a.asks() {
+		all, err := a.known(false)
+		if err != nil {
+			return err
+		}
+		return a.choose(all)
+	}
 	if err := filled("on", words); err != nil {
 		return err
 	}
@@ -266,9 +275,22 @@ func (a *app) on(words []string) error {
 			want = append(want, l)
 		}
 	}
-	c, err := a.put(want, false)
+	c, err := a.show(want)
 	if err != nil {
 		return err
+	}
+	// The first time, this is the last step.
+	if a.live && len(c.On) == len(want) && (signin.OnWSL() || screen()) {
+		a.next("spoondrive open")
+	}
+	return nil
+}
+
+// show turns libraries on, and says where they are.
+func (a *app) show(want []config.Library) (config.Config, error) {
+	c, err := a.put(want, false)
+	if err != nil {
+		return c, err
 	}
 	st, err := a.client.Reload()
 	if errors.Is(err, service.ErrDown) {
@@ -279,7 +301,7 @@ func (a *app) on(words []string) error {
 		p := &problem{code: failed, text: err.Error(), try: "spoondrive doctor"}
 		errors.As(err, &p)
 		p.text = want[0].Name + " is on, but " + p.text
-		return p
+		return c, p
 	}
 	a.answer = inFolder(c.Folder, want)
 	for _, l := range want {
@@ -287,14 +309,10 @@ func (a *app) on(words []string) error {
 	}
 	for _, one := range st.Accounts {
 		if one.State == service.SignedOut && slices.ContainsFunc(want, func(l config.Library) bool { return l.Host == one.Host }) {
-			return a.signedOut(one.Host)
+			return c, a.signedOut(one.Host)
 		}
 	}
-	// The first time, this is the last step.
-	if a.live && len(c.On) == len(want) && (signin.OnWSL() || screen()) {
-		a.next("spoondrive open")
-	}
-	return nil
+	return c, nil
 }
 
 // put notes libraries as on, and with only also all others as off. Those that were on already keep
@@ -604,11 +622,11 @@ func (a *app) open(words []string) error {
 		}
 	} else {
 		if !screen() {
-			return wrong("cd "+quoted(folder), "this computer has no screen for a file manager")
+			return wrong("cd "+quoted(a.places.Seen(folder)), "this computer has no screen for a file manager")
 		}
 		// What it writes when there is none is about the programs that it tried, and helps nobody.
 		if err := a.launch(exec.Command("xdg-open", folder)); err != nil {
-			return wrong("cd "+quoted(folder), "no file manager opened on this computer")
+			return wrong("cd "+quoted(a.places.Seen(folder)), "no file manager opened on this computer")
 		}
 	}
 	a.answer = where{folder}
@@ -646,7 +664,7 @@ func (a *app) folder(words []string) error {
 	}
 	if len(words) == 0 {
 		a.answer = where{c.Folder}
-		a.say("%s", c.Folder)
+		a.say("%s", a.places.Seen(c.Folder))
 		return nil
 	}
 	if len(words) > 1 || strings.TrimSpace(words[0]) == "" {

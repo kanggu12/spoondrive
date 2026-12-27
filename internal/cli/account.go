@@ -85,6 +85,9 @@ func (a *app) login(words []string) error {
 	case a.has("copy"):
 		return a.copyOver(host)
 	}
+	if err := a.prepare(); err != nil {
+		return err
+	}
 	host, who, err := a.signIn(host)
 	if err != nil {
 		return err
@@ -102,6 +105,9 @@ func (a *app) login(words []string) error {
 		sites[k.Web] = true
 	}
 	if len(found) == 0 {
+		if a.asks() {
+			return a.choose(nil)
+		}
 		// The search of SharePoint leaves some out, and there it is all that is known.
 		a.line("Libraries", yellow, "the search found none. Any works by its address from the browser")
 		a.next("spoondrive on 'https://...'")
@@ -118,6 +124,9 @@ func (a *app) login(words []string) error {
 			a.next("spoondrive up")
 		}
 		return nil
+	}
+	if a.asks() {
+		return a.choose(found)
 	}
 	if len(found) > few {
 		// Hundreds of lines would push everything above out of sight.

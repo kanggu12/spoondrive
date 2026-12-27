@@ -72,7 +72,7 @@ func (a *app) tools(w *window, readOnly bool) (all []mcp.Tool) {
 				return answer, notes, err
 			}
 			answer, notes, err := a.quietly(ctx, o.runs, o.words(g))
-			if p := (*problem)(nil); o.runs == "logout" || errors.As(err, &p) && p.code == needLogin {
+			if p := (*problem)(nil); o.runs == "logout" || o.runs == "reset" || errors.As(err, &p) && p.code == needLogin {
 				w.forget()
 			}
 			if err != nil {

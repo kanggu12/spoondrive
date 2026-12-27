@@ -78,10 +78,8 @@ func (a *app) noWindow(host, helps string, p *problem) (string, string, sharepoi
 // released is a version that has its files on GitHub.
 var released = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
-// steps says how to bring a sign-in from another computer: with a line that opens a window there,
-// and with nothing but the browser.
+// steps says how to bring a sign-in from another computer, with a line that opens a window there.
 func steps(host, version string) string {
-	start := signin.Start(host)
 	from := "https://raw.githubusercontent.com/kanggu12/spoondrive/main/scripts/signin"
 	if released.MatchString(version) {
 		from = strings.Replace(from, "main", "v"+version, 1)
@@ -109,14 +107,22 @@ a code on the clipboard once you are signed in.
 
     %s
 
-Or with nothing but the browser there:
+Paste the code here and press Enter. It does not show.
+If you can run nothing there, type ? and press Enter.
+`, windows, from, others, own)
+}
+
+// browserOnly says how to get a sign-in with nothing but a browser.
+func browserOnly(host string) string {
+	return fmt.Sprintf(`
+With nothing but the browser on the other computer:
 
   1. Open %s and sign in.
   2. Press F12 (Cmd-Option-I on a Mac), choose Network, and load the page again.
   3. Right-click the first line of the list, and choose Copy, Copy as cURL.
 
-Paste it here and press Enter. What you paste is not shown.
-`, windows, from, others, own, start)
+Paste it here and press Enter. It does not show.
+`, signin.Start(host))
 }
 
 // byHand signs in with what somebody copied out of a browser. At a terminal it says how, and asks
@@ -136,6 +142,10 @@ func (a *app) byHand(host string) (at, cookie string, who sharepoint.Person, err
 		text, err := a.paste()
 		if err != nil {
 			return "", "", who, err
+		}
+		if strings.TrimSpace(text) == "?" {
+			fmt.Fprint(a.err, browserOnly(host))
+			continue
 		}
 		at, cookie, who, again, err := a.understand(host, text)
 		a.erase()
@@ -236,21 +246,6 @@ func (a *app) paste() (string, error) {
 		return "", err
 	}
 	defer unix.IoctlSetTermios(fd, unix.TCSETS, was)
-	if a.typed == nil {
-		// One for all pastes: a second reader would take from the first.
-		pieces := make(chan string)
-		a.typed = pieces
-		go func() {
-			defer close(pieces)
-			for buf := make([]byte, 4096); ; {
-				n, err := a.stdin.Read(buf)
-				if err != nil {
-					return
-				}
-				pieces <- string(buf[:n])
-			}
-		}()
-	}
 	text := ""
 	for {
 		// It has several lines. It is over when nothing follows after the end of one, and a line that
@@ -261,7 +256,8 @@ func (a *app) paste() (string, error) {
 			over = time.After(300 * time.Millisecond)
 		}
 		select {
-		case piece, more := <-a.typed:
+		case piece, more := <-a.hear():
+			a.keys.waiting = false
 			before, _, ended := strings.Cut(piece, "\x04")
 			text += before
 			if (!more || ended) && strings.TrimSpace(text) == "" {

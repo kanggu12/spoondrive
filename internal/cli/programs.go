@@ -81,6 +81,8 @@ func init() {
 		{at: "DELETE /api/accounts", runs: "logout", words: optional("address"), Tool: mcp.Tool{Name: "sign_out", Title: "Sign out", Destroys: true, Repeats: true,
 			About: "Signs out on this computer: deletes the sign-ins, the browser profile made for them, the list of libraries and the copies on this disk. Signing in again takes the person.",
 			Takes: []mcp.Param{{Name: "address", Kind: mcp.Text, What: "sign out of this server only; left out, of all"}}}},
+		{runs: "reset", words: func(mcp.Given) []string { return []string{"--yes"} }, Tool: mcp.Tool{Name: "reset", Title: "Start over", Destroys: true, Repeats: true,
+			About: "Takes spoondrive back to how it was after the installation: signs out, stops the drive, and deletes the settings, the copies and the log on this computer. If programs use the folder, nothing changes and the answer names them. A drive in a container stays up, with nothing in it. Nothing on SharePoint changes."}},
 		{runs: "up", words: none, Tool: mcp.Tool{Name: "start_drive", Title: "Start the drive", Repeats: true,
 			About: "Starts the drive, or starts it again if it hangs. Libraries that were on are back in the folder."}},
 		{at: "POST /api/stop", own: true, runs: "down", Tool: mcp.Tool{Name: "stop_drive", Title: "Stop the drive", Destroys: true, Repeats: true,

@@ -2,9 +2,10 @@
 
 | Command | What it does |
 |:---|:---|
-| [`spoondrive`](#spoondrive-status) | show the first steps, or the status once you are signed in |
+| [`spoondrive`](#spoondrive) | set everything up the first time, and show the status after that |
 | [`spoondrive login`](#spoondrive-login) | sign in, in a browser window |
 | [`spoondrive logout`](#spoondrive-logout) | sign out on this computer |
+| [`spoondrive reset`](#spoondrive-reset) | start over, as after the installation |
 | [`spoondrive ls`](#spoondrive-ls) | list the libraries that you can open |
 | [`spoondrive on`, `off`](#spoondrive-on-and-off) | show libraries in your folder, or take them out |
 | [`spoondrive open`](#spoondrive-open) | open the folder in the file manager |
@@ -54,6 +55,56 @@ own.
 | your own OneDrive for work, `https://contoso-my.sharepoint.com/...` | your files. This is a separate server, so you sign in to it once |
 | a site, or a page in it | its library. If the site has several, the command lists them for you to choose |
 
+## spoondrive
+
+```
+$ spoondrive
+spoondrive 0.3.0  SharePoint as a folder, signed in through your browser
+
+  1  Sign in    in a browser window
+  2  Choose     which libraries you want
+  3  Open them  in ~/SharePoint
+
+Press Enter to begin.
+
+  Window     opened Microsoft Edge
+  Sign-in    Minji Kim, minji@contoso.com, contoso.sharepoint.com
+  Libraries  5 in 3 sites
+
+     LIBRARY                     ITEMS  CHANGED
+  1  Design/Assets                   2  Dec 24
+  2  Design/Documents               14  Dec 19
+  3  Finance/Documents           1,204  today 14:02
+  4  Finance/Reports                88  Dec 19
+  5  People & Culture/Documents     31  Dec 2
+
+What do you want in ~/SharePoint? Type numbers, or part of a name.
+> 3 1
+Finance/Documents is on: ~/SharePoint/Finance/Documents
+Design/Assets is on: ~/SharePoint/Design/Assets
+
+More? Press Enter when you are done.
+>
+
+Open the folder now? [Y/n]
+```
+
+Without a command, spoondrive does what comes next. The first time that is the sign-in and the choice of libraries. You
+can stop with Ctrl-C at any point, and the next `spoondrive` goes on from there. When a sign-in expired, it offers to
+sign in again. When all is well, it shows [the status](#spoondrive-status).
+
+At the `>` you can type:
+
+| Type | What happens |
+|:---|:---|
+| `3`, `1 3` or `1-3` | these libraries of the list are on |
+| a word, such as `finance` | the library with this word in its name is on. If there are several, you get them as a new list |
+| an address from the browser | that library is on, or that folder: [Names and addresses](#names-and-addresses) |
+| nothing, or `no` | you are done |
+
+With more than 20 libraries, the list has the 10 that changed last, and a word finds the others. In a script, or when
+the output goes to a file, spoondrive asks nothing. `spoondrive on` without a name brings the list back at any time.
+
 ## spoondrive login
 
 ```
@@ -66,7 +117,7 @@ $ spoondrive login
 Opens a window of your default browser, waits until you are signed in, and closes it. If the default browser is not
 based on Chromium, like Firefox, it uses Chrome, Edge, Chromium, Brave or Vivaldi instead. The window has its own
 browser profile, so the first time you have to type your address and password there, even if you are signed in
-elsewhere. Up to 20 libraries are listed right away.
+elsewhere. If no library is on yet, you can [choose some](#spoondrive) right away.
 
 Without an address you sign in to the SharePoint of your company. To choose another one, add its address:
 `spoondrive login contoso.sharepoint.com`, or `contoso` for short.
@@ -89,6 +140,33 @@ sign-in.
 
 If you are signed in to several servers, add an address to sign out of only that one: `spoondrive logout contoso`. The
 libraries of that server are then forgotten, and the browser profile stays because the other servers need it.
+
+## spoondrive reset
+
+```
+$ spoondrive reset
+This signs out of contoso.sharepoint.com, takes the libraries out of
+~/SharePoint, and deletes the settings, the copies and the log on this computer.
+Nothing on SharePoint changes.
+
+Reset? [y/N] y
+Signed out of contoso.sharepoint.com.
+Deleted 118 MB of copies from this disk.
+spoondrive is as it was after the installation.
+```
+
+Takes spoondrive back to how it was after the installation, also when its settings are damaged. If programs use the
+folder, it names them and changes nothing. Files that are not from spoondrive stay where they are, and so does a folder
+that you chose with [`spoondrive folder`](#spoondrive-folder).
+
+A drive that was started with [`spoondrive run`](#spoondrive-run), as in a container, stays up with nothing in it, and
+the log stays. If `run` was given a sign-in or libraries, it takes them again. Programs outside of the container are not
+seen.
+
+| Option | What it does |
+|:---|:---|
+| `--yes` | do not ask, for scripts |
+| `--now` | go on even if programs use the folder. They get an error |
 
 ## spoondrive ls
 
@@ -236,7 +314,7 @@ files that could not be read.
 
 ```
 $ spoondrive doctor
-spoondrive 0.2.0
+spoondrive 0.3.0
   ok    FUSE       /dev/fuse and fusermount3
   ok    Folder     ~/SharePoint
   ok    Start      systemd keeps the drive up

@@ -376,6 +376,11 @@ func TestPasteAtATerminal(t *testing.T) {
 	if _, err := in.Write([]byte(line + "\n")); err != nil {
 		t.Fatal(err)
 	}
+	// It goes on with the libraries.
+	time.Sleep(3 * time.Second)
+	if _, err := in.Write([]byte("\n")); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
 	select {
@@ -1020,13 +1025,18 @@ func TestWithoutAScreen(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p.soon("it says how", func() bool { return strings.Contains(said.String(), "https://www.office.com/launch/sharepoint") })
+	p.soon("it says how", func() bool { return strings.Contains(said.String(), "type ? and press Enter") })
+	enter("?\n")
+	p.soon("it says the other way", func() bool { return strings.Contains(said.String(), "https://www.office.com/launch/sharepoint") })
 	enter("something else\n")
 	p.soon("it asks again", func() bool { return strings.Contains(said.String(), "Paste it again") })
 	enter("curl '" + p.host + "/sites/finance' \\\n  -H 'accept: text/html' \\\n")
 	// A slow connection brings the rest later.
 	time.Sleep(time.Second)
 	enter("  -b 'WSS=" + strings.Repeat("x", 6000) + "; FedAuth=" + p.fake.SignIn() + "; other=1' \\\n  --compressed\n")
+	// What was pasted is no answer to what comes now.
+	p.soon("it asks which libraries", func() bool { return strings.HasSuffix(said.String(), "> ") })
+	enter("\n")
 	if !ends(20 * time.Second) {
 		_ = c.Process.Kill()
 		t.Fatalf("it still waits: %s", said)
@@ -1137,9 +1147,13 @@ func TestNoBrowserHere(t *testing.T) {
 		}
 		ends := ending(s)
 		p.soon("it says why and how: "+name, func() bool {
-			return strings.Contains(said.String(), one.says) && strings.Contains(said.String(), "Paste it here")
+			return strings.Contains(said.String(), one.says) && strings.Contains(said.String(), "Paste the code here")
 		})
 		if _, err := in.Write([]byte(p.host + " FedAuth=" + p.fake.SignIn() + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		p.soon("it asks what to have: "+name, func() bool { return strings.Contains(said.String(), "What do you want in") })
+		if _, err := in.Write([]byte("\n")); err != nil {
 			t.Fatal(err)
 		}
 		if !ends(20*time.Second) || !strings.Contains(said.String(), fakepoint.Email) {

@@ -32,6 +32,7 @@ The answer goes to standard output, in one piece and with nothing else. All comm
 |:---|:---|
 | `login` | `host`, `name`, `email`, and the number of `libraries`. With `--copy`, without the last |
 | `logout` | the `hosts` that you were signed in to, and how many `bytes` of copies were deleted |
+| `reset` | `hosts` and `bytes`, the same. It needs `--yes` |
 | `ls` | a list of libraries: `name`, `host`, `web`, `root`, `items`, `changed`, and whether it is `on` |
 | `on`, `off` | the libraries that were turned on or off, with the `folder` of each |
 | `status`, `up` | [the status](#the-status) |
@@ -50,7 +51,7 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 
 ```json
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "commit": "cc50b07",
   "running": true,
   "since": "2026-12-27T08:51:08Z",

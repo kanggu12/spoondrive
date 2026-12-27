@@ -69,6 +69,9 @@ func (a *app) foreground(words []string) error {
 	}
 	// This waits until no other drive runs, which would go by it.
 	settings := func(c *config.Config) error {
+		k.mu.Lock()
+		k.missing = words
+		k.mu.Unlock()
 		if size > 0 {
 			c.Copies = size
 		}
@@ -108,7 +111,9 @@ func (a *app) foreground(words []string) error {
 	ctx, stop := context.WithCancel(a.ctx)
 	quiet.ctx = ctx
 	k.app = &quiet
-	k.missing = words
+	if c, err := config.Load(a.places); err == nil && len(c.Accounts) == 0 && k.file == "" {
+		k.log.Say("Nobody is signed in yet. Next: %s", beside())
+	}
 
 	var done sync.WaitGroup
 	done.Go(k.keep)
@@ -119,6 +124,17 @@ func (a *app) foreground(words []string) error {
 		return &problem{code: service.RunningCode, text: err.Error(), try: "spoondrive down"}
 	}
 	return err
+}
+
+// beside is how to run the commands while the drive runs in the foreground.
+func beside() string {
+	if _, err := os.Stat("/.dockerenv"); err == nil {
+		// Docker names the host after the container.
+		if name, err := os.Hostname(); err == nil {
+			return "docker exec -it " + name + " spoondrive"
+		}
+	}
+	return "spoondrive, in another terminal"
 }
 
 // mayMean says whether a name can be that of a library, as far as that is known without looking it up.

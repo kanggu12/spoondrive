@@ -76,8 +76,8 @@ type app struct {
 	places place.Places
 	client *service.Client
 	stdin  *os.File
-	// typed is what comes from the terminal, once somebody has to paste something.
-	typed <-chan string
+	// keys is what comes from the terminal, once somebody is asked for something.
+	keys *keyboard
 	// alone is whether nobody is there who could sign in.
 	alone bool
 	// guessed is whether the server of a sign-in is one that nobody named.
@@ -100,18 +100,21 @@ func init() {
 	forPrograms := []flag{asJSON}
 	commands = []command{
 		{"Account", "login", "[ADDRESS]", "sign in, in a browser window",
-			"Without an address, the sign-in leads to the SharePoint of your company. For another one, give it: contoso.sharepoint.com, or contoso for short.\n\nWhere no window can be shown, it says how to bring the sign-in from another computer. When that one has spoondrive too, either of these does it from there:\n\n  spoondrive login --copy\n  spoondrive login --print | ssh SERVER spoondrive login --stdin",
+			"The first time, it goes on with a list of libraries to choose from.\n\nWithout an address, the sign-in leads to the SharePoint of your company. For another one, give it: contoso.sharepoint.com, or contoso for short.\n\nWhere no window can be shown, it says how to bring the sign-in from another computer. When that one has spoondrive too, either of these does it from there:\n\n  spoondrive login --copy\n  spoondrive login --print | ssh SERVER spoondrive login --stdin",
 			[]flag{{"browser", "PATH", "use this browser: Chrome, Edge, Chromium, Brave or Vivaldi"},
 				{"stdin", "", "sign in without a window, with what is pasted or piped in"},
 				{"copy", "", "put the sign-in on the clipboard, for another computer, and keep nothing here"},
 				{"print", "", "hand the sign-in to a pipe or a file, and keep nothing here"}, asJSON}, (*app).login},
 		{"Account", "logout", "[ADDRESS]", "sign out on this computer",
 			"Deletes the sign-ins, the browser profile that was made for them, and the copies on this disk. With an address, only that server is signed out.", forPrograms, (*app).logout},
+		{"Account", "reset", "", "start over, as after the installation",
+			"Signs out, stops the drive, and deletes the settings, the copies and the log. It asks before that. Nothing on SharePoint changes.",
+			[]flag{{"yes", "", "do not ask"}, {"now", "", "go on even while programs use the folder"}, asJSON}, (*app).reset},
 		{"Libraries", "ls", "[WORDS]", "list the libraries you can open",
 			"With WORDS, only libraries whose names contain all of them.",
 			[]flag{{"refresh", "", "ask SharePoint again; otherwise the list is up to 10 minutes old"}, asJSON}, (*app).ls},
-		{"Libraries", "on", "NAME...", "show libraries in your folder",
-			"Part of the name is enough if only one library matches. An address copied from the browser works too: of a library, of a folder in one, or a link for sharing.", forPrograms, (*app).on},
+		{"Libraries", "on", "[NAME...]", "show libraries in your folder",
+			"Without a name you get a list to choose from. Part of the name is enough if only one library matches. An address copied from the browser works too: of a library, of a folder in one, or a link for sharing.", forPrograms, (*app).on},
 		{"Libraries", "off", "NAME...", "remove libraries from your folder",
 			"Nothing on SharePoint changes. Files that are open can be read to their end.", forPrograms, (*app).off},
 		{"Libraries", "open", "[NAME]", "open the folder in the file manager", "", forPrograms, (*app).open},

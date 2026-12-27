@@ -23,6 +23,9 @@ type Places struct {
 	Socket string
 	// Units is where systemd looks for the services of one person.
 	Units string
+	// Inside and Outside are the folder in a container, and what it is called on the host. Both are ""
+	// when that is not known.
+	Inside, Outside string
 }
 
 // Find returns the places of the person who runs this.
@@ -46,6 +49,9 @@ func Find() (Places, error) {
 		Copies: filepath.Join(or("XDG_CACHE_HOME", ".cache"), "spoondrive", "copies"),
 		Socket: filepath.Join(state, "socket"),
 		Units:  filepath.Join(or("XDG_CONFIG_HOME", ".config"), "systemd", "user"),
+	}
+	if in, out := os.Getenv("SPOONDRIVE_FOLDER"), os.Getenv("SPOONDRIVE_ON_HOST"); filepath.IsAbs(in) && filepath.IsAbs(out) {
+		p.Inside, p.Outside = filepath.Clean(in), filepath.Clean(out)
 	}
 	if run := Runtime(); run != "" {
 		p.Socket = filepath.Join(run, "spoondrive", "socket")
@@ -81,8 +87,18 @@ func (p Places) Lock() string { return filepath.Join(p.State, "lock") }
 // Browser is the browser profile of the sign-in window.
 func (p Places) Browser() string { return filepath.Join(p.State, "browser") }
 
-// Short writes a path the way people do, with ~ for the home folder.
+// Seen is a path as the host has it, when this runs in a container.
+func (p Places) Seen(path string) string {
+	if rest, below := strings.CutPrefix(path+"/", p.Inside+"/"); below && p.Inside != "" {
+		return filepath.Join(p.Outside, rest)
+	}
+	return path
+}
+
+// Short writes a path the way people do, with ~ for the home folder. In a container it is the path on
+// the host, where people look for it.
 func (p Places) Short(path string) string {
+	path = p.Seen(path)
 	if path == p.Home {
 		return "~"
 	}

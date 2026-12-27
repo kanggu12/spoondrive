@@ -238,17 +238,23 @@ func TestStepsForAnotherComputer(t *testing.T) {
 		{"", "0.1.0", `powershell -c "irm ` + at + `v0.1.0/scripts/signin.ps1 | iex"`},
 		{"", "0.1.0", "curl -fsSL " + at + "v0.1.0/scripts/signin.sh | bash\n"},
 		{"", "0.1.0", "spoondrive login --copy\n"},
-		{"", "0.1.0", "1. Open https://www.office.com/launch/sharepoint and sign in.\n"},
 		// What is not released has no tag of its own.
 		{"", "dev", at + "main/scripts/signin.sh"},
 		{"", "0.2.0-snapshot", at + "main/scripts/signin.sh"},
 		{"https://contoso.sharepoint.com", "0.1.0", at + `v0.1.0/scripts/signin.ps1))) contoso.sharepoint.com"`},
 		{"https://contoso.sharepoint.com", "0.1.0", "signin.sh | bash -s -- contoso.sharepoint.com\n"},
 		{"https://contoso.sharepoint.com", "0.1.0", "spoondrive login contoso.sharepoint.com --copy\n"},
-		{"https://contoso.sharepoint.com", "0.1.0", "1. Open https://contoso.sharepoint.com/_layouts/15/sharepoint.aspx and sign in.\n"},
 	} {
 		if got := steps(one.host, one.version); !strings.Contains(got, one.line) {
 			t.Errorf("%q is not in %s", one.line, got)
+		}
+	}
+	for host, line := range map[string]string{
+		"":                               "1. Open https://www.office.com/launch/sharepoint and sign in.\n",
+		"https://contoso.sharepoint.com": "1. Open https://contoso.sharepoint.com/_layouts/15/sharepoint.aspx and sign in.\n",
+	} {
+		if got := browserOnly(host); !strings.Contains(got, line) {
+			t.Errorf("%q is not in %s", line, got)
 		}
 	}
 	// The addresses in it lead to files that are there.
