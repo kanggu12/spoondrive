@@ -1,11 +1,14 @@
 package mount
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -51,7 +54,10 @@ func lettered(t *testing.T) (*Mount, *fakepoint.Server) {
 	}
 	t.Logf("%s after %s", m.Folder(), time.Since(began).Round(time.Millisecond))
 	t.Cleanup(func() {
-		if err := m.Close(); err != nil && !slices.Contains(Free(), m.letter) {
+		if slices.Contains(Free(), m.letter) {
+			return
+		}
+		if err := m.Close(true); err != nil {
 			t.Error(err)
 		}
 	})
@@ -85,6 +91,13 @@ func TestLetter(t *testing.T) {
 	// Windows takes a name in any case.
 	if data, err := os.ReadFile(strings.ToUpper(in("Notes.txt"))); err != nil || !strings.Contains(string(data), "Friday") {
 		t.Errorf("in capitals: %q %v", data, err)
+	}
+	if i, err := os.Stat(strings.ToUpper(in("Quarter 3/[draft] plan #2 100%.docx"))); err != nil || i.Size() != 3<<20+17 {
+		t.Errorf("further down in capitals: %v %v", i, err)
+	}
+	// The name that programs get to see is the one of the library.
+	if p, err := filepath.EvalSymlinks(strings.ToLower(in("Notes.txt"))); err != nil || !strings.HasSuffix(p, `Finance\Documents\Notes.txt`) {
+		t.Errorf("it is written %q %v", p, err)
 	}
 	if _, err := os.Stat(in("Nothing.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a name that is not there: %v", err)
@@ -180,7 +193,7 @@ func TestTheLetter(t *testing.T) {
 	if _, err := New(letter, nil); !errors.Is(err, ErrLetter) {
 		t.Errorf("a letter that is taken: %v", err)
 	}
-	if err := m.Close(); err != nil {
+	if err := m.Close(false); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(Free(), letter) {
@@ -190,12 +203,121 @@ func TestTheLetter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := again.Close(); err != nil {
+	if err := again.Close(false); err != nil {
 		t.Error(err)
 	}
 	for text, want := range map[string]string{"s": "S:", `T:\`: "T:", " u: ": "U:", "": "", "SS": "", "1": ""} {
 		if got, err := Letter(text); got != want || (err == nil) != (want != "") {
 			t.Errorf("%q: %q %v", text, got, err)
 		}
+	}
+}
+
+// TestManyFiles lists a folder that is as large as SharePoint shows one.
+func TestManyFiles(t *testing.T) {
+	m, fake := lettered(t)
+	for i := range 5000 {
+		fake.Put(fmt.Sprintf("%s/Scans/Scan %04d.pdf", docs, i), fakepoint.File{Size: 1000, Modified: time.Date(2026, 1, 1, 0, 0, i, 0, time.UTC)})
+	}
+	folder := filepath.Join(m.Folder(), "Finance", "Documents", "Scans")
+	for _, what := range []string{"first", "again"} {
+		began := time.Now()
+		all, err := os.ReadDir(folder)
+		if err != nil || len(all) != 5000 {
+			t.Fatal(len(all), err)
+		}
+		t.Logf("%s: %s", what, time.Since(began).Round(time.Millisecond))
+	}
+	began := time.Now()
+	for i := range 200 {
+		if _, err := os.Stat(filepath.Join(folder, fmt.Sprintf("nothing %d", i))); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("200 names that are not there: %s", time.Since(began).Round(time.Millisecond))
+}
+
+// TestInUse asks for the letter while a program has a file open, and then takes it while a read waits for the server.
+func TestInUse(t *testing.T) {
+	m, fake := lettered(t)
+	f, err := os.Open(filepath.Join(m.Folder(), "Finance", "Documents", "Recording.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := m.Close(false); !errors.Is(err, ErrBusy) {
+		t.Fatalf("with an open file: %v", err)
+	}
+	fake.Break(fakepoint.Faults{Slow: time.Minute})
+	read := make(chan error, 1)
+	go func() { _, err := f.ReadAt(make([]byte, 1000), 1<<30); read <- err }()
+	time.Sleep(500 * time.Millisecond)
+	began := time.Now()
+	if err := m.Close(true); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("the letter was gone after %s", took)
+	}
+	select {
+	case err := <-read:
+		if err == nil {
+			t.Error("the read got something")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the read still waits")
+	}
+}
+
+// TestHold is no test. TestKilled runs it as a process of its own.
+func TestHold(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_HOLD") == "" {
+		t.Skip("only for TestKilled")
+	}
+	m, _ := lettered(t)
+	fmt.Println("up", m.letter)
+	time.Sleep(time.Minute)
+}
+
+// TestKilled ends the program that keeps the drive up in the hard way. The letter has to go with it.
+func TestKilled(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
+		t.Skip("this puts a drive on the system, and runs only on one that is thrown away")
+	}
+	c := exec.Command(os.Args[0], "-test.run=^TestHold$", "-test.v")
+	c.Env = append(os.Environ(), "SPOONDRIVE_HOLD=1")
+	out, err := c.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	letter := ""
+	for lines := bufio.NewScanner(out); letter == "" && lines.Scan(); {
+		letter, _ = strings.CutPrefix(lines.Text(), "up ")
+		if letter == lines.Text() {
+			letter = ""
+		}
+	}
+	if letter == "" || slices.Contains(Free(), letter) {
+		t.Fatalf("no drive: %q", letter)
+	}
+	_ = c.Process.Kill()
+	_ = c.Wait()
+	began := time.Now()
+	for !slices.Contains(Free(), letter) {
+		if time.Since(began) > 10*time.Second {
+			t.Fatal("the letter is still there")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Logf("%s was gone after %s", letter, time.Since(began).Round(time.Millisecond))
+	m, err := New(letter, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Close(false); err != nil {
+		t.Error(err)
 	}
 }

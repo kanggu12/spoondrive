@@ -27,9 +27,10 @@ const starting = 15 * time.Second
 
 // Mount is the drive while it has its letter.
 type Mount struct {
-	letter string
-	tree   *tree
-	host   *fuse.FileSystemHost
+	letter  string
+	tree    *tree
+	letters *letters
+	host    *fuse.FileSystemHost
 	// over is closed when the letter is gone, whoever took it.
 	over chan struct{}
 }
@@ -46,10 +47,12 @@ func New(letter string, trouble Trouble) (*Mount, error) {
 	m := &Mount{letter: letter, tree: &tree{trouble: trouble, started: time.Now()}, over: make(chan struct{})}
 	ctx, end := context.WithCancel(context.Background())
 	l := &letters{tree: m.tree, ctx: ctx, end: end, open: map[uint64]*reading{}, up: make(chan struct{})}
-	m.host = fuse.NewFileSystemHost(l)
+	m.letters, m.host = l, fuse.NewFileSystemHost(l)
 	// A listing brings the sizes and the times with it, and Windows need not ask for each file.
 	m.host.SetCapReaddirPlus(true)
 	m.host.SetCapCaseInsensitive(true)
+	// Without this Windows says that a file is deleted, and it is still there.
+	m.host.SetCapDeleteAccess(true)
 	failed := make(chan error, 1)
 	go func() {
 		defer close(m.over)
@@ -100,11 +103,15 @@ func (m *Mount) Set(all []Library) { m.tree.set(all) }
 // Wait returns when the letter is gone, whoever took it.
 func (m *Mount) Wait() { <-m.over }
 
-// Close takes the letter back.
-func (m *Mount) Close() error {
+// Close takes the letter back. Without now it does so only when no program has a file open.
+func (m *Mount) Close(now bool) error {
+	if !now && m.letters.busy() {
+		return ErrBusy
+	}
 	m.tree.ending.Store(true)
+	// A read that waits for the server would hold it up.
+	m.letters.end()
 	if !m.host.Unmount() {
-		m.tree.ending.Store(false)
 		return errors.New("Windows did not give the letter back")
 	}
 	<-m.over
@@ -163,33 +170,109 @@ type reading struct {
 func (l *letters) Init()    { close(l.up) }
 func (l *letters) Destroy() { l.end() }
 
-// find says what a path is: a folder of ours with a site or the sites in it, or something in a library.
-func (l *letters) find(p string) (lib Library, rest string, ours bool, err int) {
+func (l *letters) busy() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.open) > 0
+}
+
+// named returns a name as it is written there. Windows and SharePoint take it in any case, and two names never differ
+// in that alone.
+func named(all []string, name string) (string, bool) {
+	if slices.Contains(all, name) {
+		return name, true
+	}
+	i := slices.IndexFunc(all, func(n string) bool { return strings.EqualFold(n, name) })
+	if i < 0 {
+		return "", false
+	}
+	return all[i], true
+}
+
+// find says what a path is: a folder of ours, with the sites or with the libraries of one, or something in a library.
+func (l *letters) find(p string) (lib Library, rest string, ours bool, no int) {
 	site, below, _ := strings.Cut(strings.Trim(p, "/"), "/")
 	if site == "" {
 		return Library{}, "", true, 0
 	}
+	site, found := named(l.tree.names(""), site)
+	if !found {
+		return Library{}, "", false, -fuse.ENOENT
+	}
 	name, rest, _ := strings.Cut(below, "/")
 	if name == "" {
-		if !slices.Contains(l.tree.names(""), site) {
-			return Library{}, "", false, -fuse.ENOENT
-		}
 		return Library{}, site, true, 0
 	}
-	lib, found := l.tree.library(site, name)
+	if name, found = named(l.tree.names(site), name); found {
+		lib, found = l.tree.library(site, name)
+	}
 	if !found {
 		return Library{}, "", false, -fuse.ENOENT
 	}
 	return lib, rest, false, 0
 }
 
-// entry looks a path in a library up.
-func (l *letters) entry(lib Library, p string) (drive.Entry, int) {
+// written returns a path in a library as it is written there.
+func (l *letters) written(lib Library, p string) (string, error) {
+	at := ""
+	for name := range strings.SplitSeq(p, "/") {
+		all, err := lib.Drive.List(l.ctx, at)
+		if err != nil {
+			return "", err
+		}
+		names := make([]string, len(all))
+		for i, e := range all {
+			names[i] = e.Name
+		}
+		right, found := named(names, name)
+		if !found {
+			return "", drive.ErrNotFound
+		}
+		at = path.Join(at, right)
+	}
+	return at, nil
+}
+
+// entry looks up a path in a library, and returns it as it is written there.
+func (l *letters) entry(lib Library, p string) (drive.Entry, string, int) {
 	if p == "" {
-		return drive.Entry{Folder: true, Modified: l.tree.started}, 0
+		return drive.Entry{Folder: true, Modified: l.tree.started}, "", 0
 	}
 	e, err := lib.Drive.Lookup(l.ctx, p)
-	return e, l.failed(lib, p, err)
+	if errors.Is(err, drive.ErrNotFound) {
+		// Nearly all programs write a name as a listing had it. This is for the others.
+		var right string
+		if right, err = l.written(lib, p); err == nil {
+			p = right
+			e, err = lib.Drive.Lookup(l.ctx, p)
+		}
+	}
+	return e, p, l.failed(lib, p, err)
+}
+
+// Getpath tells Windows how a path is written.
+func (l *letters) Getpath(p string, fh uint64) (int, string) {
+	lib, rest, ours, no := l.find(p)
+	switch {
+	case no != 0:
+		return no, p
+	case ours:
+		return 0, "/" + rest
+	}
+	if r := l.reading(fh); r != nil {
+		rest = r.path
+	} else if _, rest, no = l.entry(lib, rest); no != 0 {
+		return no, p
+	}
+	return 0, strings.TrimRight("/"+lib.Name+"/"+rest, "/")
+}
+
+// Access is asked before something is deleted, and refuses that.
+func (l *letters) Access(_ string, want uint32) int {
+	if want&(fuse.DELETE_OK|fuse.W_OK) != 0 {
+		return -fuse.EACCES
+	}
+	return 0
 }
 
 func (l *letters) Getattr(p string, s *fuse.Stat_t, fh uint64) int {
@@ -205,7 +288,7 @@ func (l *letters) Getattr(p string, s *fuse.Stat_t, fh uint64) int {
 		l.fill(s, drive.Entry{Folder: true})
 		return 0
 	}
-	e, no := l.entry(lib, rest)
+	e, _, no := l.entry(lib, rest)
 	if no == 0 {
 		l.fill(s, e)
 	}
@@ -239,6 +322,9 @@ func (l *letters) Readdir(p string, put func(string, *fuse.Stat_t, int64) bool, 
 			all = append(all, drive.Entry{Name: name, Folder: true})
 		}
 	} else {
+		if _, rest, no = l.entry(lib, rest); no != 0 {
+			return no
+		}
 		var err error
 		if all, err = lib.Drive.List(l.ctx, rest); err != nil {
 			return l.failed(lib, rest, err)
@@ -273,7 +359,7 @@ func (l *letters) Open(p string, how int) (int, uint64) {
 	if no != 0 {
 		return no, ^uint64(0)
 	}
-	e, no := l.entry(lib, rest)
+	e, rest, no := l.entry(lib, rest)
 	if no != 0 {
 		return no, ^uint64(0)
 	}

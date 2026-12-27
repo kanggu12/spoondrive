@@ -48,3 +48,6 @@ func Runtime() string {
 
 // hold waits for the lock on an open file. Closing the file gives it back.
 func hold(f *os.File) error { return syscall.Flock(int(f.Fd()), syscall.LOCK_EX) }
+
+// replace puts a file in the place of another one, in one step.
+func replace(from, to string) error { return os.Rename(from, to) }
