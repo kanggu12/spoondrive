@@ -75,10 +75,15 @@ func TestWord(t *testing.T) {
 			`<w:tbl><w:tr>`+cell(p(`<w:t>Name</w:t>`))+cell(p(`<w:t>two</w:t>`)+p(`<w:t>lines</w:t>`))+`</w:tr><w:tr>`+cell(p(``))+cell(p(`<w:t>5</w:t>`))+`</w:tr></w:tbl>`+
 			// A text box is there twice: once for Word, and once for programs from before 2010.
 			p(`<mc:AlternateContent><mc:Choice Requires="wps"><w:txbxContent>`+p(`<w:t>In a box</w:t>`)+`</w:txbxContent></mc:Choice><mc:Fallback><w:txbxContent>`+p(`<w:t>In a box</w:t>`)+`</w:txbxContent></mc:Fallback></mc:AlternateContent>`)+
+			// One in the middle of a sentence has lines of its own.
+			p(`<w:t>Before, </w:t><mc:AlternateContent><mc:Choice><w:txbxContent>`+p(`<w:t>beside</w:t>`)+`<w:tbl><w:tr>`+cell(p(`<w:t>x</w:t>`))+cell(p(`<w:t>y</w:t>`))+`</w:tr></w:tbl></w:txbxContent></mc:Choice><mc:Fallback>`+p(`<w:t>beside</w:t>`)+`</mc:Fallback></mc:AlternateContent><w:t>after</w:t>`)+
+			// The number of the page stands on the right, and a sentence was moved while changes are tracked.
+			p(`<w:t>Left</w:t><w:ptab w:relativeTo="margin" w:alignment="right"/><w:t>Right</w:t>`)+
+			`<w:p><w:moveFrom w:id="1"><w:r><w:t>Moved.</w:t></w:r></w:moveFrom></w:p><w:p><w:moveTo w:id="2"><w:r><w:t>Moved.</w:t></w:r></w:moveTo></w:p>`+
 			`</w:body></w:document>`,
 		"word/footnotes.xml", `<w:footnotes `+w+`>`+p(`<w:t>See page 2.</w:t>`)+`</w:footnotes>`,
 		"word/comments.xml", `<w:comments `+w+`>`+p(``)+`</w:comments>`)
-	same(t, of(t, "Plan.DOCX", file), "Quarter 3 & 4\n1.\t계획\nsecond line\nnew\nName\ttwo lines\n\t5\nIn a box\n\n--- Footnotes ---\nSee page 2.\n")
+	same(t, of(t, "Plan.DOCX", file), "Quarter 3 & 4\n1.\t계획\nsecond line\nnew\nName\ttwo lines\n\t5\nIn a box\nbeside\nx\ty\nBefore, after\nLeft\tRight\nMoved.\n\n--- Footnotes ---\nSee page 2.\n")
 }
 
 func TestSlides(t *testing.T) {
@@ -111,15 +116,15 @@ func TestSheets(t *testing.T) {
 		"_rels/.rels", relations("rId1", "officeDocument", "xl/workbook.xml"),
 		"xl/workbook.xml", `<workbook `+x+`><workbookPr/><sheets><sheet name="예산" sheetId="1" r:id="rId1"/><sheet name="Old" sheetId="2" state="hidden" r:id="rId2"/></sheets></workbook>`,
 		"xl/_rels/workbook.xml.rels", relations("rId1", "worksheet", "worksheets/sheet1.xml", "rId2", "worksheet", "worksheets/sheet2.xml", "rId3", "styles", "styles.xml", "rId4", "sharedStrings", "sharedStrings.xml"),
-		"xl/sharedStrings.xml", `<sst `+x+`><si><t>Item</t></si><si><r><rPr><b/></rPr><t>rich </t></r><r><t>text</t></r></si><si><t>東京</t><rPh sb="0" eb="2"><t>トウキョウ</t></rPh></si></sst>`,
-		"xl/styles.xml", `<styleSheet `+x+`><numFmts><numFmt numFmtId="164" formatCode="yyyy&quot;년&quot;\ m&quot;월&quot;"/><numFmt numFmtId="165" formatCode="#,##0&quot; days&quot;"/><numFmt numFmtId="166" formatCode="[h]:mm"/></numFmts>`+
-			`<cellStyleXfs><xf numFmtId="14"/></cellStyleXfs><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="22"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/></cellXfs></styleSheet>`,
+		"xl/sharedStrings.xml", `<sst `+x+`><si><t>Item</t></si><si><r><rPr><b/></rPr><t>rich_x000D_`+"\n"+`</t></r><r><t>text</t></r></si><si><t>東京</t><rPh sb="0" eb="2"><t>トウキョウ</t></rPh></si></sst>`,
+		"xl/styles.xml", `<styleSheet `+x+`><numFmts><numFmt numFmtId="164" formatCode="yyyy&quot;년&quot;\ m&quot;월&quot;"/><numFmt numFmtId="165" formatCode="#,##0&quot; days&quot;"/><numFmt numFmtId="166" formatCode="[h]:mm"/><numFmt numFmtId="167" formatCode="_-* #,##0.00\ _D_M_-"/></numFmts>`+
+			`<cellStyleXfs><xf numFmtId="14"/></cellStyleXfs><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="22"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="167"/></cellXfs></styleSheet>`,
 		"xl/worksheets/sheet1.xml", `<worksheet `+x+`><sheetData>`+
 			`<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="s"><v>99</v></c></row>`+
 			`<row r="2"/>`+
 			`<row r="3"><c r="B3" s="1"><v>46379</v></c><c r="C3" s="2"><v>46379.5</v></c><c r="D3" s="3"><v>46379</v></c><c r="E3" s="4"><v>46379</v></c><c r="F3" s="5"><v>1.0625</v></c></row>`+
 			`<row r="4"><c r="A4"><f>B4*3</f><v>0.30000000000000004</v></c><c r="C4" t="b"><v>1</v></c><c r="D4" t="e"><v>#DIV/0!</v></c><c r="E4" t="str"><f>"a"</f><v>a</v></c><c r="F4" t="inlineStr"><is><t>two`+"\n"+`lines</t></is></c><c r="G4"><v>1234567890123456</v></c></row>`+
-			`<row r="5"><c r="XFD5"><v>1</v></c></row></sheetData></worksheet>`,
+			`<row r="5"><c r="XFD5" s="6"><v>1</v></c></row></sheetData></worksheet>`,
 		"xl/worksheets/sheet2.xml", `<worksheet `+x+`><sheetData><row><c><v>1</v></c><c><v>2</v></c></row></sheetData></worksheet>`)
 	same(t, of(t, "a.xlsx", file), "--- Sheet 예산 ---\nItem\trich text\t東京\n\t2026-12-23\t2026-12-23 12:00\t2026-12-23\t46379\t25:30:00\n0.3\t\tTRUE\t#DIV/0!\ta\ttwo lines\t1234567890123456\n"+
 		strings.Repeat("\t", 50)+"1\n\n--- Sheet Old (hidden) ---\n1\t2\n")
@@ -145,7 +150,17 @@ func TestPlain(t *testing.T) {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
-	same(t, of(t, "e.txt", bytes.NewReader([]byte("na\xefve caf\xe9"))), "naïve café")
+	for data, want := range map[string]string{
+		"na\xefve caf\xe9": "naïve café",
+		// Signs that Windows has where others have none.
+		"\x80 5 \x96 \x93it\x92s\x94": "€ 5 – “it’s”",
+		// A degree and a letter are no Korean one.
+		"Lab;20 \xb0C\nHall;18 \xb0C": "Lab;20 °C\nHall;18 °C",
+		// One byte of something else in a log.
+		"한글 로그\n\xff\n끝": "한글 로그\n\ufffd\n끝",
+	} {
+		same(t, of(t, "e.txt", bytes.NewReader([]byte(data))), want)
+	}
 	same(t, of(t, "empty.txt", bytes.NewReader(nil)), "")
 }
 
@@ -156,6 +171,10 @@ func TestNoWords(t *testing.T) {
 		data[60] ^= 0xff
 		return bytes.NewReader(data)
 	}
+	// The list at the end of a packed file says that a part begins before the file.
+	misplaced, _ := io.ReadAll(pack(t, "word/document.xml", "<w:p/>"))
+	at := bytes.LastIndex(misplaced, []byte("PK\x05\x06"))
+	copy(misplaced[at+16:], "\xf0\xff\xff\x00")
 	for _, c := range []struct {
 		name string
 		data *bytes.Reader
@@ -167,6 +186,7 @@ func TestNoWords(t *testing.T) {
 		{"a.docx", bytes.NewReader([]byte("this is not a document at all")), ErrDamaged},
 		{"a.docx", bytes.NewReader(nil), ErrDamaged},
 		{"a.docx", broken(), ErrDamaged},
+		{"a.docx", bytes.NewReader(misplaced), ErrDamaged},
 	} {
 		if text, _, err := Of(c.name, c.data, c.data.Size()); !errors.Is(err, c.want) {
 			t.Errorf("%s: %q %v, not %v", c.name, text, err, c.want)
@@ -191,6 +211,14 @@ func TestLongOnesAreCut(t *testing.T) {
 	text, cut, err := Of("a.log", strings.NewReader(long), int64(len(long)))
 	if err != nil || !cut || len(text) > Most || len(text) < Most-4 || !strings.HasPrefix(long, text) {
 		t.Errorf("plain: %d bytes, cut %v, %v", len(text), cut, err)
+	}
+	for _, begin := range []string{"", "a"} {
+		// The end is in the middle of a letter in one of them.
+		old := begin + strings.Repeat("\xb0\xa1", Most/2+100)
+		text, cut, err = Of("a.log", strings.NewReader(old), int64(len(old)))
+		if err != nil || !cut || strings.Trim(strings.TrimPrefix(text, begin), "가") != "" || len(text) < Most-4 {
+			t.Errorf("old Korean: %d bytes, cut %v, %v", len(text), cut, err)
+		}
 	}
 	r := pack(t, "word/document.xml", "<w:document>"+strings.Repeat("<w:p><w:r><w:t>"+line+"</w:t></w:r></w:p>", Most/len(line)+1000)+"</w:document>")
 	text, cut, err = Of("a.docx", r, r.Size())

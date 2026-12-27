@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Passage is a part of a text.
@@ -23,8 +25,18 @@ const passage = 1200
 // more than one that is everywhere, and the tenth time adds little to the ninth.
 func Passages(text string, words string, most int) []Passage {
 	wanted := map[string]bool{}
-	Terms(words, func(t string) { wanted[t] = true })
-	if len(wanted) == 0 {
+	// alone are words of one letter in Korean, Chinese or Japanese. In the text they have others around them.
+	var alone []string
+	Terms(norm.NFC.String(words), func(t string) {
+		if r, n := utf8.DecodeRuneInString(t); n == len(t) && paired(r) {
+			if !slices.Contains(alone, t) {
+				alone = append(alone, t)
+			}
+			return
+		}
+		wanted[t] = true
+	})
+	if len(wanted) == 0 && len(alone) == 0 || most <= 0 {
 		return nil
 	}
 	type part struct {
@@ -36,14 +48,21 @@ func Passages(text string, words string, most int) []Passage {
 	var parts []*part
 	in, all := map[string]float64{}, 0.0
 	for from := 0; from < len(text); {
-		to := Break(text, from, passage)
+		to := Break(text, from, min(passage, most))
 		p := &part{from: from, to: to, has: map[string]float64{}}
-		Terms(text[from:to], func(t string) {
+		// A Mac writes a letter and its accent, or the parts of a Korean one, behind each other.
+		said := norm.NFC.String(text[from:to])
+		Terms(said, func(t string) {
 			p.length++
 			if wanted[t] {
 				p.has[t]++
 			}
 		})
+		for _, t := range alone {
+			if n := strings.Count(said, t); n > 0 {
+				p.has[t] = float64(n)
+			}
+		}
 		for t := range p.has {
 			in[t]++
 		}
@@ -136,11 +155,16 @@ func Terms(text string, f func(string)) {
 			end()
 			continue
 		}
-		if two := unicode.In(r, unicode.Hangul, unicode.Han, unicode.Hiragana, unicode.Katakana); two != pairs {
+		if two := paired(r); two != pairs {
 			end()
 			pairs = two
 		}
 		word = append(word, unicode.ToLower(r))
 	}
 	end()
+}
+
+// paired says whether a letter is of a writing that is compared by two letters at a time.
+func paired(r rune) bool {
+	return unicode.In(r, unicode.Hangul, unicode.Han, unicode.Hiragana, unicode.Katakana)
 }

@@ -1,7 +1,6 @@
 package text
 
 import (
-	"archive/zip"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -10,17 +9,26 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/text/encoding/charmap"
 )
 
 // each calls f for every token of a part. A part that is damaged ends there, with what was read until then.
-func each(z *zip.Reader, name string, f func(xml.Token) error) error {
-	r, err := open(z, name)
+func each(z *archive, name string, f func(xml.Token) error) error {
+	r, err := z.open(name)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
 	d := xml.NewDecoder(r)
 	d.Strict = false
+	d.CharsetReader = func(name string, r io.Reader) (io.Reader, error) {
+		if name = strings.ToLower(name); name == "iso-8859-1" || name == "windows-1252" {
+			return charmap.Windows1252.NewDecoder().Reader(r), nil
+		}
+		// The others that are written here are parts of Unicode, such as us-ascii.
+		return r, nil
+	}
 	for {
 		t, err := d.RawToken()
 		if errors.Is(err, io.EOF) {
@@ -50,7 +58,7 @@ func attr(t xml.StartElement, name string) string {
 }
 
 // related returns the targets of a part's relations by their ids, and those of one kind in order.
-func related(z *zip.Reader, part, kind string) (byID map[string]string, ofKind []string, err error) {
+func related(z *archive, part, kind string) (byID map[string]string, ofKind []string, err error) {
 	byID = map[string]string{}
 	dir, base := path.Split(part)
 	err = each(z, dir+"_rels/"+base+".rels", func(t xml.Token) error {
@@ -70,7 +78,7 @@ func related(z *zip.Reader, part, kind string) (byID map[string]string, ofKind [
 }
 
 // first returns the part that belongs to another one as its kind, or the usual one when nothing says so.
-func first(z *zip.Reader, part, kind, usual string) (string, error) {
+func first(z *archive, part, kind, usual string) (string, error) {
 	_, found, err := related(z, part, kind)
 	if err != nil || len(found) == 0 {
 		return usual, err
@@ -80,12 +88,23 @@ func first(z *zip.Reader, part, kind, usual string) (string, error) {
 
 // paragraphs writes the text of a part that is made of paragraphs, as Word and PowerPoint write them. The cells
 // of a table stand in one line, with a tab between them.
-func paragraphs(z *zip.Reader, name string, w *writer) error {
+func paragraphs(z *archive, name string, w *writer) error {
+	if !z.once(name) {
+		return nil
+	}
+	// around is a paragraph with a text box in it, which has paragraphs of its own.
+	type around struct {
+		line  string
+		cells int
+	}
 	var (
 		inText, number bool
 		// cells is how many tables are around, and skip how many elements whose text is no part of the document.
 		cells, skip int
 		line        strings.Builder
+		// boxes is how many text boxes are around, and outside what is around the first of them.
+		boxes   int
+		outside []around
 	)
 	end := func() error {
 		text := strings.TrimRight(line.String(), " \t")
@@ -99,9 +118,16 @@ func paragraphs(z *zip.Reader, name string, w *writer) error {
 		switch t := t.(type) {
 		case xml.StartElement:
 			switch t.Name.Local {
-			case "Fallback":
-				// A drawing for old programs, with the same words as the new one before it.
+			case "Fallback", "moveFrom":
+				// A drawing for old programs, with the same words as the new one before it. And with changes that
+				// are tracked, what was moved is there twice.
 				skip++
+			case "txbxContent":
+				if boxes++; len(outside) < 20 {
+					outside = append(outside, around{line.String(), cells})
+					line.Reset()
+					cells = 0
+				}
 			case "fld":
 				// The number of the slide, which stands on each of them and on the notes too.
 				if number = attr(t, "type") == "slidenum"; number {
@@ -110,7 +136,8 @@ func paragraphs(z *zip.Reader, name string, w *writer) error {
 			case "t":
 				inText = skip == 0
 			case "tab", "ptab":
-				if skip == 0 && len(t.Attr) == 0 {
+				// One with attributes says where the tabs of the paragraph are.
+				if skip == 0 && (len(t.Attr) == 0 || t.Name.Local == "ptab") {
 					line.WriteByte('\t')
 				}
 			case "br", "cr":
@@ -118,14 +145,24 @@ func paragraphs(z *zip.Reader, name string, w *writer) error {
 					line.WriteByte(map[bool]byte{true: ' ', false: '\n'}[cells > 0])
 				}
 			case "noBreakHyphen":
-				line.WriteByte('-')
+				if skip == 0 {
+					line.WriteByte('-')
+				}
 			case "tbl":
 				cells++
 			}
 		case xml.EndElement:
 			switch t.Name.Local {
-			case "Fallback":
+			case "Fallback", "moveFrom":
 				skip--
+			case "txbxContent":
+				if boxes--; boxes >= 0 && boxes < len(outside) {
+					err := end()
+					line.WriteString(outside[boxes].line)
+					cells, outside = outside[boxes].cells, outside[:boxes]
+					return err
+				}
+				boxes = max(boxes, 0)
 			case "fld":
 				if number {
 					number = false
@@ -134,6 +171,9 @@ func paragraphs(z *zip.Reader, name string, w *writer) error {
 			case "t":
 				inText = false
 			case "p":
+				if skip > 0 {
+					break
+				}
 				if cells == 0 {
 					return end()
 				}
@@ -149,7 +189,9 @@ func paragraphs(z *zip.Reader, name string, w *writer) error {
 			}
 		case xml.CharData:
 			if inText {
-				line.Write(t)
+				if line.Write(t); line.Len() > Most {
+					return end()
+				}
 			}
 		}
 		return nil
@@ -161,7 +203,7 @@ func paragraphs(z *zip.Reader, name string, w *writer) error {
 }
 
 // word reads a document of Word: the text, and then its notes.
-func word(z *zip.Reader, w *writer) error {
+func word(z *archive, w *writer) error {
 	main, err := first(z, "", "officeDocument", "word/document.xml")
 	if err != nil {
 		return err
@@ -176,14 +218,11 @@ func word(z *zip.Reader, w *writer) error {
 		}
 		for _, part := range found {
 			notes := &writer{}
-			if err := paragraphs(z, part, notes); err != nil {
-				return err
+			err := paragraphs(z, part, notes)
+			if said := strings.TrimSpace(notes.String()); said != "" {
+				err = errors.Join(err, w.title("%s", strings.ToUpper(kind[:1])+kind[1:]), w.add(said+"\n"))
 			}
-			said := strings.TrimSpace(notes.String())
-			if said == "" {
-				continue
-			}
-			if err := errors.Join(w.title("%s", strings.ToUpper(kind[:1])+kind[1:]), w.add(said+"\n")); err != nil {
+			if err != nil {
 				return err
 			}
 		}
@@ -192,7 +231,7 @@ func word(z *zip.Reader, w *writer) error {
 }
 
 // slides reads a presentation, in the order in which it is shown, each with what the speaker noted.
-func slides(z *zip.Reader, w *writer) error {
+func slides(z *archive, w *writer) error {
 	main, err := first(z, "", "officeDocument", "ppt/presentation.xml")
 	if err != nil {
 		return err
@@ -236,13 +275,12 @@ func slides(z *zip.Reader, w *writer) error {
 		}
 		for _, n := range notes {
 			said := &writer{}
-			if err := paragraphs(z, n, said); err != nil {
-				return err
-			}
+			err := paragraphs(z, n, said)
 			if text := strings.TrimSpace(said.String()); text != "" {
-				if err := w.add("Notes: " + text + "\n"); err != nil {
-					return err
-				}
+				err = errors.Join(err, w.add("Notes: "+text+"\n"))
+			}
+			if err != nil {
+				return err
 			}
 		}
 	}
@@ -250,7 +288,7 @@ func slides(z *zip.Reader, w *writer) error {
 }
 
 // sheets reads a workbook: every sheet, a line for each row, with a tab between the cells.
-func sheets(z *zip.Reader, w *writer) error {
+func sheets(z *archive, w *writer) error {
 	main, err := first(z, "", "officeDocument", "xl/workbook.xml")
 	if err != nil {
 		return err
@@ -314,7 +352,7 @@ func sheets(z *zip.Reader, w *writer) error {
 }
 
 // sharedTexts are the texts that cells point to.
-func sharedTexts(z *zip.Reader, part string) (all []string, err error) {
+func sharedTexts(z *archive, part string) (all []string, err error) {
 	var one strings.Builder
 	inText, phonetic, size := false, false, 0
 	err = each(z, part, func(t xml.Token) error {
@@ -334,8 +372,9 @@ func sharedTexts(z *zip.Reader, part string) (all []string, err error) {
 			case "rPh":
 				phonetic = false
 			case "si":
-				all = append(all, one.String())
-				size += one.Len()
+				all = append(all, inOne(meant(one.String())))
+				// An empty one takes memory too.
+				size += one.Len() + 32
 				one.Reset()
 				if size > unpacked/4 {
 					return errFull
@@ -343,7 +382,9 @@ func sharedTexts(z *zip.Reader, part string) (all []string, err error) {
 			}
 		case xml.CharData:
 			if inText {
-				one.Write(t)
+				if one.Write(t); one.Len() > Most {
+					return errFull
+				}
 			}
 		}
 		return nil
@@ -356,7 +397,7 @@ func sharedTexts(z *zip.Reader, part string) (all []string, err error) {
 
 // dateStyles says for each style of a cell whether it shows a number as a date: 1 for a day, 2 with the time, 3
 // for a time alone.
-func dateStyles(z *zip.Reader, part string) (styles []int, err error) {
+func dateStyles(z *archive, part string) (styles []int, err error) {
 	custom := map[string]int{}
 	inCells := false
 	err = each(z, part, func(t xml.Token) error {
@@ -395,6 +436,30 @@ func dateStyles(z *zip.Reader, part string) (styles []int, err error) {
 	return styles, err
 }
 
+// meant takes back how Excel writes letters that XML cannot have: _x000D_ is the end of a line.
+func meant(s string) string {
+	if !strings.Contains(s, "_x") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if len(s)-i >= 7 && s[i] == '_' && s[i+1] == 'x' && s[i+6] == '_' {
+			if n, err := strconv.ParseUint(s[i+2:i+6], 16, 16); err == nil {
+				b.WriteRune(rune(n))
+				i += 6
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// inOne puts the lines of a cell behind each other. A cell is one place in a line.
+func inOne(s string) string {
+	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' || r == '\t' }), " ")
+}
+
 // dateFormat looks into a format such as yyyy-mm-dd hh:mm. What is in quotes, in brackets or after a
 // backslash is no part of a date.
 func dateFormat(code string) int {
@@ -405,7 +470,8 @@ func dateFormat(code string) int {
 		case code[i] == '"':
 			quoted = !quoted
 		case quoted:
-		case code[i] == '\\':
+		case code[i] == '\\', code[i] == '_', code[i] == '*':
+			// The letter behind stands for itself, for room as wide as it is, or for what fills the cell.
 			i++
 		case code[i] == '[':
 			bracket = true
@@ -435,8 +501,8 @@ func dateFormat(code string) int {
 }
 
 // cells reads one sheet.
-func cells(z *zip.Reader, part string, shared []string, dates []int, from1904 bool, w *writer) error {
-	if part == "" {
+func cells(z *archive, part string, shared []string, dates []int, from1904 bool, w *writer) error {
+	if part == "" || !z.once(part) {
 		return nil
 	}
 	var (
@@ -476,6 +542,8 @@ func cells(z *zip.Reader, part string, shared []string, dates []int, from1904 bo
 					if err == nil && n >= 0 && n < len(shared) {
 						text = shared[n]
 					}
+				case "str", "inlineStr":
+					text = inOne(meant(text))
 				case "b":
 					text = map[bool]string{true: "TRUE", false: "FALSE"}[text == "1"]
 				case "", "n":
@@ -485,8 +553,6 @@ func cells(z *zip.Reader, part string, shared []string, dates []int, from1904 bo
 						text = asNumber(text)
 					}
 				}
-				// A cell is one place in a line.
-				text = strings.Join(strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' || r == '\t' }), " ")
 				if text == "" {
 					return nil
 				}
@@ -494,6 +560,9 @@ func cells(z *zip.Reader, part string, shared []string, dates []int, from1904 bo
 				row.WriteString(strings.Repeat("\t", max(0, min(column-max(last, 1), 50))))
 				row.WriteString(text)
 				last = column
+				if w.Len()+row.Len() > Most {
+					return w.add(row.String())
+				}
 			case "row":
 				if row.Len() > 0 {
 					return w.add(row.String() + "\n")
@@ -501,7 +570,9 @@ func cells(z *zip.Reader, part string, shared []string, dates []int, from1904 bo
 			}
 		case xml.CharData:
 			if reading {
-				value.Write(t)
+				if value.Write(t); value.Len() > Most {
+					return errFull
+				}
 			}
 		}
 		return nil

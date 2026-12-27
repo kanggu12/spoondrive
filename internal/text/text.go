@@ -5,7 +5,6 @@ package text
 import (
 	"archive/zip"
 	"bytes"
-	"compress/flate"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -15,13 +14,15 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/encoding/korean"
 )
 
 const (
 	// Most is how many bytes of words are taken out of a document. A longer one is cut there.
 	Most = 8 << 20
-	// unpacked is how much may come out of one part of a packed file. More is a trick or a mistake.
+	// unpacked is how much may come out of a packed file. More is a trick or a mistake, or takes longer than anybody
+	// waits.
 	unpacked = 256 << 20
 )
 
@@ -37,7 +38,7 @@ var (
 )
 
 // packed are the kinds of files that are packed, with how each is read.
-var packed = map[string]func(*zip.Reader, *writer) error{
+var packed = map[string]func(*archive, *writer) error{
 	"docx": word, "docm": word, "dotx": word,
 	"pptx": slides, "pptm": slides, "ppsx": slides, "potx": slides,
 	"xlsx": sheets, "xlsm": sheets, "xltx": sheets,
@@ -57,6 +58,39 @@ func Can(kind string) bool { return !without[strings.ToLower(kind)] }
 
 // Of returns the words of a document, and whether there are more than fit. name says what kind it is.
 func Of(name string, r io.ReaderAt, size int64) (text string, cut bool, err error) {
+	file := &watched{ReaderAt: r}
+	defer func() {
+		// Documents come from other people. One that is built like no other is damaged, and ends nothing else.
+		if recover() != nil {
+			text, cut, err = "", false, ErrDamaged
+		}
+		if file.went != nil {
+			text, cut, err = "", false, file.went
+		}
+	}()
+	return words(name, file, size)
+}
+
+// watched is a file that remembers an error of its own, such as a line that is gone. Whoever reads a damaged
+// document would take it for damage, and the other way round.
+type watched struct {
+	io.ReaderAt
+	went error
+}
+
+func (w *watched) ReadAt(b []byte, off int64) (int, error) {
+	if off < 0 {
+		// Only a damaged document asks for this.
+		return 0, ErrDamaged
+	}
+	n, err := w.ReaderAt.ReadAt(b, off)
+	if err != nil && !errors.Is(err, io.EOF) && w.went == nil {
+		w.went = err
+	}
+	return n, err
+}
+
+func words(name string, r *watched, size int64) (text string, cut bool, err error) {
 	kind := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
 	if without[kind] {
 		return "", false, ErrNone
@@ -68,26 +102,28 @@ func Of(name string, r io.ReaderAt, size int64) (text string, cut bool, err erro
 	if read == nil {
 		return ofPlain(r, size)
 	}
-	w := &writer{}
 	z, err := zip.NewReader(r, size)
 	if err != nil {
 		if errors.Is(err, zip.ErrFormat) {
 			return "", false, locked(r, size)
 		}
-		return "", false, err
-	}
-	err = read(z, w)
-	if errors.Is(err, errFull) {
-		err, cut = nil, true
-	}
-	var bad flate.CorruptInputError
-	if errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrFormat) || errors.Is(err, zip.ErrAlgorithm) || errors.As(err, &bad) {
 		return "", false, ErrDamaged
 	}
-	if err != nil {
-		return "", false, err
+	a := &archive{files: make(map[string]*zip.File, len(z.File)), read: map[string]bool{}, left: unpacked}
+	for _, f := range z.File {
+		// Some programs write the names with other letters than Office does.
+		if n := strings.ToLower(f.Name); a.files[n] == nil {
+			a.files[n] = f
+		}
 	}
-	return w.String(), cut, nil
+	w := &writer{}
+	switch err = read(a, w); {
+	case errors.Is(err, errFull):
+		return w.String(), true, nil
+	case err != nil:
+		return "", false, ErrDamaged
+	}
+	return w.String(), false, nil
 }
 
 // locked says why a file that should be packed is not.
@@ -134,31 +170,72 @@ func ofPlain(r io.ReaderAt, size int64) (string, bool, error) {
 		for i := 2; i+1 < len(data); i += 2 {
 			units = append(units, order.Uint16(data[i:]))
 		}
-		return string(utf16.Decode(units)), cut, nil
+		// Korean takes three bytes here for two there.
+		w := &writer{}
+		full := w.add(string(utf16.Decode(units))) != nil
+		return w.String(), cut || full, nil
 	}
-	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
-	if cut {
-		// The end can be in the middle of a letter.
-		for i := 0; i < utf8.UTFMax && len(data) > 0 && !utf8.RuneStart(data[len(data)-1]); i++ {
-			data = data[:len(data)-1]
+	s, full := decoded(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), cut)
+	w := &writer{}
+	full = w.add(s) != nil || full
+	return w.String(), full, nil
+}
+
+// decoded reads bytes as letters. Text files from before Unicode do not say what they are. cut is whether the last
+// letter may not be whole.
+func decoded(data []byte, cut bool) (string, bool) {
+	good, bad, last := 0, 0, len(data)
+	for i := 0; i < len(data); {
+		if data[i] < utf8.RuneSelf {
+			i++
+			continue
 		}
-		if n := len(data); n > 0 && data[n-1] >= utf8.RuneSelf {
-			data = data[:n-1]
+		r, n := utf8.DecodeRune(data[i:])
+		switch {
+		case r != utf8.RuneError || n > 1:
+			good++
+		case cut && len(data)-i < utf8.UTFMax && !utf8.FullRune(data[i:]):
+			last = i
+			n = len(data) - i
+		default:
+			bad++
+		}
+		i += n
+	}
+	// A log with a few bytes of something else in it is Unicode still. In a file of another kind such letters come
+	// about by chance only.
+	if bad == 0 || good >= 2*bad {
+		return strings.ToValidUTF8(string(data[:last]), "\ufffd"), cut
+	}
+	// Korean ones can be told: the letters come in pairs that nothing else has throughout. Nearly all of them have
+	// a second byte that is high too, where "20 °C" has a letter after the only one.
+	pairs, high := 0, 0
+	last = len(data)
+	for i := 0; i < len(data); i++ {
+		if data[i] < utf8.RuneSelf {
+			continue
+		}
+		if i++; i == len(data) {
+			if cut {
+				last--
+			}
+			break
+		}
+		if pairs++; data[i-1] >= 0xa1 && data[i] >= 0xa1 {
+			high++
 		}
 	}
-	if utf8.Valid(data) {
-		return string(data), cut, nil
+	if high*4 >= pairs*3 && pairs > 0 {
+		if s, err := korean.EUCKR.NewDecoder().Bytes(data[:last]); err == nil && !bytes.ContainsRune(s, utf8.RuneError) {
+			return string(s), cut
+		}
 	}
-	// Text files from before Unicode do not say what they are. Korean ones can be told: the letters come in
-	// pairs that nothing else has throughout. Anything else is read as Western, where every byte is a letter.
-	if s, err := korean.EUCKR.NewDecoder().Bytes(data); err == nil && !bytes.ContainsRune(s, utf8.RuneError) {
-		return string(s), cut, nil
+	// Anything else is read as Western, where every byte is a letter.
+	s, err := charmap.Windows1252.NewDecoder().Bytes(data)
+	if err != nil {
+		return strings.ToValidUTF8(string(data), "\ufffd"), cut
 	}
-	runes := make([]rune, len(data))
-	for i, b := range data {
-		runes[i] = rune(b)
-	}
-	return string(runes), cut, nil
+	return string(s), cut
 }
 
 func part(r io.ReaderAt, off, n int64) ([]byte, error) {
@@ -174,11 +251,23 @@ func part(r io.ReaderAt, off, n int64) ([]byte, error) {
 type writer struct{ strings.Builder }
 
 func (w *writer) add(s string) error {
-	w.WriteString(s)
-	if w.Len() > Most {
+	if left := Most - w.Len(); len(s) > left {
+		w.WriteString(s[:whole(s, left)])
 		return errFull
 	}
+	w.WriteString(s)
 	return nil
+}
+
+// whole is how much of a text fits into so many bytes without a part of a letter at its end.
+func whole(s string, most int) int {
+	if most >= len(s) {
+		return len(s)
+	}
+	for most > 0 && !utf8.RuneStart(s[most]) {
+		most--
+	}
+	return most
 }
 
 // title begins a part of a document that has a name.
@@ -190,21 +279,59 @@ func (w *writer) title(format string, args ...any) error {
 	return w.add(gap + "--- " + fmt.Sprintf(format, args...) + " ---\n")
 }
 
-// open opens a part of a packed file. A part that is not there has nothing in it.
-func open(z *zip.Reader, name string) (io.ReadCloser, error) {
-	name = strings.TrimPrefix(path.Clean("/"+name), "/")
-	for _, f := range z.File {
-		// Some programs write the names with other letters than Office does.
-		if strings.EqualFold(f.Name, name) {
-			r, err := f.Open()
-			if err != nil {
-				return nil, err
-			}
-			return struct {
-				io.Reader
-				io.Closer
-			}{io.LimitReader(r, unpacked), r}, nil
-		}
+// archive is a packed file.
+type archive struct {
+	// files are its parts by their names in small letters.
+	files map[string]*zip.File
+	// read are the parts whose words were taken. Many of the places that lead to one do not make it more.
+	read map[string]bool
+	// left is how many bytes may still come out of all parts together.
+	left int64
+}
+
+func (a *archive) part(name string) string {
+	return strings.ToLower(strings.TrimPrefix(path.Clean("/"+name), "/"))
+}
+
+// once says whether a part is read for the first time.
+func (a *archive) once(name string) bool {
+	name = a.part(name)
+	was := a.read[name]
+	a.read[name] = true
+	return !was
+}
+
+// open opens a part. One that is not there has nothing in it.
+func (a *archive) open(name string) (io.ReadCloser, error) {
+	f := a.files[a.part(name)]
+	if f == nil {
+		return io.NopCloser(strings.NewReader("")), nil
 	}
-	return io.NopCloser(strings.NewReader("")), nil
+	r, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	return &unpacking{r, a, 0}, nil
+}
+
+// unpacking is a part of a packed file that is being read. It ends when more comes out than can be meant.
+type unpacking struct {
+	io.ReadCloser
+	from *archive
+	// run is how much came since the last mark of XML began. It all stays in memory until the next one.
+	run int
+}
+
+func (u *unpacking) Read(b []byte) (int, error) {
+	if u.from.left <= 0 || u.run > 2*Most {
+		return 0, errFull
+	}
+	n, err := u.ReadCloser.Read(b[:min(int64(len(b)), u.from.left)])
+	u.from.left -= int64(n)
+	if i := bytes.LastIndexByte(b[:n], '<'); i >= 0 {
+		u.run = n - i
+	} else {
+		u.run += n
+	}
+	return n, err
 }

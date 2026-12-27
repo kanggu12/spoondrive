@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 func TestPassages(t *testing.T) {
@@ -26,6 +28,15 @@ func TestPassages(t *testing.T) {
 		if len(found) != 1 || !strings.Contains(found[0].Text, want) || text[found[0].Offset:][:len(found[0].Text)] != found[0].Text {
 			t.Errorf("%s: %+v", words, found)
 		}
+	}
+	// Words of one letter, and those of a Mac, which writes a letter in parts.
+	for text, words := range map[string]string{"그 돈은 어디에 있나": "돈", norm.NFD.String("예산을 다시 봅니다"): "예산", "예산을 다시 봅니다": norm.NFD.String("예산"), "a café": norm.NFD.String("café")} {
+		if found := Passages(text, words, 1500); len(found) != 1 || found[0].Text != text {
+			t.Errorf("%q in %q: %v", words, text, found)
+		}
+	}
+	if found := Passages(text, "budget", 300); len(found) != 1 || len(found[0].Text) > 300 || !strings.Contains(found[0].Text, "budget") {
+		t.Errorf("a short one: %+v", found)
 	}
 	if found := Passages(text, "elephant", 1500); found != nil {
 		t.Errorf("%v", found)

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strconv"
 )
 
@@ -39,7 +41,7 @@ type where struct {
 }
 
 type pdf struct {
-	r       io.ReaderAt
+	r       *watched
 	size    int64
 	places  map[int]where
 	trailer dict
@@ -49,31 +51,27 @@ type pdf struct {
 	fonts map[ref]*font
 	// silent are parts of pages without words, such as a sign that a map has a thousand times.
 	silent map[ref]bool
-	// went is an error of the file under this, such as a line that is gone. It is no fault of the document.
-	went error
-	deep int
-	// kept is how much packs has, and work how much was read. Both have an end, whatever the document says.
-	kept, work int
+	deep   int
+	// kept is how much packs has, codes how many those of all fonts are, and work how much was read. All of them
+	// have an end, whatever the document says. short is whether something was left out for that.
+	kept, codes, work int
+	short             bool
+	// wrong is whether an object is not where the table says.
+	wrong bool
+}
+
+// tired says whether as much was read as is worth it for any document.
+func (d *pdf) tired() bool {
+	if d.work > mostWork {
+		d.short = true
+	}
+	return d.short && d.work > mostWork
 }
 
 type bundle struct {
 	data    []byte
 	numbers []int
 	offsets []int
-}
-
-// watched remembers an error of the file, which the reading of a damaged document would take for damage.
-type watched struct {
-	io.ReaderAt
-	doc *pdf
-}
-
-func (w watched) ReadAt(b []byte, off int64) (int, error) {
-	n, err := w.ReaderAt.ReadAt(b, off)
-	if err != nil && !errors.Is(err, io.EOF) && w.doc.went == nil {
-		w.doc.went = err
-	}
-	return n, err
 }
 
 // most sizes: more is a trick or a mistake.
@@ -83,22 +81,34 @@ const (
 	mostObjects = 1_000_000
 	mostRebuilt = 32 << 20
 	mostKept    = 128 << 20
-	mostWork    = 256 << 20
+	mostWork    = 512 << 20
+	// mostMany is how many things may be in one object.
+	mostMany = 1 << 19
+	// mostObject is how far an object may go in the file, without its data.
+	mostObject = 32 << 20
 )
 
-func ofPDF(r io.ReaderAt, size int64) (string, bool, error) {
-	d := &pdf{size: size, places: map[int]where{}, packs: map[int]*bundle{}, fonts: map[ref]*font{}, silent: map[ref]bool{}}
-	d.r = watched{r, d}
-	w := &writer{}
+func ofPDF(r *watched, size int64) (string, bool, error) {
+	fresh := func() *pdf {
+		return &pdf{r: r, size: size, places: map[int]where{}, packs: map[int]*bundle{}, fonts: map[ref]*font{}, silent: map[ref]bool{}}
+	}
+	d, w := fresh(), &writer{}
 	err := d.open()
 	if err == nil {
 		err = d.pages(w)
 	}
+	if d.wrong && size <= mostRebuilt && r.went == nil && !errors.Is(err, ErrLocked) {
+		// Something is not where the table says, and a page may be missing for that. Whatever has more words is right.
+		again, more := fresh(), &writer{}
+		found := again.rebuild()
+		if found == nil && again.catalog() != nil {
+			if found = again.pages(more); (found == nil || errors.Is(found, errFull)) && more.Len() > w.Len() {
+				w, err = more, found
+			}
+		}
+	}
 	cut := errors.Is(err, errFull)
-	switch {
-	case d.went != nil:
-		return "", false, d.went
-	case err != nil && !cut:
+	if err != nil && !cut {
 		return "", false, err
 	}
 	return w.String(), cut, nil
@@ -123,8 +133,8 @@ func (d *pdf) open() error {
 			d.table(int64(off))
 		}
 	}
-	if d.went != nil {
-		return d.went
+	if d.r.went != nil {
+		return d.r.went
 	}
 	if err := d.unlock(); err != nil {
 		return err
@@ -252,7 +262,9 @@ func (d *pdf) packedTable(s *streamed) dict {
 			case 1:
 				d.add(int(from)+j, where{at: v[1]})
 			case 2:
-				d.add(int(from)+j, where{in: int(v[1]), index: int(v[2])})
+				if v[1] > 0 && v[2] >= 0 {
+					d.add(int(from)+j, where{in: int(v[1]), index: int(v[2])})
+				}
 			}
 		}
 	}
@@ -303,13 +315,16 @@ func (d *pdf) rebuild() error {
 			tables = append(tables, n)
 		}
 	}
-	for at := 0; ; {
-		i := bytes.Index(data[at:], []byte("trailer"))
-		if i < 0 {
+	// The last changes are at the end.
+	var ends []int
+	for to := len(data); len(ends) < 100; {
+		if to = bytes.LastIndex(data[:to], []byte("trailer")); to < 0 {
 			break
 		}
-		at += i + len("trailer")
-		if t, is := lex(bytes.NewReader(data[at:])).object().(dict); is {
+		ends = append(ends, to+len("trailer"))
+	}
+	for _, at := range slices.Backward(ends) {
+		if t, is := lex(bytes.NewReader(data[at:min(at+64<<10, len(data))])).object().(dict); is {
 			for k, v := range t {
 				d.trailer[k] = v
 			}
@@ -336,9 +351,10 @@ func (d *pdf) rebuild() error {
 		}
 	}
 	if d.trailer["Root"] == nil {
-		for n := range d.places {
+		for _, n := range slices.Backward(slices.Sorted(maps.Keys(d.places))) {
 			if c, is := d.get(ref{n, 0}).(dict); is && c["Type"] == name("Catalog") {
 				d.trailer["Root"] = ref{n, 0}
+				break
 			}
 		}
 	}
@@ -346,15 +362,17 @@ func (d *pdf) rebuild() error {
 }
 
 func (d *pdf) at(off int64) *lexer {
-	return lex(bufio.NewReader(io.NewSectionReader(d.r, off, d.size-off)))
+	return lex(bufio.NewReader(io.NewSectionReader(d.r, off, min(d.size-off, mostObject))))
 }
 
 // object reads the object at a place in the file. number is the one that it has to have, or 0.
 func (d *pdf) object(off int64, number int) *streamed {
-	if off < 0 || off >= d.size {
+	if off < 0 || off >= d.size || d.tired() {
 		return nil
 	}
 	l := d.at(off)
+	// Something is counted for the smallest too.
+	defer func() { d.work += int(l.read) + 1000 }()
 	n, is := l.next().(float64)
 	g, also := l.next().(float64)
 	if !is || !also || l.next() != token("obj") || number != 0 && int(n) != number {
@@ -394,14 +412,24 @@ func (d *pdf) get(v any) any {
 			}
 			at := p.index
 			if at >= len(pack.numbers) || pack.numbers[at] != r.number {
+				d.work += len(pack.numbers)
+				if at = slices.Index(pack.numbers, r.number); at < 0 {
+					d.wrong = true
+					return nil
+				}
+			}
+			if d.tired() {
 				return nil
 			}
-			v = lex(bytes.NewReader(pack.data[pack.offsets[at]:])).object()
+			l := lex(bytes.NewReader(pack.data[pack.offsets[at]:]))
+			v = l.object()
+			d.work += int(l.read) + 100
 			continue
 		}
 		s := d.object(p.at, r.number)
 		switch {
 		case s == nil:
+			d.wrong = d.wrong || !d.tired()
 			return nil
 		case s.from != 0:
 			return s
@@ -451,11 +479,12 @@ func (d *pdf) pack(n int) *bundle {
 	}
 	p := &bundle{data: d.data(s)}
 	if d.kept += len(p.data); d.kept > mostKept {
+		d.short = true
 		return nil
 	}
 	first, count := int(d.number(s.dict["First"], 0)), int(d.number(s.dict["N"], 0))
 	l := lex(bytes.NewReader(p.data))
-	for range min(count, len(p.data)) {
+	for range min(count, len(p.data), mostObjects) {
 		number, is := l.next().(float64)
 		off, also := l.next().(float64)
 		if at := first + int(off); is && also && at >= 0 && at <= len(p.data) {
@@ -470,7 +499,7 @@ func (d *pdf) pack(n int) *bundle {
 
 // data returns what a stream has in it, unpacked. What is damaged ends early.
 func (d *pdf) data(s *streamed) (out []byte) {
-	if d.deep > 10 || d.work > mostWork {
+	if d.deep > 10 || d.tired() {
 		return nil
 	}
 	d.deep++
@@ -479,20 +508,16 @@ func (d *pdf) data(s *streamed) (out []byte) {
 		// Something is counted for the smallest too.
 		d.work += len(out) + 5000
 	}()
+	var raw []byte
 	length := int64(d.number(s.dict["Length"], -1))
-	if length < 0 || length > d.size-s.from {
-		length = d.size - s.from
-	}
-	if length > mostStream {
+	switch {
+	case length < 0 || length > d.size-s.from || !d.ends(s.from+length):
+		raw = d.until(s.from)
+	case length > mostStream:
+		d.short = true
 		return nil
-	}
-	raw, _ := part(d.r, s.from, length)
-	if !d.ends(s.from + length) {
-		// The length is wrong. The word behind the data says where it ends.
-		raw, _ = part(d.r, s.from, min(d.size-s.from, mostStream))
-		if i := bytes.Index(raw, []byte("endstream")); i >= 0 {
-			raw = raw[:i]
-		}
+	default:
+		raw, _ = part(d.r, s.from, length)
 	}
 	if d.lock != nil && s.dict["Type"] != name("XRef") {
 		raw = d.lock.data(raw, s.of, s.dict)
@@ -505,6 +530,9 @@ func (d *pdf) data(s *streamed) (out []byte) {
 	}
 	params := d.get(s.dict["DecodeParms"])
 	for i, f := range filters {
+		if i >= 8 {
+			return nil
+		}
 		p := params
 		if many, is := params.([]any); is {
 			p = nil
@@ -531,6 +559,19 @@ func (d *pdf) data(s *streamed) (out []byte) {
 		}
 	}
 	return raw
+}
+
+// until reads the data of a stream whose length is wrong or not there. The word behind it says where it ends.
+func (d *pdf) until(from int64) []byte {
+	for n := int64(64 << 10); ; n *= 4 {
+		raw, _ := part(d.r, from, min(n, d.size-from))
+		if i := bytes.Index(raw, []byte("endstream")); i >= 0 {
+			return raw[:i]
+		}
+		if int64(len(raw)) < n || n >= mostStream {
+			return raw
+		}
+	}
 }
 
 // ends says whether the data of a stream ends at a place.
@@ -705,6 +746,8 @@ type lexer struct {
 	kept []any
 	deep int
 	over bool
+	// many is how many things were in arrays and dictionaries since whoever reads began to count.
+	many int
 }
 
 func lex(r io.ByteScanner) *lexer { return &lexer{r: r} }
@@ -962,7 +1005,8 @@ func (l *lexer) rest(t any) any {
 	switch t {
 	case token("<<"):
 		d := dict{}
-		for !l.over {
+		for !l.over && l.many < mostMany {
+			l.many++
 			k := l.next()
 			if k == token(">>") {
 				break
@@ -985,7 +1029,8 @@ func (l *lexer) rest(t any) any {
 		return d
 	case token("["):
 		all := []any{}
-		for !l.over && len(all) < 1<<20 {
+		for !l.over && l.many < mostMany {
+			l.many++
 			v := l.object()
 			if v == token("]") {
 				break

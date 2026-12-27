@@ -51,17 +51,19 @@ var helvetica = []string{"<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /En
 
 func TestPDF(t *testing.T) {
 	for name, c := range map[string]struct{ content, want string }{
-		"lines":              {"BT /F 10 Tf 50 700 Td (One) Tj 0 -12 Td (Two \\(2\\)) Tj 12 TL T* (Thr\\145e) Tj (Four) ' 1 0 (Five) \" ET", "One\nTwo (2)\nThree\nFour\nFive\n"},
-		"room for a space":   {"BT /F 10 Tf 50 700 Td [(un)20(der)-300(stand)] TJ ET", "under stand\n"},
-		"words that are put": {"BT /F 10 Tf 1 0 0 1 50 700 Tm (left) Tj 1 0 0 1 73 700 Tm (right) Tj 1 0 0 1 300 700 Tm (far) Tj ET", "left right\tfar\n"},
-		"letters apart":      {"BT /F 10 Tf 3 Tc 50 700 Td (THEN) Tj ET BT /F 10 Tf 50 600 Td [(P)-300(L)-300(A)-300(N)-1200(B)-300(I)-300(G)] TJ ET", "THEN\nPLAN BIG\n"},
-		"a small letter":     {"BT /F 10 Tf 50 700 Td (x) Tj /F 6 Tf 0 -2 Td 5 0 Td (max) Tj /F 40 Tf 20 0 Td (04) Tj /F 8 Tf 40 0 Td (CHAPTER) Tj ET", "xmax 04 CHAPTER\n"},
-		"drawn twice":        {"BT /F 10 Tf 50 700 Td (Bold ll) Tj ET BT /F 10 Tf 50.3 700 Td (Bold ll) Tj ET BT /F 10 Tf 50 600 Td (Bold) Tj ET", "Bold ll\nBold\n"},
-		"turned":             {"q 0 1 -1 0 300 100 cm BT /F 10 Tf 10 0 Td (up) Tj 15 0 Td (the side) Tj ET Q BT /F 10 Tf 0 1 -1 0 50 50 Tm (more) Tj ET", "up the side\nmore\n"},
-		"said instead":       {"BT /F 10 Tf 50 700 Td (No ) Tj /Span <</ActualText <FEFFD55CAE00>>> BDC (xy) Tj (z) Tj EMC ( and) Tj /P /M BDC ( so on) Tj EMC ET", "No 한글 and so on\n"},
-		"a part":             {"q 2 0 0 2 0 0 cm /X Do Q /Y Do BT /F 10 Tf 50 100 Td (after) Tj ET", "inside\nafter\n"},
-		"a picture between":  {"BT /F 10 Tf 50 700 Td (a) Tj ET BI /W 2 /H 1 ID x)EI(Tj EI BT /F 10 Tf 50 600 Td (b) Tj ET", "a\nb\n"},
-		"signs":              {"BT /F 10 Tf 50 700 Td (\\2235 \\226 caf\\351) Tj ET", "“5 – café\n"},
+		"lines":                            {"BT /F 10 Tf 50 700 Td (One) Tj 0 -12 Td (Two \\(2\\)) Tj 12 TL T* (Thr\\145e) Tj (Four) ' 1 0 (Five) \" ET", "One\nTwo (2)\nThree\nFour\nFive\n"},
+		"room for a space":                 {"BT /F 10 Tf 50 700 Td [(un)20(der)-300(stand)] TJ ET", "under stand\n"},
+		"words that are put":               {"BT /F 10 Tf 1 0 0 1 50 700 Tm (left) Tj 1 0 0 1 73 700 Tm (right) Tj 1 0 0 1 300 700 Tm (far) Tj ET", "left right\tfar\n"},
+		"letters apart":                    {"BT /F 10 Tf 3 Tc 50 700 Td (THEN) Tj ET BT /F 10 Tf 50 600 Td [(P)-300(L)-300(A)-300(N)-1200(B)-300(I)-300(G)] TJ ET", "THEN\nPLAN BIG\n"},
+		"a small letter":                   {"BT /F 10 Tf 50 700 Td (x) Tj /F 6 Tf 0 -2 Td 5 0 Td (max) Tj /F 40 Tf 20 0 Td (04) Tj /F 8 Tf 40 0 Td (CHAPTER) Tj ET", "xmax 04 CHAPTER\n"},
+		"drawn twice":                      {"BT /F 10 Tf 50 700 Td (Bold ll) Tj ET BT /F 10 Tf 50.3 700 Td (Bold ll) Tj ET BT /F 10 Tf 50 600 Td (Bold) Tj ET", "Bold ll\nBold\n"},
+		"turned":                           {"q 0 1 -1 0 300 100 cm BT /F 10 Tf 10 0 Td (up) Tj 15 0 Td (the side) Tj ET Q BT /F 10 Tf 0 1 -1 0 50 50 Tm (more) Tj ET", "up the side\nmore\n"},
+		"said instead":                     {"BT /F 10 Tf 50 700 Td (No ) Tj /Span <</ActualText <FEFFD55CAE00>>> BDC (xy) Tj (z) Tj EMC ( and) Tj /P /M BDC ( so on) Tj EMC ET", "No 한글 and so on\n"},
+		"a part":                           {"q 2 0 0 2 0 0 cm /X Do Q /Y Do BT /F 10 Tf 50 100 Td (after) Tj ET", "inside\nafter\n"},
+		"a picture between":                {"BT /F 10 Tf 50 700 Td (a) Tj ET BI /W 2 /H 1 ID x)EI(Tj EI BT /F 10 Tf 50 600 Td (b) Tj ET", "a\nb\n"},
+		"a picture without room behind it": {"BT /F 10 Tf 50 700 Td (a) Tj ET BI /W 1 /H 1 /BPC 8 /CS /G ID xEI Q BI /W 4 /H 1 /BPC 8 /CS /RGB ID x EI Q (no) EI BI /F /A85 /W 1 /H 1 ID a EI b~> EI BT /F 10 Tf 50 600 Td (b) Tj ET", "a\nb\n"},
+		"a size below zero":                {"BT /F -10 Tf -1 0 0 -1 50 700 Tm (Hello world) Tj ET", "Hello world\n"},
+		"signs":                            {"BT /F 10 Tf 50 700 Td (\\2235 \\226 caf\\351) Tj ET", "“5 – café\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := page(c.content, plain+" /XObject <</X 6 0 R /Y 7 0 R>>  /Properties <</M <</MCID 1>>>>", helvetica,
@@ -82,9 +84,15 @@ func TestLettersOfPDF(t *testing.T) {
 		"thousands of letters": {"<00010002000300050010> Tj", "가나다XY끝", [][]string{
 			{"<</Type /Font /Subtype /Type0 /Encoding /Identity-H /DescendantFonts [<</DW 1000 /W [1 [900 900] 3 5 800]>>] /ToUnicode 6 0 R>>"},
 			table("<0000> <FFFF> endcodespacerange 1 beginbfrange <0001> <0001> <AC00> endbfrange 2 beginbfrange <0002> <0003> [<B098> <B2E4>] <0005> <0005> <00580059> endbfrange 1 beginbfchar <0010> <B05D> endbfchar")}},
-		"old Korean":    {"<B0A1B3AA41> Tj", "가나A", [][]string{{"<</Subtype /Type0 /Encoding /KSCms-UHC-H /DescendantFonts [<</DW 1000>>]>>"}}},
-		"Unicode":       {"<AC00D83DDE000041> Tj", "가😀A", [][]string{{"<</Subtype /Type0 /Encoding /UniKS-UTF16-H /DescendantFonts [<</DW 1000>>]>>"}}},
-		"named letters": {"<0102030405060741> Tj", "fiÄü한•zA", [][]string{{"<</Subtype /Type1 /Encoding <</Differences [1 /fi /Adieresis /udieresis /uniD55C /bullet /g77 /z.alt]>> /FirstChar 1 /Widths [500 500 500 500 500 0 500]>>"}}},
+		"old Korean":                    {"<B0A1B3AA41> Tj", "가나A", [][]string{{"<</Subtype /Type0 /Encoding /KSCms-UHC-H /DescendantFonts [<</DW 1000>>]>>"}}},
+		"Unicode":                       {"<AC00D83DDE000041> Tj", "가😀A", [][]string{{"<</Subtype /Type0 /Encoding /UniKS-UTF16-H /DescendantFonts [<</DW 1000>>]>>"}}},
+		"named letters":                 {"<0102030405060741> Tj", "fiÄü한•zA", [][]string{{"<</Subtype /Type1 /Encoding <</Differences [1 /fi /Adieresis /udieresis /uniD55C /bullet /g77 /z.alt]>> /FirstChar 1 /Widths [500 500 500 500 500 0 500]>>"}}},
+		"more names of letters":         {"<0102030405060708> Tj", "ąłőÞffiЖёǽ", [][]string{{"<</Subtype /Type1 /Encoding <</Differences [1 /aogonek /lslash /ohungarumlaut /Thorn /f_f_i /afii10024 /afii10071 /aeacute]>> /FirstChar 1 /Widths [500 500 500 500 500 500 500 500]>>"}}},
+		"a font that every program has": {"1 0 0 1 50 700 Tm (little) Tj 1 0 0 1 70.56 700 Tm (tilt) Tj 1 0 0 1 83.34 700 Tm (will) Tj", "little tilt will", [][]string{{"<</Subtype /Type1 /BaseFont /ABCDEF+Helvetica /Encoding /WinAnsiEncoding>>"}}},
+		"narrow letters in old Korean": {"1 0 0 1 50 700 Tm (hello) Tj 1 0 0 1 80 700 Tm (world) Tj 1 0 0 1 110 700 Tm <C7D1B1DB> Tj 1 0 0 1 135 700 Tm (end) Tj", "hello world 한글 end",
+			[][]string{{"<</Subtype /Type0 /Encoding /KSCms-UHC-H /DescendantFonts [<</DW 1000 /W [1 95 500]>>]>>"}}},
+		"a table that is wrong about lengths": {"<004100420043> Tj", "ABC", [][]string{{"<</Subtype /Type0 /Encoding /Identity-H /DescendantFonts [<</DW 500>>] /ToUnicode 6 0 R>>"},
+			table("<00> <FF> endcodespacerange 1 beginbfrange <0041> <0061> <0041> endbfrange")}},
 		"codes of two lengths": {"<41814142> Tj", "A가B", [][]string{{"<</Subtype /Type0 /Encoding 7 0 R /DescendantFonts [<</DW 1000>>] /ToUnicode 6 0 R>>"},
 			table("<00> <80> <8140> <FEFE> endcodespacerange 3 beginbfchar <41> <0041> <42> <0042> <8141> <AC00> endbfchar")}},
 		"from the top to the bottom": {"<AC00B098> Tj", "가나", [][]string{{"<</Subtype /Type0 /Encoding /UniKS-UCS2-V /DescendantFonts [<</DW 1000>>]>>"}}},
@@ -95,6 +103,26 @@ func TestLettersOfPDF(t *testing.T) {
 			got := of(t, "a.pdf", page("BT /F 10 Tf 50 700 Td "+c.content+" ET", plain, c.fonts...))
 			same(t, got, "--- Page 1 ---\n"+c.want+"\n한글 note\n")
 		})
+	}
+}
+
+// TestTablesThatAreWrong reads documents in which something is not where the table says.
+func TestTablesThatAreWrong(t *testing.T) {
+	const content = "BT /F 10 Tf 50 700 Td (Here it is) Tj ET"
+	data, _ := io.ReadAll(page(content, plain, helvetica))
+	want := of(t, "a.pdf", bytes.NewReader(data))
+	if !strings.Contains(want, "Here it is") {
+		t.Fatal(want)
+	}
+	// The place of the page itself.
+	at := bytes.Index(data, []byte("\nxref\n")) + len("\nxref\n0 6\n") + 3*20
+	wrong := bytes.Clone(data)
+	copy(wrong[at:], "0000000011")
+	same(t, of(t, "a.pdf", bytes.NewReader(wrong)), want)
+	// The length of what draws the page: none, too much and too little.
+	for _, length := range []string{"", "/Length 9999999", "/Length 5"} {
+		other := bytes.Replace(data, fmt.Appendf(nil, "/Length %d", len(content)), []byte(length), 1)
+		same(t, of(t, "a.pdf", bytes.NewReader(other)), want)
 	}
 }
 
