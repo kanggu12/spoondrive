@@ -28,7 +28,7 @@ spoondrive runs as an ordinary user. For a whole server or a cluster there are a
 
 ## Windows
 
-In PowerShell, as yourself and not as an administrator:
+In an ordinary PowerShell window, not one that runs as an administrator:
 
 ```powershell
 irm https://github.com/kanggu12/spoondrive/releases/download/v0.5.0/spoondrive-0.5.0-windows-installer.ps1 | iex
@@ -58,8 +58,9 @@ computer has a drive of their own, and nobody else can read it.
 Set them before the line that installs. To install without the script, unpack the archive of a
 [release](https://github.com/kanggu12/spoondrive/releases) anywhere, run the `.msi` in it, and then `spoondrive.exe`.
 
-Uninstall it in the settings of Windows, under **Installed apps**. That also signs out, and deletes the settings and the
-copies. WinFsp has an entry of its own there, because other programs may use it.
+The drive belongs to the session that starts it. Windows gives a window that runs as an administrator drives of its own,
+which Explorer does not show, so spoondrive starts none there and says so. Only `spoondrive run`, which is for service
+managers, starts one anywhere.
 
 ## The install script for Linux
 

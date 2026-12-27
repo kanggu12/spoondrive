@@ -19,6 +19,18 @@ const driverNotice = ""
 // usualShell is the one that most people have.
 const usualShell = "bash"
 
+// curl is the program that shows whether a server can be reached.
+const curl = "curl"
+
+// allowOthers lets people who are not root show their folder to others.
+const allowOthers = "echo user_allow_other | sudo tee -a /etc/fuse.conf"
+
+// called is how a program is started by its whole path.
+func called(path string) string { return quoted(path) }
+
+// seen says whether other programs see a drive that starts from here. A folder is there for all.
+func seen() error { return nil }
+
 // here changes the commands where they are other ones on this system.
 func here() {}
 

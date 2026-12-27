@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/kanggu12/spoondrive/internal/config"
@@ -19,11 +20,30 @@ const driverNotice = "WinFsp - Windows File System Proxy, Copyright (C) Bill Zis
 // usualShell is the one that most people have.
 const usualShell = "powershell"
 
+// curl is the program that shows whether a server can be reached. Without the end it is another command of PowerShell.
+const curl = "curl.exe"
+
+// allowOthers has no answer here, and the option is not there either.
+const allowOthers = ""
+
+// called is how a program is started by its whole path.
+func called(path string) string { return "& " + quoted(path) }
+
+// seen says whether other programs see a drive that starts from here.
+func seen() error {
+	if system.Elevated() {
+		return &problem{code: failed, text: "this terminal runs as an administrator, and Explorer would not see a drive that starts here",
+			more: []string{"Open an ordinary terminal, and run spoondrive there."}}
+	}
+	return nil
+}
+
 // here changes the commands where they are other ones on this system.
 func here() {
 	c := find("folder")
 	c.args, c.what = "[LETTER]", "show or change the letter of the drive"
 	c.more = "The drive is S: unless something else had that letter the first time.\n\n  spoondrive folder T:"
+	find("run").flags = slices.DeleteFunc(find("run").flags, func(f flag) bool { return f.name == "others" })
 	find("run").more = strings.Replace(find("run").more, "For a container, or a system without systemd.", "For another program that starts the drive and keeps it up.", 1)
 }
 
@@ -58,7 +78,14 @@ func another(string) string {
 func screen() bool { return true }
 
 // prepare sees to what the drive needs before anybody signs in for nothing.
-func (a *app) prepare() error { return ready() }
+func (a *app) prepare() error {
+	if _, err := a.client.Status(); err != nil {
+		if err := seen(); err != nil {
+			return err
+		}
+	}
+	return ready()
+}
 
 // installBrowser is the command that installs a browser for the sign-in.
 func installBrowser() string { return "winget install Microsoft.Edge" }

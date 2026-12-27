@@ -358,6 +358,9 @@ func (a *app) possible() error {
 
 // start brings the drive up.
 func (a *app) start() (service.Status, error) {
+	if err := seen(); err != nil {
+		return service.Status{}, err
+	}
 	if err := a.possible(); err != nil {
 		return service.Status{}, err
 	}
@@ -678,6 +681,9 @@ func (a *app) folder(words []string) error {
 	_, err = a.client.Status()
 	up := err == nil
 	if up {
+		if err := seen(); err != nil {
+			return err
+		}
 		if err := a.takeDown(false); err != nil {
 			return err
 		}

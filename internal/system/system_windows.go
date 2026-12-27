@@ -62,6 +62,16 @@ func Apart(c *exec.Cmd) {
 	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW}
 }
 
+// Elevated says whether this runs with the rights of an administrator while the desktop of the same person does not. The
+// two do not see the drives of each other.
+func Elevated() bool {
+	// TokenElevationTypeFull. Somebody who has those rights everywhere, or nowhere, has another type.
+	const full = 2
+	var kind, n uint32
+	err := windows.GetTokenInformation(windows.GetCurrentProcessToken(), windows.TokenElevationType, (*byte)(unsafe.Pointer(&kind)), 4, &n)
+	return err == nil && kind == full
+}
+
 // Outlive has a program that is about to start go on when the terminal is closed.
 func Outlive(c *exec.Cmd) {
 	Apart(c)

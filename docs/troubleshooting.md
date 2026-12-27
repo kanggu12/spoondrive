@@ -24,8 +24,10 @@ explains the messages, in the order in which you may meet them.
   [install line](install.md#windows) again and choose Yes, or let an administrator run `winget install WinFsp.WinFsp`.
 - **"another drive has the letter S:"**: something else took the letter while the drive was down. Free it, or choose
   another one: `spoondrive folder T:`.
-- **A program that runs as an administrator does not see the drive**: Windows gives each kind of session letters of its
-  own. Start the program without those rights.
+- **"this terminal runs as an administrator, and Explorer would not see a drive that starts here"**: Windows gives each
+  kind of session letters of its own. Open an ordinary terminal, and run `spoondrive` there.
+- **A program that runs as an administrator does not see the drive**: that is the same the other way round. Start the
+  program without those rights.
 - **"fusermount3 is missing"** or **"the drive needs the package fuse3"**: install the package. The message has the
   command for your system.
 - **"this system has no /dev/fuse"**: run `sudo modprobe fuse`. If that fails, the kernel was built without FUSE, as on

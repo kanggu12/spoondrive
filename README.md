@@ -40,7 +40,7 @@ This version is read-only: nothing on SharePoint can be changed through it.
 
 ## Quick start
 
-Windows 10 or 11, in PowerShell:
+Windows 10 or 11, in an ordinary PowerShell window (not as an administrator):
 
 ```powershell
 irm https://github.com/kanggu12/spoondrive/releases/download/v0.5.0/spoondrive-0.5.0-windows-installer.ps1 | iex

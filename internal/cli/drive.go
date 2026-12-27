@@ -270,6 +270,12 @@ func (a *app) showFiles(st service.Status) {
 
 func (a *app) up([]string) error {
 	st, err := a.client.Status()
+	if err != nil || st.Older() {
+		// Before the one that runs is taken down.
+		if err := seen(); err != nil {
+			return err
+		}
+	}
 	if errors.Is(err, service.ErrSilent) {
 		// Whoever wants it up does not want one that hangs.
 		c, err := config.Load(a.places)
