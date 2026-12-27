@@ -48,3 +48,6 @@ func Runtime() string {
 
 // Folder is where the libraries are until somebody wants them elsewhere.
 func (p Places) Folder() string { return filepath.Join(p.Home, "SharePoint") }
+
+// browser is the folder of the profile.
+const browser = "browser"

@@ -80,13 +80,13 @@ func openOnWindows(ctx context.Context, b Browser, _ string, hidden bool) (*Wind
 	return run(ctx, c, to, from, said, hidden)
 }
 
-// windowsProfiles returns the folder of the profiles.
+// windowsProfiles returns the folder of the profiles. A spoondrive on WSL has another one.
 func windowsProfiles() (string, error) {
 	local := os.Getenv("LOCALAPPDATA")
 	if local == "" {
 		return "", errors.New("LOCALAPPDATA is not set")
 	}
-	return filepath.Join(local, "spoondrive", "browser"), nil
+	return filepath.Join(local, "spoondrive", "profile"), nil
 }
 
 func open(root, key string) (registry.Key, error) {

@@ -211,7 +211,8 @@ fail if the broken mount were the volume itself.
 | `$XDG_RUNTIME_DIR/spoondrive/` | the socket of the service. If there is no such folder, the socket is next to the log |
 | `~/.cache/spoondrive/copies` | the copies |
 
-On Windows, all of it is in `%LOCALAPPDATA%\spoondrive`, which only you and the administrators can read.
+On Windows, all of it is in `%LOCALAPPDATA%\spoondrive`, which only you and the administrators can read. The browser profile
+is `profile` there, so that a spoondrive on WSL, which has `browser`, can sign in at the same time.
 
 Only the owner can read these files. `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` move them, and
 `SPOONDRIVE_FOLDER` sets the folder for a drive that has no settings yet. In the image, everything is in
