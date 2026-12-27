@@ -150,12 +150,12 @@ func (c *Copies) Clear() int64 {
 	c.mu.Unlock()
 	// Deleting many takes a while, and whoever reads does not wait for it.
 	for id := range all {
-		os.Remove(c.file(id))
+		_ = system.Remove(c.file(id))
 	}
 	// Nobody writes now, so what is unfinished stays so.
 	left, _ := filepath.Glob(filepath.Join(c.dir, "??", unfinished+"*"))
 	for _, p := range left {
-		os.Remove(p)
+		_ = system.Remove(p)
 	}
 	return had
 }
@@ -326,5 +326,8 @@ func (c *Copies) drop(e *list.Element) {
 	c.order.Remove(e)
 	delete(c.byID, it.id)
 	c.size -= it.size
-	os.Remove(c.file(it.id))
+	if at := c.file(it.id); os.Remove(at) != nil {
+		// Whoever reads it now is done in a moment, and nobody waits for that here.
+		go func() { _ = system.Remove(at) }()
+	}
 }

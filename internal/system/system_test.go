@@ -112,3 +112,28 @@ func TestProcesses(t *testing.T) {
 		t.Errorf("one that is gone: %v", err)
 	}
 }
+
+// TestRemove deletes a file that somebody still reads.
+func TestRemove(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
+		t.Skip("deletes files: scripts/throwaway.sh runs it")
+	}
+	at := filepath.Join(t.TempDir(), "copy")
+	if err := os.WriteFile(at, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(200*time.Millisecond, func() { f.Close() })
+	if err := Remove(at); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(at); !os.IsNotExist(err) {
+		t.Errorf("it is still there: %v", err)
+	}
+	if err := Remove(at); !os.IsNotExist(err) {
+		t.Errorf("one that is not there: %v", err)
+	}
+}

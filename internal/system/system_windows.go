@@ -38,9 +38,14 @@ func TryLock(f *os.File, shared bool) error {
 
 // Replace puts a file in the place of another one, in one step. Windows refuses that while somebody reads the old one,
 // and that never takes long.
-func Replace(from, to string) (err error) {
+func Replace(from, to string) error { return patient(func() error { return os.Rename(from, to) }) }
+
+// Remove deletes a file, also one that somebody reads at this moment.
+func Remove(path string) error { return patient(func() error { return os.Remove(path) }) }
+
+func patient(do func() error) error {
 	for until := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		err = os.Rename(from, to)
+		err := do()
 		if err == nil || time.Now().After(until) ||
 			!errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
 			return err

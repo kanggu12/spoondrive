@@ -89,3 +89,6 @@ func Left(err error) bool { return errors.Is(err, syscall.ECONNRESET) || errors.
 
 // Full says whether a file could not be written because there is no room.
 func Full(err error) bool { return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) }
+
+// Remove deletes a file.
+func Remove(path string) error { return os.Remove(path) }

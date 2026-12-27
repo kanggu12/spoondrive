@@ -357,9 +357,16 @@ func TestCopies(t *testing.T) {
 	}
 
 	// Another library with the same path has other files.
-	if _, err := read(t, New(s, NewMemory(1<<20), open(1<<30), "y"), 0, 10); err != nil || s.reads == before {
+	others := open(1 << 30)
+	other := New(s, NewMemory(1<<20), others, "y")
+	if _, err := read(t, other, 0, 10); err != nil || s.reads == before {
 		t.Errorf("a copy of another library was used: %v", err)
 	}
+	// None of its copies turns up later, when those who count them know nothing of it.
+	other.Close()
+	others.writing.Lock()
+	//lint:ignore SA2001 It only waits for those who write.
+	others.writing.Unlock()
 
 	// A copy that a power cut left broken is never handed out.
 	for _, f := range files() {
@@ -395,8 +402,8 @@ func TestCopies(t *testing.T) {
 	}
 
 	// Files of others in the folder stay, whatever happens to the copies.
-	other := filepath.Join(dir, "mine.txt")
-	if err := os.WriteFile(other, []byte("x"), 0o600); err != nil {
+	mine := filepath.Join(dir, "mine.txt")
+	if err := os.WriteFile(mine, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c.Limit(blockSize + 1000)
@@ -417,7 +424,7 @@ func TestCopies(t *testing.T) {
 	if n := len(files()); n != 0 {
 		t.Errorf("%d copies after clearing", n)
 	}
-	if _, err := os.Stat(other); err != nil {
+	if _, err := os.Stat(mine); err != nil {
 		t.Error(err)
 	}
 }
