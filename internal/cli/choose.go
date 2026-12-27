@@ -27,7 +27,7 @@ func (a *app) welcome(c config.Config) error {
 	a.banner()
 	a.say("")
 	for i, step := range [][2]string{{"Sign in", where}, {"Choose", "which libraries you want"}, {"Open them", "in " + a.places.Short(c.Folder)}} {
-		a.say("  %s  %-11s%s", a.paint(dim, fmt.Sprint(i+1)), step[0], a.paint(dim, step[1]))
+		a.say("  %s  %-11s%s", a.paint(dim, fmt.Sprint(i+1)), step[0], a.paint(dim, a.fit(step[1], 16, 0)))
 	}
 	a.say("")
 	if _, ok := a.ask("Press Enter to begin."); !ok {
@@ -48,7 +48,7 @@ func (a *app) prepare() error {
 	if _, err := exec.LookPath("sudo"); err != nil || !strings.HasPrefix(how, "sudo ") {
 		return missing
 	}
-	a.say("The drive needs one more package:\n\n  %s\n", how)
+	a.say("The drive needs one more package:\n\n  %s\n", a.paint(copper, how))
 	if !a.agree("Install it now?", true) {
 		return missing
 	}
@@ -77,7 +77,7 @@ func (a *app) choose(all []config.Known) error {
 		a.say("  %s", a.paint(dim, fmt.Sprintf("The %d that changed last. A word finds the others.", newest)))
 		a.say("")
 	}
-	question := fmt.Sprintf("\nWhat do you want in %s? Type numbers, or part of a name.", a.places.Short(c.Folder))
+	question := "\n" + a.fit(fmt.Sprintf("What do you want in %s? Type numbers, or part of a name.", a.places.Short(c.Folder)), 0, 1)
 	if len(all) == 0 {
 		// The search of SharePoint leaves some out, and there it is all that is known.
 		a.say("  The search of SharePoint found no library. Any works by its address.")

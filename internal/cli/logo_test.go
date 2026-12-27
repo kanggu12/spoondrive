@@ -94,6 +94,30 @@ func TestTheManualHasEveryCommand(t *testing.T) {
 	}
 }
 
+// TestGuide has the way to sign in from another computer. Commands stay whole and are in copper, and all else fits.
+func TestGuide(t *testing.T) {
+	for _, columns := range []int{40, 60, 80} {
+		var out strings.Builder
+		u := &ui{out: &out, err: &out, live: true, width: columns, errColour: true, many: true}
+		u.guide(steps("https://contoso.sharepoint.com", "0.4.0") + browserOnly("https://contoso.sharepoint.com"))
+		commands := 0
+		for line := range strings.Lines(out.String()) {
+			line = strings.TrimSuffix(line, "\n")
+			if strings.HasPrefix(line, "    ") && strings.Contains(line, "\x1b[") {
+				commands++
+				if !strings.HasPrefix(line, "    "+u.code(copper)) || !strings.HasSuffix(line, "\x1b[0m") {
+					t.Errorf("not all of it in copper: %q", line)
+				}
+			} else if n := width(line); n > columns && !strings.Contains(line, "https://") {
+				t.Errorf("%d columns on a terminal of %d: %q", n, columns, line)
+			}
+		}
+		if commands != 3 {
+			t.Errorf("%d commands", commands)
+		}
+	}
+}
+
 // TestNarrow has the help on a terminal beside another window. No line runs past its edge.
 func TestNarrow(t *testing.T) {
 	for _, columns := range []int{40, 47, 52, 60, 80} {

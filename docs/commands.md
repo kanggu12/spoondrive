@@ -168,8 +168,8 @@ program waits meanwhile, and reads on when you are signed in.
 - **After you pressed it**, programs wait again until you are done.
 - **When Microsoft wants to see you every time**, `auto` stops trying without a window for a week, and asks you at once.
 - **Only as you.** If the browser is signed in as somebody else, `auto` leaves your sign-in as it is.
-- **In a container and with `spoondrive run`** there is no desktop, and this setting does nothing:
-  [When the sign-in expires](containers.md#when-the-sign-in-expires).
+- **In a container, with `spoondrive run`, and on a computer without a screen** there is no desktop, and this setting does
+  nothing: [When the sign-in expires](containers.md#when-the-sign-in-expires).
 
 ## spoondrive logout
 
@@ -192,6 +192,8 @@ Reset? [y/N] y
 Signed out of contoso.sharepoint.com.
 Deleted 118 MB of copies from this disk.
 spoondrive is as it was after the installation.
+
+Next: spoondrive
 ```
 
 Takes spoondrive back to how it was after the installation, also when its settings are damaged. If programs use the
@@ -340,8 +342,8 @@ deletes the copies that were not used for the longest time.
 
 ## spoondrive log
 
-Prints the last 20 events: libraries that were turned on or off, sign-ins that expired, servers that did not answer, and
-files that could not be read.
+Prints the last 20 events: libraries that were turned on or off, sign-ins that expired and that the drive renewed, servers
+that did not answer, and files that could not be read.
 
 | Option | What it does |
 |:---|:---|

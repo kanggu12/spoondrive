@@ -152,7 +152,11 @@ func (a *app) login(words []string) error {
 // findNext says how to get from many libraries to one.
 func (a *app) findNext() {
 	a.next("spoondrive ls WORD      find libraries by a word in their names")
-	a.say("      spoondrive on NAME      show one of them in your folder")
+	if a.width == 0 || a.width >= 57 {
+		a.say("%s", a.typed(plain, "      spoondrive on NAME      show one of them in your folder"))
+		return
+	}
+	a.say("      %s\n      show one of them in your folder", a.typed(plain, "spoondrive on NAME"))
 }
 
 // signIn signs somebody in to a server, or to the one that the sign-in leads to when it is "",
@@ -200,7 +204,7 @@ func (a *app) anew(ctx context.Context, host string, hidden bool) error {
 func (a *app) notify(ctx context.Context, host string) (bool, error) {
 	findScreen(service.Environment)
 	return notice.Show(ctx, notice.Notice{Title: "Sign in to SharePoint again",
-		Text: "Your sign-in to " + bare(host) + " has ended. What you opened is waiting for it.", Button: "Sign in", Tag: bare(host)})
+		Text: "Your sign-in to " + bare(host) + " has ended. Sign in to go on reading.", Button: "Sign in", Tag: bare(host)})
 }
 
 // able says whether a window for a sign-in can be shown here.
@@ -697,7 +701,7 @@ func (a *app) renew(words []string) error {
 		if one == c.Again() {
 			mark, colour = "*", plain
 		}
-		a.say("%s %s  %s", a.paint(green, mark), a.paint(colour, fmt.Sprintf("%-4s", one)), a.paint(colour, a.wrap(renewals[one], 8)))
+		a.say("%s %s  %s", a.paint(green, mark), a.paint(copper, fmt.Sprintf("%-4s", one)), a.paint(colour, a.wrap(renewals[one], 8)))
 	}
 	return nil
 }

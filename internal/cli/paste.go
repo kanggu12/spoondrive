@@ -68,7 +68,7 @@ func (a *app) noWindow(host, helps string, p *problem) (string, string, sharepoi
 		}
 	}
 	a.finish()
-	fmt.Fprintf(a.err, "\n%s\n", clean(strings.Join(why, "\n")))
+	a.guide("\n" + clean(strings.Join(why, "\n")))
 	if helps != "" {
 		a.try(helps, p.try)
 	}
@@ -92,8 +92,7 @@ func steps(host, version string) string {
 		own = "spoondrive login " + host + " --copy"
 	}
 	return fmt.Sprintf(`
-Sign in on any computer with a browser. One line there opens a window, and puts
-a code on the clipboard once you are signed in.
+Sign in on any computer with a browser. One line there opens a window, and puts a code on the clipboard once you are signed in.
 
   On Windows:
 
@@ -137,14 +136,14 @@ func (a *app) byHand(host string) (at, cookie string, who sharepoint.Person, err
 		return at, cookie, who, err
 	}
 	a.finish()
-	fmt.Fprint(a.err, steps(host, version.Version))
+	a.guide(steps(host, version.Version))
 	for {
 		text, err := a.paste()
 		if err != nil {
 			return "", "", who, err
 		}
 		if strings.TrimSpace(text) == "?" {
-			fmt.Fprint(a.err, browserOnly(host))
+			a.guide(browserOnly(host))
 			continue
 		}
 		at, cookie, who, again, err := a.understand(host, text)

@@ -40,6 +40,7 @@ The answer goes to standard output, in one piece and with nothing else. All comm
 | `open`, `folder` | the path of the `folder` |
 | `cache`, `cache size` | the `folder` of the copies, how many `bytes` they have, and their `limit` |
 | `cache clear` | how many `bytes` were deleted |
+| `renew` | `renew`, which is `auto`, `ask` or `off` |
 | `log` | a list of events: `at` and `text` |
 | `doctor` | a list of checks: `name`, `ok`, `note`, and `fix` if something is wrong. It exits with 1 if there is a problem |
 | `help` | the commands with their options. `help on` describes one |

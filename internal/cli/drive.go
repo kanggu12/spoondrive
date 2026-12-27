@@ -42,7 +42,7 @@ func (a *app) home() error {
 		if len(c.On) > 0 {
 			next := a.tell(st)
 			if next == "" {
-				a.say("\n%s", a.typed(dim, "spoondrive on adds more, and spoondrive help lists all commands."))
+				a.say("\n%s", a.typed(dim, a.fit("spoondrive on adds more, and spoondrive help lists all commands.", 0, 0)))
 			} else {
 				a.next(next)
 			}
@@ -79,7 +79,7 @@ func (a *app) again(words []string) error {
 
 // colours of the states.
 var colours = map[string]string{service.Good: plain, service.On: green, service.Reading: green, service.SignedOut: red,
-	service.Offline: yellow, service.Resting: yellow, service.Checking: yellow, service.Down: yellow}
+	service.Offline: yellow, service.Resting: yellow, service.Checking: yellow, service.Down: red}
 
 // check says whether the drive is up, and with ready also whether everything can be read. It is what
 // Docker and Kubernetes ask.
@@ -143,7 +143,11 @@ func (a *app) tell(st service.Status) (next string) {
 		switch one.State {
 		case service.SignedOut:
 			a.line("Account", plain, who)
-			a.line("", red, "signed out. What you read before still opens")
+			if st.Running && st.Copies.Bytes > 0 {
+				a.line("", red, "signed out. What you read before still opens")
+			} else {
+				a.line("", red, "signed out")
+			}
 			next = "spoondrive login"
 			if len(st.Accounts) > 1 {
 				next += " " + strings.TrimSuffix(bare(one.Host), ".sharepoint.com")
@@ -169,7 +173,7 @@ func (a *app) tell(st service.Status) (next string) {
 	if st.Running || len(st.Libraries) == 0 {
 		a.line("Folder", plain, a.places.Short(st.Folder))
 	} else {
-		a.line("Folder", plain, a.places.Short(st.Folder)+a.paint(yellow, "  the drive is down"))
+		a.line("Folder", plain, a.places.Short(st.Folder)+a.paint(red, "  the drive is down"))
 		if next == "" {
 			next = "spoondrive up"
 		}

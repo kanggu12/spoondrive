@@ -153,6 +153,25 @@ func (u *ui) try(word, command string) {
 	fmt.Fprintf(u.err, "%s %s\n", u.mark(dim, word), command)
 }
 
+// guide writes what to do among the errors, line by line: commands to copy stand four columns in and stay whole,
+// and sentences are as wide as the terminal.
+func (u *ui) guide(text string) {
+	u.finish()
+	for line := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
+		words := strings.TrimLeft(line, " ")
+		switch in := len(line) - len(words); {
+		case in >= 4:
+			line = line[:in] + u.mark(copper, words)
+		case in > 0 && u.width > 0:
+			// A step, whose number stands before it.
+			line = line[:in] + strings.ReplaceAll(u.wrapTo(words, max(20, u.width-in-3)), "\n", "\n"+strings.Repeat(" ", in+3))
+		default:
+			line = u.fit(line, 0, 0)
+		}
+		fmt.Fprintln(u.err, line)
+	}
+}
+
 func (u *ui) say(format string, args ...any) {
 	u.finish()
 	fmt.Fprintf(u.out, format+"\n", args...)

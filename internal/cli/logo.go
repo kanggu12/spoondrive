@@ -13,8 +13,8 @@ const slogan = "SharePoint as a folder, signed in through your browser"
 // letter is one square, two of them make one cell, i is in the colour of the text and c in copper.
 var picture = []string{
 	"..........cc...................................................",
-	"iiii.....cc...................................i....i...........",
-	"iiiiiii.cc.i..................................i................",
+	"iiii.....cc..................................i.....i...........",
+	"iiiiiii.cc.i.................................i.................",
 	"iiiiiii...ii....ccc.cccc...ccc...ii..iii...iii.i.i.i.i...i..ii.",
 	"iiii.....iii...cc...cc.cc.cc.cc.i..i.i..i.i..i.ii..i.i...i.i..i",
 	"iii.....iiii....cc..cc.cc.cc.cc.i..i.i..i.i..i.i...i..i.i..iiii",

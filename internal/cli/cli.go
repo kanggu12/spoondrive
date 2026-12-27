@@ -395,7 +395,7 @@ func (a *app) help(words []string) error {
 		}
 		a.answer = c.explained()
 		a.say("%s", strings.TrimSpace(a.paint(copper, "spoondrive "+c.name)+" "+a.paint(dim, c.args)))
-		a.say("%s", upper(c.what)+".")
+		a.say("%s", a.wrap(upper(c.what)+".", 0))
 		if c.more != "" {
 			a.say("")
 			for paragraph := range strings.SplitSeq(c.more, "\n") {
@@ -460,6 +460,10 @@ func (u *ui) beside(name string, wide int, what string) {
 func (a *app) example(line string) string {
 	word, what, two := strings.Cut(strings.TrimSpace(line), "  ")
 	if !two || strings.Contains(word, " ") {
+		// All of a command to copy can be typed, and the text of a file is none.
+		if strings.HasPrefix(word, "spoondrive ") {
+			return "  " + a.paint(copper, word)
+		}
 		return a.typed(plain, line)
 	}
 	return "  " + a.paint(copper, fmt.Sprintf("%-4s", word)) + "  " + a.typed(plain, a.wrap(what, 8))

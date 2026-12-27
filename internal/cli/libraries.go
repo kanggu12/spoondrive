@@ -102,7 +102,7 @@ func (a *app) note(format string, args ...any) {
 		}
 		return
 	}
-	fmt.Fprintf(a.err, "%s\n", a.mark(yellow, text))
+	fmt.Fprintf(a.err, "%s\n", a.mark(yellow, a.fit(text, 0, 0)))
 }
 
 // placed is a library with its path on this computer.

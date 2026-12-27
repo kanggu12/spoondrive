@@ -215,7 +215,12 @@ func (a *app) man([]string) error {
 				case two:
 					w(".RS\n.TP 7\n.B %s\n%s\n.RE", text(word), prose(strings.TrimSpace(what)))
 				default:
-					w(".RS 11\n.nf\n%s\n.fi\n.RE", prose(word))
+					if strings.HasPrefix(word, "spoondrive ") {
+						word = `\fB` + text(word) + `\fR`
+					} else {
+						word = prose(word)
+					}
+					w(".RS 11\n.nf\n%s\n.fi\n.RE", word)
 				}
 			}
 		}
@@ -227,7 +232,7 @@ func (a *app) man([]string) error {
 		}
 	}
 	w(".SH OPTIONS\n.TP\n.B \\-\\-json\nPrint JSON, for programs. Nearly all commands take it, and errors are JSON too then.")
-	w(".SH EXIT STATUS\n.TP\n.B 0\nIt worked.\n.TP\n.B 1\nThe command failed.\n.TP\n.B 2\nThe command was not understood.\n.TP\n.B 3\nSomebody has to sign in first.\n.TP\n.B 4\nThe drive is up already, from another run or serve.")
+	w(".SH EXIT STATUS\n.TP\n.B 0\nIt worked.\n.TP\n.B 1\nThe command failed.\n.TP\n.B 2\nThe command was not understood.\n.TP\n.B 3\nSomebody has to sign in first.\n.TP\n.B 4\nThe drive is up already.")
 	w(".SH FILES\n.TP\n.I ~/SharePoint\nThe folder.\n.TP\n.I ~/.config/spoondrive/config.json\nThe settings.\n.TP\n.I ~/.local/state/spoondrive\nThe sign\\-ins, which only their owner can read, and the log.\n.TP\n.I ~/.cache/spoondrive\nThe copies.")
 	w(".SH ENVIRONMENT\n.TP\n.B NO_COLOR\nWrites without colours.")
 	w(".SH SEE ALSO\nhttps://github.com/kanggu12/spoondrive")

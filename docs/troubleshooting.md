@@ -87,7 +87,7 @@ Programs show an error of the system when they cannot read a file. The line in `
 | Message of the program | What happened |
 |:---|:---|
 | Key has expired | the sign-in expired, and [was not renewed](commands.md#spoondrive-renew). Run `spoondrive login`. The folder and the files that you read before stay |
-| The operation could not be completed. A retry should be performed | a program of Windows gets this when the sign-in expired, when SharePoint did not answer, and when the file changed meanwhile. Open it again. If that does not help, `spoondrive` shows why |
+| The operation could not be completed. A retry should be performed | a program of Windows gets this when the sign-in expired, when SharePoint did not answer, when the file changed meanwhile, and at any other trouble on the way. Open it again. If that does not help, `spoondrive` shows why |
 | Connection timed out | SharePoint did not answer for two minutes. Check the network and try again |
 | Permission denied | your account may see this file but not open it. On WSL, a program that tried to change something also gets this |
 | Stale file handle | somebody saved the file while you were reading it. Open it again to get the new version |
