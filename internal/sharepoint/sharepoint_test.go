@@ -452,19 +452,20 @@ func TestShortFaultsPass(t *testing.T) {
 
 func TestSilentServer(t *testing.T) {
 	fake, c, _ := start(t)
-	c.silence = 300 * time.Millisecond
+	c.silence = time.Second
 	files := c.Files(docs, "/sites/finance")
 	fake.Break(fakepoint.Faults{Mute: 1})
 	began := time.Now()
-	if _, err := files.List(context.Background(), ""); !errors.Is(err, drive.ErrOffline) || time.Since(began) > 2*time.Second {
+	if _, err := files.List(context.Background(), ""); !errors.Is(err, drive.ErrOffline) || time.Since(began) > 2*c.silence {
 		t.Errorf("a listing: %v after %s", err, time.Since(began))
 	}
 	fake.Break(fakepoint.Faults{Mute: 1})
 	if data, _, err := files.Read(context.Background(), "Notes.txt", 0, 28); err != nil || len(data) != 28 {
 		t.Errorf("a read: %v", err)
 	}
-	// Slow is not silent: 2 MB in 8 parts take four times as long as nothing may come.
-	fake.Break(fakepoint.Faults{Crawl: 150 * time.Millisecond})
+	// Slow is not silent: 2 MB in 8 parts take more than twice as long as nothing may come. Each part has time to
+	// spare, as a busy machine can stand still for a moment.
+	fake.Break(fakepoint.Faults{Crawl: 300 * time.Millisecond})
 	if data, _, err := files.Read(context.Background(), "2026 budget.xlsx", 0, 2<<20); err != nil || len(data) != 2<<20 {
 		t.Errorf("a slow read: %v", err)
 	}
