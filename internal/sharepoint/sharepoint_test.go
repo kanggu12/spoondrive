@@ -326,6 +326,10 @@ func TestTry(t *testing.T) {
 	if _, err := Try(context.Background(), c.Host, good, "test"); err != nil {
 		t.Errorf("a closed first site: %v", err)
 	}
+	// A site that this person can open says who it is.
+	if p, err := Try(context.Background(), c.Host, good, "test", "/sites/none", "/sites/finance"); err != nil || p.Email != fakepoint.Email {
+		t.Errorf("a closed first site and an open one: %+v %v", p, err)
+	}
 }
 
 func TestSharedLink(t *testing.T) {
@@ -408,6 +412,19 @@ func TestSessionsAreOnlyForTheirOwner(t *testing.T) {
 	}
 	if got, _ := s.Cookie(c.Host); got != "FedAuth=new" {
 		t.Errorf("got %q", got)
+	}
+	// The drive replaces the sign-in that has ended, and no other one.
+	if done, err := s.Replace(c.Host, sent, "FedAuth=late"); done || err != nil {
+		t.Errorf("replaced a newer one: %v %v", done, err)
+	}
+	if done, err := s.Replace(c.Host, "FedAuth=new", "FedAuth=newer"); !done || err != nil {
+		t.Errorf("%v %v", done, err)
+	}
+	if err := s.Save(c.Host, ""); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := s.Replace(c.Host, "FedAuth=newer", "FedAuth=late"); done || err != nil {
+		t.Errorf("signed in after a logout: %v %v", done, err)
 	}
 }
 
@@ -612,6 +629,38 @@ func TestTroubleLongAgoDoesNotCount(t *testing.T) {
 	fake.Break(fakepoint.Faults{Busy: 1, RetryAfter: "1"})
 	if _, _, err := files.Read(t.Context(), "Notes.txt", 0, 28); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestNoHelpForAGoodSignIn has the new sign-in come while a refused request still asks about the old one. Nobody
+// needs help then, and a folder opens as well as a file.
+func TestNoHelpForAGoodSignIn(t *testing.T) {
+	fake := fakepoint.New().Sample().Abroad()
+	s := &Sessions{Path: filepath.Join(t.TempDir(), "sessions.json")}
+	var c *Server
+	var comes atomic.Bool
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fake.ServeHTTP(w, r)
+		if strings.Contains(r.URL.Path, "/_api/") && comes.CompareAndSwap(true, false) {
+			if err := s.Save(c.Host, "FedAuth="+fake.SignIn()); err != nil {
+				t.Error(err)
+			}
+			c.SignedIn()
+		}
+	}))
+	defer web.Close()
+	if err := s.Save(web.URL, "FedAuth="+fake.SignIn()); err != nil {
+		t.Fatal(err)
+	}
+	c = NewServer(web.URL, s, "test")
+	c.Help = func() <-chan struct{} { t.Error("it asks for help"); return nil }
+	fake.SignOut()
+	comes.Store(true)
+	if _, err := c.Files(docs, "/sites/finance").List(context.Background(), ""); err != nil {
+		t.Error(err)
+	}
+	if comes.Load() {
+		t.Error("nobody signed in, and so this showed nothing")
 	}
 }
 

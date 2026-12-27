@@ -111,6 +111,19 @@ func (s *Sessions) Save(host, cookie string) error {
 	})
 }
 
+// Replace puts a new sign-in in the place of one that has ended, and says whether it did. Somebody can have
+// signed in or out meanwhile, and that counts more.
+func (s *Sessions) Replace(host, ended, cookie string) (bool, error) {
+	done := false
+	err := s.change(func(all map[string]string) bool {
+		if done = all[host] == ended; done {
+			all[host] = cookie
+		}
+		return done
+	})
+	return done && err == nil, err
+}
+
 // Clear forgets all sign-ins.
 func (s *Sessions) Clear() error {
 	return s.change(func(all map[string]string) bool {

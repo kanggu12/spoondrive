@@ -32,6 +32,8 @@ A sign-in that ends no longer stops your work, and the terminal looks like spoon
 
 - A message that begins with a long path no longer begins with a row of `x`.
 - `spoondrive help` stays readable in a narrow terminal: what a command does stands below it there.
+- The name and the address of somebody who may not open the first site of the server come from a library that is on.
+- A folder is no longer called closed when somebody signs in again at the moment in which it is opened.
 
 ## [0.3.1] - 2026-12-27
 

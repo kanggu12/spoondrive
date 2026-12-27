@@ -422,8 +422,9 @@ func (a *app) takeDown(now bool) error {
 	if err != nil && !errors.Is(err, service.ErrDown) {
 		return err
 	}
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(30 * time.Millisecond) {
-		if _, err := a.client.Status(); errors.Is(err, service.ErrDown) {
+	// A sign-in window that is open closes first.
+	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(30 * time.Millisecond) {
+		if _, err := a.client.Status(); errors.Is(err, service.ErrDown) && service.Gone(a.places) {
 			return service.Uninstall(a.places)
 		}
 	}

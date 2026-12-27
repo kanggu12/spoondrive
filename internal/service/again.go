@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"sync"
 	"time"
 
@@ -12,7 +14,7 @@ import (
 // only when a program wants something: nobody signs in while the folder rests.
 type Again struct {
 	// SignIn signs in to a server with the browser and keeps what comes out. A hidden one shows no window,
-	// and fails when Microsoft wants to see the person.
+	// and fails with ErrPerson when Microsoft wants to see the person.
 	SignIn func(ctx context.Context, host string, hidden bool) error
 	// Able says whether a window can be shown here.
 	Able func() bool
@@ -20,29 +22,40 @@ type Again struct {
 	Notify func(ctx context.Context, host string) (bool, error)
 }
 
+// ErrPerson means that a sign-in without a window came to a page that waits for a person.
+var ErrPerson = errors.New("the sign-in page waits for a person")
+
 const (
 	// alone is how long a sign-in without a window may take.
 	alone = 40 * time.Second
-	// glance is how long programs wait for somebody to press the notification. After that they get an
-	// error, and the notification stays.
-	glance = 45 * time.Second
 	// shown is how long the notification stays.
 	shown = 30 * time.Minute
 	// apart is how long nobody is asked again after that.
 	apart = 10 * time.Minute
-	// aDay is how many sign-ins without a window there are in one day. A company that ends them all the
-	// time wants to see the person.
+	// asks is how often somebody is asked about one sign-in, and quiet how long it is still after that.
+	// Whoever was away then gets another notification in the morning.
+	asks  = 3
+	quiet = 4 * time.Hour
+	// aDay is how many sign-ins without a window there are in one day. A server that ends them all the
+	// time has a reason.
 	aDay = 6
-	// asks is how often somebody is asked about one sign-in.
-	asks = 3
+	// known is how long none is tried after two in a row came to a page for a person. Such a page can send a
+	// request to a phone, and nobody expects one there. After the first the person signs in, and Microsoft
+	// can remember that.
+	known = 7 * 24 * time.Hour
 )
+
+// glance is how long programs wait for somebody to press the notification. After that they get an error,
+// and the notification stays.
+var glance = 45 * time.Second
 
 // again is how it stands with a new sign-in to one server.
 type again struct {
 	mu sync.Mutex
-	// under is whether something is under way, and over closes when programs need not wait for it any more.
-	under bool
-	over  chan struct{}
+	// stop ends what is under way, and is nil when nothing is. over closes when programs need not wait
+	// for it any more, and is nil from then on.
+	stop context.CancelFunc
+	over chan struct{}
 	// ended is the sign-in that this is about. A new one begins at zero.
 	ended string
 	// tried is whether it was tried without a window, asked how often somebody was asked, and rests until
@@ -50,30 +63,47 @@ type again struct {
 	tried bool
 	asked int
 	rests time.Time
-	// times are the last sign-ins without a window.
-	times []time.Time
+	// persons is how often in a row Microsoft wanted to see the person, and person when it last did. times are
+	// the last sign-ins without a window.
+	persons int
+	person  time.Time
+	times   []time.Time
 }
 
-// begin lets programs wait, and the function that it returns lets them go. mu is held.
-func (g *again) begin() (free func()) {
-	over := make(chan struct{})
-	g.over = over
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			g.mu.Lock()
-			defer g.mu.Unlock()
-			close(over)
-			if g.over == over {
-				g.over = nil
-			}
-		})
+// free lets the programs go on that wait.
+func (g *again) free() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.over != nil {
+		close(g.over)
+		g.over = nil
 	}
+}
+
+// now is the time on the wall. The other clock of Go stands still while the computer sleeps.
+func now() time.Time { return time.Now().Round(0) }
+
+// next says what is to be done about a sign-in that has ended, and notes that it is. mu is held.
+func (g *again) next(cookie, mode string, at time.Time) (hidden, ask bool) {
+	if g.ended != cookie {
+		g.ended, g.tried, g.asked, g.rests = cookie, false, 0, time.Time{}
+	}
+	if g.asked >= asks && at.After(g.rests.Add(quiet)) {
+		g.asked = 0
+	}
+	for len(g.times) > 0 && at.Sub(g.times[0]) > 24*time.Hour {
+		g.times = g.times[1:]
+	}
+	hidden = mode == config.AgainAuto && !g.tried && len(g.times) < aDay && (g.persons < 2 || at.Sub(g.person) > known)
+	if hidden {
+		g.tried, g.times = true, append(g.times, at)
+	}
+	return hidden, g.asked < asks && at.After(g.rests)
 }
 
 // help is called by programs that wait for a server. It returns a channel that closes when there is
 // nothing to wait for any more, or nil when there is nothing now.
-func (s *service) help(ctx context.Context, host string) <-chan struct{} {
+func (s *service) help(host string) <-chan struct{} {
 	s.mu.Lock()
 	mode, g := s.config.Again(), s.agains[host]
 	if g == nil {
@@ -87,44 +117,48 @@ func (s *service) help(ctx context.Context, host string) <-chan struct{} {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.under {
+	if g.stop != nil || s.ctx.Err() != nil {
 		return g.over
 	}
-	if g.ended != cookie {
-		g.ended, g.tried, g.asked, g.rests = cookie, false, 0, time.Time{}
-	}
-	for len(g.times) > 0 && time.Since(g.times[0]) > 24*time.Hour {
-		g.times = g.times[1:]
-	}
-	hidden := mode == config.AgainAuto && !g.tried && len(g.times) < aDay
-	ask := g.asked < asks && time.Now().After(g.rests)
+	hidden, ask := g.next(cookie, mode, now())
 	if !hidden && !ask {
 		return nil
 	}
-	g.under = true
-	if hidden {
-		g.tried, g.times = true, append(g.times, time.Now())
-	}
-	free := g.begin()
+	ctx, stop := context.WithCancel(s.ctx)
+	over := make(chan struct{})
+	g.stop, g.over = stop, over
 	go func() {
-		s.signInAgain(ctx, host, g, hidden, ask, free)
-		free()
+		s.renew(ctx, host, g, hidden, ask)
+		stop()
+		g.free()
 		g.mu.Lock()
-		g.under = false
+		g.stop = nil
 		g.mu.Unlock()
 	}()
-	return g.over
+	return over
 }
 
-// signInAgain tries it without a window, and then asks the person.
-func (s *service) signInAgain(ctx context.Context, host string, g *again, hidden, ask bool, free func()) {
+// renew tries it without a window, and then asks the person.
+func (s *service) renew(ctx context.Context, host string, g *again, hidden, ask bool) {
 	if hidden {
+		began := time.Now()
 		c, cancel := context.WithTimeout(ctx, alone)
 		err := s.again.SignIn(c, host, true)
 		cancel()
 		if err == nil {
-			s.log.Say("Signed in to %s again, without a window", bare(host))
+			g.mu.Lock()
+			g.persons = 0
+			g.mu.Unlock()
+			s.log.Say("Signed in to %s again without a window, in %.1f s", bare(host), time.Since(began).Seconds())
 			return
+		}
+		if ctx.Err() != nil || s.fresh(host, g) {
+			return
+		}
+		if errors.Is(err, ErrPerson) {
+			g.mu.Lock()
+			g.persons, g.person = g.persons+1, now()
+			g.mu.Unlock()
 		}
 		s.log.Say("Not signed in to %s without a window: %v", bare(host), err)
 	}
@@ -136,50 +170,103 @@ func (s *service) signInAgain(ctx context.Context, host string, g *again, hidden
 	g.mu.Unlock()
 	defer func() {
 		g.mu.Lock()
-		g.rests = time.Now().Add(apart)
+		g.rests = now().Add(apart)
 		g.mu.Unlock()
 	}()
-	// Somebody can sign in another way meanwhile, and then there is nothing to press any more.
 	c, cancel := context.WithTimeout(ctx, shown)
-	defer cancel()
+	watched := make(chan struct{})
 	go func() {
-		began := time.Now()
-		for c.Err() == nil && s.signedOut(host) {
-			if time.Since(began) > glance {
-				free()
-			}
+		defer close(watched)
+		tired, look := time.NewTimer(glance), time.NewTicker(time.Second)
+		defer tired.Stop()
+		defer look.Stop()
+		for {
 			select {
 			case <-c.Done():
-			case <-time.After(time.Second):
+				return
+			case <-tired.C:
+				g.free()
+			case <-look.C:
+				// Somebody signed in another way, and there is nothing to press any more.
+				if s.fresh(host, g) {
+					cancel()
+				}
 			}
 		}
-		cancel()
 	}()
 	pressed, err := s.again.Notify(c, host)
-	if c.Err() != nil {
+	ended := c.Err() != nil
+	cancel()
+	<-watched
+	switch {
+	case ended:
 		return
-	}
-	if err != nil {
+	case err != nil:
 		s.log.Say("Nobody could be asked to sign in to %s: %v", bare(host), err)
 		return
-	}
-	if !pressed {
+	case !pressed:
 		return
 	}
-	// From here on it is worth waiting again.
+	// Somebody is there, and from here on it is worth waiting again.
 	g.mu.Lock()
 	if g.over == nil {
-		defer g.begin()()
+		g.over = make(chan struct{})
 	}
 	g.mu.Unlock()
-	if err := s.again.SignIn(ctx, host, false); err != nil {
+	if err := s.again.SignIn(ctx, host, false); err != nil && ctx.Err() == nil {
 		s.log.Say("Not signed in to %s: %v", bare(host), err)
 	}
 }
 
-func (s *service) signedOut(host string) bool {
+// fresh says whether there is another sign-in than the one that has ended.
+func (s *service) fresh(host string, g *again) bool {
+	cookie, err := s.sessions.Cookie(host)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return err == nil && cookie != g.ended
+}
+
+// signedIn lets the programs go on that waited for a sign-in that is there now. The window can still be open.
+func (s *service) signedIn() {
 	s.mu.Lock()
-	c := s.server(host)
+	all := maps.Clone(s.agains)
 	s.mu.Unlock()
-	return c.SignedOut()
+	for host, g := range all {
+		if s.fresh(host, g) {
+			g.free()
+		}
+	}
+}
+
+// signedOut ends what is under way for a server that somebody signed out of on purpose, and everything when
+// nobody wants it any more. mu is held.
+func (s *service) signedOut() {
+	for host, g := range s.agains {
+		if _, err := s.sessions.Cookie(host); err == nil && s.config.Again() != config.AgainOff {
+			continue
+		}
+		g.mu.Lock()
+		if g.stop != nil {
+			g.stop()
+		}
+		g.mu.Unlock()
+	}
+}
+
+// settled waits until no browser and no notification of this service is left, for a while at most.
+func (s *service) settled() {
+	for until := time.Now().Add(8 * time.Second); time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
+		s.mu.Lock()
+		all := maps.Clone(s.agains)
+		s.mu.Unlock()
+		busy := false
+		for _, g := range all {
+			g.mu.Lock()
+			busy = busy || g.stop != nil
+			g.mu.Unlock()
+		}
+		if !busy {
+			return
+		}
+	}
 }

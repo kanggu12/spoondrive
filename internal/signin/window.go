@@ -95,9 +95,27 @@ func flags(profile string, hidden bool) []string {
 // that Microsoft knows it again. Each browser has its own there, since they do not read each other's.
 // A hidden one shows nothing on the screen, and can only go on with what Microsoft remembers.
 func Open(b Browser, profiles, page string, hidden bool) (*Window, error) {
+	open := openHere
 	if b.Windows {
-		return openOnWindows(b, page, hidden)
+		open = openOnWindows
 	}
+	w, err := open(b, profiles, hidden)
+	if err != nil {
+		return nil, err
+	}
+	if err := w.visit(page); err != nil {
+		w.Close()
+		return nil, err
+	}
+	return w, nil
+}
+
+// nothing is the page that the browser starts with. The one that is wanted can have the email of the person in
+// it, and everybody on this computer can read command lines.
+const nothing = "about:blank"
+
+// openHere opens the window with a browser of this Linux.
+func openHere(b Browser, profiles string, hidden bool) (*Window, error) {
 	profile := filepath.Join(profiles, filepath.Base(b.Path))
 	if err := os.MkdirAll(profile, 0o700); err != nil {
 		return nil, err
@@ -114,7 +132,7 @@ func Open(b Browser, profiles, page string, hidden bool) (*Window, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := exec.Command(b.Path, append(append(flags(profile, hidden), extra()...), page)...)
+	c := exec.Command(b.Path, append(append(flags(profile, hidden), extra()...), nothing)...)
 	c.ExtraFiles = []*os.File{theirIn, theirOut}
 	// Ctrl-C in the terminal reaches this process alone, which then closes the window in order.
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -251,6 +269,47 @@ func (w *Window) page(ctx context.Context) (page, error) {
 	return page{}, ErrClosed
 }
 
+// attach begins to talk to the tab.
+func (w *Window) attach(ctx context.Context) (session string, err error) {
+	p, err := w.page(ctx)
+	if err != nil {
+		return "", err
+	}
+	var to struct {
+		SessionID string `json:"sessionId"`
+	}
+	err = w.ask(ctx, "Target.attachToTarget", map[string]any{"targetId": p.ID, "flatten": true}, &to)
+	return to.SessionID, err
+}
+
+// visit leads the window to a page.
+func (w *Window) visit(page string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := w.attach(ctx)
+	// The browser answers before its first tab is there.
+	for errors.Is(err, ErrClosed) {
+		select {
+		case <-w.gone:
+			return ErrClosed
+		case <-ctx.Done():
+			return ErrClosed
+		case <-time.After(30 * time.Millisecond):
+		}
+		session, err = w.attach(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	go func() {
+		// The answer comes when the page does, and nobody waits for it.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		_ = w.askPage(ctx, session, "Page.navigate", map[string]any{"url": page}, nil)
+	}()
+	return nil
+}
+
 // Cookies returns all cookies of the window.
 func (w *Window) Cookies(ctx context.Context) ([]Cookie, error) {
 	if _, err := w.page(ctx); err != nil {
@@ -284,14 +343,8 @@ func (w *Window) Goodbye(name string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	p, err := w.page(ctx)
+	session, err := w.attach(ctx)
 	if err != nil {
-		return
-	}
-	var to struct {
-		SessionID string `json:"sessionId"`
-	}
-	if w.ask(ctx, "Target.attachToTarget", map[string]any{"targetId": p.ID, "flatten": true}, &to) != nil {
 		return
 	}
 	var said strings.Builder
@@ -299,7 +352,7 @@ func (w *Window) Goodbye(name string) {
 		return
 	}
 	at := "data:text/html;charset=utf-8;base64," + base64.StdEncoding.EncodeToString([]byte(said.String()))
-	if w.askPage(ctx, to.SessionID, "Page.navigate", map[string]any{"url": at}, nil) != nil {
+	if w.askPage(ctx, session, "Page.navigate", map[string]any{"url": at}, nil) != nil {
 		return
 	}
 	select {
@@ -358,7 +411,7 @@ func (w *Window) SignIn(ctx context.Context, host string, works func(host, cooki
 		select {
 		case <-ctx.Done():
 			return "", "", ctx.Err()
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(250 * time.Millisecond):
 		}
 	}
 }

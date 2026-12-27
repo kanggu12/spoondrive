@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -18,7 +19,8 @@ import (
 
 // browse is a browser as the sign-in needs it, without a screen: it takes questions from its file 3 and
 // answers them on its file 4. In the folder it writes down what it was asked, and a file "asks" there says that
-// Microsoft wants to see the person, which a hidden window cannot do.
+// Microsoft wants to see the person, which a hidden window cannot do. While there is a file "hold", nobody gets
+// anywhere.
 func browse(folder string, args []string) {
 	note := func(what string) {
 		f, err := os.OpenFile(filepath.Join(folder, "browser"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
@@ -27,13 +29,20 @@ func browse(folder string, args []string) {
 			f.Close()
 		}
 	}
-	page, hidden := args[len(args)-1], slices.Contains(args, "--headless=new")
+	// Everybody on the computer can read this line, and so it names nobody.
+	if last := args[len(args)-1]; last != "about:blank" || strings.Contains(strings.Join(args, " "), "@") {
+		note("the command line says " + strings.Join(args, " "))
+	}
+	page, hidden := "", slices.Contains(args, "--headless=new")
 	word := "window"
 	if hidden {
 		word = "hidden"
 	}
-	note(word + " " + page)
 	defer note("closed")
+	// A file "slow" makes it hang when it closes, as one that saves much.
+	if _, err := os.Stat(filepath.Join(folder, "slow")); err == nil {
+		defer time.Sleep(3 * time.Second)
+	}
 	_, err := os.Stat(filepath.Join(folder, "asks"))
 	asks := err == nil
 	began, cookie := time.Now(), ""
@@ -58,9 +67,15 @@ func browse(folder string, args []string) {
 		case "Target.attachToTarget":
 			result = map[string]string{"sessionId": "s"}
 		case "Page.navigate":
-			note("shows " + q.Params.URL[:min(20, len(q.Params.URL))])
+			if page == "" {
+				page, began = q.Params.URL, time.Now()
+				note(word + " " + page)
+			} else {
+				note("shows " + q.Params.URL[:min(20, len(q.Params.URL))])
+			}
 		case "Storage.getCookies":
-			if cookie == "" && !(asks && hidden) && time.Since(began) > time.Second {
+			_, held := os.Stat(filepath.Join(folder, "hold"))
+			if cookie == "" && page != "" && !(asks && hidden) && held != nil && time.Since(began) > time.Second {
 				cookie = signedInAt(page)
 			}
 			u, _ := url.Parse(page)
@@ -99,7 +114,7 @@ func (p *person) desk() string {
 	for name, does := range map[string]string{
 		"chromium": "SPOONDRIVE_THROWAWAY=1 BROWSE='" + folder + "' exec '" + os.Args[0] + "' \"$@\"",
 		"notify-send": `printf '%s\n' "$*" >> '` + folder + `/notices'
-trap 'echo gone >> "` + folder + `/notices"; exit 0' TERM
+trap 'echo gone >> "` + folder + `/notices"; exit 0' INT
 while [ ! -e '` + folder + `/press' ]; do sleep 0.1; done
 rm '` + folder + `/press'
 echo yes`,
@@ -152,7 +167,7 @@ func TestItSignsInAgainByItself(t *testing.T) {
 	if n := told(desk, "notices"); n != "" {
 		t.Errorf("somebody was asked: %s", n)
 	}
-	p.want(0, "again, without a window", "log")
+	p.want(0, "again without a window, in", "log")
 	if st := p.status(); st.Accounts[0].State != "ok" || st.Accounts[0].Email != fakepoint.Email || st.Renew != "auto" {
 		t.Errorf("%+v", st)
 	}
@@ -226,6 +241,133 @@ func TestSignedInAnotherWay(t *testing.T) {
 		t.Error("the folder still waits")
 	}
 	p.soon("the notification goes", func() bool { return strings.Contains(told(desk, "notices"), "gone") })
+}
+
+// put makes an empty file, which tells the browser or the notifications something.
+func put(t *testing.T, path string) {
+	t.Helper()
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestSignedOutMeanwhile signs out while the drive signs in by itself. That counts, and nothing comes back.
+func TestSignedOutMeanwhile(t *testing.T) {
+	for name, words := range map[string][]string{"everything": {"logout"}, "one of two": {"logout", ""}} {
+		t.Run(name, func(t *testing.T) {
+			p := newPerson(t)
+			desk := p.desk()
+			p.ended("auto")
+			if len(words) > 1 {
+				words[1] = p.host
+				other := fakepoint.New().Sample().Abroad()
+				web := httptest.NewServer(other)
+				defer web.Close()
+				c := p.command("login", web.URL, "--stdin")
+				c.Stdin = strings.NewReader("Cookie: FedAuth=" + other.SignIn() + "\n")
+				if out, err := c.CombinedOutput(); err != nil {
+					t.Fatalf("%v %s", err, out)
+				}
+			}
+			put(t, desk+"/hold")
+			listed := make(chan error, 1)
+			go func() { _, err := os.ReadDir(p.file("Finance/Documents/Quarter 3")); listed <- err }()
+			p.soon("a hidden one", func() bool { return strings.Contains(told(desk, "browser"), "hidden ") })
+			p.want(0, "Signed out of", words...)
+			if err := os.Remove(desk + "/hold"); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-listed:
+			case <-time.After(10 * time.Second):
+				t.Error("the folder still waits")
+			}
+			p.soon("the browser closes", func() bool { return strings.Contains(told(desk, "browser"), "closed") })
+			time.Sleep(2 * time.Second)
+			for _, one := range p.status().Accounts {
+				if one.Host == p.host && (len(words) > 1 || one.State != "signed out") {
+					t.Errorf("signed in again: %+v", one)
+				}
+			}
+			if n := told(desk, "notices"); n != "" {
+				t.Errorf("somebody was asked: %s", n)
+			}
+		})
+	}
+}
+
+// TestNobodyKnowsWho has the server's first site closed to the person. A library that is on says who it is.
+func TestNobodyKnowsWho(t *testing.T) {
+	p := newPerson(t)
+	desk := p.desk()
+	p.ended("auto")
+	p.fake.Close("/", true)
+	if _, err := os.ReadDir(p.file("Finance/Documents/Quarter 3")); err != nil {
+		t.Error(err)
+	}
+	if st := p.status(); st.Accounts[0].Email != fakepoint.Email || st.Accounts[0].Name == "" {
+		t.Errorf("%+v", st.Accounts)
+	}
+	if n := told(desk, "notices"); n != "" {
+		t.Errorf("somebody was asked: %s", n)
+	}
+}
+
+// TestDoesNotWaitForTheWindow opens a folder as soon as the new sign-in is there, though the browser takes its time.
+func TestDoesNotWaitForTheWindow(t *testing.T) {
+	p := newPerson(t)
+	desk := p.desk()
+	p.ended("auto")
+	put(t, desk+"/slow")
+	if _, err := os.ReadDir(p.file("Finance/Documents/Quarter 3")); err != nil {
+		t.Error(err)
+	}
+	if did := told(desk, "browser"); strings.Contains(did, "closed") {
+		t.Errorf("it waited for the browser: %s", did)
+	}
+	p.soon("the browser closes", func() bool { return strings.Contains(told(desk, "browser"), "closed") })
+}
+
+// TestDownWhileSomebodySignsIn stops the drive with a window open that takes its time to close. down waits for that,
+// and the drive comes up again at once.
+func TestDownWhileSomebodySignsIn(t *testing.T) {
+	p := newPerson(t)
+	desk := p.desk()
+	p.ended("ask")
+	put(t, desk+"/hold")
+	put(t, desk+"/slow")
+	go os.ReadDir(p.file("Finance/Documents/Quarter 3"))
+	p.soon("a notification", func() bool { return told(desk, "notices") != "" })
+	put(t, desk+"/press")
+	p.soon("a window", func() bool { return strings.Contains(told(desk, "browser"), "window ") })
+	p.want(0, "", "down", "--now")
+	if did := told(desk, "browser"); !strings.Contains(did, "closed") {
+		t.Errorf("the window is still there: %s", did)
+	}
+	p.want(0, "", "up")
+}
+
+// TestResetWhileSomebodyIsAsked leaves no file of the drive behind, though a program was waiting.
+func TestResetWhileSomebodyIsAsked(t *testing.T) {
+	p := newPerson(t)
+	desk := p.desk()
+	p.ended("ask")
+	go os.ReadDir(p.file("Finance/Documents/Quarter 3"))
+	p.soon("a notification", func() bool { return told(desk, "notices") != "" })
+	p.want(0, "as it was after the installation", "reset", "--yes", "--now")
+	p.soon("the notification goes", func() bool { return strings.Contains(told(desk, "notices"), "gone") })
+	time.Sleep(time.Second)
+	if left, err := os.ReadDir(filepath.Join(p.home, ".local/state/spoondrive")); err == nil {
+		t.Errorf("left: %v", left)
+	}
+}
+
+// TestSignInAgainForPrograms tells a program how many libraries there are, also when nobody looked for them.
+func TestSignInAgainForPrograms(t *testing.T) {
+	p := newPerson(t)
+	p.desk()
+	p.ended("off")
+	p.want(0, `"libraries": `, "login", "--json")
 }
 
 // TestNobodyIsAsked has renew off: programs get the error, and nothing opens.

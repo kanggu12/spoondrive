@@ -85,6 +85,8 @@ type app struct {
 	done func(host, cookie string, who sharepoint.Person) error
 	// hidden is whether a sign-in goes on without a window, with what Microsoft remembers.
 	hidden bool
+	// ended is the sign-in that a new one takes the place of, when the drive renews it by itself, and otherwise "".
+	ended string
 	// guessed is whether the server of a sign-in is one that nobody named.
 	guessed bool
 	flags   map[string]string

@@ -27,6 +27,16 @@ type Log struct {
 	mu sync.Mutex
 	// said remembers when a line was written last, because a program that fails tries again and again.
 	said map[string]time.Time
+	// over is whether the service has ended.
+	over bool
+}
+
+// end lets nothing more be written. Reads can still fail while the service ends, and a line about them would
+// bring back a file that somebody deletes next.
+func (l *Log) end() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.over = true
 }
 
 // OpenLog makes the way to a log.
@@ -61,6 +71,9 @@ func (l *Log) Again(format string, args ...any) {
 
 // write adds a line to the file. mu is held.
 func (l *Log) write(now time.Time, text string) {
+	if l.over {
+		return
+	}
 	// One line stays one line, and a file name with orders for a terminal in it gives none.
 	text = now.Format(LogTime) + "  " + strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {

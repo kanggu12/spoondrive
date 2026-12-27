@@ -54,6 +54,7 @@ explains the messages, in the order in which you may meet them.
   expired. With [`spoondrive renew auto`](commands.md#spoondrive-renew) you are asked only when Microsoft wants to see you.
 - **No notification shows up**: on Windows, look at Settings, System, Notifications, and at "Do not disturb". On Linux
   the package with `notify-send` has to be there, usually `libnotify-bin` or `libnotify`. `spoondrive log` has the reason.
+- **The notification has no button**: that takes `notify-send` 0.8, and Ubuntu 22.04 has 0.7. Type `spoondrive login`.
 - **"a sign-in window is open already"**: one window at a time can use the browser profile. Go on in that one, or close it.
 
 ## Network and proxy

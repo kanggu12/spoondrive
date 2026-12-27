@@ -32,7 +32,7 @@ type signedIn struct {
 	Host  string `json:"host"`
 	Name  string `json:"name"`
 	Email string `json:"email"`
-	// Libraries is how many the search found, or nothing when it did not look.
+	// Libraries is how many the search found, the last time if it did not look now, or nothing.
 	Libraries *int `json:"libraries,omitempty"`
 }
 
@@ -101,6 +101,9 @@ func (a *app) login(words []string) error {
 		return err
 	}
 	if n := len(slices.DeleteFunc(slices.Clone(c.On), func(l config.Library) bool { return l.Host != host })); n > 0 {
+		if all := slices.DeleteFunc(config.LoadFound(a.places).Libraries, func(k config.Known) bool { return k.Host != host }); len(all) > 0 {
+			in.Libraries = new(len(all))
+		}
 		// Signed in again. What was on goes on, and nobody waits for the list of all that there is.
 		if _, err := a.client.Status(); errors.Is(err, service.ErrDown) {
 			a.next("spoondrive up")
@@ -176,8 +179,14 @@ func (a *app) signIn(host string) (string, sharepoint.Person, error) {
 // anew signs in again for the drive, while nobody looks at a terminal.
 func (a *app) anew(ctx context.Context, host string, hidden bool) error {
 	findScreen(service.Environment)
-	q := &app{ui: &ui{out: io.Discard, err: io.Discard, now: time.Now}, ctx: ctx, places: a.places, client: a.client, alone: true, hidden: hidden, flags: map[string]string{}}
-	_, _, err := q.signIn(host)
+	ended, err := a.sessions().Cookie(host)
+	if err != nil {
+		return err
+	}
+	q := &app{ui: &ui{out: io.Discard, err: io.Discard, now: time.Now}, ctx: ctx, places: a.places, client: a.client, alone: true, hidden: hidden, ended: ended, flags: map[string]string{}}
+	if _, _, err = q.signIn(host); errors.Is(err, signin.ErrPerson) {
+		return service.ErrPerson
+	}
 	if err != nil {
 		return explain(err)
 	}
@@ -188,7 +197,7 @@ func (a *app) anew(ctx context.Context, host string, hidden bool) error {
 func (a *app) notify(ctx context.Context, host string) (bool, error) {
 	findScreen(service.Environment)
 	return notice.Show(ctx, notice.Notice{Title: "Sign in to SharePoint again",
-		Text: "Your sign-in to " + bare(host) + " has ended. What you opened is waiting for it.", Button: "Sign in"})
+		Text: "Your sign-in to " + bare(host) + " has ended. What you opened is waiting for it.", Button: "Sign in", Tag: bare(host)})
 }
 
 // able says whether a window for a sign-in can be shown here.
@@ -269,11 +278,18 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 	if err != nil {
 		return "", "", who, err
 	}
-	leave, err := a.onlyWindow(again)
+	before, _ := a.sessions().Cookie(host)
+	leave, waited, err := a.onlyWindow(again)
 	if err != nil {
 		return "", "", who, err
 	}
 	defer leave()
+	// The other one can have been the drive, which signed in to the same server.
+	if now, err := a.sessions().Cookie(host); waited && err == nil && now != before {
+		if who, err := sharepoint.Try(a.ctx, host, now, version.Version, a.webs(host)...); err == nil {
+			return host, now, who, nil
+		}
+	}
 	a.wait("Window", "opening "+b.Name)
 	w, err := signin.Open(b, profiles, signin.Start(host, a.email(host)), a.hidden)
 	if errors.Is(err, signin.ErrNoScreen) {
@@ -301,7 +317,7 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 	// silent is a server that the browser reaches and this program does not, and why is the reason.
 	silent, why := "", error(nil)
 	at, cookie, err = w.SignIn(ctx, host, func(at, k string) (bool, error) {
-		p, err := sharepoint.Try(a.ctx, at, k, version.Version)
+		p, err := sharepoint.Try(a.ctx, at, k, version.Version, a.webs(at)...)
 		if errors.Is(err, drive.ErrSignedOut) {
 			return false, nil
 		}
@@ -337,26 +353,36 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 
 // onlyWindow waits until no other command, and not the drive, has the browser of the sign-in open. The
 // function that it returns lets the next one in.
-func (a *app) onlyWindow(again string) (func(), error) {
+func (a *app) onlyWindow(again string) (leave func(), waited bool, err error) {
 	if err := os.MkdirAll(a.places.State, 0o700); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	f, err := os.OpenFile(a.places.Window(), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	// The drive needs a few seconds when it signs in by itself.
-	for until := time.Now().Add(otherWindow); ; {
+	for began := time.Now(); ; waited = true {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
+			_ = f.Truncate(0)
+			if a.hidden {
+				_, _ = f.WriteAt([]byte(withoutOne), 0)
+			}
 			// The lock goes with the file. A browser that was started meanwhile does not have it.
-			return func() { f.Close() }, nil
+			return func() { f.Close() }, waited, nil
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) || time.Now().After(until) || a.ctx.Err() != nil {
+		// One that shows no window ends soon by itself, and nobody could go on in it.
+		said := make([]byte, len(withoutOne))
+		n, _ := f.ReadAt(said, 0)
+		most, what := otherWindow, "another one is about to close"
+		if string(said[:n]) == withoutOne {
+			most, what = otherHidden, "the drive tries it without one"
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) || time.Since(began) > most || a.ctx.Err() != nil {
 			f.Close()
-			return nil, wrong(again, "a sign-in window is open already. Go on in that one, or close it")
+			return nil, false, wrong(again, "a sign-in window is open already. Go on in that one, or close it")
 		}
-		a.wait("Window", "another one is about to close")
+		a.wait("Window", what)
 		select {
 		case <-a.ctx.Done():
 		case <-time.After(200 * time.Millisecond):
@@ -364,8 +390,28 @@ func (a *app) onlyWindow(again string) (func(), error) {
 	}
 }
 
-// otherWindow is how long a sign-in waits for another one to end.
-const otherWindow = 15 * time.Second
+const (
+	// withoutOne is in the lock while its owner shows no window.
+	withoutOne = "hidden"
+	// otherWindow is how long a sign-in waits for another one to end, and otherHidden the same for one
+	// that shows no window.
+	otherWindow = 5 * time.Second
+	otherHidden = time.Minute
+)
+
+// webs are sites of a server that this person could open, for when its first one is closed to them.
+func (a *app) webs(host string) (all []string) {
+	c, err := config.Load(a.places)
+	if err != nil {
+		return nil
+	}
+	for _, l := range c.On {
+		if l.Host == host && len(all) < 3 && !slices.Contains(all, l.Web) {
+			all = append(all, l.Web)
+		}
+	}
+	return all
+}
 
 // email is who was signed in to a server last, or "".
 func (a *app) email(host string) string {
@@ -383,15 +429,27 @@ func (a *app) email(host string) string {
 
 // samePerson keeps a sign-in without a window from changing who is signed in. Nobody would see it.
 func (a *app) samePerson(host string, who sharepoint.Person) error {
-	if was := a.email(host); a.hidden && was != "" && who.Email != "" && !strings.EqualFold(was, who.Email) {
-		return fmt.Errorf("the browser is signed in as somebody else")
+	switch was := a.email(host); {
+	case !a.hidden || was == "" || strings.EqualFold(was, who.Email):
+		return nil
+	case who.Email == "":
+		return errors.New("the server does not say who the browser is signed in as")
 	}
-	return nil
+	return errors.New("the browser is signed in as somebody else")
 }
 
 // settle keeps a sign-in that works.
 func (a *app) settle(host, cookie string, who sharepoint.Person) error {
-	if err := a.sessions().Save(host, cookie); err != nil {
+	if a.ended != "" {
+		// Whoever signed out or in again meanwhile does not want this one.
+		done, err := a.sessions().Replace(host, a.ended, cookie)
+		if err != nil {
+			return err
+		}
+		if !done {
+			return errors.New("somebody signed in or out in the meantime")
+		}
+	} else if err := a.sessions().Save(host, cookie); err != nil {
 		return err
 	}
 	if err := a.remember(host, who); err != nil {
@@ -439,6 +497,10 @@ func (a *app) remember(host string, who sharepoint.Person) error {
 			c.Accounts[i] = one
 			return nil
 		}
+		if a.ended != "" {
+			// Somebody signed out at this very moment.
+			return nil
+		}
 		c.Accounts = append(c.Accounts, one)
 		return nil
 	})
@@ -481,6 +543,10 @@ func (a *app) logout(words []string) error {
 	// The libraries leave the folder at once, and nothing new is copied.
 	if _, err := a.client.Reload(); err != nil && !errors.Is(err, service.ErrDown) {
 		errs = append(errs, err)
+	}
+	// The drive has just been told to stop signing in again, and its browser needs a moment to close.
+	if leave, _, err := a.onlyWindow(""); err == nil {
+		defer leave()
 	}
 	errs = append(errs, signin.ForgetAll(a.places.Browser()), notice.Forget())
 	// The list names all sites that this account can open.

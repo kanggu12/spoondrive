@@ -119,6 +119,7 @@ func Run(ctx context.Context, p place.Places, o Options) error {
 	if log == nil {
 		log = OpenLog(p.Log())
 	}
+	defer log.end()
 	// Two shells can have different runtime folders in their environment. This tells all of them
 	// where the socket is, and means nothing once the service is gone.
 	if err := errors.Join(lock.Truncate(0), writeAt(lock, p.Socket)); err != nil {
@@ -134,6 +135,17 @@ func Run(ctx context.Context, p place.Places, o Options) error {
 		return err
 	}
 	return nil
+}
+
+// Gone says whether no service runs any more. One that ends takes no more questions some moments before that.
+func Gone(p place.Places) bool {
+	lock, err := os.Open(p.Lock())
+	if err != nil {
+		return true
+	}
+	// The lock goes again with the file.
+	defer lock.Close()
+	return !errors.Is(syscall.Flock(int(lock.Fd()), syscall.LOCK_SH|syscall.LOCK_NB), syscall.EWOULDBLOCK)
 }
 
 func writeAt(f *os.File, text string) error {
@@ -167,10 +179,12 @@ func run(ctx context.Context, p place.Places, log *Log, o Options) error {
 		copies = nil
 	}
 	ctx, stop := context.WithCancel(ctx)
-	defer stop()
 	s := &service{places: p, log: log, missing: o.Missing, routes: o.Routes, settings: o.Settings, ask: o.Ask, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, memory: drive.NewMemory(memory), stop: stop,
 		servers: map[string]*sharepoint.Server{}, drives: map[string]*drive.Drive{}, states: map[string]string{}, probed: map[string]time.Time{},
 		again: o.Again, agains: map[string]*again{}, ctx: ctx}
+	// A browser that is signing in ends in order, and a notification does not stay behind.
+	defer s.settled()
+	defer stop()
 	s.folder, err = mount.New(c.Folder, o.Others, s.trouble)
 	if err != nil {
 		return err
@@ -315,6 +329,7 @@ func (s *service) apply(c config.Config) {
 		}
 	}
 	s.folder.Set(all)
+	s.signedOut()
 	s.up = true
 }
 
@@ -322,7 +337,7 @@ func (s *service) apply(c config.Config) {
 func (s *service) server(host string) *sharepoint.Server {
 	if s.servers[host] == nil {
 		c := sharepoint.NewServer(host, s.sessions, version.Version)
-		c.Help = func() <-chan struct{} { return s.help(s.ctx, host) }
+		c.Help = func() <-chan struct{} { return s.help(host) }
 		s.servers[host] = c
 	}
 	return s.servers[host]
@@ -503,6 +518,7 @@ func (s *service) handler() http.Handler {
 			fault(w, err)
 			return
 		}
+		s.signedIn()
 		send(w, http.StatusOK, s.status())
 	})
 	m.HandleFunc("DELETE /api/copies", func(w http.ResponseWriter, r *http.Request) {

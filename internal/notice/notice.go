@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -23,6 +24,8 @@ type Notice struct {
 	Title  string `json:"title"`
 	Text   string `json:"text"`
 	Button string `json:"button"`
+	// Tag tells two of them apart. One with the same takes the place of the one before.
+	Tag string `json:"tag"`
 }
 
 // ErrNowhere means that there is no desktop here that could show something.
@@ -45,11 +48,22 @@ func onLinux(ctx context.Context, n Notice) (bool, error) {
 		return false, ErrNowhere
 	}
 	// A press on the notification itself is one on the button too. With an action it waits for that.
-	c := exec.Command(program, "--app-name=spoondrive", "--icon=folder-remote", "--action=default="+n.Button, "--action=yes="+n.Button, "--wait", n.Title, n.Text)
+	args := []string{"--app-name=spoondrive", "--icon=folder-remote", "--action=default=" + n.Button, "--action=yes=" + n.Button, "--wait"}
+	if until, has := ctx.Deadline(); has {
+		// By themselves many desktops take it away after some seconds, and the button with it.
+		args = append(args, fmt.Sprintf("--expire-time=%d", time.Until(until).Milliseconds()))
+	}
+	c := exec.Command(program, append(args, n.Title, n.Text)...)
 	said, err := heard(ctx, c)
 	if err != nil && ctx.Err() == nil {
 		// Before 0.8 it knows no buttons. Then it says at least what there is to do.
-		return false, exec.CommandContext(ctx, program, "--app-name=spoondrive", "--icon=folder-remote", n.Title, n.Text+" Run spoondrive in a terminal.").Run()
+		_, err := heard(ctx, exec.Command(program, "--app-name=spoondrive", "--icon=folder-remote", n.Title, n.Text+" Type: spoondrive login"))
+		if err != nil {
+			return false, err
+		}
+		// Somebody may be typing that now.
+		<-ctx.Done()
+		return false, ctx.Err()
 	}
 	return said == "default" || said == "yes", nil
 }
@@ -95,7 +109,8 @@ func heard(ctx context.Context, c *exec.Cmd) (string, error) {
 	case <-ctx.Done():
 		in.Close()
 		if !signin.OnWSL() {
-			_ = c.Process.Signal(syscall.SIGTERM)
+			// At this one it takes the notification away, and at others it only ends.
+			_ = c.Process.Signal(syscall.SIGINT)
 		}
 		select {
 		case <-done:

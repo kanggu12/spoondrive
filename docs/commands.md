@@ -90,9 +90,9 @@ More? Press Enter when you are done.
 Open the folder now? [Y/n]
 ```
 
-In a terminal, the logo stands above this. Without a command, spoondrive does what comes next. The first time that is the sign-in and the choice of libraries. You
-can stop with Ctrl-C at any point, and the next `spoondrive` goes on from there. When a sign-in expired, it offers to
-sign in again. When all is well, it shows [the status](#spoondrive-status).
+In a terminal, the logo stands above this. Without a command, spoondrive does what comes next. The first time that is
+the sign-in and the choice of libraries. You can stop with Ctrl-C at any point, and the next `spoondrive` goes on from
+there. When a sign-in expired, it offers to sign in again. When all is well, it shows [the status](#spoondrive-status).
 
 At the `>` you can type:
 
@@ -162,8 +162,11 @@ program waits meanwhile, and reads on when you are signed in.
 | `off` | Nothing. The program gets an error, and you run `spoondrive login` |
 
 - **Only while something is read.** If nobody uses the folder, nobody signs in.
-- **The notification** is one of Windows on WSL, and one of the desktop on Linux. A program waits 45 seconds for you to
-  press it, and then gets an error. The notification stays for half an hour, and goes away when you signed in another way.
+- **The notification** is one of Windows on WSL, and one of the desktop on Linux. A program that opens a folder waits 45
+  seconds for you to press it, one that reads a file waits 2 minutes, and then it gets an error. The notification stays
+  for half an hour, and goes away when you signed in another way.
+- **After you pressed it**, programs wait again until you are done.
+- **When Microsoft wants to see you every time**, `auto` stops trying without a window for a week, and asks you at once.
 - **Only as you.** If the browser is signed in as somebody else, `auto` leaves your sign-in as it is.
 - **In a container and with `spoondrive run`** there is no desktop, and this setting does nothing:
   [When the sign-in expires](containers.md#when-the-sign-in-expires).

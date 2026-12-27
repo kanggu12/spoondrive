@@ -80,16 +80,23 @@ func plain(s string) string {
 }
 
 // Try finds out whether a cookie signs somebody in to a server, and who that is. It leaves the
-// saved sign-ins alone. The person has no name when the server's first site is closed to them.
-func Try(ctx context.Context, host, cookie, version string) (Person, error) {
+// saved sign-ins alone. When the server's first site is closed to them, the sites in webs can say who it is,
+// and otherwise the person has no name.
+func Try(ctx context.Context, host, cookie, version string, webs ...string) (Person, error) {
 	s := &Sessions{}
 	if err := s.Save(host, cookie); err != nil {
 		return Person{}, err
 	}
-	p, err := NewServer(host, s, version).Me(ctx, "")
+	c := NewServer(host, s, version)
+	p, err := c.Me(ctx, "")
 	if errors.Is(err, drive.ErrDenied) {
 		// Closed to this person, which the server can only know of someone who is signed in.
 		err = nil
+		for _, web := range webs {
+			if q, err := c.Me(ctx, web); err == nil {
+				return q, nil
+			}
+		}
 	}
 	return p, err
 }

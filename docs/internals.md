@@ -35,7 +35,7 @@ and tests compare it with the commands and with the tables of the guides.
 ## The sign-in
 
 spoondrive starts the browser with a profile of its own and `--remote-debugging-pipe`. The browser then takes requests
-through two pipes that only the process that started it has, so no port is opened. Every half second, spoondrive asks
+through two pipes that only the process that started it has, so no port is opened. Four times a second, spoondrive asks
 for the cookies. As soon as there is a `FedAuth` cookie for the server, it asks SharePoint with it who is signed in. If
 an old cookie is refused there, the window stays open.
 
@@ -56,8 +56,14 @@ the PowerShell of Windows, show one of Windows and wait for a press. Windows sho
 only if it knows both, so spoondrive has an entry for them in the registry of the user, below
 `HKCU\Software\Classes\AppUserModelId`. `spoondrive reset` takes it away again.
 
-There is one try without a window for each sign-in that has ended, and no more than 6 in a day. A person is asked 3 times
-at most, 10 minutes apart. All of this happens only while a program waits for a file or a folder.
+There is one try without a window for each sign-in that has ended, and no more than 6 in a day. After two in a row that
+came to a page for a person there is none for a week, because such a page can send a request to a phone. A person is
+asked 3 times, 10 minutes apart, and then again after 4 hours. All of this happens only while a program waits for a file
+or a folder.
+
+A new sign-in replaces only the one that has ended. If somebody signed out or signed in meanwhile, it is thrown away. The
+browser starts with an empty page and is led to SharePoint through the pipe, because the address has the email in it, and
+other people on the computer can read command lines.
 
 A lock keeps the service and a `spoondrive login` from opening the same profile at the same time.
 
@@ -85,7 +91,7 @@ spoondrive repeats this one request every minute.
 | A pause that the server asks for (429, 503) | all requests to this server wait |
 | A broken connection, or an answer 408, 500, 502 or 504 | the request is repeated, 3 times |
 | A server that sends nothing | the request ends after 60 seconds. A slow connection that still delivers data is not cut off |
-| No network, or signed out | a read waits for up to 2 minutes, counted from when the server was lost, and then fails. A folder that was not opened before fails after a few seconds, or after about 10 if the network swallows the requests |
+| No network, or signed out | a read waits for up to 2 minutes, counted from when the server was lost, and then fails. Without a network, a folder that was not opened before fails after a few seconds, or after about 10 if the network swallows the requests. When signed out, it waits for [the new sign-in](#when-it-ends) |
 | A signal to a program that waits | the program keeps waiting, unless the signal ends it |
 
 SharePoint sends names with `[`, `]` and non-ASCII letters unescaped, which the standard does not allow. Strict readers
@@ -147,8 +153,8 @@ it too. Word, Excel and PowerPoint first ask for the right to write. If the disk
 is denied they open the file for reading. So there the drive itself refuses, with `EACCES`.
 
 Windows also has no words for most errors of Linux, and tells people that a device is not functioning. To its programs
-the drive therefore reports everything but a refusal as `EAGAIN`, which Windows shows as "The operation could not be
-completed. A retry should be performed." Programs of Linux get the errors of the table.
+the drive therefore reports a server that is gone, slow or signed out as `EAGAIN`, which Windows shows as "The operation
+could not be completed. A retry should be performed." Programs of Linux get the errors of the table.
 
 From Linux 6.19 on, the kernel turns errors of files that are already open into `EIO`. `spoondrive log` always has the
 real reason. [Troubleshooting](troubleshooting.md#reading-files) lists the messages that people see.

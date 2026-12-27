@@ -147,6 +147,10 @@ func (c *Server) SignedIn() {
 
 // helped asks for help with a sign-in that has ended, and says whether there is a new one now.
 func (c *Server) helped(ctx context.Context) bool {
+	// Somebody signed in while the request was under way that was refused.
+	if !c.SignedOut() {
+		return true
+	}
 	if c.Help == nil {
 		return false
 	}
@@ -527,6 +531,10 @@ func (c *Server) failure(ctx context.Context, got *answer, web string) error {
 		return drive.ErrNotFound
 	case refusal(got):
 		in, err := c.stillIn(ctx, web)
+		if now, no := c.sessions.Cookie(c.Host); err == nil && in && no == nil && now != got.cookie {
+			// It went out with the sign-in before this one, and says nothing about the folder.
+			return drive.ErrSignedOut
+		}
 		if err == nil && in {
 			return drive.ErrDenied
 		}
@@ -741,9 +749,12 @@ func hrefPath(href string) string {
 // nobody is signed in, or the network is gone, it waits for a while: a program in the middle of a
 // file then goes on after that, where an error would have ended it.
 func (l *Files) Read(ctx context.Context, file string, off, n int64) ([]byte, drive.Version, error) {
+	helps := 0
 	for until := time.Now().Add(Patience); ; {
 		data, v, err := l.read(ctx, file, off, n)
-		if errors.Is(err, drive.ErrSignedOut) && l.server.helped(ctx) {
+		// Not for ever: a server can take a sign-in and still refuse this.
+		if errors.Is(err, drive.ErrSignedOut) && helps < 3 && l.server.helped(ctx) {
+			helps++
 			continue
 		}
 		// How long the server has been away counts, and not how long this program waits: the next

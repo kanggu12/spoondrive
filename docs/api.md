@@ -30,7 +30,7 @@ The answer goes to standard output, in one piece and with nothing else. All comm
 
 | Command | Answer |
 |:---|:---|
-| `login` | `host`, `name`, `email`, and the number of `libraries`. With `--copy`, without the last |
+| `login` | `host`, `name`, `email`, and the number of `libraries`, if it is known. With `--copy`, without the last |
 | `logout` | the `hosts` that you were signed in to, and how many `bytes` of copies were deleted |
 | `reset` | `hosts` and `bytes`, the same. It needs `--yes` |
 | `ls` | a list of libraries: `name`, `host`, `web`, `root`, `items`, `changed`, and whether it is `on` |

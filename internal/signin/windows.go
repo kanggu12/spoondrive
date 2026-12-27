@@ -2,7 +2,6 @@ package signin
 
 import (
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -42,14 +41,10 @@ $from.CopyTo([Console]::OpenStandardOutput())
 `
 
 // openOnWindows opens the window with a browser of Windows.
-func openOnWindows(b Browser, page string, hidden bool) (*Window, error) {
+func openOnWindows(b Browser, _ string, hidden bool) (*Window, error) {
 	path, err := toWindows(b.Path)
 	if err != nil {
 		return nil, err
-	}
-	// The page is one word on the command line of the browser.
-	if strings.ContainsAny(page, "\" ") {
-		return nil, errors.New("the address has a quote or a space in it")
 	}
 	// In a terminal of an administrator the browser would start itself again, without the pipes.
 	rest := []string{"--do-not-de-elevate"}
@@ -61,7 +56,7 @@ func openOnWindows(b Browser, page string, hidden bool) (*Window, error) {
 	rest = append(rest, extra()...)
 	c := exec.Command(shell(), "-NoProfile", "-NonInteractive", "-EncodedCommand",
 		encoded(fmt.Sprintf(carrier, base64.StdEncoding.EncodeToString([]byte(path)),
-			base64.StdEncoding.EncodeToString([]byte(strings.Join(append(rest, page), " "))))))
+			base64.StdEncoding.EncodeToString([]byte(strings.Join(append(rest, nothing), " "))))))
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// PowerShell warns about a folder that Windows cannot be in.
 	c.Dir = "/mnt/c"

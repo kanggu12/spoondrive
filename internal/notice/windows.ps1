@@ -17,7 +17,7 @@ $null = New-ItemProperty $key IconUri -Value $picture -Force
 $code = @'
 using System; using System.Threading; using Windows.Data.Xml.Dom; using Windows.UI.Notifications;
 public static class Notice {
-  public static string Show(string title, string text, string button, bool quiet) {
+  public static string Show(string title, string text, string button, string tag, bool quiet) {
     var d = new XmlDocument();
     d.LoadXml("<toast duration=\"long\"><visual><binding template=\"ToastGeneric\"><text/><text/></binding></visual><actions><action arguments=\"yes\" content=\"\"/></actions></toast>");
     var lines = d.GetElementsByTagName("text");
@@ -25,14 +25,14 @@ public static class Notice {
     lines.Item(1).AppendChild(d.CreateTextNode(text));
     ((XmlElement)d.GetElementsByTagName("action").Item(0)).SetAttribute("content", button);
     var t = new ToastNotification(d);
-    t.Tag = "sign-in";
+    t.Tag = tag.Length > 64 ? tag.Substring(0, 64) : tag;
     t.SuppressPopup = quiet;
     var done = new ManualResetEvent(false);
     var said = "nothing";
     t.Activated += (s, e) => { said = "pressed"; done.Set(); };
     // When its time is over it goes to the list of Windows, and can still be pressed there.
     t.Dismissed += (s, e) => { if (e.Reason == ToastDismissalReason.UserCanceled) { said = "dismissed"; done.Set(); } };
-    t.Failed += (s, e) => { said = "failed"; done.Set(); };
+    t.Failed += (s, e) => { said = "failed: " + e.ErrorCode.Message; done.Set(); };
     var n = ToastNotificationManager.CreateToastNotifier("spoondrive");
     n.Show(t);
     // Before the first one Windows does not know the program, and this fails.
@@ -56,6 +56,7 @@ $options.ReferencedAssemblies.AddRange([string[]]("$known\Windows.UI.winmd", "$k
     "${here}System.Runtime.dll", "${here}System.Runtime.InteropServices.WindowsRuntime.dll", "${here}System.Runtime.WindowsRuntime.dll"))
 $made = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromSource($options, $code)
 if ($made.Errors.HasErrors) { throw ($made.Errors | Select-Object -First 1).ErrorText }
-$said = $made.CompiledAssembly.GetType('Notice')::Show($say.title, $say.text, $say.button, $say.quiet)
+$said = $made.CompiledAssembly.GetType('Notice')::Show($say.title, $say.text, $say.button, $say.tag, $say.quiet)
 if ($said -eq 'off') { throw 'notifications are turned off in the settings of Windows' }
+if ($said -like 'failed*') { throw "Windows did not show the notification, $said" }
 [Console]::Out.Write($said)

@@ -75,7 +75,7 @@ jobs:
           Check (powershell -c "& ([scriptblock]::Create((Get-Content -Raw scripts/signin.ps1))) http://127.0.0.1:8900 -Print")
           Stop-Process $fake.Id
           # The notification. Nobody sits at a runner to see one, so what it does here is only shown.
-          $say = '{"title":"T","text":"T","button":"B","icon":"AAAA","quiet":true}'
+          $say = '{"title":"T","text":"T","button":"B","tag":"t","icon":"AAAA","quiet":true}'
           $script = (Get-Content -Raw internal/notice/windows.ps1).Replace('%NOTICE%', [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($say)))
           [IO.File]::WriteAllText("$pwd\notice.ps1", $script)
           $ErrorActionPreference = 'Continue'
