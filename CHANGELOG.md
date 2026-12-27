@@ -4,6 +4,28 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [0.1.1] - 2026-12-27
+
+A fix for slow reading of many small files, and new guides.
+
+### Added
+
+- A guide for [troubleshooting](https://github.com/kanggu12/spoondrive/blob/v0.1.1/docs/troubleshooting.md): what each
+  message means and what to do.
+- Figures of how the drive runs in Docker and Kubernetes and of the sign-in on a server without a screen, and
+  measurements of the speed.
+
+### Changed
+
+- All guides are rewritten: shorter sentences, plainer words, and tables for the options of each command.
+
+### Fixed
+
+- A program that read many small files, such as `grep -r`, could become slow after another one had stopped in the middle
+  of a folder. Files were then fetched one at a time. With 150 ms for each answer, a folder with 100 small files took 15
+  seconds, and now takes 3.
+- A folder for which the server gives no date was shown with the year 1. It now has the time at which the drive started.
+
 ## [0.1.0] - 2026-12-27
 
 The first version: SharePoint as a folder on Linux, for reading, signed in through your browser.
@@ -24,3 +46,6 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - `spoondrive run` keeps the drive up in the foreground, with a sign-in from a file and the libraries that it is given.
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
+
+[0.1.1]: https://github.com/kanggu12/spoondrive/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/kanggu12/spoondrive/releases/tag/v0.1.0
