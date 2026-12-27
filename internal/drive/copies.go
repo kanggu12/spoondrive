@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,8 +20,12 @@ import (
 )
 
 // Copies keeps parts of files on the disk, so that what was read once opens again without the
-// server. All libraries share one, and the parts used longest ago leave first. A nil Copies keeps
-// nothing.
+// server. All libraries share one. A nil Copies keeps nothing.
+//
+// When there is no more room, those that were read only once leave first (S3-FIFO, Yang and others, SOSP 2023):
+// new ones wait in line, and at its end stay only those that were read again meanwhile. A program that goes
+// through a whole library then pushes out what it brought itself, and not what people open every day. What
+// comes back soon after it left stays too.
 type Copies struct {
 	// dir holds one file for each part, named after what is in it.
 	dir string
@@ -33,13 +38,22 @@ type Copies struct {
 	// turns has room for all who may write or wait for it at the same time.
 	turns chan struct{}
 
-	// mu guards the fields below. The front of order is what was used last.
+	// mu guards the fields below.
 	mu    sync.Mutex
 	limit int64
 	size  int64
 	byID  map[string]*list.Element
-	order *list.List
+	// fresh are those that came lately, and proven those that were read again. What came last is in front.
+	// ofFresh is how many bytes the first have.
+	fresh, proven *list.List
+	ofFresh       int64
+	// left are those that left the first line, by a number made from their names, and the oldest of them first.
+	left   map[uint64]bool
+	oldest []uint64
 }
+
+// remembered is how many that left are remembered.
+const remembered = 20_000
 
 // atOnce is how many copies may be on their way to the disk. Each holds its data in memory, and a disk
 // that is slower than the network, such as a home folder on a server, would never catch up.
@@ -55,6 +69,35 @@ const unfinished = ".new-"
 type copied struct {
 	id   string
 	size int64
+	// used is how often it was read again, up to 3, and proven whether it is among those that stay.
+	used   uint8
+	proven bool
+}
+
+// The time of a file says when it came or was read again, and its last digits how often that was. A disk that
+// keeps no such digits loses only that.
+const (
+	digits      = time.Millisecond
+	oursFrom    = 420_000
+	oursForUse  = 100
+	oursForStay = 1000
+)
+
+// stamp is the time that the file of a copy gets.
+func (o *copied) stamp(now time.Time) time.Time {
+	n := oursFrom + int(o.used)*oursForUse
+	if o.proven {
+		n += oursForStay
+	}
+	return now.Truncate(digits).Add(time.Duration(n))
+}
+
+// stamped reads what the time of a file says.
+func (o *copied) stamped(t time.Time) {
+	n := t.Nanosecond()%int(digits) - oursFrom
+	if used := n % oursForStay / oursForUse; n >= 0 && n < 2*oursForStay && n%oursForUse == 0 && used <= 3 {
+		o.used, o.proven = uint8(used), n >= oursForStay
+	}
 }
 
 // OpenCopies takes up the copies in a folder. limit is how many bytes they may have.
@@ -68,10 +111,10 @@ func OpenCopies(dir string, limit int64) (*Copies, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Copies{dir: dir, limit: limit, turns: make(chan struct{}, atOnce), byID: map[string]*list.Element{}, order: list.New()}
+	c := &Copies{dir: dir, limit: limit, turns: make(chan struct{}, atOnce), byID: map[string]*list.Element{}, fresh: list.New(), proven: list.New(), left: map[uint64]bool{}}
 	type old struct {
 		copied
-		used time.Time
+		at time.Time
 	}
 	parts, err := os.ReadDir(dir)
 	if err != nil {
@@ -103,7 +146,9 @@ func OpenCopies(dir string, limit int64) (*Copies, error) {
 				case err != nil:
 					// A file that left since the folder was read is no longer a copy.
 				case !fresh:
-					some = append(some, old{copied{e.Name(), i.Size()}, i.ModTime()})
+					one := old{copied{id: e.Name(), size: i.Size()}, i.ModTime()}
+					one.stamped(one.at)
+					some = append(some, one)
 				case time.Since(i.ModTime()) > time.Hour:
 					// What was being written when a service was killed. One from just now may still be written.
 					os.Remove(filepath.Join(dir, part.Name(), e.Name()))
@@ -115,11 +160,9 @@ func OpenCopies(dir string, limit int64) (*Copies, error) {
 		})
 	}
 	wait.Wait()
-	// The time of a file says when it was used last, see Get.
-	slices.SortFunc(have, func(a, b old) int { return b.used.Compare(a.used) })
+	slices.SortFunc(have, func(a, b old) int { return a.at.Compare(b.at) })
 	for _, o := range have {
-		c.byID[o.id] = c.order.PushBack(&o.copied)
-		c.size += o.size
+		c.add(&o.copied)
 	}
 	c.shrink(limit)
 	return c, nil
@@ -152,8 +195,11 @@ func (c *Copies) Clear() int64 {
 	defer c.writing.Unlock()
 	c.mu.Lock()
 	had, all := c.size, c.byID
-	c.byID, c.size = map[string]*list.Element{}, 0
-	c.order.Init()
+	c.byID, c.size, c.ofFresh = map[string]*list.Element{}, 0, 0
+	c.fresh.Init()
+	c.proven.Init()
+	clear(c.left)
+	c.oldest = nil
 	c.mu.Unlock()
 	// Deleting many takes a while, and whoever reads does not wait for it.
 	for id := range all {
@@ -181,8 +227,9 @@ func (c *Copies) Get(name string) (data []byte, etag string, found bool) {
 	id := ident(name)
 	c.mu.Lock()
 	e := c.byID[id]
+	var now time.Time
 	if e != nil {
-		c.order.MoveToFront(e)
+		now = c.again(e)
 	}
 	c.mu.Unlock()
 	if e == nil {
@@ -196,9 +243,10 @@ func (c *Copies) Get(name string) (data []byte, etag string, found bool) {
 		body, check := all[:len(all)-sha256.Size], all[len(all)-sha256.Size:]
 		n := int(binary.LittleEndian.Uint32(body[len(body)-4:]))
 		if want := sha256.Sum256(body); bytes.Equal(want[:], check) && n <= len(body)-4 {
-			now := time.Now()
-			// For the order after the next start. If it fails, the copy leaves a little early.
-			_ = os.Chtimes(c.file(id), now, now)
+			// For the time after the next start. If it fails, the copy leaves a little early.
+			if !now.IsZero() {
+				_ = os.Chtimes(c.file(id), now, now)
+			}
 			at := len(body) - 4 - n
 			return body[:at:at], string(body[at : at+n]), true
 		}
@@ -214,6 +262,33 @@ func (c *Copies) Get(name string) (data []byte, etag string, found bool) {
 		c.drop(e)
 	}
 	return nil, "", false
+}
+
+// again notes that a copy was used again, and returns the new time for its file if it says something new. mu is held.
+func (c *Copies) again(e *list.Element) time.Time {
+	it := e.Value.(*copied)
+	if it.used == 3 {
+		return time.Time{}
+	}
+	it.used++
+	return it.stamp(time.Now())
+}
+
+// add takes up a copy. mu is held, or nobody else is there yet.
+func (c *Copies) add(it *copied) {
+	c.size += it.size
+	if it.proven {
+		c.byID[it.id] = c.proven.PushFront(it)
+		return
+	}
+	c.byID[it.id] = c.fresh.PushFront(it)
+	c.ofFresh += it.size
+}
+
+// number stands for a copy that left. Two in 20,000 with the same one are rare, and do no harm.
+func number(id string) uint64 {
+	n, _ := strconv.ParseUint(id[:16], 16, 64)
+	return n
 }
 
 // Has says whether something is kept under a name.
@@ -311,17 +386,29 @@ func (c *Copies) put(name, etag string, data []byte, wanted func() bool, replace
 		return false
 	}
 	c.mu.Lock()
+	var stamp time.Time
 	if e := c.byID[id]; e == nil {
-		c.byID[id] = c.order.PushFront(&copied{id, size})
-		c.size += size
+		// It was here not long ago, and somebody wants it again.
+		it := &copied{id: id, size: size, proven: c.left[number(id)]}
+		c.add(it)
+		if stamp = it.stamp(time.Now()); it.proven {
+			delete(c.left, number(id))
+		}
 	} else {
 		it := e.Value.(*copied)
 		c.size += size - it.size
+		if !it.proven {
+			c.ofFresh += size - it.size
+		}
 		it.size = size
-		c.order.MoveToFront(e)
+		// What is written again and again is in use, such as the listing of a folder.
+		stamp = c.again(e)
 	}
 	limit := c.limit
 	c.mu.Unlock()
+	if !stamp.IsZero() {
+		_ = os.Chtimes(c.file(id), stamp, stamp)
+	}
 	if replace && !wanted() {
 		// It was dropped while it was written.
 		c.Drop(name)
@@ -372,22 +459,61 @@ func (c *Copies) move(from, to string, replace bool) error {
 	}
 }
 
-// shrink deletes what was used longest ago until no more than most bytes are left. There can be very
-// many, and whoever reads meanwhile waits for one of them at the most.
+// shrink deletes copies until no more than most bytes are left. There can be very many, and whoever reads
+// meanwhile waits for one of them at the most.
 func (c *Copies) shrink(most int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for c.size > most && c.order.Len() > 0 {
-		c.drop(c.order.Back())
+	for c.size > most && len(c.byID) > 0 {
+		// The line of the new ones is short: a tenth. It is longer only while the others leave room.
+		if e := c.fresh.Back(); e != nil && (c.ofFresh >= most/10 || c.proven.Len() == 0) {
+			it := e.Value.(*copied)
+			if it.used == 0 {
+				c.leave(it.id)
+				c.drop(e)
+			} else {
+				c.fresh.Remove(e)
+				c.ofFresh -= it.size
+				it.used, it.proven = 0, true
+				c.byID[it.id] = c.proven.PushFront(it)
+				now := it.stamp(time.Now())
+				_ = os.Chtimes(c.file(it.id), now, now)
+			}
+		} else if e := c.proven.Back(); e.Value.(*copied).used > 0 {
+			// Once more around, for each time that it was read.
+			e.Value.(*copied).used--
+			c.proven.MoveToFront(e)
+		} else {
+			c.drop(e)
+		}
 		c.mu.Unlock()
 		c.mu.Lock()
+	}
+}
+
+// leave remembers a copy that leaves the first line. mu is held.
+func (c *Copies) leave(id string) {
+	n := number(id)
+	if c.left[n] {
+		return
+	}
+	c.left[n] = true
+	c.oldest = append(c.oldest, n)
+	if len(c.oldest) > remembered {
+		delete(c.left, c.oldest[0])
+		c.oldest = c.oldest[1:]
 	}
 }
 
 // drop deletes one copy. mu is held.
 func (c *Copies) drop(e *list.Element) {
 	it := e.Value.(*copied)
-	c.order.Remove(e)
+	if it.proven {
+		c.proven.Remove(e)
+	} else {
+		c.fresh.Remove(e)
+		c.ofFresh -= it.size
+	}
 	delete(c.byID, it.id)
 	c.size -= it.size
 	if system.Busy(os.Remove(c.file(it.id))) {
