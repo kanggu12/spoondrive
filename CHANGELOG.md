@@ -4,6 +4,25 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [0.6.1] - 2026-12-28
+
+Better answers from `spoondrive read`: long documents are read whole, `--about` keeps to the question, and without a
+network nobody waits for two minutes.
+
+### Fixed
+
+- PDFs with thousands of pages were cut when all pages share one list of pictures, or when each page brings its own
+  fonts. Word documents were cut at some old drawings.
+- When a part of a document is missing in the text, a line at the end says so, and `cut` in JSON. It was not said of
+  some damaged PDFs.
+- `spoondrive read --about` and the tool `read_file` left out nothing that had a word such as "and" in it. They print
+  only what is about the question.
+- Without a network, `spoondrive read` and `read_file` say so after a few seconds, and when you are signed out after 20.
+  They waited for two minutes.
+- `spoondrive find`, `search` and `read` say what helps next: to sign in when nobody is, or to look for the file by its
+  name when it is not at the path. `find` says that nothing fits also when the names are old.
+- `spoondrive read -n` says how much more there is, and the notes of `read` are no longer JSON in a terminal.
+
 ## [0.6.0] - 2026-12-28
 
 Find, search and read files in large libraries, from the terminal and for agents, with a few requests instead of
@@ -216,6 +235,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.6.1]: https://github.com/kanggu12/spoondrive/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/kanggu12/spoondrive/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/kanggu12/spoondrive/compare/v0.5.0...v0.5.2
 [0.5.0]: https://github.com/kanggu12/spoondrive/compare/v0.4.0...v0.5.0
