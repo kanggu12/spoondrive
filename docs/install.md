@@ -119,6 +119,14 @@ With Go 1.26 or newer:
 go install github.com/kanggu12/spoondrive/cmd/spoondrive@latest
 ```
 
+On Windows, install [WinFsp](https://github.com/winfsp/winfsp/releases) too, and the program that starts the drive
+without a window:
+
+```powershell
+go install github.com/kanggu12/spoondrive/cmd/spoondrive@latest
+go install -ldflags -H=windowsgui github.com/kanggu12/spoondrive/cmd/spoondrivew@latest
+```
+
 ## WSL
 
 On WSL 2, everything runs in Linux except the sign-in window. That is your default browser on Windows, or Edge or Chrome
@@ -273,7 +281,11 @@ of it.
 
 ## Remove
 
-On Windows, use **Installed apps** in the settings. On Linux:
+On Windows, use **Installed apps** in the settings. That stops the drive, signs out, and deletes the settings, the copies
+and the program. WinFsp has an entry of its own there, because other programs may use it. If you unpacked the archive
+yourself, run `spoondrive reset` and delete the folder.
+
+On Linux:
 
 ```sh
 spoondrive reset

@@ -17,11 +17,19 @@
   $ErrorActionPreference = 'Stop'
   # An old .NET does not offer by itself what GitHub asks for.
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  # The drives of an administrator and those of the desktop do not see each other, and Explorer would not show this one.
+  $kind = 0; $n = 0
+  try {
+    Add-Type -Namespace Spoondrive -Name Token -MemberDefinition '[DllImport("advapi32.dll")] public static extern bool GetTokenInformation(IntPtr token, int what, out int value, int size, out int needed);'
+    [void][Spoondrive.Token]::GetTokenInformation([Security.Principal.WindowsIdentity]::GetCurrent().Token, 18, [ref]$kind, 4, [ref]$n)
+  } catch { }
+  if ($kind -eq 2) { throw 'spoondrive install: this window runs as an administrator, and nothing was installed. Run the same line in an ordinary PowerShell window' }
   $repo = 'kanggu12/spoondrive'
   # The release this script installs, written in by scripts/installers.sh.
   $release = ''
   $web = New-Object Net.WebClient
   $web.Headers['User-Agent'] = 'installer'
+  if ($web.Proxy) { $web.Proxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials }
   $get = {
     param($from, $to)
     try { if ($to) { $web.DownloadFile($from, $to) } else { $web.DownloadString($from) } }
@@ -47,10 +55,10 @@
   $name = "spoondrive-$version-windows-$arch"
   $dir = if ($env:SPOONDRIVE_BIN_DIR) { $env:SPOONDRIVE_BIN_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\spoondrive' }
   # .NET knows nothing of the folder of this window.
-  $dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dir)
+  $dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dir).TrimEnd('\')
   $exe = Join-Path $dir 'spoondrive.exe'
   $programs = 'spoondrive.exe', 'spoondrivew.exe'
-  $work = Join-Path ([IO.Path]::GetTempPath()) "spoondrive-install-$PID"
+  $work = Join-Path ([IO.Path]::GetTempPath()) "spoondrive-install-$([Guid]::NewGuid().ToString('N'))"
   $up = $false
   # Windows renames the file of a program that runs, but does not replace it. What earlier runs left goes when it can.
   $sweep = { foreach ($f in [IO.Directory]::GetFiles($dir, 'spoondrive*.old')) { try { [IO.File]::Delete($f) } catch { } } }
@@ -72,9 +80,11 @@
     [IO.Compression.ZipFile]::ExtractToDirectory($zip, $work)
     $from = Join-Path $work $name
 
-    # The driver. Windows asks for it in a window of its own.
+    # The driver. Windows asks for it in a window of its own. One before 2.0 that another program has brought gets the new
+    # version: the old ones let a file look deleted that is still there.
     $fsp = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry32').OpenSubKey('SOFTWARE\WinFsp')
-    if (-not $fsp -or -not $fsp.GetValue('InstallDir')) {
+    $dll = if ($fsp -and $fsp.GetValue('InstallDir')) { Join-Path $fsp.GetValue('InstallDir') "bin\winfsp-$(if ($arch -eq 'arm64') { 'a64' } else { 'x64' }).dll" }
+    if (-not $dll -or -not [IO.File]::Exists($dll) -or [Diagnostics.FileVersionInfo]::GetVersionInfo($dll).FileMajorPart -lt 2) {
       Write-Host 'Installing WinFsp, the driver that gives the drive its letter. Windows asks you to allow it.'
       $msi = Get-ChildItem -LiteralPath $from -Filter 'winfsp-*.msi' | Select-Object -First 1
       try { $p = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart" -Verb RunAs -Wait -PassThru }
@@ -110,12 +120,16 @@
       foreach ($m in $moved) { [IO.File]::Delete($m[1]); [IO.File]::Move($m[0], $m[1]) }
       throw
     }
-    foreach ($f in 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'WinFsp-License.txt', 'uninstall.ps1') { [IO.File]::Copy((Join-Path $from $f), (Join-Path $dir $f), $true) }
+    # Under names of their own: the folder can be one with other programs in it.
+    foreach ($f in @('LICENSE', 'spoondrive-LICENSE.txt'), @('THIRD_PARTY_NOTICES.md', 'spoondrive-THIRD_PARTY_NOTICES.md'), @('WinFsp-License.txt', 'spoondrive-WinFsp-License.txt'), @('uninstall.ps1', 'spoondrive-uninstall.ps1')) {
+      [IO.File]::Copy((Join-Path $from $f[0]), (Join-Path $dir $f[1]), $true)
+    }
     & $sweep
   } finally {
     $web.Dispose()
     if ($up) { [void](& $run @('up')) }
-    if ([IO.Directory]::Exists($work)) { [IO.Directory]::Delete($work, $true) }
+    # What looks for viruses may still read in there, and Windows cleans that folder up itself.
+    try { [IO.Directory]::Delete($work, $true) } catch { }
   }
 
   # For this window and for those to come.
@@ -131,18 +145,10 @@
     }
     $key.Dispose()
   }
-  $menu = [Environment]::GetFolderPath('Programs')
-  if ($menu) {
-    $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $menu 'spoondrive.lnk'))
-    $link.TargetPath = $exe
-    $link.WorkingDirectory = $env:USERPROFILE
-    $link.Description = 'SharePoint as a drive'
-    $link.Save()
-  }
   # The entry in "Installed apps".
   $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\spoondrive')
   $shell = Join-Path $env:windir 'System32\WindowsPowerShell\v1.0\powershell.exe'
-  $remove = Join-Path $dir 'uninstall.ps1'
+  $remove = Join-Path $dir 'spoondrive-uninstall.ps1'
   foreach ($e in @(
       @('DisplayName', 'spoondrive'), @('DisplayVersion', $version), @('DisplayIcon', $exe), @('Publisher', 'J.-G. Kang'),
       @('InstallLocation', $dir), @('URLInfoAbout', "https://github.com/$repo"),
@@ -153,6 +159,15 @@
   $size = (([IO.DirectoryInfo]$dir).GetFiles() | Measure-Object Length -Sum).Sum
   $key.SetValue('EstimatedSize', [int]($size / 1KB))
   $key.Dispose()
+  # The entry in the Start menu. The drive works without, where the policy of a company or a name in letters that this part of
+  # Windows does not know is in the way.
+  try {
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'spoondrive.lnk'))
+    $link.TargetPath = $exe
+    $link.WorkingDirectory = $env:USERPROFILE
+    $link.Description = 'SharePoint as a drive'
+    $link.Save()
+  } catch { }
   Write-Host "Installed $exe, version $version"
   # Where nobody looks, as in a script, it is only installed.
   if ($env:SPOONDRIVE_SETUP -eq 'no' -or [Console]::IsOutputRedirected -or [Console]::IsInputRedirected) { Write-Host "`nNext: spoondrive"; return }
