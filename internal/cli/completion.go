@@ -129,6 +129,10 @@ func (a *app) candidates(c *command, before []string, last string) (all []string
 		if len(before) == 0 {
 			from("clear", "size")
 		}
+	case "renew":
+		if len(before) == 0 {
+			from(config.AgainAuto, config.AgainAsk, config.AgainOff)
+		}
 	case "completion":
 		from("bash", "zsh", "fish")
 	case "help":
@@ -240,6 +244,7 @@ var examples = [][2]string{
 	{"spoondrive on finance/documents", "Show a library in ~/SharePoint."},
 	{"spoondrive on 'https://contoso.sharepoint.com/sites/Finance'", "Show it by its address, copied from the browser."},
 	{"spoondrive open", "Open the folder in the file manager."},
+	{"spoondrive renew ask", "Be asked each time before a sign-in is renewed."},
 	{"spoondrive status --json", "Read in a script how everything stands."},
 	{"spoondrive cache size 20G", "Let the copies use more of the disk."},
 }

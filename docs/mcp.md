@@ -60,6 +60,7 @@ something away. Clients use this to decide when to ask you first.
 | `turn_off` | changes | takes the libraries in `names` out of the folder |
 | `open_folder` | changes | opens the file manager on your screen, in the folder or in the library `name` |
 | `sign_in` | changes | opens the browser window and waits for you to [sign in](#signing-in). `address` chooses another SharePoint, `wait_seconds` another wait than 50 |
+| `set_renewal` | changes | chooses what happens when a sign-in ends while a program reads: `how` is `auto`, `ask` or `off`, as for [`spoondrive renew`](commands.md#spoondrive-renew) |
 | `sign_out` | changes | signs out, and deletes the browser profile and the copies. With `address`, of that server only |
 | `reset` | changes | starts over, as after the installation: signs out, stops the drive, and deletes the settings, the copies and the log |
 | `start_drive` | changes | starts the drive, also when it hangs |

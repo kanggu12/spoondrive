@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/kanggu12/spoondrive/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/kanggu12/spoondrive/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/kanggu12/spoondrive/releases"><img alt="Release v0.3.1" src="docs/assets/badges/release.svg"></a>
+  <a href="https://github.com/kanggu12/spoondrive/releases"><img alt="Release v0.4.0" src="docs/assets/badges/release.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="docs/assets/badges/license.svg"></a>
   <a href="https://github.com/kanggu12/spoondrive/pkgs/container/spoondrive"><img alt="Container image for x64 and arm64" src="docs/assets/badges/image.svg"></a>
   <a href="docs/containers.md#kubernetes"><img alt="Helm chart" src="docs/assets/badges/chart.svg"></a>
@@ -43,7 +43,7 @@ This version is read-only: nothing on SharePoint can be changed through it.
 Linux on x64 or arm64, or WSL 2:
 
 ```sh
-curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.3.1/spoondrive-0.3.1-linux-installer.sh | sh
+curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.4.0/spoondrive-0.4.0-linux-installer.sh | sh
 ```
 
 It installs the program and takes you through the rest: you sign in, in a window of your browser, and choose the
@@ -52,7 +52,7 @@ libraries that you want in `~/SharePoint`. You can stop at any point, and `spoon
 Docker Compose, for everybody on a server:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.3.1/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.4.0/compose.yaml
 docker compose up -d
 docker compose exec spoondrive spoondrive   # sign in, and choose what is in /srv/spoondrive/SharePoint
 ```
@@ -70,6 +70,7 @@ spoondrive ls                # the libraries that you can open
 spoondrive on 'https://…'    # turn one on by its address or a sharing link
 spoondrive off finance/doc   # take it out of the folder
 spoondrive doctor            # find out why something does not work
+spoondrive help              # all commands. man spoondrive has every detail
 spoondrive reset             # start over, as after the installation
 ```
 
@@ -83,8 +84,10 @@ spoondrive reset             # start over, as after the installation
   again without the network.
 - **Fetches ahead.** `grep -r`, `find` and `cp -r` open thousands of small files one after another. spoondrive sees the
   order and has the next ones ready.
-- **Keeps working through trouble.** When the network drops or the sign-in expires, the folder stays. A program in the
-  middle of a file waits for up to two minutes, and reads on once you are back.
+- **Renews your sign-in.** When it ends while you work, the browser signs in again without a window. If Microsoft wants
+  to see you, a notification has a button for that. The file that you opened waits, and then opens.
+- **Keeps working through trouble.** When the network drops, the folder stays. A program in the middle of a file waits for
+  up to two minutes, and reads on once you are back.
 - **Never mixes two versions.** When someone saves a file while you read it, the read ends with an error instead of
   returning half of each.
 - **Shows what is going on.** For each open file: which parts were read, how fast, and by which program.

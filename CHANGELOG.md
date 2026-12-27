@@ -4,6 +4,30 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [0.4.0] - 2026-12-27
+
+A sign-in that ends no longer stops your work, and the terminal looks like spoondrive.
+
+### Added
+
+- When a sign-in ends while a program reads, spoondrive renews it. It signs in again without a window as long as Microsoft
+  remembers you, and otherwise shows a notification with a button that opens the sign-in window. The program waits
+  meanwhile, and reads on. On WSL the notification is one of Windows.
+- `spoondrive renew` chooses between that (`auto`), always asking first (`ask`), and doing nothing (`off`). Programs have
+  it as the tool `set_renewal` and as `PUT /api/renew`, and the status says which it is.
+- `spoondrive` and `spoondrive help` begin with the logo in a terminal that has room for it. What you can type stands out
+  in copper there and in every message.
+- The manual page has examples, and sets commands and their words apart.
+- The sign-in window says that you are signed in before it closes.
+
+### Changed
+
+- Signing in again takes seconds: your address is filled in, and the libraries that were on come back without a new
+  search for all others.
+- To programs of Windows, the folder on WSL says "A retry should be performed" when the sign-in has ended or SharePoint
+  does not answer. Windows made "A device attached to the system is not functioning" out of it before.
+- `spoondrive status` shows who was signed in also when the sign-in has ended.
+
 ## [0.3.1] - 2026-12-27
 
 Word, Excel and PowerPoint on Windows open documents from the folder on WSL.

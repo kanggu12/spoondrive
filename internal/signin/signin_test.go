@@ -144,7 +144,7 @@ func TestWindow(t *testing.T) {
 	in := func() time.Duration {
 		t.Helper()
 		begin := time.Now()
-		w, err := Open(b, profile, Start(web.URL))
+		w, err := Open(b, profile, Start(web.URL, fakepoint.Email), false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +163,7 @@ func TestWindow(t *testing.T) {
 	t.Logf("signed in again after %s", in())
 
 	// A person closes the window.
-	w, err := Open(b, profile, Start(web.URL))
+	w, err := Open(b, profile, Start(web.URL, fakepoint.Email), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestBrowserThatDoesNotStart(t *testing.T) {
 	if err := os.WriteFile(path, []byte("#!/bin/sh\necho 'no library libfoo' >&2\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Open(Browser{Name: "broken", Path: path}, filepath.Join(t.TempDir(), "p"), "https://contoso.sharepoint.com")
+	_, err := Open(Browser{Name: "broken", Path: path}, filepath.Join(t.TempDir(), "p"), "https://contoso.sharepoint.com", false)
 	if !errors.Is(err, ErrNoStart) {
 		t.Errorf("got %v", err)
 	}

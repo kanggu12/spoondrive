@@ -53,6 +53,9 @@ type service struct {
 	routes   func(*http.ServeMux)
 	settings func(*config.Config) error
 	ask      time.Duration
+	again    *Again
+	// ctx ends with the service.
+	ctx context.Context
 	// stop ends the service, and stopping is set when a command wants that.
 	stop     context.CancelFunc
 	stopping atomic.Bool
@@ -71,6 +74,8 @@ type service struct {
 	states map[string]string
 	// probed is when a server that was away was asked last.
 	probed map[string]time.Time
+	// agains are the new sign-ins, by server.
+	agains map[string]*again
 }
 
 // Options are what a service in a container has, and one of a person mostly not.
@@ -89,6 +94,8 @@ type Options struct {
 	// Ask is how often a server is asked whether the sign-in still holds, or 0 for not at all. A
 	// person finds out by reading, and what looks after a container cannot.
 	Ask time.Duration
+	// Again gets a new sign-in when one has ended, or is nil where nobody sits in front of the computer.
+	Again *Again
 }
 
 // Run keeps the drive up until ctx ends or a command stops it.
@@ -162,7 +169,8 @@ func run(ctx context.Context, p place.Places, log *Log, o Options) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	s := &service{places: p, log: log, missing: o.Missing, routes: o.Routes, settings: o.Settings, ask: o.Ask, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, memory: drive.NewMemory(memory), stop: stop,
-		servers: map[string]*sharepoint.Server{}, drives: map[string]*drive.Drive{}, states: map[string]string{}, probed: map[string]time.Time{}}
+		servers: map[string]*sharepoint.Server{}, drives: map[string]*drive.Drive{}, states: map[string]string{}, probed: map[string]time.Time{},
+		again: o.Again, agains: map[string]*again{}, ctx: ctx}
 	s.folder, err = mount.New(c.Folder, o.Others, s.trouble)
 	if err != nil {
 		return err
@@ -313,7 +321,9 @@ func (s *service) apply(c config.Config) {
 // server returns the way to a server. All libraries on it share one. mu is held.
 func (s *service) server(host string) *sharepoint.Server {
 	if s.servers[host] == nil {
-		s.servers[host] = sharepoint.NewServer(host, s.sessions, version.Version)
+		c := sharepoint.NewServer(host, s.sessions, version.Version)
+		c.Help = func() <-chan struct{} { return s.help(s.ctx, host) }
+		s.servers[host] = c
 	}
 	return s.servers[host]
 }
@@ -381,7 +391,7 @@ func (s *service) status() Status {
 		folder = s.folder.Folder()
 	}
 	st := Status{Version: version.Version, Commit: version.Commit, Running: true, Since: seconds(s.since), Folder: folder,
-		Socket: s.places.Socket,
+		Socket: s.places.Socket, Renew: s.config.Again(),
 		Copies: Copies{Folder: s.places.Copies, Bytes: has, Limit: limit}, Accounts: []Account{}, Libraries: []Library{}}
 	if s.missing != nil {
 		st.Foreground, st.Missing = true, s.missing()

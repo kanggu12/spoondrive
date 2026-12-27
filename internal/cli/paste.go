@@ -122,7 +122,7 @@ With nothing but the browser on the other computer:
   3. Right-click the first line of the list, and choose Copy, Copy as cURL.
 
 Paste it here and press Enter. It does not show.
-`, signin.Start(host))
+`, signin.Start(host, ""))
 }
 
 // byHand signs in with what somebody copied out of a browser. At a terminal it says how, and asks

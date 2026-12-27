@@ -4,6 +4,7 @@
 |:---|:---|
 | [`spoondrive`](#spoondrive) | set everything up the first time, and show the status after that |
 | [`spoondrive login`](#spoondrive-login) | sign in, in a browser window |
+| [`spoondrive renew`](#spoondrive-renew) | choose what happens when a sign-in ends |
 | [`spoondrive logout`](#spoondrive-logout) | sign out on this computer |
 | [`spoondrive reset`](#spoondrive-reset) | start over, as after the installation |
 | [`spoondrive ls`](#spoondrive-ls) | list the libraries that you can open |
@@ -19,7 +20,7 @@
 | [`spoondrive mcp`](mcp.md) | let agents and editors use spoondrive |
 | `spoondrive completion bash`, `zsh`, `fish` | print the [completion script](install.md#completion) for a shell |
 | `spoondrive version` | print the version |
-| `spoondrive help COMMAND` | show what a command does, and its options |
+| `spoondrive help COMMAND` | show what a command does, and its options. `man spoondrive` has all of it on one page |
 
 A command that fails says why in one line, and what to try next:
 
@@ -59,7 +60,7 @@ own.
 
 ```
 $ spoondrive
-spoondrive 0.3.1  SharePoint as a folder, signed in through your browser
+spoondrive 0.4.0  SharePoint as a folder, signed in through your browser
 
   1  Sign in    in a browser window
   2  Choose     which libraries you want
@@ -89,7 +90,7 @@ More? Press Enter when you are done.
 Open the folder now? [Y/n]
 ```
 
-Without a command, spoondrive does what comes next. The first time that is the sign-in and the choice of libraries. You
+In a terminal, the logo stands above this. Without a command, spoondrive does what comes next. The first time that is the sign-in and the choice of libraries. You
 can stop with Ctrl-C at any point, and the next `spoondrive` goes on from there. When a sign-in expired, it offers to
 sign in again. When all is well, it shows [the status](#spoondrive-status).
 
@@ -122,8 +123,18 @@ elsewhere. If no library is on yet, you can [choose some](#spoondrive) right awa
 Without an address you sign in to the SharePoint of your company. To choose another one, add its address:
 `spoondrive login contoso.sharepoint.com`, or `contoso` for short.
 
-Your company decides how long a sign-in lasts. When it expires, run the same command again. Programs that are waiting in
-the middle of a file then continue. Ctrl-C closes the window and changes nothing.
+Your company decides how long a sign-in lasts. When it has ended, [spoondrive renews it](#spoondrive-renew) while a
+program reads. You can also run `login` again at any time: your address is filled in, the libraries that were on come
+back at once, and programs that wait in the middle of a file continue.
+
+```
+$ spoondrive login
+  Window     opened Microsoft Edge
+  Sign-in    Minji Kim, minji@contoso.com, contoso.sharepoint.com
+  Folder     ~/SharePoint, and 2 libraries are back
+```
+
+Ctrl-C closes the window and changes nothing.
 
 | Option | What it does |
 |:---|:---|
@@ -131,6 +142,31 @@ the middle of a file then continue. Ctrl-C closes the window and changes nothing
 | `--stdin` | sign in without a window, with text that you paste or pipe in. On a computer without a screen, `login` does this by itself: [A server without a screen](install.md#a-server-without-a-screen) |
 | `--copy` | sign in for another computer: put a code on the clipboard to paste there. This computer stays as it is |
 | `--print` | the same, but write the code to a pipe or a file |
+
+## spoondrive renew
+
+```
+$ spoondrive renew
+* auto  sign in again without a window, and ask when Microsoft wants to see you
+  ask   ask with a notification
+  off   do nothing
+```
+
+Chooses what happens when your sign-in has ended and a program reads from the folder: `spoondrive renew ask`. The
+program waits meanwhile, and reads on when you are signed in.
+
+| Setting | What happens |
+|:---|:---|
+| `auto` | The browser signs in again without showing a window. This works as long as Microsoft remembers you there, and takes a few seconds. When Microsoft wants to see you, for a password or a second factor, it goes on like `ask` |
+| `ask` | A notification says that your sign-in has ended. Its button opens the sign-in window, and the window closes by itself when you are done |
+| `off` | Nothing. The program gets an error, and you run `spoondrive login` |
+
+- **Only while something is read.** If nobody uses the folder, nobody signs in.
+- **The notification** is one of Windows on WSL, and one of the desktop on Linux. A program waits 45 seconds for you to
+  press it, and then gets an error. The notification stays for half an hour, and goes away when you signed in another way.
+- **Only as you.** If the browser is signed in as somebody else, `auto` leaves your sign-in as it is.
+- **In a container and with `spoondrive run`** there is no desktop, and this setting does nothing:
+  [When the sign-in expires](containers.md#when-the-sign-in-expires).
 
 ## spoondrive logout
 
@@ -225,7 +261,7 @@ $ spoondrive status
 |:---|:---|
 | `on` | the library is in the folder |
 | `reading` | data arrived from SharePoint in the last 5 seconds. SPEED is the average over that time |
-| `signed out` | the sign-in expired. Files that you read before still open, and the rest waits for `spoondrive login` |
+| `signed out` | the sign-in has ended. Files that you read before still open. The next program that reads something else [renews it](#spoondrive-renew), and so does `spoondrive login` |
 | `offline` | SharePoint does not answer. Files that you read before still open, and the rest continues when it is back |
 | `waiting` | SharePoint asked for a pause, and all requests wait until it is over |
 | `down` | the drive is down. `spoondrive up` brings the library back |
@@ -314,7 +350,7 @@ files that could not be read.
 
 ```
 $ spoondrive doctor
-spoondrive 0.3.1
+spoondrive 0.4.0
   ok    FUSE       /dev/fuse and fusermount3
   ok    Folder     ~/SharePoint
   ok    Start      systemd keeps the drive up

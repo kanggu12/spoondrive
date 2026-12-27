@@ -51,7 +51,10 @@ explains the messages, in the order in which you may meet them.
 - **"there is no sign-in to SharePoint in this text"**: with **Copy as cURL**, the wrong line was copied. Open
   SharePoint first, load the page again while the Network tab is open, and copy the first line of the list.
 - **You have to sign in again and again**: your company decides how long a sign-in lasts. `spoondrive log` shows when it
-  expired.
+  expired. With [`spoondrive renew auto`](commands.md#spoondrive-renew) you are asked only when Microsoft wants to see you.
+- **No notification shows up**: on Windows, look at Settings, System, Notifications, and at "Do not disturb". On Linux
+  the package with `notify-send` has to be there, usually `libnotify-bin` or `libnotify`. `spoondrive log` has the reason.
+- **"a sign-in window is open already"**: one window at a time can use the browser profile. Go on in that one, or close it.
 
 ## Network and proxy
 
@@ -82,13 +85,14 @@ Programs show an error of the system when they cannot read a file. The line in `
 
 | Message of the program | What happened |
 |:---|:---|
-| Key has expired | the sign-in expired. Run `spoondrive login`. The folder and the files that you read before stay |
+| Key has expired | the sign-in expired, and [was not renewed](commands.md#spoondrive-renew). Run `spoondrive login`. The folder and the files that you read before stay |
+| The operation could not be completed. A retry should be performed | a program of Windows gets this when the sign-in expired, when SharePoint did not answer, and when the file changed meanwhile. Open it again. If that does not help, `spoondrive` shows why |
 | Connection timed out | SharePoint did not answer for two minutes. Check the network and try again |
 | Permission denied | your account may see this file but not open it. On WSL, a program that tried to change something also gets this |
 | Stale file handle | somebody saved the file while you were reading it. Open it again to get the new version |
 | Read-only file system | a program tried to change something. This version of spoondrive only reads |
 | Transport endpoint is not connected | the drive crashed, and there is no systemd to restart it. Run `spoondrive up` |
-| Input/output error | any other problem. On Linux 6.19 and newer, the first four also show up as this one if the file was already open |
+| Input/output error | any other problem. On Linux 6.19 and newer, the others also show up as this one if the file was already open |
 
 - **A program hangs**: the network is down or the sign-in expired, and the program waits for up to two minutes.
   `spoondrive` shows which. If you sign in within that time, the program continues.

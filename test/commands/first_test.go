@@ -130,7 +130,7 @@ func TestTheFirstTime(t *testing.T) {
 	x.types("\n")
 	x.sees("Paste the code here and press Enter")
 	x.types("curl '" + p.host + "/sites/finance' -b 'FedAuth=" + p.fake.SignIn() + "'\n")
-	x.sees("Libraries")
+	x.sees("2 libraries are back")
 	if !x.ends(10 * time.Second) {
 		t.Errorf("it asks for libraries once more: %s", x.said)
 	}

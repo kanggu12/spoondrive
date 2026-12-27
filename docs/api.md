@@ -51,7 +51,7 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 
 ```json
 {
-  "version": "0.3.1",
+  "version": "0.4.0",
   "commit": "cc50b07",
   "running": true,
   "since": "2026-12-27T08:51:08Z",
@@ -94,7 +94,8 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
     "folder": "/home/minji/.cache/spoondrive/copies",
     "bytes": 123731968,
     "limit": 5368709120
-  }
+  },
+  "renew": "auto"
 }
 ```
 
@@ -105,6 +106,7 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 | `pace` | the `speed` in bytes per second, and how many bytes came from the server and from this disk since the start |
 | `parts` | a 1 or a 0 for each 2 MB of the file, in order: was it read? |
 | `have`, `received` | how many bytes of the file were read, and how many of them came from the server |
+| `renew` | what happens when a sign-in ends: [`auto`, `ask` or `off`](commands.md#spoondrive-renew) |
 | `missing` | the libraries that `spoondrive run` was started with and that are not on yet |
 
 ### Errors
@@ -160,6 +162,7 @@ curl --unix-socket "$socket" -X POST 'http://localhost/api/off?names=design/asse
 | `GET /api/log` | `lines` | the last events, 20 unless you say how many |
 | `GET /api/doctor` | | check this computer for problems |
 | `POST /api/reload` | | read the settings again, after something other than spoondrive changed them |
+| `PUT /api/renew` | `how` | what happens when a sign-in ends while a program reads: `auto`, `ask` or `off` |
 | `DELETE /api/accounts` | `address` | sign out: of one server, or without `address` of all |
 | `POST /api/stop` | `now` | stop the drive. If programs use the folder, the status is 409 and `programs` names them, unless `now` is `true` |
 

@@ -15,6 +15,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/service"
+	"github.com/kanggu12/spoondrive/internal/sharepoint"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
 
@@ -80,6 +81,10 @@ type app struct {
 	keys *keyboard
 	// alone is whether nobody is there who could sign in.
 	alone bool
+	// done is called with a sign-in that works, while its window is still there.
+	done func(host, cookie string, who sharepoint.Person) error
+	// hidden is whether a sign-in goes on without a window, with what Microsoft remembers.
+	hidden bool
 	// guessed is whether the server of a sign-in is one that nobody named.
 	guessed bool
 	flags   map[string]string
@@ -105,6 +110,8 @@ func init() {
 				{"stdin", "", "sign in without a window, with what is pasted or piped in"},
 				{"copy", "", "put the sign-in on the clipboard, for another computer, and keep nothing here"},
 				{"print", "", "hand the sign-in to a pipe or a file, and keep nothing here"}, asJSON}, (*app).login},
+		{"Account", "renew", "[auto | ask | off]", "choose what happens when a sign-in ends",
+			"Your company decides how long a sign-in lasts. When it has ended and a program reads from the folder, the program waits, and this happens:\n\n  auto  sign in again without a window as long as Microsoft remembers you, and ask with a notification when it does not\n  ask   always ask with a notification, which opens the sign-in window\n  off   do nothing, and leave it to spoondrive login\n\nIt starts as auto. Nobody signs in while nothing is read.", forPrograms, (*app).renew},
 		{"Account", "logout", "[ADDRESS]", "sign out on this computer",
 			"Deletes the sign-ins, the browser profile that was made for them, and the copies on this disk. With an address, only that server is signed out.", forPrograms, (*app).logout},
 		{"Account", "reset", "", "start over, as after the installation",
@@ -501,7 +508,7 @@ func (a *app) version([]string) error {
 }
 
 func (a *app) serve([]string) error {
-	err := service.Run(a.ctx, a.places, service.Options{Routes: a.routes})
+	err := service.Run(a.ctx, a.places, service.Options{Routes: a.routes, Again: &service.Again{SignIn: a.anew, Able: a.able, Notify: a.notify}})
 	if errors.Is(err, service.ErrRunning) {
 		return &problem{code: service.RunningCode, text: err.Error()}
 	}

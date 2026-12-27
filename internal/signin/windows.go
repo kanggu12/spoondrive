@@ -42,7 +42,7 @@ $from.CopyTo([Console]::OpenStandardOutput())
 `
 
 // openOnWindows opens the window with a browser of Windows.
-func openOnWindows(b Browser, page string) (*Window, error) {
+func openOnWindows(b Browser, page string, hidden bool) (*Window, error) {
 	path, err := toWindows(b.Path)
 	if err != nil {
 		return nil, err
@@ -53,7 +53,7 @@ func openOnWindows(b Browser, page string) (*Window, error) {
 	}
 	// In a terminal of an administrator the browser would start itself again, without the pipes.
 	rest := []string{"--do-not-de-elevate"}
-	for _, f := range flags("") {
+	for _, f := range flags("", hidden) {
 		if !strings.HasPrefix(f, "--user-data-dir") {
 			rest = append(rest, f)
 		}
@@ -80,7 +80,7 @@ func openOnWindows(b Browser, page string) (*Window, error) {
 	if err := c.Start(); err != nil {
 		return nil, err
 	}
-	return run(c, to, from, said)
+	return run(c, to, from, said, hidden)
 }
 
 // copier puts what it reads on the clipboard of Windows, and keeps it out of the history that
@@ -92,6 +92,13 @@ $data.SetData('UnicodeText', [Console]::In.ReadToEnd())
 $data.SetData('ExcludeClipboardContentFromMonitorProcessing', (New-Object IO.MemoryStream(, [byte[]](1, 0, 0, 0))))
 [Windows.Forms.Clipboard]::SetDataObject($data, $true, 20, 100)
 `
+
+// PowerShell is Windows with a script to run, for what a Linux program cannot do there.
+func PowerShell(script string) *exec.Cmd {
+	c := exec.Command(shell(), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded(script))
+	c.Dir = "/mnt/c"
+	return c
+}
 
 // WindowsClipboard is the program that puts what it reads on the clipboard of Windows.
 func WindowsClipboard() *exec.Cmd {

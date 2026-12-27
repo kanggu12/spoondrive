@@ -142,7 +142,8 @@ func (a *app) tell(st service.Status) (next string) {
 		}
 		switch one.State {
 		case service.SignedOut:
-			a.line("Account", red, "signed out of "+bare(one.Host))
+			a.line("Account", plain, who)
+			a.line("", red, "signed out. What you read before still opens")
 			next = "spoondrive login"
 			if len(st.Accounts) > 1 {
 				next += " " + strings.TrimSuffix(bare(one.Host), ".sharepoint.com")
@@ -207,7 +208,7 @@ func (a *app) resting() (service.Status, error) {
 		return service.Status{}, err
 	}
 	st := service.Status{Version: version.Version, Commit: version.Commit, Folder: c.Folder, Accounts: []service.Account{}, Libraries: []service.Library{},
-		Copies: service.Copies{Folder: a.places.Copies, Limit: c.Copies}}
+		Copies: service.Copies{Folder: a.places.Copies, Limit: c.Copies}, Renew: c.Again()}
 	if copies, err := drive.OpenCopies(a.places.Copies, c.Copies); err == nil {
 		st.Copies.Bytes, _ = copies.Size()
 	}

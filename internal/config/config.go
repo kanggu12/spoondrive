@@ -48,6 +48,26 @@ type Config struct {
 	Accounts []Account `json:"accounts"`
 	// On are the libraries in the folder.
 	On []Library `json:"on"`
+	// Renew is what happens when a sign-in ends, and "" is the usual.
+	Renew string `json:"renew,omitempty"`
+}
+
+// What happens when a sign-in ends while programs read.
+const (
+	// AgainAuto signs in without a window as long as Microsoft knows the person, and asks after that.
+	AgainAuto = "auto"
+	// AgainAsk asks each time.
+	AgainAsk = "ask"
+	// AgainOff does nothing. The person finds out from the programs.
+	AgainOff = "off"
+)
+
+// Again is what happens when a sign-in ends.
+func (c Config) Again() string {
+	if c.Renew == AgainAsk || c.Renew == AgainOff {
+		return c.Renew
+	}
+	return AgainAuto
 }
 
 // Known is a library as the last search described it.

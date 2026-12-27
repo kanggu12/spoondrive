@@ -44,11 +44,30 @@ of PowerShell start the browser with two Windows pipes, and pass on what goes th
 
 The profile is kept, so Microsoft recognizes the browser the next time.
 
+### When it ends
+
+A request that comes back as [signed out](#when-a-sign-in-has-ended) makes the service renew the sign-in, unless
+[`spoondrive renew`](commands.md#spoondrive-renew) says otherwise. It starts the same browser with the same profile and
+`--headless=new`, and opens SharePoint. As long as Microsoft remembers the person, that alone leads to new cookies. If
+the browser stops at a page for 10 seconds, that page waits for a person, and the browser is closed.
+
+Then the service shows a notification. On Linux that is `notify-send`. On WSL a few lines of C#, compiled in memory by
+the PowerShell of Windows, show one of Windows and wait for a press. Windows shows the name and the picture of a program
+only if it knows both, so spoondrive has an entry for them in the registry of the user, below
+`HKCU\Software\Classes\AppUserModelId`. `spoondrive reset` takes it away again.
+
+There is one try without a window for each sign-in that has ended, and no more than 6 in a day. A person is asked 3 times
+at most, 10 minutes apart. All of this happens only while a program waits for a file or a folder.
+
+A lock keeps the service and a `spoondrive login` from opening the same profile at the same time.
+
 `scripts/signin.sh` and `scripts/signin.ps1` do the same on a computer without spoondrive. There, the page itself asks
 SharePoint who is signed in, so the request takes the same way through the network as the browser. The result is one
 line with the server and its two cookies, the same as from `login --print`. A company can forbid this with the browser
 policy `RemoteDebuggingAllowed`. The browser then opens its window but answers nothing, and spoondrive continues without
 a window.
+
+### When a sign-in has ended
 
 SharePoint answers with 403 in two cases: when a sign-in expired, and when you have no access to a folder. After a 403,
 spoondrive therefore sends one request that every signed-in user may make. If that is refused too, the sign-in has
@@ -127,6 +146,10 @@ On Linux, the folder is mounted read-only and the kernel refuses every change. O
 it too. Word, Excel and PowerPoint first ask for the right to write. If the disk is read-only they give up, and if access
 is denied they open the file for reading. So there the drive itself refuses, with `EACCES`.
 
+Windows also has no words for most errors of Linux, and tells people that a device is not functioning. To its programs
+the drive therefore reports everything but a refusal as `EAGAIN`, which Windows shows as "The operation could not be
+completed. A retry should be performed." Programs of Linux get the errors of the table.
+
 From Linux 6.19 on, the kernel turns errors of files that are already open into `EIO`. `spoondrive log` always has the
 real reason. [Troubleshooting](troubleshooting.md#reading-files) lists the messages that people see.
 
@@ -160,7 +183,8 @@ fail if the broken mount were the volume itself.
 | `~/.local/state/spoondrive/libraries.json` | the last list of libraries |
 | `~/.local/state/spoondrive/given` | a checksum of the sign-in that `run --sign-in` used last, and its server |
 | `~/.local/state/spoondrive/log` | the log, up to 2 MB |
-| `~/.local/state/spoondrive/*lock` | locks, so that two commands do not write at the same time and two services do not run |
+| `~/.local/state/spoondrive/*lock` | locks, so that two commands do not write at the same time, two services do not run and the browser profile is open only once |
+| `%LOCALAPPDATA%\spoondrive\icon.png` | on WSL: the picture of the notifications |
 | `$XDG_RUNTIME_DIR/spoondrive/` | the socket of the service. If there is no such folder, the socket is next to the log |
 | `~/.cache/spoondrive/copies` | the copies |
 

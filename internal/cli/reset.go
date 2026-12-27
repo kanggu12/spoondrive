@@ -78,7 +78,7 @@ func (a *app) reset([]string) error {
 	// A drive that was started with a sign-in or with libraries takes them again, as the first time.
 	remove(a.given())
 	if !stays {
-		remove(a.places.Log(), a.places.Log()+".1", a.places.Sessions(), a.places.Sessions()+".lock", a.places.Libraries(), a.places.Lock(), a.places.Socket,
+		remove(a.places.Log(), a.places.Log()+".1", a.places.Sessions(), a.places.Sessions()+".lock", a.places.Libraries(), a.places.Lock(), a.places.Socket, a.places.Window(),
 			filepath.Join(a.places.State, "libraries.lock"), filepath.Join(a.places.State, "config.lock"))
 		// The copies are in folders of their own, by the first two letters of their names.
 		folders, _ := filepath.Glob(filepath.Join(a.places.Copies, "[0-9a-f][0-9a-f]"))

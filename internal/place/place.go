@@ -87,6 +87,9 @@ func (p Places) Lock() string { return filepath.Join(p.State, "lock") }
 // Browser is the browser profile of the sign-in window.
 func (p Places) Browser() string { return filepath.Join(p.State, "browser") }
 
+// Window is locked by whoever has the browser of the sign-in open, because its profile serves one at a time.
+func (p Places) Window() string { return filepath.Join(p.State, "window.lock") }
+
 // Seen is a path as the host has it, when this runs in a container.
 func (p Places) Seen(path string) string {
 	if rest, below := strings.CutPrefix(path+"/", p.Inside+"/"); below && p.Inside != "" {

@@ -74,6 +74,21 @@ jobs:
           Set-Clipboard -Value 'none'
           Check (powershell -c "& ([scriptblock]::Create((Get-Content -Raw scripts/signin.ps1))) http://127.0.0.1:8900 -Print")
           Stop-Process $fake.Id
+          # The notification. Nobody sits at a runner to see one, so what it does here is only shown.
+          $say = '{"title":"T","text":"T","button":"B","icon":"AAAA","quiet":true}'
+          $script = (Get-Content -Raw internal/notice/windows.ps1).Replace('%NOTICE%', [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($say)))
+          [IO.File]::WriteAllText("$pwd\notice.ps1", $script)
+          $ErrorActionPreference = 'Continue'
+          $said = '' | powershell -NoProfile -ExecutionPolicy Bypass -File notice.ps1 2>&1 | Out-String
+          $ErrorActionPreference = 'Stop'
+          "The notification: $said"
+          if ($said -match 'error CS|could not be found|does not exist') { throw 'its program does not compile' }
+          $key = 'HKCU:\Software\Classes\AppUserModelId\spoondrive'
+          $folder = "$env:LOCALAPPDATA\spoondrive"
+          if ((Get-ItemProperty $key).DisplayName -ne 'spoondrive' -or -not (Test-Path "$folder\icon.png")) { throw 'Windows does not know its name' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File internal/notice/forget.ps1
+          if ((Test-Path $key) -or (Test-Path "$folder\icon.png")) { throw 'something of it is left' }
+          $global:LASTEXITCODE = 0
       # The bash that macOS comes with.
       - name: macOS
         if: runner.os == 'macOS'

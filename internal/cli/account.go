@@ -8,10 +8,12 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/notice"
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
@@ -94,6 +96,19 @@ func (a *app) login(words []string) error {
 	}
 	in := &signedIn{Host: host, Name: who.Name, Email: who.Email}
 	a.answer = in
+	c, err := config.Load(a.places)
+	if err != nil {
+		return err
+	}
+	if n := len(slices.DeleteFunc(slices.Clone(c.On), func(l config.Library) bool { return l.Host != host })); n > 0 {
+		// Signed in again. What was on goes on, and nobody waits for the list of all that there is.
+		if _, err := a.client.Status(); errors.Is(err, service.ErrDown) {
+			a.next("spoondrive up")
+		} else {
+			a.line("Folder", plain, a.places.Short(c.Folder)+", and "+plural(n, "library is", "libraries are")+" back")
+		}
+		return nil
+	}
 	a.wait("Libraries", "looking for them")
 	found, err := a.search(host)
 	if err != nil && len(found) == 0 {
@@ -114,17 +129,6 @@ func (a *app) login(words []string) error {
 		return nil
 	}
 	a.line("Libraries", plain, count(len(found))+" in "+plural(len(sites), "site", "sites"))
-	c, err := config.Load(a.places)
-	if err != nil {
-		return err
-	}
-	if slices.ContainsFunc(c.On, func(l config.Library) bool { return l.Host == host }) {
-		// Signed in again: what was on goes on.
-		if _, err := a.client.Status(); errors.Is(err, service.ErrDown) {
-			a.next("spoondrive up")
-		}
-		return nil
-	}
 	if a.asks() {
 		return a.choose(found)
 	}
@@ -148,15 +152,50 @@ func (a *app) findNext() {
 // signIn signs somebody in to a server, or to the one that the sign-in leads to when it is "",
 // and returns the server and who it is.
 func (a *app) signIn(host string) (string, sharepoint.Person, error) {
+	settled := false
+	a.done = func(host, cookie string, who sharepoint.Person) error {
+		settled = true
+		err := a.settle(host, cookie, who)
+		if err == nil {
+			a.line("Sign-in", plain, a.who(who.Name, who.Email, host))
+		}
+		return err
+	}
+	defer func() { a.done = nil }()
 	host, cookie, who, err := a.obtain(host)
+	if err == nil && !settled {
+		// It was pasted, and there was no window.
+		err = a.done(host, cookie, who)
+	}
 	if err != nil {
 		return "", who, err
 	}
-	if err := a.settle(host, cookie, who); err != nil {
-		return "", who, err
-	}
-	a.line("Sign-in", plain, a.who(who.Name, who.Email, host))
 	return host, who, nil
+}
+
+// anew signs in again for the drive, while nobody looks at a terminal.
+func (a *app) anew(ctx context.Context, host string, hidden bool) error {
+	findScreen(service.Environment)
+	q := &app{ui: &ui{out: io.Discard, err: io.Discard, now: time.Now}, ctx: ctx, places: a.places, client: a.client, alone: true, hidden: hidden, flags: map[string]string{}}
+	_, _, err := q.signIn(host)
+	if err != nil {
+		return explain(err)
+	}
+	return nil
+}
+
+// notify asks somebody with a notification to sign in again.
+func (a *app) notify(ctx context.Context, host string) (bool, error) {
+	findScreen(service.Environment)
+	return notice.Show(ctx, notice.Notice{Title: "Sign in to SharePoint again",
+		Text: "Your sign-in to " + bare(host) + " has ended. What you opened is waiting for it.", Button: "Sign in"})
+}
+
+// able says whether a window for a sign-in can be shown here.
+func (a *app) able() bool {
+	findScreen(service.Environment)
+	_, err := signin.Find("")
+	return err == nil
 }
 
 // handOver signs in for another computer: the sign-in goes to the standard output, and all else that
@@ -230,8 +269,13 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 	if err != nil {
 		return "", "", who, err
 	}
+	leave, err := a.onlyWindow(again)
+	if err != nil {
+		return "", "", who, err
+	}
+	defer leave()
 	a.wait("Window", "opening "+b.Name)
-	w, err := signin.Open(b, profiles, signin.Start(host))
+	w, err := signin.Open(b, profiles, signin.Start(host, a.email(host)), a.hidden)
 	if errors.Is(err, signin.ErrNoScreen) {
 		return a.noScreen(host)
 	}
@@ -276,8 +320,73 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 		err = &problem{code: failed, text: fmt.Sprintf("nobody signed in for %d minutes", int(signInTime.Minutes())), more: []string{withoutWindow}, try: again}
 	case errors.Is(err, signin.ErrClosed):
 		err = wrong(again, "%v", err)
+	case err == nil:
+		if err := a.samePerson(at, who); err != nil {
+			return "", "", who, err
+		}
+		if a.done != nil {
+			// The programs that wait go on now, and not when the window is gone.
+			if err := a.done(at, cookie, who); err != nil {
+				return "", "", who, err
+			}
+		}
+		w.Goodbye(who.Name)
 	}
 	return at, cookie, who, err
+}
+
+// onlyWindow waits until no other command, and not the drive, has the browser of the sign-in open. The
+// function that it returns lets the next one in.
+func (a *app) onlyWindow(again string) (func(), error) {
+	if err := os.MkdirAll(a.places.State, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(a.places.Window(), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	// The drive needs a few seconds when it signs in by itself.
+	for until := time.Now().Add(otherWindow); ; {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			// The lock goes with the file. A browser that was started meanwhile does not have it.
+			return func() { f.Close() }, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) || time.Now().After(until) || a.ctx.Err() != nil {
+			f.Close()
+			return nil, wrong(again, "a sign-in window is open already. Go on in that one, or close it")
+		}
+		a.wait("Window", "another one is about to close")
+		select {
+		case <-a.ctx.Done():
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+// otherWindow is how long a sign-in waits for another one to end.
+const otherWindow = 15 * time.Second
+
+// email is who was signed in to a server last, or "".
+func (a *app) email(host string) string {
+	c, err := config.Load(a.places)
+	if err != nil {
+		return ""
+	}
+	for _, one := range c.Accounts {
+		if one.Host == host {
+			return one.Email
+		}
+	}
+	return ""
+}
+
+// samePerson keeps a sign-in without a window from changing who is signed in. Nobody would see it.
+func (a *app) samePerson(host string, who sharepoint.Person) error {
+	if was := a.email(host); a.hidden && was != "" && who.Email != "" && !strings.EqualFold(was, who.Email) {
+		return fmt.Errorf("the browser is signed in as somebody else")
+	}
+	return nil
 }
 
 // settle keeps a sign-in that works.
@@ -373,7 +482,7 @@ func (a *app) logout(words []string) error {
 	if _, err := a.client.Reload(); err != nil && !errors.Is(err, service.ErrDown) {
 		errs = append(errs, err)
 	}
-	errs = append(errs, signin.ForgetAll(a.places.Browser()))
+	errs = append(errs, signin.ForgetAll(a.places.Browser()), notice.Forget())
 	// The list names all sites that this account can open.
 	errs = append(errs, config.ChangeFound(a.places, func(f *config.Found) { *f = config.Found{} }), a.leftOnPurpose())
 	// Other people's documents do not stay on the disk of somebody who left.
@@ -471,6 +580,46 @@ func (a *app) search(host string) ([]config.Known, error) {
 		}
 	}
 	return found, err
+}
+
+// renewal is what happens when a sign-in ends, for a program.
+type renewal struct {
+	Renew string `json:"renew"`
+}
+
+// renewals says each in a few words.
+var renewals = map[string]string{
+	config.AgainAuto: "sign in again without a window, and ask when Microsoft wants to see you",
+	config.AgainAsk:  "ask with a notification",
+	config.AgainOff:  "do nothing",
+}
+
+// renew shows or changes what happens when a sign-in ends.
+func (a *app) renew(words []string) error {
+	if len(words) > 1 || len(words) == 1 && renewals[words[0]] == "" {
+		return &problem{code: misused, text: "renew takes auto, ask or off", try: "spoondrive help renew"}
+	}
+	c, err := config.Load(a.places)
+	if len(words) == 1 {
+		c, err = config.Change(a.places, func(c *config.Config) error { c.Renew = words[0]; return nil })
+		if err == nil {
+			if _, err = a.client.Reload(); errors.Is(err, service.ErrDown) {
+				err = nil
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	a.answer = renewal{c.Again()}
+	for _, one := range []string{config.AgainAuto, config.AgainAsk, config.AgainOff} {
+		mark, colour := " ", dim
+		if one == c.Again() {
+			mark, colour = "*", plain
+		}
+		a.say("%s %s  %s", a.paint(green, mark), a.paint(colour, fmt.Sprintf("%-4s", one)), a.paint(colour, a.wrap(renewals[one], 8)))
+	}
+	return nil
 }
 
 // signedOut is the error for a server that wants a new sign-in.

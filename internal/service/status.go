@@ -33,6 +33,8 @@ type Status struct {
 	Accounts  []Account `json:"accounts"`
 	Libraries []Library `json:"libraries"`
 	Copies    Copies    `json:"copies"`
+	// Renew is what happens when a sign-in ends: auto, ask or off.
+	Renew string `json:"renew"`
 	// Foreground is whether it runs under whatever started it, as in a container.
 	Foreground bool `json:"foreground,omitempty"`
 	// Missing are the names that the service was started with and that are not on yet.

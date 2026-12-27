@@ -57,6 +57,9 @@ type Server struct {
 	sessions *Sessions
 	agent    string
 	http     *http.Client
+	// Help is called when a program wants something and the sign-in has ended. It gets a new one if it
+	// can, and closes the channel when that is over. Without a channel there is nothing to wait for.
+	Help func() <-chan struct{}
 	// slots has room for atOnce requests, and reads for those of them that are for files.
 	slots, reads chan struct{}
 	// asking lets one at a time find out whether the sign-in still works, and answer is what the last
@@ -140,6 +143,25 @@ func (c *Server) SignedIn() {
 	c.refused = ""
 	// Whoever waits for this starts to wait anew.
 	c.away = time.Time{}
+}
+
+// helped asks for help with a sign-in that has ended, and says whether there is a new one now.
+func (c *Server) helped(ctx context.Context) bool {
+	if c.Help == nil {
+		return false
+	}
+	over := c.Help()
+	if over == nil {
+		return false
+	}
+	t := time.NewTimer(Patience)
+	defer t.Stop()
+	select {
+	case <-over:
+	case <-t.C:
+	case <-ctx.Done():
+	}
+	return !c.SignedOut()
 }
 
 // Offline says whether the last request got no answer.
@@ -638,6 +660,14 @@ type multistatus struct {
 
 // List returns what is in a folder. The path is from the library's root, and "" is the root.
 func (l *Files) List(ctx context.Context, folder string) ([]drive.Entry, error) {
+	all, err := l.list(ctx, folder)
+	if errors.Is(err, drive.ErrSignedOut) && l.server.helped(ctx) {
+		return l.list(ctx, folder)
+	}
+	return all, err
+}
+
+func (l *Files) list(ctx context.Context, folder string) ([]drive.Entry, error) {
 	at := path.Join(l.root, folder)
 	got, err := l.server.ask(ctx, "PROPFIND", escape(at), map[string]string{"Depth": "1", "Content-Type": "text/xml; charset=utf-8"}, question, nil)
 	if err != nil {
@@ -713,6 +743,9 @@ func hrefPath(href string) string {
 func (l *Files) Read(ctx context.Context, file string, off, n int64) ([]byte, drive.Version, error) {
 	for until := time.Now().Add(Patience); ; {
 		data, v, err := l.read(ctx, file, off, n)
+		if errors.Is(err, drive.ErrSignedOut) && l.server.helped(ctx) {
+			continue
+		}
 		// How long the server has been away counts, and not how long this program waits: the next
 		// one, and the next file, would each wait as long again.
 		if !errors.Is(err, drive.ErrSignedOut) && !errors.Is(err, drive.ErrOffline) || time.Now().After(until) || l.server.lost() {

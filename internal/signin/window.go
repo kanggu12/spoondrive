@@ -5,9 +5,12 @@ package signin
 import (
 	"bufio"
 	"context"
+	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"io"
 	"net/url"
 	"os"
@@ -32,6 +35,8 @@ type Window struct {
 	waiting map[int]chan reply
 	// gone is closed when the browser is.
 	gone chan struct{}
+	// hidden is whether nobody sees it.
+	hidden bool
 }
 
 // reply is an answer of the browser.
@@ -61,6 +66,13 @@ const barred = "disallowed by the system admin"
 // ErrClosed means that the window was closed before the sign-in was done.
 var ErrClosed = errors.New("the window was closed before the sign-in was done")
 
+// ErrPerson means that a hidden window came to a page where somebody has to do something.
+var ErrPerson = errors.New("the sign-in page waits for a person")
+
+// still is how long a hidden window may stay on one page. All that a sign-in goes through by itself
+// takes a moment each.
+const still = 10 * time.Second
+
 // Cookie is what the browser says about a cookie.
 type Cookie struct {
 	Name   string `json:"name"`
@@ -70,16 +82,21 @@ type Cookie struct {
 
 // flags open the window as the first of a browser that knows nothing yet, without its welcome.
 // The pipe is the only way in: no port is opened, which any program on this machine could use.
-func flags(profile string) []string {
-	return []string{"--user-data-dir=" + profile, "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check",
+func flags(profile string, hidden bool) []string {
+	all := []string{"--user-data-dir=" + profile, "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check",
 		"--disable-sync", "--disable-background-mode", "--disable-features=msEdgeFirstRunExperience", "--new-window", "--window-size=560,760"}
+	if hidden {
+		all = append(all, "--headless=new")
+	}
+	return all
 }
 
 // Open opens a window with a page. The browser keeps a profile in the folder for the next time, so
 // that Microsoft knows it again. Each browser has its own there, since they do not read each other's.
-func Open(b Browser, profiles, page string) (*Window, error) {
+// A hidden one shows nothing on the screen, and can only go on with what Microsoft remembers.
+func Open(b Browser, profiles, page string, hidden bool) (*Window, error) {
 	if b.Windows {
-		return openOnWindows(b, page)
+		return openOnWindows(b, page, hidden)
 	}
 	profile := filepath.Join(profiles, filepath.Base(b.Path))
 	if err := os.MkdirAll(profile, 0o700); err != nil {
@@ -97,7 +114,7 @@ func Open(b Browser, profiles, page string) (*Window, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := exec.Command(b.Path, append(append(flags(profile), extra()...), page)...)
+	c := exec.Command(b.Path, append(append(flags(profile, hidden), extra()...), page)...)
 	c.ExtraFiles = []*os.File{theirIn, theirOut}
 	// Ctrl-C in the terminal reaches this process alone, which then closes the window in order.
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -112,12 +129,12 @@ func Open(b Browser, profiles, page string) (*Window, error) {
 	if err != nil {
 		return nil, err
 	}
-	return run(c, ourOut, ourIn, said)
+	return run(c, ourOut, ourIn, said, hidden)
 }
 
 // run starts to listen to a browser and waits until it answers.
-func run(c *exec.Cmd, to io.WriteCloser, from io.Reader, said *tail) (*Window, error) {
-	w := &Window{command: c, to: to, waiting: map[int]chan reply{}, gone: make(chan struct{})}
+func run(c *exec.Cmd, to io.WriteCloser, from io.Reader, said *tail, hidden bool) (*Window, error) {
+	w := &Window{command: c, to: to, hidden: hidden, waiting: map[int]chan reply{}, gone: make(chan struct{})}
 	go w.listen(from)
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
@@ -172,12 +189,21 @@ func (w *Window) listen(from io.Reader) {
 
 // ask asks the browser something.
 func (w *Window) ask(ctx context.Context, method string, params, into any) error {
+	return w.askPage(ctx, "", method, params, into)
+}
+
+// askPage asks a page of the browser something, or the browser itself when session is "".
+func (w *Window) askPage(ctx context.Context, session, method string, params, into any) error {
 	answer := make(chan reply, 1)
 	w.mu.Lock()
 	w.last++
 	id := w.last
 	w.waiting[id] = answer
-	data, err := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
+	question := map[string]any{"id": id, "method": method, "params": params}
+	if session != "" {
+		question["sessionId"] = session
+	}
+	data, err := json.Marshal(question)
 	if err == nil {
 		_, err = w.to.Write(append(data, 0))
 	}
@@ -201,23 +227,34 @@ func (w *Window) ask(ctx context.Context, method string, params, into any) error
 	}
 }
 
+// page is a tab of the window.
+type page struct {
+	ID   string `json:"targetId"`
+	Type string `json:"type"`
+	URL  string `json:"url"`
+}
+
+// page returns the tab that is there, or ErrClosed. A person who closes the last window leaves the
+// browser running for a while, without one.
+func (w *Window) page(ctx context.Context) (page, error) {
+	var all struct {
+		TargetInfos []page `json:"targetInfos"`
+	}
+	if err := w.ask(ctx, "Target.getTargets", nil, &all); err != nil {
+		return page{}, err
+	}
+	for _, t := range all.TargetInfos {
+		if t.Type == "page" {
+			return t, nil
+		}
+	}
+	return page{}, ErrClosed
+}
+
 // Cookies returns all cookies of the window.
 func (w *Window) Cookies(ctx context.Context) ([]Cookie, error) {
-	// A person who closes the last window leaves the browser running for a while, without a page.
-	var targets struct {
-		TargetInfos []struct {
-			Type string `json:"type"`
-		} `json:"targetInfos"`
-	}
-	if err := w.ask(ctx, "Target.getTargets", nil, &targets); err != nil {
+	if _, err := w.page(ctx); err != nil {
 		return nil, err
-	}
-	open := false
-	for _, t := range targets.TargetInfos {
-		open = open || t.Type == "page"
-	}
-	if !open {
-		return nil, ErrClosed
 	}
 	var got struct {
 		Cookies []Cookie `json:"cookies"`
@@ -240,15 +277,66 @@ func (w *Window) Close() {
 	}
 }
 
+// Goodbye shows for a moment that the sign-in is done, so that the window does not just vanish.
+func (w *Window) Goodbye(name string) {
+	if w.hidden {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	p, err := w.page(ctx)
+	if err != nil {
+		return
+	}
+	var to struct {
+		SessionID string `json:"sessionId"`
+	}
+	if w.ask(ctx, "Target.attachToTarget", map[string]any{"targetId": p.ID, "flatten": true}, &to) != nil {
+		return
+	}
+	var said strings.Builder
+	if goodbye.Execute(&said, name) != nil {
+		return
+	}
+	at := "data:text/html;charset=utf-8;base64," + base64.StdEncoding.EncodeToString([]byte(said.String()))
+	if w.askPage(ctx, to.SessionID, "Page.navigate", map[string]any{"url": at}, nil) != nil {
+		return
+	}
+	select {
+	// Long enough to read it, and nobody waits for it: the sign-in is in use already.
+	case <-time.After(1600 * time.Millisecond):
+	case <-w.gone:
+	}
+}
+
+//go:embed goodbye.html
+var goodbyePage string
+
+// goodbye takes the name of the person, or "".
+var goodbye = template.Must(template.New("").Parse(goodbyePage))
+
 // SignIn waits until somebody has signed in, and returns the server and its cookies. host is the
 // server that is wanted, or "" for the one that the sign-in leads to. works finds out whether the
 // cookies of a server sign somebody in: a window can still have some from long ago. An error of it
-// means that the server gave no answer, and then the same ones are tried again.
+// means that the server gave no answer, and then the same ones are tried again. A hidden window gives
+// up with ErrPerson.
 func (w *Window) SignIn(ctx context.Context, host string, works func(host, cookie string) (bool, error)) (string, string, error) {
 	refused := map[string]bool{}
 	// after is when a sign-in that got no answer is tried again.
 	after := map[string]time.Time{}
+	at, since := "", time.Now()
 	for {
+		if w.hidden {
+			p, err := w.page(ctx)
+			if err != nil {
+				return "", "", err
+			}
+			if p.URL != at {
+				at, since = p.URL, time.Now()
+			} else if time.Since(since) > still {
+				return "", "", ErrPerson
+			}
+		}
 		all, err := w.Cookies(ctx)
 		if err != nil {
 			return "", "", err
@@ -312,13 +400,18 @@ func sessions(all []Cookie, host string) map[string]string {
 	return found
 }
 
-// Start is the page that a sign-in begins with.
-func Start(host string) string {
+// Start is the page that a sign-in begins with. The email is that of the last time, or "". SharePoint
+// hands it on to Microsoft, and nobody has to type it or to pick an account.
+func Start(host, email string) string {
 	if host == "" {
 		// Leads to the SharePoint of whoever signs in, so that nobody has to know its address.
 		return "https://www.office.com/launch/sharepoint"
 	}
-	return host + "/_layouts/15/sharepoint.aspx"
+	at := host + "/_layouts/15/sharepoint.aspx"
+	if email != "" {
+		at += "?login_hint=" + url.QueryEscape(email)
+	}
+	return at
 }
 
 // marker is in a folder of profiles that was made here.

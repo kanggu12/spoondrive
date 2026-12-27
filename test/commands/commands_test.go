@@ -31,6 +31,10 @@ import (
 var program string
 
 func TestMain(m *testing.M) {
+	if folder := os.Getenv("BROWSE"); folder != "" {
+		browse(folder, os.Args[1:])
+		return
+	}
 	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
 		return
 	}
@@ -54,6 +58,8 @@ type person struct {
 	fake *fakepoint.Server
 	web  *httptest.Server
 	host string
+	// more is added to what the commands find in their environment.
+	more []string
 }
 
 func newPerson(t *testing.T) *person {
@@ -79,6 +85,7 @@ func newPerson(t *testing.T) *person {
 func (p *person) command(args ...string) *exec.Cmd {
 	c := exec.Command(program, args...)
 	c.Env = []string{"HOME=" + p.home, "PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8", "XDG_RUNTIME_DIR=" + p.home + "/run"}
+	c.Env = append(c.Env, p.more...)
 	return c
 }
 
