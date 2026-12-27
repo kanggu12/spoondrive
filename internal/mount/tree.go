@@ -197,7 +197,7 @@ func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs
 	if err != nil {
 		return nil, n.failed(p, err)
 	}
-	fill(&out.Attr, e)
+	n.tree.fill(&out.Attr, e)
 	at := n.stable(e, p)
 	// A folder that somebody has open is known already, and has to hear of its new time.
 	if known := n.GetChild(name); known != nil && known.StableAttr().Ino == at.Ino {
@@ -229,11 +229,11 @@ func (n *node) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 func (n *node) Getattr(_ context.Context, _ fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	fill(&out.Attr, n.entry)
+	n.tree.fill(&out.Attr, n.entry)
 	return 0
 }
 
-func fill(a *fuse.Attr, e drive.Entry) {
+func (t *tree) fill(a *fuse.Attr, e drive.Entry) {
 	// Nothing can be written here all the same, since the whole folder is there for reading only.
 	// Copies take these over, and one that its owner could not change or delete would be a nuisance.
 	a.Mode = syscall.S_IFREG | 0o644
@@ -245,7 +245,12 @@ func fill(a *fuse.Attr, e drive.Entry) {
 	a.Size = uint64(e.Size)
 	// du adds up blocks of 512 bytes.
 	a.Blocks = (a.Size + 511) / 512
-	a.SetTimes(&e.Modified, &e.Modified, &e.Modified)
+	at := e.Modified
+	if at.IsZero() {
+		// The server gave no date, and programs would show the year 1.
+		at = t.started
+	}
+	a.SetTimes(&at, &at, &at)
 }
 
 func (n *node) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno { return size(out) }

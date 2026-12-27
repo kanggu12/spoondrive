@@ -100,8 +100,15 @@ func TestWhatPeopleSee(t *testing.T) {
 	}
 	n := 0
 	err := filepath.WalkDir(folder, func(p string, e iofs.DirEntry, err error) error {
-		if err != nil || e.IsDir() {
+		if err != nil {
 			return err
+		}
+		// The server says no date of its folders.
+		if i, err := e.Info(); err != nil || i.ModTime().Year() < 2000 {
+			t.Errorf("%s is of %v, %v", p, i.ModTime(), err)
+		}
+		if e.IsDir() {
+			return nil
 		}
 		n++
 		got, err := os.ReadFile(p)
