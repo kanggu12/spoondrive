@@ -138,7 +138,7 @@ $ spoondrive find budget --json -n 1
 | Field | What it is |
 |:---|:---|
 | `folder` | where the libraries are on this computer. A `path` goes on from there, and every command takes it as it is |
-| `total` | how many there are. `next` is the `offset` for the ones after these, if there are more |
+| `total` | how many there are. `offset` is where these begin, if not at the first, and `next` the `offset` for the ones after these, if there are more |
 | `type` | the ending of the name in small letters, or `folder`. An empty file has no `size` |
 | `summary` | with `search`, the places in the file that have the words |
 | `skipped` | with `search`, how many results before this one are left out, as they are not in the place that was asked for. `offset` counts them |

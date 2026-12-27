@@ -325,7 +325,7 @@ Only the parts of the file that have text in them are downloaded. A presentation
 
 | Option | What it does |
 |:---|:---|
-| `--about WORDS` | print only the passages that say the most about these words |
+| `--about WORDS` | print only the passages that say the most about these words, 8,000 bytes at most. `-n` asks for more or less |
 | `-n BYTES`, `--offset BYTES` | print so much, and begin there |
 
 A tab stands between the cells of a table, and a line with its number or name before each page, slide and sheet.

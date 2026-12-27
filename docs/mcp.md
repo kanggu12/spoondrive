@@ -78,7 +78,7 @@ something away. Clients use this to decide when to ask you first.
 | `get_log` | reads | the last events. `lines` says how many, `offset` reads on |
 | `check_computer` | reads | what `spoondrive doctor` finds, with the command that fixes each problem |
 
-The tools for files answer with 50 of them, or with 30,000 bytes of text. `limit` asks for another number, and `offset`
+The tools for files answer with 50 of them, or with 30,000 bytes of text, and 8,000 with `about`. `limit` asks for another number, and `offset`
 reads on, up to 5,000 files at a time, and 500 with `search_text`. `find_files` and `count_files` wait up to
 `wait_seconds` for the names in a library that are not here yet.
 

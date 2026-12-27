@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/text"
@@ -48,6 +50,9 @@ func (a *app) answered(command string, err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, service.ErrDown):
+		if c, err := config.Load(a.places); err == nil && len(c.Accounts) == 0 {
+			return &problem{code: needLogin, text: "nobody is signed in", try: "spoondrive login"}
+		}
 		return wrong("spoondrive up", "the drive is down")
 	case errors.Is(err, drive.ErrSignedOut):
 		return &problem{code: needLogin, text: "signed out", try: "spoondrive login"}
@@ -192,7 +197,8 @@ func (a *app) find(words []string) error {
 func (a *app) ending(got service.Files, most int) {
 	a.missing(got.Gaps)
 	switch {
-	case got.Total == 0 && len(got.Gaps) == 0:
+	case got.Total == 0 && !slices.ContainsFunc(got.Gaps, func(g service.Gap) bool { return g.AsOf.IsZero() }):
+		// Also when the names are old ones, but not when there are none.
 		a.say("Nothing fits.")
 	case got.Total > 0 && got.Offset >= got.Total:
 		a.say("Only %s fit.", count(got.Total))
@@ -291,6 +297,9 @@ func (a *app) marked(text string, words []string) string {
 	return regexp.MustCompile("(?i)"+strings.Join(all, "|")).ReplaceAllStringFunc(text, func(w string) string { return a.paint(copper, w) })
 }
 
+// part is what there is to say of a document that was not read whole.
+const part = "This is not all of the text in the document. It is too long, or a part of it could not be read."
+
 func (a *app) read(words []string) error {
 	path := strings.Join(words, " ")
 	if strings.TrimSpace(path) == "" {
@@ -335,6 +344,9 @@ func (a *app) read(words []string) error {
 			a.say("%s", a.paint(dim, fmt.Sprintf("--- from %s of %s ---", count(p.Offset), count(got.Length))))
 			show(p.Text)
 		}
+		if got.Cut {
+			a.note("%s", part)
+		}
 		if len(got.Passages) == 0 && !a.has("json") {
 			return wrong("spoondrive read "+quoted(path), "nothing in it is about %q", a.flags["about"])
 		}
@@ -343,8 +355,11 @@ func (a *app) read(words []string) error {
 	if got.Text != "" {
 		show(got.Text)
 	}
-	if got.Cut && got.Next == 0 {
-		a.notes = append(a.notes, "This is not all of the text in the document. It is too long, or a part of it could not be read.")
+	switch {
+	case got.Next > 0 && !a.has("json"):
+		a.note("%s of %s bytes. More with --offset %d", count(got.Next), count(got.Length), got.Next)
+	case got.Cut && got.Next == 0:
+		a.note("%s", part)
 	}
 	return nil
 }

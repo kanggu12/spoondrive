@@ -83,6 +83,8 @@ func (c *Server) Search(ctx context.Context, words string, roots, kinds []string
 		}
 		one.Size, _ = strconv.ParseInt(cell["Size"], 10, 64)
 		one.Modified, _ = time.Parse(time.RFC3339, cell["LastModifiedTime"])
+		// As in all other answers.
+		one.Modified = one.Modified.Truncate(time.Second)
 		one.Rank, _ = strconv.ParseFloat(cell["Rank"], 64)
 		found = append(found, one)
 	}

@@ -67,6 +67,10 @@ func (a *app) doctor([]string) error {
 	}
 	again := "spoondrive login"
 	in := slices.ContainsFunc(c.Accounts, func(one config.Account) bool { return !a.server(one.Host).SignedOut() })
+	if up == nil {
+		// The drive knows more: a sign-in can have ended that is still here.
+		in = slices.ContainsFunc(st.Accounts, func(one service.Account) bool { return one.State != service.SignedOut })
+	}
 	switch b, err := signin.Find(""); {
 	case err == nil:
 		add("Browser", true, b.Name, "")

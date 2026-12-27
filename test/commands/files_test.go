@@ -53,7 +53,7 @@ func TestFindAndRead(t *testing.T) {
 	for i := range 120 {
 		p.fake.Put(fmt.Sprintf("%s/Many/%03d.txt", lib, i), fakepoint.File{Data: []byte("x"), Size: 1, Modified: time.Now().AddDate(-2, 0, 0)})
 	}
-	p.want(1, "Try: spoondrive up", "find", "plan")
+	p.want(3, "Try: spoondrive login", "find", "plan")
 	if f := p.json(3, nil, "on", "finance/doc"); f.Kind != "sign-in" {
 		t.Errorf("%+v", f)
 	}
@@ -140,6 +140,13 @@ func TestFindAndRead(t *testing.T) {
 	}
 	p.want(0, "예산은 4억", "read", p.file("Finance/Documents/Quarter 3/Plan.docx"), "--about", "예산")
 	p.want(1, "nothing in it is about", "read", "Finance/Documents/Quarter 3/Plan.docx", "--about", "elephants")
+	p.want(1, "Try: spoondrive find No.docx", "read", "Finance/Documents/Quarter 3/No.docx")
+	p.want(1, `Try: spoondrive find "Plan of today.docx"`, "read", "Plan of today.docx")
+	p.want(1, `Try: spoondrive find -- "-a draft.docx"`, "read", "Finance/Documents/-a draft.docx")
+	p.want(0, "Nothing fits.", "find", "--", "-a draft.docx")
+	if out := p.want(0, "12 of ", "read", "Finance/Documents/Quarter 3/Plan.docx", "-n", "12"); !strings.Contains(out, "More with --offset 12") || strings.Contains(out, "{") {
+		t.Error(out)
+	}
 	p.want(1, "is a folder", "read", "Finance/Documents/Quarter 3")
 	p.want(1, `there is no "Quarter 3/No.docx"`, "read", "Finance/Documents/Quarter 3/No.docx")
 	p.want(1, "the file is damaged", "read", "Finance/Documents/Quarter 3/보고서 최종.pdf")
@@ -284,15 +291,26 @@ func TestFindInTrouble(t *testing.T) {
 			t.Errorf("%v: %v, %q, %q", args, err, out.String(), other.String())
 		}
 	}
+	p.want(0, "Nothing fits.", "find", "elephant")
 	// A folder that is not among old names can be a new one.
 	p.want(0, "signed out. This is how it was", "find", "--in", "finance/documents/Fresh")
 }
 
 func TestFindWithoutNetwork(t *testing.T) {
 	p := newPerson(t)
+	// Before the first sign-in only that helps, and not to start the drive.
+	p.want(3, "nobody is signed in", "find", "budget")
+	p.want(3, "Try: spoondrive login", "read", "Finance/Documents/Notes.txt")
 	p.signIn()
 	p.want(0, "is on", "on", "finance/doc")
+	// It is known that this file is there, and nothing of it is here.
+	p.want(0, "Notes.txt", "find", "--here", "--in", "finance/documents")
 	p.web.Close()
+	began := time.Now()
+	p.want(1, "does not answer", "read", "Finance/Documents/Notes.txt")
+	if took := time.Since(began); took > 15*time.Second {
+		t.Errorf("who asks for a text waits for %v", took)
+	}
 	// No names are here from before, and nobody has to read an address of the program's own.
 	if out := p.want(1, "Try: spoondrive doctor", "find", "budget"); strings.Contains(out, "http") {
 		t.Error(out)

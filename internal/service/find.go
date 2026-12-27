@@ -19,6 +19,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
+	"github.com/kanggu12/spoondrive/internal/system"
 	"github.com/kanggu12/spoondrive/internal/text"
 )
 
@@ -373,7 +374,11 @@ func notThere(t target) error {
 
 // finding is the command that looks for something by the name at the end of its path.
 func finding(p string) string {
-	return "spoondrive find '" + strings.ReplaceAll(path.Base(p), "'", `'\''`) + "'"
+	name := system.Quoted(path.Base(p))
+	if strings.HasPrefix(path.Base(p), "-") {
+		name = "-- " + name
+	}
+	return "spoondrive find " + name
 }
 
 func isFile(t target) error {
@@ -534,22 +539,20 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 		if t.drive == nil {
 			return Files{}, drive.ErrSignedOut
 		}
-		soon, trouble := t.drive.Soon(ctx)
-		defer func() { _ = trouble(nil) }()
-		p, e, err := t.drive.Named(soon, t.path)
+		p, e, err := t.drive.Named(ctx, t.path)
 		if errors.Is(err, drive.ErrNotFound) {
 			return Files{}, notThere(t)
 		}
 		if err != nil {
-			return Files{}, trouble(err)
+			return Files{}, err
 		}
 		if !e.Folder {
 			t.path = p
 			return Files{}, isFile(t)
 		}
-		entries, at, old, err := t.drive.Latest(soon, p)
+		entries, at, old, err := t.drive.Latest(ctx, p)
 		if err != nil {
-			return Files{}, trouble(err)
+			return Files{}, err
 		}
 		if old != nil {
 			gaps = append(gaps, Gap{Library: t.Name, Why: why(old), AsOf: seconds(at)})
@@ -673,10 +676,8 @@ func (s *service) read(ctx context.Context, place, about string, offset, most in
 	case t.drive == nil:
 		return Text{}, drive.ErrSignedOut
 	}
-	ctx, trouble := t.drive.Soon(ctx)
 	p, e, err := t.drive.Named(ctx, t.path)
 	if err == nil && e.Folder {
-		trouble(nil)
 		return Text{}, &Refusal{Text: t.name(p) + " is a folder", Kind: "failed", err: drive.ErrNotFile}
 	}
 	var words string
@@ -684,7 +685,6 @@ func (s *service) read(ctx context.Context, place, about string, offset, most in
 	if err == nil {
 		e, words, more, err = t.drive.Text(ctx, p)
 	}
-	err = trouble(err)
 	switch {
 	case errors.Is(err, drive.ErrNotFound):
 		return Text{}, notThere(t)
