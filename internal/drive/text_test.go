@@ -93,8 +93,15 @@ func TestTextTakesLittle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The copies are written after the reader has its data, and the folder is deleted at the end.
+	t.Cleanup(func() {
+		copies.writing.Lock()
+		//lint:ignore SA2001 It only waits for those who write.
+		copies.writing.Unlock()
+	})
 	read := func(d *Drive) {
 		t.Helper()
+		t.Cleanup(d.Close)
 		e, words, more, err := d.Text(t.Context(), "a/deck.pptx")
 		if err != nil || more || words != "--- Slide 1 ---\nHello 여러분\n" || e.Size < 40<<20 {
 			t.Fatalf("%q %v %v", words, more, err)

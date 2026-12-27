@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"bytes"
 	"container/list"
 	"context"
 	"errors"
@@ -19,6 +20,11 @@ const (
 	blockSize = 2 << 20
 	// ahead is how many blocks are fetched before they are asked for when a file is read in order.
 	ahead = 3
+	// After long blocks in order, a program most likely goes through all of a file. One request then brings
+	// together blocks, and two such are on their way before they are asked for. The server counts requests,
+	// and a file of many GB would otherwise use up what it takes.
+	long     = 8
+	together = 4
 	// idle is how long a part stays in memory after it was used. With many libraries on, each would
 	// otherwise keep its share for days.
 	idle = time.Minute
@@ -153,6 +159,30 @@ func (b *blocks) expect(k blockKey, most int) *block {
 	return b.get(k, false)
 }
 
+// expectMany starts one request for blocks that follow each other, for those of them that nobody has. It takes
+// fewer when there would be more than most that nobody asked for yet.
+func (b *blocks) expectMany(keys []blockKey, most int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	early := b.early()
+	var all []*block
+	for _, k := range keys {
+		if b.byKey[k] != nil {
+			continue
+		}
+		if early+len(all) >= most {
+			break
+		}
+		n := &block{key: k, done: make(chan struct{}), used: time.Now()}
+		b.byKey[k] = b.order.PushFront(n)
+		all = append(all, n)
+	}
+	if len(all) > 0 {
+		b.makeRoom()
+		go b.fetch(all...)
+	}
+}
+
 // letGo takes back that somebody will ask for a block. It stays for as long as any other that was used.
 func (b *Memory) letGo(n *block) {
 	b.mu.Lock()
@@ -211,42 +241,80 @@ func (b *Memory) drop(n *block) {
 	}
 }
 
-// fetch fills a block.
-func (b *blocks) fetch(n *block) {
-	off := n.key.index * blockSize
-	want := min(blockSize, n.key.size-off)
+// room is how much of a file is in the block with this key.
+func (k blockKey) room() int64 { return min(blockSize, k.size-k.index*blockSize) }
+
+// name is what the block is called in the copies.
+func (b *blocks) name(k blockKey) string {
 	// A version without a name cannot be told from the next one, so it is never kept on the disk.
-	name := ""
-	if n.key.etag != "" {
-		name = fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%d\x00%d", b.id, n.key.path, n.key.etag, n.key.size, n.key.mtime, n.key.index)
+	if k.etag == "" {
+		return ""
 	}
-	if data, etag, found := b.copies.Get(name); found && int64(len(data)) == want {
-		n.data, n.etag = data, etag
-		b.activity.got(n.key, want, false)
-		close(n.done)
-		return
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%d\x00%d", b.id, k.path, k.etag, k.size, k.mtime, k.index)
+}
+
+// fetch fills blocks of one file, in their order: from the copies, and the rest with one request for all that
+// follow each other.
+func (b *blocks) fetch(all ...*block) {
+	var some []*block
+	for _, n := range all {
+		if data, etag, found := b.copies.Get(b.name(n.key)); found && int64(len(data)) == n.key.room() {
+			n.data, n.etag = data, etag
+			b.activity.got(n.key, n.key.room(), false)
+			if len(all) > 1 {
+				b.arrived(n)
+			}
+			close(n.done)
+			continue
+		}
+		if len(some) > 0 && some[len(some)-1].key.index+1 != n.key.index {
+			go b.ask(some)
+			some = nil
+		}
+		some = append(some, n)
 	}
-	data, v, err := b.remote.Read(context.Background(), n.key.path, off, want)
+	if len(some) > 0 {
+		b.ask(some)
+	}
+}
+
+// ask fills blocks that follow each other from the server.
+func (b *blocks) ask(some []*block) {
+	first, want := some[0].key, int64(0)
+	for _, n := range some {
+		want += n.key.room()
+	}
+	data, v, err := b.remote.Read(context.Background(), first.path, first.index*blockSize, want)
 	// A size other than the listing's means another version. So does an answer that is too short.
-	if err == nil && (v.Size >= 0 && v.Size != n.key.size || int64(len(data)) != want) {
+	if err == nil && (v.Size >= 0 && v.Size != first.size || int64(len(data)) != want) {
 		err = ErrChanged
 	}
-	n.data, n.etag, n.err = data, v.ETag, err
-	if err != nil {
-		// A failure is not kept: the next read asks again.
-		b.mu.Lock()
-		b.drop(n)
-		b.mu.Unlock()
-	}
-	if err == nil {
+	for _, n := range some {
+		n.etag, n.err = v.ETag, err
+		if err != nil {
+			// A failure is not kept: the next read asks again.
+			b.mu.Lock()
+			b.drop(n)
+			b.mu.Unlock()
+			close(n.done)
+			continue
+		}
+		n.data, data = data[:n.key.room()], data[n.key.room():]
+		if len(some) > 1 {
+			// Each has its own memory, and gives it back alone.
+			n.data = bytes.Clone(n.data)
+		}
 		// Before the reader goes on, so that the status is never behind what a program has.
-		b.activity.got(n.key, want, true)
+		b.activity.got(n.key, n.key.room(), true)
 		b.arrived(n)
+		close(n.done)
 	}
-	close(n.done)
-	if err == nil {
+	if err != nil {
+		return
+	}
+	for _, n := range some {
 		// After the reader has its data: a slow disk then costs nobody any time.
-		b.copies.Put(name, v.ETag, data, func() bool { return !b.closed.Load() })
+		b.copies.Put(b.name(n.key), v.ETag, n.data, func() bool { return !b.closed.Load() })
 	}
 }
 
@@ -263,8 +331,8 @@ type File struct {
 
 	// mu guards last, since a system reads ahead with several threads.
 	mu sync.Mutex
-	// last is the block that was read last, or -1.
-	last int64
+	// last is the block that was read last, or -1, and inRow how many before it were read in order.
+	last, inRow int64
 	// begun is whether anything was read.
 	begun bool
 }
@@ -369,8 +437,28 @@ func (f *File) check(b *block) error {
 func (f *File) readAhead(index, to int64) {
 	f.mu.Lock()
 	inOrder := index == f.last+1 && f.last >= 0
+	switch {
+	case inOrder:
+		f.inRow++
+	case index != f.last && index != f.last-1:
+		// One back is no jump: a system asks with several threads, and they overtake each other.
+		f.inRow = 0
+	}
 	f.last = index
+	through := f.inRow >= long && !f.quiet
 	f.mu.Unlock()
+	if through {
+		// What is left of the four that this one belongs to, and the next two times four.
+		next := (index/together + 1) * together
+		for from, end := index+1, next; from < next+2*together; from, end = end, end+together {
+			var keys []blockKey
+			for i := from; i < end && i*blockSize < f.entry.Size; i++ {
+				keys = append(keys, f.key(i))
+			}
+			f.drive.blocks.expectMany(keys, f.drive.blocks.room)
+		}
+		return
+	}
 	switch {
 	case inOrder && f.quiet:
 		to = max(to, index+1)
