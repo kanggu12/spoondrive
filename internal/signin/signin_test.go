@@ -99,13 +99,14 @@ func TestForgetDeletesOnlyItsOwn(t *testing.T) {
 		t.Skip("deletes folders: scripts/throwaway.sh runs it")
 	}
 	dir := filepath.Join(t.TempDir(), "documents")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	letter := filepath.Join(dir, "letter")
+	if err := errors.Join(os.MkdirAll(dir, 0o700), Forget(dir), os.WriteFile(letter, nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	if err := Forget(dir); err == nil {
 		t.Error("a folder of somebody else was deleted")
 	}
-	if _, err := os.Stat(dir); err != nil {
+	if _, err := os.Stat(letter); err != nil {
 		t.Fatal(err)
 	}
 	if err := mark(dir); err != nil {

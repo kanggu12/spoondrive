@@ -335,7 +335,23 @@ func Forget(profiles string) error {
 	}
 	// Only a folder that was made here is deleted, whatever the path says.
 	if _, err := os.Stat(filepath.Join(profiles, marker)); err != nil {
+		// There is no sign-in in an empty one, whoever made it.
+		if entries, err := os.ReadDir(profiles); err == nil && len(entries) == 0 {
+			return nil
+		}
 		return fmt.Errorf("%s was not made by spoondrive, so it stays", profiles)
+	}
+	entries, err := os.ReadDir(profiles)
+	errs := []error{err}
+	for _, e := range entries {
+		if e.Name() != marker {
+			errs = append(errs, os.RemoveAll(filepath.Join(profiles, e.Name())))
+		}
+	}
+	// The marker goes last. While anything is left, as when a browser still has a file open, it says
+	// that the rest can be deleted another time.
+	if err := errors.Join(errs...); err != nil {
+		return err
 	}
 	return os.RemoveAll(profiles)
 }
