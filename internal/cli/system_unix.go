@@ -39,7 +39,8 @@ func driver() (string, bool, string, string) {
 
 // ready says what the drive still needs before it can start.
 func ready() error {
-	if errors.Is(mount.Driver(), mount.ErrNoHelper) {
+	// Without /dev/fuse too: a small system has neither before the package is there.
+	if mount.Helper() == "" && os.Geteuid() != 0 {
 		return wrong(install("fuse3"), "the drive needs the package fuse3")
 	}
 	return nil
@@ -47,9 +48,13 @@ func ready() error {
 
 // another returns a folder that can be used in the place of one that cannot.
 func another(folder string) string {
+	if i, err := os.Stat(folder); err == nil && !i.IsDir() {
+		// A file has that name.
+		return folder + " Online"
+	}
 	// One inside of it would be a surprise to nobody.
 	to := filepath.Join(folder, "Online")
-	for n := 2; mount.Usable(to) != nil; n++ {
+	for n := 2; errors.Is(mount.Usable(to), mount.ErrFiles); n++ {
 		to = filepath.Join(folder, fmt.Sprintf("Online %d", n))
 	}
 	return to
