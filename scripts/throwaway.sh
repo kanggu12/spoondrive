@@ -38,7 +38,9 @@ tar -c go.mod go.sum | docker run --rm -i --user minji -v spoondrive-go-mod:$hom
 # folders of other people by one right only, and Docker does not give that one by itself.
 more=
 [ ! -e /etc/apparmor.d/fusermount3 ] || more=--cap-add=DAC_READ_SEARCH
-tar -c -T "$files" | docker run --rm -i --user "$user" --network none --memory 6g --pids-limit 4096 \
+# All tests together take up to 9 GB with the race detector. At its limit a container gets less room for what is on
+# its way in connections, and tests of slow servers fail then.
+tar -c -T "$files" | docker run --rm -i --user "$user" --network none --memory 12g --pids-limit 4096 \
   --cap-add SYS_ADMIN $more --device /dev/fuse --security-opt apparmor=unconfined \
   -v spoondrive-go-mod:$home/go/pkg/mod -v spoondrive-go-cache-$user:$home/.cache \
   -e GOPATH=$home/go -e GOCACHE=$home/.cache/go-build -e GOFLAGS=-buildvcs=false -e SPOONDRIVE_THROWAWAY=1 "$image" \
