@@ -93,6 +93,7 @@ $out = Run login http://127.0.0.1:8900; $n = @(Browser).Count; $out += Run logou
 Check 'signing out closes it and deletes what it knew' ($n -eq 1 -and $code -eq 0 -and -not (Browser) -and -not (Test-Path "$env:LOCALAPPDATA\spoondrive\profile")) "$n $out"
 $out = Run login http://127.0.0.1:8900; Check 'sign in again' ($code -eq 0 -and $out -match 'Minji Kim' -and @(Browser).Count -eq 1) $out
 $out = Run on finance/doc; Check 'the library is on again' (Reads) $out
+$size = [IO.DriveInfo]::new('S'); Check 'the drive does not look full' ($size.AvailableFreeSpace -gt 0 -and $size.TotalSize -gt 0) "$($size.AvailableFreeSpace) of $($size.TotalSize)"
 $out = Run renew auto; Check 'renew by itself' ($code -eq 0) $out
 [void](curl.exe -fsS http://127.0.0.1:8900/fake/signout)
 $big = 'S:\Finance\Documents\2026 budget.xlsx'

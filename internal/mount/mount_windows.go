@@ -538,10 +538,12 @@ func (l *letters) Readdir(p string, put func(string, *fuse.Stat_t, int64) bool, 
 }
 
 // Statfs answers how large the drive is. SharePoint does not say. Windows shows a drive of no size as a broken one, so
-// it gets the size that SharePoint gives a site at most, all of it taken: nothing can be written here.
+// it gets the size that SharePoint gives a site at most. How much of that is taken is not known either. With nothing
+// free, Explorer would show the red bar of a full disk.
 func (l *letters) Statfs(_ string, s *fuse.Statfs_t) int {
 	s.Bsize, s.Frsize, s.Namemax = 4096, 4096, 255
 	s.Blocks = (25 << 40) / 4096
+	s.Bfree, s.Bavail = s.Blocks, s.Blocks
 	return 0
 }
 
