@@ -656,11 +656,34 @@ type Files struct {
 	root string
 	// web is the address of its site on the server, already escaped.
 	web string
+	// stuck are the files with a read that failed and is tried again, and why.
+	mu    sync.Mutex
+	stuck map[string]*stuck
+}
+
+// stuck is a file that waits for the server. of is how many reads do.
+type stuck struct {
+	of  int
+	why error
+}
+
+// Trouble says why a read of a file waits for the server to come back or for a sign-in, or nil if none does.
+func (l *Files) Trouble(file string) error {
+	// It asked for a pause, and that has an end.
+	if l.server.Resting() > 0 {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if s := l.stuck[file]; s != nil {
+		return s.why
+	}
+	return nil
 }
 
 // Files returns a library for reading. web is the path of the site that it is in.
 func (c *Server) Files(root, web string) *Files {
-	return &Files{server: c, root: root, web: escape(strings.TrimRight(web, "/"))}
+	return &Files{server: c, root: root, web: escape(strings.TrimRight(web, "/")), stuck: map[string]*stuck{}}
 }
 
 var (
@@ -778,9 +801,38 @@ func hrefPath(href string) string {
 // nobody is signed in, or the network is gone, it waits for a while: a program in the middle of a
 // file then goes on after that, where an error would have ended it.
 func (l *Files) Read(ctx context.Context, file string, off, n int64) ([]byte, drive.Version, error) {
-	helps := 0
+	helps, noted := 0, false
+	// waits notes that this one does not go on, and why.
+	waits := func(why error) {
+		if !noted && why == nil {
+			return
+		}
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		s := l.stuck[file]
+		if s == nil {
+			s = &stuck{}
+			l.stuck[file] = s
+		}
+		switch {
+		case why == nil:
+			if s.of--; s.of == 0 {
+				delete(l.stuck, file)
+			}
+		case noted:
+			s.why = why
+		default:
+			s.of, s.why, noted = s.of+1, why, true
+		}
+	}
+	defer waits(nil)
 	for until := time.Now().Add(Patience); ; {
 		data, v, err := l.read(ctx, file, off, n)
+		if errors.Is(err, drive.ErrSignedOut) {
+			waits(drive.ErrSignedOut)
+		} else if errors.Is(err, drive.ErrOffline) {
+			waits(drive.ErrOffline)
+		}
 		// Not for ever: a server can take a sign-in and still refuse this.
 		if errors.Is(err, drive.ErrSignedOut) && helps < 3 && l.server.helped(ctx) {
 			helps++

@@ -252,6 +252,10 @@ func (s *service) targets(place string) ([]target, error) {
 		return []target{all[slices.IndexFunc(all, func(t target) bool { return t.Library == found[0].Library })]}, nil
 	}
 	r := &Refusal{Text: fmt.Sprintf("nothing that is on is called %q", given), Kind: "failed", Try: "spoondrive status"}
+	if path.Ext(clean) != "" {
+		// Somebody gave the name of a file without the library that it is in.
+		r.Try = finding(clean)
+	}
 	if len(found) > 1 {
 		r.Text = fmt.Sprintf("%d libraries match %q", len(found), given)
 		for _, k := range found[:min(10, len(found))] {
@@ -364,7 +368,12 @@ func why(err error) string {
 const Unfinished = "still reading the names"
 
 func notThere(t target) error {
-	return &Refusal{Text: fmt.Sprintf("there is no %q in %s", t.path, t.Name), Kind: "failed", err: drive.ErrNotFound}
+	return &Refusal{Text: fmt.Sprintf("there is no %q in %s", t.path, t.Name), Kind: "failed", Try: finding(t.path), err: drive.ErrNotFound}
+}
+
+// finding is the command that looks for something by the name at the end of its path.
+func finding(p string) string {
+	return "spoondrive find '" + strings.ReplaceAll(path.Base(p), "'", `'\''`) + "'"
 }
 
 func isFile(t target) error {
@@ -525,20 +534,22 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 		if t.drive == nil {
 			return Files{}, drive.ErrSignedOut
 		}
-		p, e, err := t.drive.Named(ctx, t.path)
+		soon, trouble := t.drive.Soon(ctx)
+		defer func() { _ = trouble(nil) }()
+		p, e, err := t.drive.Named(soon, t.path)
 		if errors.Is(err, drive.ErrNotFound) {
 			return Files{}, notThere(t)
 		}
 		if err != nil {
-			return Files{}, err
+			return Files{}, trouble(err)
 		}
 		if !e.Folder {
 			t.path = p
 			return Files{}, isFile(t)
 		}
-		entries, at, old, err := t.drive.Latest(ctx, p)
+		entries, at, old, err := t.drive.Latest(soon, p)
 		if err != nil {
-			return Files{}, err
+			return Files{}, trouble(err)
 		}
 		if old != nil {
 			gaps = append(gaps, Gap{Library: t.Name, Why: why(old), AsOf: seconds(at)})
@@ -662,8 +673,10 @@ func (s *service) read(ctx context.Context, place, about string, offset, most in
 	case t.drive == nil:
 		return Text{}, drive.ErrSignedOut
 	}
+	ctx, trouble := t.drive.Soon(ctx)
 	p, e, err := t.drive.Named(ctx, t.path)
 	if err == nil && e.Folder {
+		trouble(nil)
 		return Text{}, &Refusal{Text: t.name(p) + " is a folder", Kind: "failed", err: drive.ErrNotFile}
 	}
 	var words string
@@ -671,6 +684,7 @@ func (s *service) read(ctx context.Context, place, about string, offset, most in
 	if err == nil {
 		e, words, more, err = t.drive.Text(ctx, p)
 	}
+	err = trouble(err)
 	switch {
 	case errors.Is(err, drive.ErrNotFound):
 		return Text{}, notThere(t)

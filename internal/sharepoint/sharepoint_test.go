@@ -525,6 +525,34 @@ func TestSmallFilesPassLongOnes(t *testing.T) {
 	}
 }
 
+// TestTroubleIsOfAFile has one file wait for the server, and says so of this one and for as long only.
+func TestTroubleIsOfAFile(t *testing.T) {
+	fake, c, _ := start(t)
+	files := c.Files(docs, "/sites/finance")
+	const one = "2026 budget.xlsx"
+	fake.Break(fakepoint.Faults{Fail: 1000, With: http.StatusBadGateway})
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	var reads sync.WaitGroup
+	for range 2 {
+		reads.Go(func() { _, _, _ = files.Read(ctx, one, 0, 1000) })
+	}
+	for end := time.Now().Add(20 * time.Second); files.Trouble(one) == nil && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := files.Trouble(one); !errors.Is(err, drive.ErrOffline) {
+		t.Errorf("while it waits: %v", err)
+	}
+	if err := files.Trouble("other.txt"); err != nil {
+		t.Errorf("of another: %v", err)
+	}
+	stop()
+	reads.Wait()
+	if err := files.Trouble(one); err != nil {
+		t.Errorf("after it has ended: %v", err)
+	}
+}
+
 // TestFoldersPassLongLists opens a folder and a file while the names in many libraries are being read.
 func TestFoldersPassLongLists(t *testing.T) {
 	fake, c, _ := start(t)

@@ -106,7 +106,7 @@ spoondrive repeats this one request every minute.
 | A pause that the server asks for (429, 503) | all requests to this server wait |
 | A broken connection, or an answer 408, 500, 502 or 504 | the request is repeated, 3 times |
 | A server that sends nothing | the request ends after 60 seconds. A slow connection that still delivers data is not cut off |
-| No network, or signed out | a read waits for up to 2 minutes, counted from when the server was lost, and then fails. Without a network, a folder that was not opened before comes from the [index of names](#names-words-and-search), and without one fails after a few seconds, or after about 10 if the network swallows the requests. When signed out, it waits for [the new sign-in](#when-it-ends) |
+| No network, or signed out | a read waits for up to 2 minutes, counted from when the server was lost, and then fails. Without a network, a folder that was not opened before comes from the [index of names](#names-words-and-search), and without one fails after a few seconds, or after about 10 if the network swallows the requests. When signed out, it waits for [the new sign-in](#when-it-ends). `spoondrive read` and the tool `read_file` answer a question, and wait less: some seconds for the network, and 20 for a sign-in |
 | A signal to a program that waits | the program keeps waiting, unless the signal ends it |
 
 SharePoint sends names with `[`, `]` and non-ASCII letters unescaped, which the standard does not allow. Strict readers

@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -734,6 +735,74 @@ func TestCopiesWithoutANetwork(t *testing.T) {
 		}
 		time.Sleep(time.Hour)
 	})
+}
+
+// troubled is a server that does not answer for a while, and says for which file somebody waits.
+type troubled struct {
+	legible
+	mu    sync.Mutex
+	stuck map[string]error
+	why   error
+	// passing is when it answers again.
+	passing time.Duration
+}
+
+func (r *troubled) set(file string, why error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stuck[file] = why
+}
+
+func (r *troubled) Trouble(file string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.stuck[file]
+}
+
+func (r *troubled) Read(ctx context.Context, p string, off, n int64) ([]byte, Version, error) {
+	r.set(p, r.why)
+	defer r.set(p, nil)
+	time.Sleep(min(r.passing, 2*time.Minute))
+	if r.passing > 2*time.Minute {
+		return nil, Version{}, r.why
+	}
+	data, v, err := r.legible.Read(ctx, p, off, n)
+	return bytes.Repeat([]byte("a"), len(data)), v, err
+}
+
+// TestAskingInTime asks for the words of a file while the server is away, and does not wait as long as a program
+// would.
+func TestAskingInTime(t *testing.T) {
+	for _, c := range []struct {
+		why     error
+		passing time.Duration
+		want    error
+		most    time.Duration
+	}{
+		{ErrOffline, time.Hour, ErrOffline, 6 * time.Second},
+		{ErrSignedOut, time.Hour, ErrSignedOut, 21 * time.Second},
+		// What comes in time is worth the wait.
+		{ErrOffline, 4 * time.Second, nil, 5 * time.Second},
+		{ErrSignedOut, 15 * time.Second, nil, 16 * time.Second},
+		// It is slow, and nothing is wrong with it. The trouble is with another file.
+		{nil, time.Minute, nil, 61 * time.Second},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			w := newTown()
+			w.put("a/file.txt", 5)
+			time.Sleep(time.Minute)
+			d := New(&troubled{legible: legible{w}, why: c.why, passing: c.passing, stuck: map[string]error{"a/other.txt": ErrOffline}}, NewMemory(1<<20), nil, "x")
+			began := time.Now()
+			_, words, _, err := d.Text(t.Context(), "a/file.txt")
+			if !errors.Is(err, c.want) || err == nil && words != "aaaaa" {
+				t.Errorf("%v for %v: %q, %v", c.why, c.passing, words, err)
+			}
+			if took := time.Since(began); took > c.most {
+				t.Errorf("%v for %v: after %v", c.why, c.passing, took)
+			}
+			time.Sleep(3 * time.Minute)
+		})
+	}
 }
 
 // TestALongCensusBehindTheScenes keeps nobody waiting, and begins no second one.
