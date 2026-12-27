@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/fakepoint"
+	"github.com/kanggu12/spoondrive/internal/service"
 )
 
 // browse is a browser as the sign-in needs it, without a screen: it takes questions from its file 3 and
@@ -321,6 +322,34 @@ func TestNobodyKnowsWho(t *testing.T) {
 	if n := told(desk, "notices"); n != "" {
 		t.Errorf("somebody was asked: %s", n)
 	}
+}
+
+// TestSomebodyElseInTheWindow has another person sign in, in the window that the notification opened. That one is signed
+// in then, and sees nothing of the first person.
+func TestSomebodyElseInTheWindow(t *testing.T) {
+	p := newPerson(t)
+	desk := p.desk()
+	p.ended("ask")
+	if _, err := os.Stat(p.file("Design/Assets")); err != nil {
+		t.Error(err)
+	}
+	go func() { _, _ = os.ReadDir(p.file("Finance/Documents/Quarter 3")) }()
+	p.soon("a notification", func() bool { return strings.Contains(told(desk, "notices"), "Sign in to SharePoint again") })
+	p.fake.As("Alex Wilber", "alex@contoso.com")
+	p.fake.Close("/sites/finance", true)
+	put(t, desk+"/press")
+	p.soon("the other person is signed in", func() bool {
+		st := p.status()
+		return len(st.Accounts) == 1 && st.Accounts[0].Email == "alex@contoso.com" && st.Accounts[0].State == service.Good
+	})
+	if names, err := os.ReadDir(p.file("Finance/Documents")); err == nil {
+		t.Errorf("the folder of the first person: %v", names)
+	}
+	if names, err := os.ReadDir(p.file("Design/Assets")); err != nil || len(names) == 0 {
+		t.Errorf("what both may open: %v %v", names, err)
+	}
+	out, _ := p.run("log")
+	t.Logf("%s", out)
 }
 
 // TestDoesNotWaitForTheWindow opens a folder as soon as the new sign-in is there, though the browser takes its time.

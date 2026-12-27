@@ -445,6 +445,25 @@ func (a *app) email(host string) string {
 	return ""
 }
 
+// others says whether somebody else was signed in to a server before. Where nobody knows, it is somebody else: the copies
+// can be fetched again, and what the wrong person has read cannot be taken back.
+func (a *app) others(host string, who sharepoint.Person) bool {
+	c, err := config.Load(a.places)
+	if err != nil {
+		return false
+	}
+	i := slices.IndexFunc(c.Accounts, func(one config.Account) bool { return one.Host == host })
+	if i < 0 {
+		return false
+	}
+	was := c.Accounts[i]
+	if was.Email == "" || who.Email == "" {
+		// Not every account has an address.
+		return who.Name == "" || was.Name != who.Name
+	}
+	return !strings.EqualFold(was.Email, who.Email)
+}
+
 // samePerson keeps a sign-in without a window from changing who is signed in. Nobody would see it.
 func (a *app) samePerson(host string, who sharepoint.Person) error {
 	switch was := a.email(host); {
@@ -458,16 +477,34 @@ func (a *app) samePerson(host string, who sharepoint.Person) error {
 
 // settle keeps a sign-in that works.
 func (a *app) settle(host, cookie string, who sharepoint.Person) error {
-	if a.ended != "" {
+	ended := a.ended
+	save := func(cookie string) error {
+		if a.ended == "" {
+			return a.sessions().Save(host, cookie)
+		}
 		// Whoever signed out or in again meanwhile does not want this one.
-		done, err := a.sessions().Replace(host, a.ended, cookie)
-		if err != nil {
+		done, err := a.sessions().Replace(host, ended, cookie)
+		if err == nil && !done {
+			err = errors.New("somebody signed in or out in the meantime")
+		}
+		ended = cookie
+		return err
+	}
+	if a.others(host, who) {
+		// What the one before could see is not for this one: it goes as with a sign-out, out of the drive too.
+		if err := save(""); err != nil {
 			return err
 		}
-		if !done {
-			return errors.New("somebody signed in or out in the meantime")
+		_, err := a.client.Reload()
+		if errors.Is(err, service.ErrDown) {
+			err = nil
 		}
-	} else if err := a.sessions().Save(host, cookie); err != nil {
+		_, cleared := a.clearCopies()
+		if err := errors.Join(err, cleared, a.unlist(host)); err != nil {
+			return err
+		}
+	}
+	if err := save(cookie); err != nil {
 		return err
 	}
 	if err := a.remember(host, who); err != nil {
@@ -609,10 +646,7 @@ func (a *app) leave(host string) error {
 	if _, err := a.client.Reload(); err != nil && !errors.Is(err, service.ErrDown) {
 		errs = append(errs, err)
 	}
-	errs = append(errs, a.leftOnPurpose(), config.ChangeFound(a.places, func(f *config.Found) {
-		f.Libraries = slices.DeleteFunc(f.Libraries, func(k config.Known) bool { return k.Host == host })
-		f.Asked = slices.DeleteFunc(f.Asked, func(one string) bool { return one == host })
-	}))
+	errs = append(errs, a.leftOnPurpose(), a.unlist(host))
 	// Nothing on a copy says which server it came from, so all of them go.
 	had, err := a.clearCopies()
 	if err := errors.Join(append(errs, err)...); err != nil {
@@ -621,6 +655,14 @@ func (a *app) leave(host string) error {
 	a.answer = gone{Hosts: []string{host}, Bytes: had}
 	a.say("Signed out of %s.", bare(host))
 	return nil
+}
+
+// unlist forgets which libraries a server has. The list names all sites that one person can open.
+func (a *app) unlist(host string) error {
+	return config.ChangeFound(a.places, func(f *config.Found) {
+		f.Libraries = slices.DeleteFunc(f.Libraries, func(k config.Known) bool { return k.Host == host })
+		f.Asked = slices.DeleteFunc(f.Asked, func(one string) bool { return one == host })
+	})
 }
 
 func (a *app) sessions() *sharepoint.Sessions {

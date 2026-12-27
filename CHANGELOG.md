@@ -22,6 +22,7 @@ SharePoint on a drive letter: spoondrive runs on Windows, with the same sign-in,
 
 - The lists of the folders that you saw stay on the disk, on Linux as well. They open at once after a restart, and also
   without a network.
+- Whoever signs in with another account starts without the copies and the folders of the one before.
 
 ## [0.4.0] - 2026-12-27
 

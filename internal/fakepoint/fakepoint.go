@@ -64,6 +64,8 @@ type Server struct {
 	refused int
 	// given counts the sign-ins, so that no two have the same value.
 	given int
+	// name and email are those of the person.
+	name, email string
 	// busy and most count the requests that run at the same time.
 	busy, most int
 }
@@ -77,7 +79,7 @@ const (
 // New makes a server without anything on it.
 func New() *Server {
 	return &Server{files: map[string]*File{}, sites: map[string]string{}, libs: map[string]string{},
-		closed: map[string]bool{}, valid: map[string]bool{}, counts: map[string]int{}}
+		closed: map[string]bool{}, valid: map[string]bool{}, counts: map[string]int{}, name: Person, email: Email}
 }
 
 // Sample puts something on the server to look at.
@@ -156,6 +158,13 @@ func (s *Server) SignIn() string {
 	v := fmt.Sprintf("77u/fake%d", s.given)
 	s.valid[v] = true
 	return v
+}
+
+// As makes every sign-in one of somebody else.
+func (s *Server) As(name, email string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.name, s.email = name, email
 }
 
 // Allow makes a sign-in work again, given as the header Cookie.
@@ -371,7 +380,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, p string) {
 	defer s.mu.Unlock()
 	switch q {
 	case "web/currentuser":
-		answer(map[string]any{"Title": Person, "Email": Email, "LoginName": "i:0#.f|membership|" + Email})
+		answer(map[string]any{"Title": s.name, "Email": s.email, "LoginName": "i:0#.f|membership|" + s.email})
 	case "web":
 		answer(map[string]any{"Title": s.sites[web]})
 	case "web/lists":

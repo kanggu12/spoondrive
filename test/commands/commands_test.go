@@ -704,6 +704,79 @@ func TestTwoCompanies(t *testing.T) {
 	}
 }
 
+// TestSomebodyElse has another person sign in to the same server. What the first one had read is not for the second one,
+// neither on the disk nor in the drive that is up.
+func TestSomebodyElse(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	notes := p.file("Finance/Documents/Notes.txt")
+	if _, err := os.ReadFile(notes); err != nil {
+		t.Fatal(err)
+	}
+	copies := p.home + "/.cache/spoondrive/copies"
+	kept := func() []string { all, _ := filepath.Glob(copies + "/*/*"); return all }
+	p.soon("the copies", func() bool { return len(kept()) == 2 })
+	// The same one signs in again, and everything stays.
+	p.signIn()
+	if len(kept()) != 2 {
+		t.Errorf("after the same person: %q", kept())
+	}
+	p.fake.As("Alex Wilber", "alex@contoso.com")
+	p.fake.Close("/sites/finance", true)
+	c := p.command("login", p.host, "--stdin")
+	c.Stdin = strings.NewReader("FedAuth=" + p.fake.SignIn())
+	if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), "alex@contoso.com") {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if len(kept()) != 0 {
+		t.Errorf("of the first person: %q", kept())
+	}
+	if _, err := os.ReadFile(notes); err == nil {
+		t.Error("the second person reads what only the first one may")
+	}
+	if st := p.status(); len(st.Accounts) != 1 || st.Accounts[0].Email != "alex@contoso.com" || st.Accounts[0].State != service.Good {
+		t.Errorf("%+v", st.Accounts)
+	}
+	if out, _ := p.run("ls"); strings.Contains(out, "Finance/Documents") {
+		t.Errorf("the list is that of the first person:\n%s", out)
+	}
+}
+
+// TestSomebodyUnknown has a person sign in who may open nothing that would say who it is.
+func TestSomebodyUnknown(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	notes := p.file("Finance/Documents/Notes.txt")
+	if _, err := os.ReadFile(notes); err != nil {
+		t.Fatal(err)
+	}
+	p.fake.As("Alex Wilber", "alex@contoso.com")
+	p.fake.Close("/", true)
+	p.fake.Close("/sites/finance", true)
+	c := p.command("login", p.host, "--stdin")
+	c.Stdin = strings.NewReader("FedAuth=" + p.fake.SignIn())
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if data, err := os.ReadFile(notes); err == nil {
+		t.Errorf("the second person reads %q", data)
+	}
+}
+
+// TestFolderIsAFile has a file with the name of the folder.
+func TestFolderIsAFile(t *testing.T) {
+	p := newPerson(t)
+	if err := os.WriteFile(p.home+"/SharePoint", []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := p.run("doctor")
+	if !strings.Contains(out, "spoondrive folder "+strconv.Quote(p.home+"/SharePoint Online")) {
+		t.Errorf("%s", out)
+	}
+}
+
 // TestTwoShells has one with folders of its own in the environment, and one without them.
 func TestTwoShells(t *testing.T) {
 	p := newPerson(t)
