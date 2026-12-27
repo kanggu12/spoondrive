@@ -8,7 +8,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/config"
@@ -18,6 +17,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
 	"github.com/kanggu12/spoondrive/internal/signin"
+	"github.com/kanggu12/spoondrive/internal/system"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
 
@@ -375,7 +375,7 @@ func (a *app) onlyWindow(again string) (leave func(), waited bool, err error) {
 		return nil, false, err
 	}
 	for began := time.Now(); ; waited = true {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := system.TryLock(f, false)
 		if err == nil {
 			_ = f.Truncate(0)
 			if a.hidden {
@@ -396,7 +396,7 @@ func (a *app) onlyWindow(again string) (leave func(), waited bool, err error) {
 			// goes by itself.
 			most = signInTime
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) || time.Since(began) > most || a.ctx.Err() != nil {
+		if !errors.Is(err, system.ErrLocked) || time.Since(began) > most || a.ctx.Err() != nil {
 			f.Close()
 			return nil, false, wrong(again, "a sign-in window is open already. Go on in that one, or close it")
 		}

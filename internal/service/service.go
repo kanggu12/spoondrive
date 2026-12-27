@@ -22,13 +22,12 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/mount"
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
+	"github.com/kanggu12/spoondrive/internal/system"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
 
@@ -112,8 +111,8 @@ func Run(ctx context.Context, p place.Places, o Options) error {
 		return err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		if errors.Is(err, syscall.EWOULDBLOCK) {
+	if err := system.TryLock(lock, false); err != nil {
+		if errors.Is(err, system.ErrLocked) {
 			return ErrRunning
 		}
 		return err
@@ -148,7 +147,7 @@ func Gone(p place.Places) bool {
 	}
 	// The lock goes again with the file.
 	defer lock.Close()
-	return !errors.Is(syscall.Flock(int(lock.Fd()), syscall.LOCK_SH|syscall.LOCK_NB), syscall.EWOULDBLOCK)
+	return !errors.Is(system.TryLock(lock, true), system.ErrLocked)
 }
 
 func writeAt(f *os.File, text string) error {
@@ -626,14 +625,14 @@ func (c *Client) ask(method, path string, into any) error {
 	resp, err := c.http.Do(req)
 	if err != nil {
 		// The last is a path that is too long for the system, and no service can be there.
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EINVAL) {
+		if system.Nobody(err) {
 			return ErrDown
 		}
 		var slow net.Error
 		if errors.As(err, &slow) && slow.Timeout() {
 			return ErrSilent
 		}
-		if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+		if errors.Is(err, io.EOF) || system.Left(err) {
 			return errLeft
 		}
 		return err
@@ -710,11 +709,8 @@ func (c *Client) Kill(folder string) error {
 	if err != nil {
 		return err
 	}
-	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+	if err := system.Kill(pid); err != nil {
 		return err
-	}
-	for end := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil && time.Now().Before(end); {
-		time.Sleep(20 * time.Millisecond)
 	}
 	_, err = mount.Clean(folder)
 	return err
@@ -728,22 +724,14 @@ func (c *Client) process() (int, error) {
 		return 0, err
 	}
 	defer conn.Close()
-	raw, err := conn.(*net.UnixConn).SyscallConn()
+	who, err := system.Peer(conn.(*net.UnixConn))
 	if err != nil {
 		return 0, err
 	}
-	var who *unix.Ucred
-	var asked error
-	if err := raw.Control(func(fd uintptr) { who, asked = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) }); err != nil {
-		return 0, err
-	}
-	if asked != nil {
-		return 0, asked
-	}
 	// 0 is a process that cannot be seen from here, such as one in a container. As a number for a
 	// signal it would mean the caller and all beside it.
-	if who.Pid <= 0 {
+	if who <= 0 {
 		return 0, errors.New("the drive runs in another container and does not answer")
 	}
-	return int(who.Pid), nil
+	return who, nil
 }

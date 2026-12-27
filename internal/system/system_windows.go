@@ -1,0 +1,112 @@
+package system
+
+import (
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// far is where in a file the lock is, in units of 4 GB. Windows lets nobody read what is locked, and what the file has
+// to say is at its beginning.
+const far = 1
+
+func lock(f *os.File, how uint32) error {
+	return windows.LockFileEx(windows.Handle(f.Fd()), how, 0, 1, 0, &windows.Overlapped{OffsetHigh: far})
+}
+
+// Lock waits for the lock on an open file. It goes with the file, however the process ends.
+func Lock(f *os.File) error { return lock(f, windows.LOCKFILE_EXCLUSIVE_LOCK) }
+
+// TryLock takes the lock on an open file, or returns ErrLocked. A shared one keeps out only those that are not.
+func TryLock(f *os.File, shared bool) error {
+	how := uint32(windows.LOCKFILE_FAIL_IMMEDIATELY)
+	if !shared {
+		how |= windows.LOCKFILE_EXCLUSIVE_LOCK
+	}
+	err := lock(f, how)
+	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) || errors.Is(err, windows.ERROR_IO_PENDING) {
+		return ErrLocked
+	}
+	return err
+}
+
+// Replace puts a file in the place of another one, in one step. Windows refuses that while somebody reads the old one,
+// and that never takes long.
+func Replace(from, to string) (err error) {
+	for until := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		err = os.Rename(from, to)
+		if err == nil || time.Now().After(until) ||
+			!errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			return err
+		}
+	}
+}
+
+// Apart keeps the Ctrl-C of a terminal from a program that is about to start, and gives it no window of a terminal.
+func Apart(c *exec.Cmd) {
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW}
+}
+
+// Outlive has a program that is about to start go on when the terminal is closed.
+func Outlive(c *exec.Cmd) { Apart(c) }
+
+// Stop ends a program. Windows has no way to ask one without a window.
+func Stop(p *os.Process) { _ = p.Kill() }
+
+// Interrupt does nothing. A program that has to end in order sees the end of its input.
+func Interrupt(*os.Process) {}
+
+// Kill ends a process and waits until it is gone.
+func Kill(pid int) error {
+	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, uint32(pid))
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		// There is none of this number any more.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(h)
+	if err := windows.TerminateProcess(h, 1); err != nil && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return err
+	}
+	_, err = windows.WaitForSingleObject(h, 5000)
+	return err
+}
+
+// peerPID is SIO_AF_UNIX_GETPEERPID.
+const peerPID = 0x58000100
+
+// Peer returns the number of the process at the other end of a socket. The system knows it, also when that process
+// does nothing any more.
+func Peer(c *net.UnixConn) (int, error) {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	var pid, n uint32
+	var asked error
+	if err := raw.Control(func(fd uintptr) {
+		asked = windows.WSAIoctl(windows.Handle(fd), peerPID, nil, 0, (*byte)(unsafe.Pointer(&pid)), 4, &n, nil, 0)
+	}); err != nil {
+		return 0, err
+	}
+	return int(pid), asked
+}
+
+// Nobody says whether an error of a connection means that nobody listens there.
+func Nobody(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, windows.WSAECONNREFUSED) || errors.Is(err, windows.WSAEINVAL) ||
+		errors.Is(err, windows.WSAENETUNREACH)
+}
+
+// Left says whether an error of a connection means that the other end went away.
+func Left(err error) bool {
+	return errors.Is(err, windows.WSAECONNRESET) || errors.Is(err, windows.WSAECONNABORTED)
+}

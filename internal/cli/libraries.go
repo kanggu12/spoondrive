@@ -281,7 +281,7 @@ func (a *app) on(words []string) error {
 		return err
 	}
 	// The first time, this is the last step.
-	if a.live && len(c.On) == len(want) && (signin.OnWSL() || screen()) {
+	if a.live && len(c.On) == len(want) && (signin.OnWindows() || screen()) {
 		a.next("spoondrive open")
 	}
 	return nil
@@ -344,27 +344,16 @@ func (a *app) put(want []config.Library, only bool) (config.Config, error) {
 	})
 }
 
-// screen says whether this computer can show windows.
-func screen() bool { return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "" }
-
 // possible finds what is most often in the way of the drive before it starts, and says what helps.
 func (a *app) possible() error {
 	c, err := config.Load(a.places)
 	if err != nil {
 		return err
 	}
-	if err := mount.Usable(c.Folder); errors.Is(err, mount.ErrFiles) {
-		// One inside of it would be a surprise to nobody.
-		to := filepath.Join(c.Folder, "Online")
-		for n := 2; mount.Usable(to) != nil; n++ {
-			to = filepath.Join(c.Folder, fmt.Sprintf("Online %d", n))
-		}
-		return wrong("spoondrive folder "+quoted(to), "%s has files in it, and the libraries need an empty folder", a.places.Short(c.Folder))
+	if err := ready(); err != nil {
+		return err
 	}
-	if fusermount() == "" && os.Geteuid() != 0 {
-		return wrong(install("fuse3"), "the drive needs the package fuse3")
-	}
-	return nil
+	return a.vacant(c.Folder)
 }
 
 // start brings the drive up.
@@ -611,13 +600,13 @@ func (a *app) open(words []string) error {
 	} else if err != nil {
 		return err
 	}
-	if signin.OnWSL() {
+	if signin.OnWindows() {
 		// The Explorer of Windows wants the path as Windows sees it, and always ends with 1.
-		at, err := exec.Command("wslpath", "-w", folder).Output()
+		at, err := signin.ToWindows(folder)
 		if err != nil {
 			return err
 		}
-		x := exec.Command("/mnt/c/Windows/explorer.exe", strings.TrimSpace(string(at)))
+		x := exec.Command(signin.InWindows(`C:\Windows\explorer.exe`), at)
 		if err := a.launch(x); err != nil && x.ProcessState == nil {
 			return err
 		}
@@ -671,15 +660,7 @@ func (a *app) folder(words []string) error {
 	if len(words) > 1 || strings.TrimSpace(words[0]) == "" {
 		return &problem{code: misused, text: "folder takes one path", try: "spoondrive help folder"}
 	}
-	// The shell leaves a ~ in quotes as it is.
-	if below, home := strings.CutPrefix(words[0], "~/"); home {
-		words[0] = filepath.Join(a.places.Home, below)
-	}
-	if a.alone && !filepath.IsAbs(words[0]) {
-		// Nobody knows which folder a program means that is asked from somewhere else.
-		return &problem{code: misused, text: "the path has to begin with / or ~/"}
-	}
-	to, err := filepath.Abs(words[0])
+	to, err := a.typedFolder(words[0])
 	if err != nil {
 		return err
 	}
@@ -690,7 +671,7 @@ func (a *app) folder(words []string) error {
 	}
 	if err := mount.Usable(to); err != nil {
 		if errors.Is(err, mount.ErrFiles) {
-			return wrong("spoondrive folder "+quoted(path.Join(to, "Online")), "%s has files in it, and the libraries need an empty folder", a.places.Short(to))
+			return wrong("spoondrive folder "+quoted(filepath.Join(to, "Online")), "%s has files in it, and the libraries need an empty folder", a.places.Short(to))
 		}
 		return wrong("spoondrive help folder", "the libraries cannot be in %s: %s", a.places.Short(to), because(err))
 	}
@@ -709,8 +690,7 @@ func (a *app) folder(words []string) error {
 			return wrong("spoondrive doctor", "the drive did not start again: %v", err)
 		}
 	}
-	// The old folder was made here and is empty now. With anything in it, this does nothing.
-	_ = os.Remove(c.Folder)
+	leave(c.Folder)
 	a.answer = where{to}
 	a.say("The folder is now %s", a.places.Short(to))
 	if !up && len(c.On) > 0 {

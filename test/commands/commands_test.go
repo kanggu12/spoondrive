@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package commands runs the program as a person does, against a fake SharePoint. It mounts folders,
 // deletes copies and kills services, so it runs only where nothing else can be hit:
 //

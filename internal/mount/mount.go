@@ -21,6 +21,34 @@ import (
 // kind is the type under which the system lists the drive. It also tells our mounts from others.
 const kind = "fuse.spoondrive"
 
+// Driver finds out whether the system can show a drive to this person, and what is missing otherwise.
+func Driver() error {
+	if _, err := os.Stat("/dev/fuse"); err != nil {
+		return ErrNoFuse
+	}
+	if Helper() == "" && os.Geteuid() != 0 {
+		return ErrNoHelper
+	}
+	return nil
+}
+
+var (
+	// ErrNoFuse means that the kernel does not offer what every drive like this one needs.
+	ErrNoFuse = errors.New("this system has no /dev/fuse")
+	// ErrNoHelper means that the program is missing that mounts for people who are not root.
+	ErrNoHelper = errors.New("fusermount3 is missing")
+)
+
+// Helper returns the program that mounts for people who are not root.
+func Helper() string {
+	for _, name := range []string{"fusermount3", "fusermount"} {
+		if _, err := exec.LookPath(name); err == nil {
+			return name
+		}
+	}
+	return ""
+}
+
 // Mount is the folder while it is on the system.
 type Mount struct {
 	folder string
@@ -166,9 +194,6 @@ func Prepare(folder string) error {
 	return os.MkdirAll(real(folder), 0o755)
 }
 
-// ErrTaken means that a drive that works is on the folder, and that it is not ours.
-var ErrTaken = errors.New("another drive of spoondrive is on this folder")
-
 // alive says whether somebody answers for the folder. The question is one that the kernel hands on
 // each time, where it would answer others by itself for a while.
 func alive(folder string) bool {
@@ -225,9 +250,6 @@ func real(folder string) string {
 	}
 	return folder
 }
-
-// ErrFiles means that a folder has something in it that the drive would hide.
-var ErrFiles = errors.New("the folder has files in it")
 
 // Usable finds out whether a folder can be used: it is not there yet, or empty, or ours already.
 func Usable(folder string) error {

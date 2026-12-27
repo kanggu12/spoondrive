@@ -48,7 +48,7 @@ func lettered(t *testing.T) (*Mount, *fakepoint.Server) {
 		t.Fatal("no letter is free")
 	}
 	began := time.Now()
-	m, err := New(free[len(free)-1], func(library, file string, err error) { t.Logf("%s: %s: %v", library, file, err) })
+	m, err := New(free[len(free)-1], false, func(library, file string, err error) { t.Logf("%s: %s: %v", library, file, err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestManyAtOnce(t *testing.T) {
 func TestTheLetter(t *testing.T) {
 	m, _ := lettered(t)
 	letter := m.letter
-	if _, err := New(letter, nil); !errors.Is(err, ErrLetter) {
+	if _, err := New(letter, false, nil); !errors.Is(err, ErrLetter) {
 		t.Errorf("a letter that is taken: %v", err)
 	}
 	if err := m.Close(false); err != nil {
@@ -199,7 +199,7 @@ func TestTheLetter(t *testing.T) {
 	if !slices.Contains(Free(), letter) {
 		t.Error("the letter is still there")
 	}
-	again, err := New(letter, nil)
+	again, err := New(letter, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,13 @@ func TestInUse(t *testing.T) {
 	if err := m.Close(false); !errors.Is(err, ErrBusy) {
 		t.Fatalf("with an open file: %v", err)
 	}
-	fake.Break(fakepoint.Faults{Slow: time.Minute})
+	if who := Users(m.Folder()); len(who) != 1 || !strings.HasPrefix(who[0], "mount.test (") {
+		t.Errorf("it is used by %q", who)
+	}
+	if on, other := On(m.Folder()), On(`C:\`); on != kind || other != "NTFS" || Usable(`C:\`) == nil || Usable(m.Folder()) != nil {
+		t.Errorf("%q %q", on, other)
+	}
+	fake.Break(fakepoint.Faults{Slow: 10 * time.Second})
 	read := make(chan error, 1)
 	go func() { _, err := f.ReadAt(make([]byte, 1000), 1<<30); read <- err }()
 	time.Sleep(500 * time.Millisecond)
@@ -313,7 +319,7 @@ func TestKilled(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Logf("%s was gone after %s", letter, time.Since(began).Round(time.Millisecond))
-	m, err := New(letter, nil)
+	m, err := New(letter, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

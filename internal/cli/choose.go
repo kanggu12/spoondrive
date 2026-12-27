@@ -3,8 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,7 +19,7 @@ const newest = 10
 // where they left off, so it can be stopped and started again at any point.
 func (a *app) welcome(c config.Config) error {
 	where := "in a browser window"
-	if !signin.OnWSL() && !screen() {
+	if !signin.OnWindows() && !screen() {
 		where = "with a browser on another computer"
 	}
 	a.banner()
@@ -36,29 +34,6 @@ func (a *app) welcome(c config.Config) error {
 	}
 	a.say("")
 	return a.login(nil)
-}
-
-// prepare sees to what the drive needs before anybody signs in for nothing.
-func (a *app) prepare() error {
-	if !a.asks() || a.abroad() || fusermount() != "" || os.Geteuid() == 0 {
-		return nil
-	}
-	how := install("fuse3")
-	missing := wrong(how, "the drive needs the package fuse3")
-	if _, err := exec.LookPath("sudo"); err != nil || !strings.HasPrefix(how, "sudo ") {
-		return missing
-	}
-	a.say("The drive needs one more package:\n\n  %s\n", a.paint(copper, how))
-	if !a.agree("Install it now?", true) {
-		return missing
-	}
-	c := exec.CommandContext(a.ctx, "sh", "-c", how)
-	c.Stdin, c.Stdout, c.Stderr = a.stdin, a.out, a.err
-	if err := c.Run(); err != nil || fusermount() == "" {
-		return missing
-	}
-	a.say("")
-	return nil
 }
 
 // choose lets somebody pick libraries until they have what they want: by their number in a list, by a
@@ -95,7 +70,7 @@ func (a *app) choose(all []config.Known) error {
 			switch {
 			case len(c.On) == 0:
 				a.next("spoondrive")
-			case !ok || !signin.OnWSL() && !screen():
+			case !ok || !signin.OnWindows() && !screen():
 			case first && a.agree("\nOpen the folder now?", true):
 				err := a.open(nil)
 				var p *problem

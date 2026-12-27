@@ -19,8 +19,9 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // Window is a browser window that this process opened.
@@ -135,7 +136,7 @@ func openHere(ctx context.Context, b Browser, profiles string, hidden bool) (*Wi
 	c := exec.Command(b.Path, append(append(flags(profile, hidden), extra()...), nothing)...)
 	c.ExtraFiles = []*os.File{theirIn, theirOut}
 	// Ctrl-C in the terminal reaches this process alone, which then closes the window in order.
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	system.Apart(c)
 	said := &tail{}
 	c.Stderr = said
 	// A helper of the browser can hold on to this output after the browser is gone.
@@ -165,7 +166,7 @@ func run(within context.Context, c *exec.Cmd, to io.WriteCloser, from io.Reader,
 	if err := w.ask(ctx, "Browser.getVersion", nil, nil); err != nil {
 		if said.has(barred) {
 			// It does not hear that it should close.
-			_ = c.Process.Signal(syscall.SIGTERM)
+			system.Stop(c.Process)
 			w.Close()
 			return nil, ErrBarred
 		}

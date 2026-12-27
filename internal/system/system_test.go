@@ -1,0 +1,114 @@
+package system
+
+import (
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func open(t *testing.T, path string) *os.File {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+// TestLocks has two want the same lock.
+func TestLocks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lock")
+	one, two := open(t, path), open(t, path)
+	if err := TryLock(one, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, shared := range []bool{true, false} {
+		if err := TryLock(two, shared); !errors.Is(err, ErrLocked) {
+			t.Errorf("shared %v: %v", shared, err)
+		}
+	}
+	// What stands in the file can be read all the same.
+	if _, err := one.WriteString("socket"); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "socket" {
+		t.Errorf("%q %v", data, err)
+	}
+	began := time.Now()
+	time.AfterFunc(300*time.Millisecond, func() { one.Close() })
+	if err := Lock(two); err != nil || time.Since(began) < 250*time.Millisecond {
+		t.Errorf("%v after %s", err, time.Since(began))
+	}
+}
+
+// TestReplace replaces a file while somebody reads it.
+func TestReplace(t *testing.T) {
+	dir := t.TempDir()
+	from, to := filepath.Join(dir, "new"), filepath.Join(dir, "file")
+	if err := errors.Join(os.WriteFile(from, []byte("new"), 0o600), os.WriteFile(to, []byte("old"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	f := open(t, to)
+	time.AfterFunc(300*time.Millisecond, func() { f.Close() })
+	if err := Replace(from, to); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(to); err != nil || string(data) != "new" {
+		t.Errorf("%q %v", data, err)
+	}
+}
+
+// TestProcesses finds a process by its socket, and ends another one.
+func TestProcesses(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_WAIT") != "" {
+		time.Sleep(time.Minute)
+	}
+	// A path of a socket may have about a hundred letters.
+	dir, err := os.MkdirTemp("", "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	at := filepath.Join(dir, "socket")
+	if _, err := net.Dial("unix", at); !Nobody(err) {
+		t.Errorf("without a socket: %v", err)
+	}
+	l, err := net.Listen("unix", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := net.Dial("unix", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pid, err := Peer(c.(*net.UnixConn)); err != nil || pid != os.Getpid() {
+		t.Errorf("%d %v, and this is %d", pid, err, os.Getpid())
+	}
+	c.Close()
+	l.Close()
+
+	p := exec.Command(os.Args[0], "-test.run=^TestProcesses$")
+	p.Env = append(os.Environ(), "SPOONDRIVE_WAIT=1")
+	Apart(p)
+	if err := p.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- p.Wait() }()
+	if err := Kill(p.Process.Pid); err != nil {
+		t.Error(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Error("it still runs")
+	}
+	if err := Kill(p.Process.Pid); err != nil {
+		t.Errorf("one that is gone: %v", err)
+	}
+}

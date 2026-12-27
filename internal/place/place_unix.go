@@ -46,8 +46,5 @@ func Runtime() string {
 	return ""
 }
 
-// hold waits for the lock on an open file. Closing the file gives it back.
-func hold(f *os.File) error { return syscall.Flock(int(f.Fd()), syscall.LOCK_EX) }
-
-// replace puts a file in the place of another one, in one step.
-func replace(from, to string) error { return os.Rename(from, to) }
+// Folder is where the libraries are until somebody wants them elsewhere.
+func (p Places) Folder() string { return filepath.Join(p.Home, "SharePoint") }

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // Places are the folders and files of one person.
@@ -112,7 +114,7 @@ func Locked(path string, f func() error) error {
 	}
 	// Closing the file gives the lock back.
 	defer lock.Close()
-	if err := hold(lock); err != nil {
+	if err := system.Lock(lock); err != nil {
 		return err
 	}
 	return f()
@@ -144,5 +146,5 @@ func Write(path string, data []byte) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return replace(f.Name(), path)
+	return system.Replace(f.Name(), path)
 }

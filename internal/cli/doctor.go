@@ -3,12 +3,8 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
-	"syscall"
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/config"
@@ -16,6 +12,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/mount"
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/signin"
+	"github.com/kanggu12/spoondrive/internal/system"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
 
@@ -54,25 +51,17 @@ func (a *app) doctor([]string) error {
 		add("Settings", false, damaged.Error(), "spoondrive login")
 	}
 	// What the system has to have.
-	if _, err := os.Stat("/dev/fuse"); err != nil {
-		add("FUSE", false, "this system has no /dev/fuse", "sudo modprobe fuse")
-	} else if helper := fusermount(); helper == "" && os.Geteuid() != 0 {
-		add("FUSE", false, "fusermount3 is missing", install("fuse3"))
-	} else if helper == "" {
-		add("FUSE", true, "/dev/fuse, and root needs no more", "")
-	} else {
-		add("FUSE", true, "/dev/fuse and "+helper, "")
-	}
+	add(driver())
 	if err := mount.Usable(c.Folder); err != nil {
-		add("Folder", false, oneLine(err), "spoondrive folder "+quoted(filepath.Join(c.Folder, "Online")))
+		add("Folder", false, oneLine(err), "spoondrive folder "+quoted(another(c.Folder)))
 	} else {
 		add("Folder", true, a.places.Short(c.Folder), "")
 	}
 	st, up := a.client.Status()
 	if up == nil && st.Foreground {
 		add("Start", true, "the drive is up for as long as spoondrive run is", "")
-	} else if service.Systemd() {
-		add("Start", true, "systemd keeps the drive up", "")
+	} else if by := service.Kept(); by != "" {
+		add("Start", true, by, "")
 	} else {
 		add("Start", true, "no systemd here. Run spoondrive up after each restart", "")
 	}
@@ -155,35 +144,6 @@ func half(n int64) string {
 	return fmt.Sprintf("%dM", max(1, n>>21))
 }
 
-// fusermount returns the helper that mounts for people who are not root.
-func fusermount() string {
-	for _, name := range []string{"fusermount3", "fusermount"} {
-		if _, err := exec.LookPath(name); err == nil {
-			return name
-		}
-	}
-	return ""
-}
-
-// install is the command that installs a package here.
-func install(pkg string) string {
-	for _, m := range [][2]string{{"apt-get", "apt-get install"}, {"dnf", "dnf install"}, {"zypper", "zypper install"}, {"pacman", "pacman -S"}, {"apk", "apk add"}} {
-		if _, err := exec.LookPath(m[0]); err == nil {
-			return "sudo " + m[1] + " " + pkg
-		}
-	}
-	return "install the package " + pkg
-}
-
-// installBrowser is the command that installs a browser for the sign-in.
-func installBrowser() string {
-	// Ubuntu has it as a snap alone.
-	if data, _ := os.ReadFile("/etc/os-release"); strings.Contains(string(data), "\nID=ubuntu") || strings.HasPrefix(string(data), "ID=ubuntu") {
-		return "sudo snap install chromium"
-	}
-	return install("chromium")
-}
-
 // copied is how many bytes the copies have.
 func (a *app) copied(c config.Config) int64 {
 	copies, err := drive.OpenCopies(a.places.Copies, 1<<62)
@@ -197,15 +157,14 @@ func (a *app) copied(c config.Config) int64 {
 // space is how many bytes are free where a folder is, or will be.
 func space(folder string) (int64, error) {
 	for {
-		var s syscall.Statfs_t
-		err := syscall.Statfs(folder, &s)
+		free, err := system.Space(folder)
 		if err == nil {
-			return int64(s.Bavail) * int64(s.Bsize), nil
+			return free, nil
 		}
-		at := strings.LastIndexByte(folder, '/')
-		if at <= 0 {
+		above := filepath.Dir(folder)
+		if above == folder {
 			return 0, err
 		}
-		folder = folder[:at]
+		folder = above
 	}
 }

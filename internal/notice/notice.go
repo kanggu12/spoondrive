@@ -13,10 +13,10 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/signin"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // Notice is what a notification says.
@@ -33,7 +33,7 @@ var ErrNowhere = errors.New("there is no desktop to show a notification on")
 
 // Show shows a notification until ctx ends or somebody reacts, and says whether that was a press.
 func Show(ctx context.Context, n Notice) (bool, error) {
-	if signin.OnWSL() {
+	if signin.OnWindows() {
 		return onWindows(ctx, n)
 	}
 	return onLinux(ctx, n)
@@ -93,7 +93,7 @@ func onWindows(ctx context.Context, n Notice) (bool, error) {
 func heard(ctx context.Context, c *exec.Cmd) (string, error) {
 	var out, said bytes.Buffer
 	c.Stdout, c.Stderr = &out, &said
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	system.Apart(c)
 	c.WaitDelay = 2 * time.Second
 	in, err := c.StdinPipe()
 	if err != nil {
@@ -108,9 +108,9 @@ func heard(ctx context.Context, c *exec.Cmd) (string, error) {
 	case err = <-done:
 	case <-ctx.Done():
 		in.Close()
-		if !signin.OnWSL() {
+		if !signin.OnWindows() {
 			// At this one it takes the notification away, and at others it only ends.
-			_ = c.Process.Signal(syscall.SIGINT)
+			system.Interrupt(c.Process)
 		}
 		select {
 		case <-done:
@@ -133,7 +133,7 @@ var forget string
 
 // Forget takes away what Windows was told about the notifications.
 func Forget() error {
-	if !signin.OnWSL() {
+	if !signin.OnWindows() {
 		return nil
 	}
 	return signin.PowerShell(forget).Run()

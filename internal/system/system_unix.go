@@ -1,0 +1,88 @@
+//go:build !windows
+
+package system
+
+import (
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// Lock waits for the lock on an open file. It goes with the file, however the process ends.
+func Lock(f *os.File) error { return syscall.Flock(int(f.Fd()), syscall.LOCK_EX) }
+
+// TryLock takes the lock on an open file, or returns ErrLocked. A shared one keeps out only those that are not.
+func TryLock(f *os.File, shared bool) error {
+	how := syscall.LOCK_EX
+	if shared {
+		how = syscall.LOCK_SH
+	}
+	for {
+		switch err := syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB); {
+		case errors.Is(err, syscall.EWOULDBLOCK):
+			return ErrLocked
+		case !errors.Is(err, syscall.EINTR):
+			return err
+		}
+	}
+}
+
+// Replace puts a file in the place of another one, in one step.
+func Replace(from, to string) error { return os.Rename(from, to) }
+
+// Apart keeps the Ctrl-C of a terminal from a program that is about to start.
+func Apart(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
+
+// Outlive has a program that is about to start go on when the terminal is closed.
+func Outlive(c *exec.Cmd) {
+	c.Dir = "/"
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+}
+
+// Stop asks a program to end.
+func Stop(p *os.Process) { _ = p.Signal(syscall.SIGTERM) }
+
+// Interrupt asks a program to end as Ctrl-C does.
+func Interrupt(p *os.Process) { _ = p.Signal(syscall.SIGINT) }
+
+// Kill ends a process and waits until it is gone.
+func Kill(pid int) error {
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	for end := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	return nil
+}
+
+// Peer returns the number of the process at the other end of a socket. The system knows it, also when that process
+// does nothing any more. It is 0 for one that cannot be seen from here, such as one in a container.
+func Peer(c *net.UnixConn) (int, error) {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	var who *unix.Ucred
+	var asked error
+	if err := raw.Control(func(fd uintptr) { who, asked = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) }); err != nil {
+		return 0, err
+	}
+	if asked != nil {
+		return 0, asked
+	}
+	return int(who.Pid), nil
+}
+
+// Nobody says whether an error of a connection means that nobody listens there.
+func Nobody(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EINVAL)
+}
+
+// Left says whether an error of a connection means that the other end went away.
+func Left(err error) bool { return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) }

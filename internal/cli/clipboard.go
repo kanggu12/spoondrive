@@ -11,7 +11,7 @@ import (
 // clipboard returns the program that puts what it reads on the clipboard of this computer.
 func clipboard() (*exec.Cmd, error) {
 	// Whoever came over the network has another clipboard in front of them.
-	if signin.OnWSL() && os.Getenv("SSH_CONNECTION") == "" {
+	if signin.OnWindows() && os.Getenv("SSH_CONNECTION") == "" {
 		return signin.WindowsClipboard(), nil
 	}
 	wayland, x := os.Getenv("WAYLAND_DISPLAY") != "", os.Getenv("DISPLAY") != ""

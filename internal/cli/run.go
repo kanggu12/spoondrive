@@ -23,6 +23,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
+	"github.com/kanggu12/spoondrive/internal/system"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
 
@@ -381,8 +382,7 @@ func (k *keeper) take(text string) (sharepoint.Person, error) {
 
 // read returns a small file. A cookie is a few kilobytes, and more is a mistake.
 func read(name string) (string, error) {
-	// A pipe would keep whoever opens it waiting for its other end.
-	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := system.OpenAtOnce(name)
 	if err != nil {
 		return "", err
 	}

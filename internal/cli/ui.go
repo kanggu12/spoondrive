@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode"
 
-	"golang.org/x/sys/unix"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // Colours say how something stands and what can be typed, and nothing else. Without them every state is
@@ -50,13 +50,13 @@ type ui struct {
 // newUI looks at where the output goes.
 func newUI(stdout, stderr *os.File) *ui {
 	u := &ui{out: stdout, err: stderr, now: time.Now}
-	if size, err := unix.IoctlGetWinsize(int(stdout.Fd()), unix.TIOCGWINSZ); err == nil {
+	if width, is := system.Columns(stdout); is {
 		u.live = os.Getenv("TERM") != "dumb"
-		u.width = int(size.Col)
+		u.width = width
 	}
 	wanted := os.Getenv("TERM") != "dumb" && os.Getenv("NO_COLOR") == ""
 	u.colour = u.live && wanted
-	if _, err := unix.IoctlGetWinsize(int(stderr.Fd()), unix.TIOCGWINSZ); err == nil {
+	if _, is := system.Columns(stderr); is {
 		u.errColour = wanted
 	}
 	u.many = strings.Contains(os.Getenv("TERM"), "256color") || os.Getenv("COLORTERM") != ""

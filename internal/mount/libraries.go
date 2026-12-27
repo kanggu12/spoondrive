@@ -16,6 +16,12 @@ import (
 // ErrBusy means that a program still uses the folder.
 var ErrBusy = errors.New("the folder is in use")
 
+// ErrTaken means that a drive that works is on the folder, and that it is not ours.
+var ErrTaken = errors.New("another drive of spoondrive is on this folder")
+
+// ErrFiles means that a folder has something in it that the drive would hide.
+var ErrFiles = errors.New("the folder has files in it")
+
 func atEnd(err error) bool { return errors.Is(err, io.EOF) }
 
 // Library is a library in the folder.

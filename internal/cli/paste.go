@@ -15,11 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
 	"github.com/kanggu12/spoondrive/internal/signin"
+	"github.com/kanggu12/spoondrive/internal/system"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
 
@@ -29,10 +28,7 @@ const withoutWindow = "Without a window: spoondrive login --stdin"
 // longest is how much text a sign-in may come in. A copied request has a few kilobytes.
 const longest = 1 << 20
 
-func isTerminal(f *os.File) bool {
-	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
-	return err == nil
-}
+func isTerminal(f *os.File) bool { return system.IsTerminal(f) }
 
 // noScreen signs in where no window can be shown.
 func (a *app) noScreen(host string) (string, string, sharepoint.Person, error) {
@@ -231,20 +227,12 @@ func proxy(host string) string {
 
 // paste reads what somebody pastes at the terminal.
 func (a *app) paste() (string, error) {
-	fd := int(a.stdin.Fd())
-	was, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	// It is as good as a password, so it does not show.
+	back, err := system.Quiet(a.stdin)
 	if err != nil {
 		return "", err
 	}
-	// It is as good as a password, so it does not show. And a terminal that puts lines together
-	// drops what is longer than 4,095 characters, which such a request is.
-	quiet := *was
-	quiet.Lflag &^= unix.ECHO | unix.ICANON
-	quiet.Cc[unix.VMIN], quiet.Cc[unix.VTIME] = 1, 0
-	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &quiet); err != nil {
-		return "", err
-	}
-	defer unix.IoctlSetTermios(fd, unix.TCSETS, was)
+	defer back()
 	text := ""
 	for {
 		// It has several lines. It is over when nothing follows after the end of one, and a line that

@@ -1,10 +1,14 @@
 package mount
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +16,7 @@ import (
 
 	"github.com/winfsp/cgofuse/fuse"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 
 	"github.com/kanggu12/spoondrive/internal/drive"
 )
@@ -35,9 +40,92 @@ type Mount struct {
 	over chan struct{}
 }
 
+// kind is the name of the file system under which Windows lists the drive.
+const kind = "spoondrive"
+
+// ErrOnlyRoot is for Linux. A letter is there for whoever is signed in to the computer.
+var ErrOnlyRoot = errors.New("a drive is for one person on Windows")
+
+// ForOthers says whether this person may show the drive to others.
+func ForOthers() error { return ErrOnlyRoot }
+
+// Driver finds out whether the system can show a drive to this person, and what is missing otherwise.
+func Driver() error {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\WinFsp`, registry.QUERY_VALUE|registry.WOW64_32KEY)
+	if err != nil {
+		return ErrNoWinFsp
+	}
+	defer k.Close()
+	dir, _, err := k.GetStringValue("InstallDir")
+	if err != nil {
+		return ErrNoWinFsp
+	}
+	if _, err := os.Stat(filepath.Join(dir, "bin", "winfsp-"+map[string]string{"amd64": "x64", "arm64": "a64", "386": "x86"}[runtime.GOARCH]+".dll")); err != nil {
+		return ErrNoWinFsp
+	}
+	return nil
+}
+
+// On returns the kind of the drive that has a letter, or "" when none has it.
+func On(folder string) string {
+	letter, err := Letter(folder)
+	if err != nil || slices.Contains(Free(), letter) {
+		return ""
+	}
+	answer := make(chan string, 1)
+	go func() {
+		root, _ := windows.UTF16PtrFromString(letter + `\`)
+		var name [windows.MAX_PATH + 1]uint16
+		if windows.GetVolumeInformation(root, nil, 0, nil, nil, nil, &name[0], uint32(len(name))) != nil {
+			answer <- "a drive that is not ready"
+			return
+		}
+		answer <- windows.UTF16ToString(name[:])
+	}()
+	select {
+	case found := <-answer:
+		return found
+	case <-time.After(2 * time.Second):
+		return "a drive that does not answer"
+	}
+}
+
+// Usable finds out whether a letter can be used: no drive has it, or ours does already.
+func Usable(folder string) error {
+	letter, err := Letter(folder)
+	if err != nil {
+		return err
+	}
+	if at := On(letter); at != "" && at != kind {
+		return fmt.Errorf("%s: %w", letter, ErrLetter)
+	}
+	return nil
+}
+
+// Clean has nothing to do: a letter goes with the process that keeps it up.
+func Clean(string) (bool, error) { return false, nil }
+
+// up has the drives of this process, by letter.
+var up sync.Map
+
+// Users returns the programs that have a file open on a drive of this process.
+func Users(folder string) (all []string) {
+	letter, _ := Letter(folder)
+	if l, found := up.Load(letter); found {
+		all = l.(*letters).users()
+	}
+	return all
+}
+
 // New gives the drive a letter such as "S:", with nothing in it.
-func New(letter string, trouble Trouble) (*Mount, error) {
-	letter, err := Letter(letter)
+func New(folder string, others bool, trouble Trouble) (*Mount, error) {
+	if others {
+		return nil, ErrOnlyRoot
+	}
+	if err := Driver(); err != nil {
+		return nil, err
+	}
+	letter, err := Letter(folder)
 	if err != nil {
 		return nil, err
 	}
@@ -56,6 +144,7 @@ func New(letter string, trouble Trouble) (*Mount, error) {
 	failed := make(chan error, 1)
 	go func() {
 		defer close(m.over)
+		defer up.Delete(letter)
 		// cgofuse panics when the DLL is not there.
 		defer func() {
 			if r := recover(); r != nil {
@@ -91,6 +180,7 @@ func New(letter string, trouble Trouble) (*Mount, error) {
 			return nil, fmt.Errorf("%s did not appear in %s", letter, starting)
 		}
 	}
+	up.Store(letter, l)
 	return m, nil
 }
 
@@ -159,6 +249,8 @@ type letters struct {
 
 // reading is an open file.
 type reading struct {
+	program string
+	pid     int
 	library string
 	path    string
 	entry   drive.Entry
@@ -174,6 +266,20 @@ func (l *letters) busy() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return len(l.open) > 0
+}
+
+// users returns the programs that have a file open, each once.
+func (l *letters) users() (all []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, r := range l.open {
+		who := fmt.Sprintf("%s (%d)", cmp.Or(r.program, "a program"), r.pid)
+		if !slices.Contains(all, who) {
+			all = append(all, who)
+		}
+	}
+	slices.Sort(all)
+	return all
 }
 
 // named returns a name as it is written there. Windows and SharePoint take it in any case, and two names never differ
@@ -363,13 +469,12 @@ func (l *letters) Open(p string, how int) (int, uint64) {
 	if no != 0 {
 		return no, ^uint64(0)
 	}
-	program := ""
-	if _, _, pid := fuse.Getcontext(); pid > 0 {
-		program = programOf(uint32(pid))
-	}
 	r := &reading{library: lib.Name, path: rest, entry: e}
+	if _, _, pid := fuse.Getcontext(); pid > 0 {
+		r.program, r.pid = programOf(uint32(pid)), pid
+	}
 	r.file = lib.Drive.OpenAt(rest, e, &r.seen)
-	r.closed = lib.Drive.Opened(rest, e.Size, program)
+	r.closed = lib.Drive.Opened(rest, e.Size, r.program)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.last++

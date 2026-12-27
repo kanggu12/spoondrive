@@ -6,15 +6,38 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf16"
+
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // powershell is on every Windows since 2016. The full path works also when the PATH of Windows
 // does not reach into this Linux.
-const powershell = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+const powershell = `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
+
+// OnWindows says whether programs of Windows are at hand: on Windows itself, and on a Linux that is a part of it.
+func OnWindows() bool { return runtime.GOOS == "windows" || OnWSL() }
+
+// OnWSL says whether this Linux is a part of Windows, with programs of Windows at hand.
+func OnWSL() bool {
+	_, err := os.Stat("/proc/sys/fs/binfmt_misc/WSLInterop")
+	if err != nil {
+		// Newer versions register it under this name when systemd runs.
+		_, err = os.Stat("/proc/sys/fs/binfmt_misc/WSLInterop-late")
+	}
+	return err == nil
+}
+
+// InWindows returns a path on the disk C: of Windows as this system has it.
+func InWindows(p string) string {
+	if runtime.GOOS == "windows" {
+		return p
+	}
+	return "/mnt/c" + strings.TrimRight(strings.ReplaceAll(strings.TrimPrefix(p, "C:"), `\`, "/"), "/")
+}
 
 // carrier starts the browser with two pipes of Windows and carries what goes through them to the
 // standard input and output, which are all that a program of Windows shares with this Linux.
@@ -47,7 +70,7 @@ $out.Wait()
 
 // openOnWindows opens the window with a browser of Windows.
 func openOnWindows(ctx context.Context, b Browser, _ string, hidden bool) (*Window, error) {
-	path, err := toWindows(b.Path)
+	path, err := ToWindows(b.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -62,9 +85,9 @@ func openOnWindows(ctx context.Context, b Browser, _ string, hidden bool) (*Wind
 	c := exec.Command(shell(), "-NoProfile", "-NonInteractive", "-EncodedCommand",
 		encoded(fmt.Sprintf(carrier, base64.StdEncoding.EncodeToString([]byte(path)),
 			base64.StdEncoding.EncodeToString([]byte(strings.Join(append(rest, nothing), " "))))))
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	system.Apart(c)
 	// PowerShell warns about a folder that Windows cannot be in.
-	c.Dir = "/mnt/c"
+	c.Dir = InWindows(`C:\`)
 	said := &tail{}
 	c.Stderr = said
 	// A helper of the browser can hold on to this output after the browser is gone.
@@ -96,14 +119,14 @@ $data.SetData('ExcludeClipboardContentFromMonitorProcessing', (New-Object IO.Mem
 // PowerShell is Windows with a script to run, for what a Linux program cannot do there.
 func PowerShell(script string) *exec.Cmd {
 	c := exec.Command(shell(), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded(script))
-	c.Dir = "/mnt/c"
+	c.Dir = InWindows(`C:\`)
 	return c
 }
 
 // WindowsClipboard is the program that puts what it reads on the clipboard of Windows.
 func WindowsClipboard() *exec.Cmd {
 	c := exec.Command(shell(), "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encoded(copier))
-	c.Dir = "/mnt/c"
+	c.Dir = InWindows(`C:\`)
 	return c
 }
 
@@ -111,11 +134,13 @@ func WindowsClipboard() *exec.Cmd {
 func extra() []string { return strings.Fields(os.Getenv("SPOONDRIVE_BROWSER_FLAGS")) }
 
 func shell() string {
-	if _, err := os.Stat(powershell); err == nil {
-		return powershell
+	if at := InWindows(powershell); exists(at) {
+		return at
 	}
 	return "powershell.exe"
 }
+
+func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 // encoded writes a script the way PowerShell takes it without any rules for quotes.
 func encoded(script string) string {
@@ -126,20 +151,28 @@ func encoded(script string) string {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
-// toWindows writes a path the way Windows does.
-func toWindows(p string) (string, error) {
-	out, err := exec.Command("wslpath", "-w", p).Output()
+// ToWindows writes a path the way Windows does.
+func ToWindows(p string) (string, error) { return translate("-w", p) }
+
+// fromWindows writes a path of Windows the way this system does.
+func fromWindows(p string) (string, error) { return translate("-u", p) }
+
+func translate(how, p string) (string, error) {
+	if runtime.GOOS == "windows" {
+		return p, nil
+	}
+	out, err := exec.Command("wslpath", how, p).Output()
 	return strings.TrimSpace(string(out)), err
 }
 
 // windowsProfiles returns the folder of the profiles on Windows, as this Linux sees it.
 func windowsProfiles() (string, error) {
 	c := exec.Command(shell(), "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Join-Path $env:LOCALAPPDATA 'spoondrive\\browser'")
-	c.Dir = "/mnt/c"
+	c.Dir = InWindows(`C:\`)
+	system.Apart(c)
 	out, err := c.Output()
 	if err != nil {
 		return "", err
 	}
-	at, err := exec.Command("wslpath", "-u", strings.TrimSpace(string(out))).Output()
-	return strings.TrimSpace(string(at)), err
+	return fromWindows(strings.TrimSpace(string(out)))
 }

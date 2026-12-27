@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"golang.org/x/sys/unix"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // keyboard reads the terminal, a piece at a time and only when somebody waits for one. Another
@@ -54,7 +54,7 @@ func (a *app) ask(question string) (line string, ok bool) {
 	a.finish()
 	// What was typed before the question is no answer to it: one Enter too many, or the end of what was
 	// pasted.
-	_ = unix.IoctlSetInt(int(a.stdin.Fd()), unix.TCFLSH, unix.TCIFLUSH)
+	system.Forget(a.stdin)
 	for stale := true; stale; {
 		select {
 		case _, stale = <-a.hear():

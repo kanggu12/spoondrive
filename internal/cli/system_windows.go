@@ -1,0 +1,82 @@
+package cli
+
+import (
+	"errors"
+	"os"
+
+	"github.com/kanggu12/spoondrive/internal/config"
+	"github.com/kanggu12/spoondrive/internal/mount"
+	"github.com/kanggu12/spoondrive/internal/service"
+)
+
+// driverPage is where the driver comes from, for somebody who has the program without the installer.
+const driverPage = "winget install WinFsp.WinFsp"
+
+// driver is the line of the doctor about what the system has to have.
+func driver() (string, bool, string, string) {
+	const about = "WinFsp"
+	if err := mount.Driver(); err != nil {
+		return about, false, "WinFsp is missing", driverPage
+	}
+	return about, true, "the driver that gives the drive its letter", ""
+}
+
+// ready says what the drive still needs before it can start.
+func ready() error {
+	if mount.Driver() != nil {
+		return wrong(driverPage, "the drive needs WinFsp")
+	}
+	return nil
+}
+
+// another returns a letter that can be used in the place of one that cannot.
+func another(string) string {
+	free := mount.Free()
+	if len(free) == 0 {
+		return "S:"
+	}
+	// From the end: the first ones go to the sticks and disks that somebody plugs in.
+	return free[len(free)-1]
+}
+
+// screen says whether this computer can show windows.
+func screen() bool { return true }
+
+// prepare sees to what the drive needs before anybody signs in for nothing.
+func (a *app) prepare() error { return ready() }
+
+// installBrowser is the command that installs a browser for the sign-in.
+func installBrowser() string { return "winget install Microsoft.Edge" }
+
+// install is for Linux, where a program for the clipboard can be missing.
+func install(pkg string) string { return "install the package " + pkg }
+
+// keep starts the drive, and starts it again when it fails.
+func (a *app) keep([]string) error { return service.Keep(a.ctx, a.places) }
+
+// vacant makes sure that the letter can be used. The first time nobody chose it, and another one does as well. After
+// that people have paths with it, and only they can say what should become of those.
+func (a *app) vacant(folder string) error {
+	err := mount.Usable(folder)
+	if !errors.Is(err, mount.ErrLetter) {
+		return err
+	}
+	to := another(folder)
+	if _, before := os.Stat(a.places.Log()); before == nil {
+		return wrong("spoondrive folder "+to, "another drive has the letter %s", folder[:2])
+	}
+	_, err = config.Change(a.places, func(c *config.Config) error { c.Folder = to + `\`; return nil })
+	return err
+}
+
+// typedFolder is the letter that somebody typed.
+func (a *app) typedFolder(word string) (string, error) {
+	letter, err := mount.Letter(word)
+	if err != nil {
+		return "", &problem{code: misused, text: "the drive needs a letter, such as " + another("")}
+	}
+	return letter + `\`, nil
+}
+
+// leave does nothing: a letter goes by itself.
+func leave(string) {}

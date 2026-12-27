@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // Browser is a browser on this machine that can be used.
@@ -43,16 +45,6 @@ var commands = []struct{ name, command string }{
 	{"Vivaldi", "vivaldi"},
 }
 
-// OnWSL says whether this Linux is a part of Windows, with programs of Windows at hand.
-func OnWSL() bool {
-	_, err := os.Stat("/proc/sys/fs/binfmt_misc/WSLInterop")
-	if err != nil {
-		// Newer versions register it under this name when systemd runs.
-		_, err = os.Stat("/proc/sys/fs/binfmt_misc/WSLInterop-late")
-	}
-	return err == nil
-}
-
 // Find returns the browser to use. given is the path of one that somebody wants, or "".
 func Find(given string) (Browser, error) {
 	if given != "" {
@@ -72,7 +64,7 @@ func Find(given string) (Browser, error) {
 		return b, nil
 	}
 	// Whoever came over the network does not see the screen of Windows.
-	if OnWSL() && os.Getenv("SSH_CONNECTION") == "" {
+	if OnWindows() && os.Getenv("SSH_CONNECTION") == "" {
 		// The browsers of Windows know the account that Windows itself is signed in with, and
 		// their windows look like all others there. The default one comes first.
 		var all []Browser
@@ -80,10 +72,10 @@ func Find(given string) (Browser, error) {
 			all = append(all, b)
 		}
 		all = append(all, []Browser{
-			{"Microsoft Edge", "/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", true},
-			{"Microsoft Edge", "/mnt/c/Program Files/Microsoft/Edge/Application/msedge.exe", true},
-			{"Google Chrome", "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe", true},
-			{"Google Chrome", "/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe", true},
+			{"Microsoft Edge", InWindows(`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`), true},
+			{"Microsoft Edge", InWindows(`C:\Program Files\Microsoft\Edge\Application\msedge.exe`), true},
+			{"Google Chrome", InWindows(`C:\Program Files\Google\Chrome\Application\chrome.exe`), true},
+			{"Google Chrome", InWindows(`C:\Program Files (x86)\Google\Chrome\Application\chrome.exe`), true},
 		}...)
 		off := false
 		for _, b := range all {
@@ -205,8 +197,9 @@ func off(said string) bool {
 
 // registry asks Windows for a setting, and returns what its program for that says.
 func registry(args ...string) string {
-	c := exec.Command("/mnt/c/Windows/System32/reg.exe", append([]string{"query"}, args...)...)
-	c.Dir = "/mnt/c"
+	c := exec.Command(InWindows(`C:\Windows\System32\reg.exe`), append([]string{"query"}, args...)...)
+	c.Dir = InWindows(`C:\`)
+	system.Apart(c)
 	out, _ := c.Output()
 	return string(out)
 }
@@ -222,11 +215,11 @@ func windowsDefault() (Browser, bool) {
 	if name == "" {
 		return Browser{}, false
 	}
-	at, err := exec.Command("wslpath", "-u", path).Output()
+	at, err := fromWindows(path)
 	if err != nil {
 		return Browser{}, false
 	}
-	b := Browser{Name: name, Path: strings.TrimSpace(string(at)), Windows: true}
+	b := Browser{Name: name, Path: at, Windows: true}
 	_, err = os.Stat(b.Path)
 	return b, err == nil
 }
@@ -275,7 +268,7 @@ func ForgetAll(want string) error {
 		all = append(all, p)
 	}
 	var errs []error
-	if OnWSL() {
+	if OnWindows() {
 		// Those on this side go also when the ones on Windows cannot be found.
 		p, err := windowsProfiles()
 		if err != nil {

@@ -149,9 +149,10 @@ func init() {
 		{"Help", "help", "[COMMAND]", "show this list, or more about one command", "", forPrograms, (*app).help},
 		{"Help", "version", "", "print the version", "", forPrograms, (*app).version},
 		{"Help", "completion", "bash | zsh | fish", "print the completion script for a shell", "", nil, (*app).completion},
-		// Without a group they are not in the help: the first is run by systemd, the others at a
-		// press of Tab and when a release is made.
+		// Without a group they are not in the help: the first is run by systemd, or by the second on Windows,
+		// and the others at a press of Tab and when a release is made.
 		{"", "serve", "", "", "", nil, (*app).serve},
+		{"", "keep", "", "", "", nil, (*app).keep},
 		{"", "__complete", "", "", "", nil, (*app).complete},
 		{"", "__man", "", "", "", nil, (*app).man},
 	}
