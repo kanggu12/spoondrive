@@ -40,8 +40,8 @@ type Mount struct {
 	over chan struct{}
 }
 
-// kind is the name of the file system under which Windows lists the drive.
-const kind = "spoondrive"
+// kind is the name of the file system under which Windows lists the drive. WinFsp puts its part in front.
+const kind = "FUSE-spoondrive"
 
 // ErrOnlyRoot is for Linux. A letter is there for whoever is signed in to the computer.
 var ErrOnlyRoot = errors.New("a drive is for one person on Windows")

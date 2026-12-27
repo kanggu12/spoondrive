@@ -86,3 +86,6 @@ func Nobody(err error) bool {
 
 // Left says whether an error of a connection means that the other end went away.
 func Left(err error) bool { return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) }
+
+// Full says whether a file could not be written because there is no room.
+func Full(err error) bool { return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) }

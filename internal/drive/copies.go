@@ -12,8 +12,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // Copies keeps parts of files on the disk, so that what was read once opens again without the
@@ -170,8 +171,7 @@ func (c *Copies) Get(name string) (data []byte, etag string, found bool) {
 	if c == nil || name == "" {
 		return nil, "", false
 	}
-	sum := sha256.Sum256([]byte(name))
-	id := hex.EncodeToString(sum[:])
+	id := ident(name)
 	c.mu.Lock()
 	e := c.byID[id]
 	if e != nil {
@@ -206,6 +206,33 @@ func (c *Copies) Get(name string) (data []byte, etag string, found bool) {
 // Put keeps a part, if it is still wanted when its turn comes and the disk keeps up. It says nothing
 // when it cannot: the part is fetched again then.
 func (c *Copies) Put(name, etag string, data []byte, wanted func() bool) {
+	c.put(name, etag, data, wanted, false)
+}
+
+// Replace is Put for what can change under its name. What is wanted no more goes with Drop, after wanted says so.
+func (c *Copies) Replace(name, etag string, data []byte, wanted func() bool) {
+	c.put(name, etag, data, wanted, true)
+}
+
+// Drop deletes what is kept under a name.
+func (c *Copies) Drop(name string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.byID[ident(name)]; e != nil {
+		c.drop(e)
+	}
+}
+
+// ident is the name of the file for a part.
+func ident(name string) string {
+	sum := sha256.Sum256([]byte(name))
+	return hex.EncodeToString(sum[:])
+}
+
+func (c *Copies) put(name, etag string, data []byte, wanted func() bool, replace bool) {
 	if c == nil || name == "" {
 		return
 	}
@@ -220,11 +247,10 @@ func (c *Copies) Put(name, etag string, data []byte, wanted func() bool) {
 	if !wanted() {
 		return
 	}
-	sum := sha256.Sum256([]byte(name))
-	id := hex.EncodeToString(sum[:])
+	id := ident(name)
 	size := int64(len(data) + len(etag) + tail)
 	c.mu.Lock()
-	skip := c.byID[id] != nil || size > c.limit
+	skip := !replace && c.byID[id] != nil || size > c.limit
 	c.mu.Unlock()
 	if skip {
 		return
@@ -236,19 +262,26 @@ func (c *Copies) Put(name, etag string, data []byte, wanted func() bool) {
 	if err := c.write(id, data, check.Sum(end)); err != nil {
 		// On a full disk half of the copies leave, so that they are never what keeps other programs from
 		// saving. Anything else is no reason to lose them.
-		if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+		if system.Full(err) {
 			has, _ := c.Size()
 			c.shrink(has / 2)
 		}
 		return
 	}
 	c.mu.Lock()
-	if c.byID[id] == nil {
+	if e := c.byID[id]; e == nil {
 		c.byID[id] = c.order.PushFront(&copied{id, size})
 		c.size += size
+	} else if it := e.Value.(*copied); it.size != size {
+		c.size += size - it.size
+		it.size = size
 	}
 	limit := c.limit
 	c.mu.Unlock()
+	if replace && !wanted() {
+		// It was dropped while it was written.
+		c.Drop(name)
+	}
 	c.shrink(limit)
 }
 

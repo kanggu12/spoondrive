@@ -188,6 +188,115 @@ func TestOldListingWhileTheServerIsAway(t *testing.T) {
 	}
 }
 
+// TestListingsOnTheDisk starts the drive again and again, as after a restart of the computer.
+func TestListingsOnTheDisk(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
+		t.Skip("deletes files: scripts/throwaway.sh runs it")
+	}
+	dir, ctx := t.TempDir(), context.Background()
+	s := &shelf{data: content(10, 0)}
+	start := func() (*Drive, *Copies) {
+		t.Helper()
+		c, err := OpenCopies(dir, 1<<30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return New(s, NewMemory(1<<20), c, "x"), c
+	}
+	// It is written after the answer is out.
+	soon := func(what string, is func() bool) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); !is(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal(what)
+			}
+		}
+	}
+	onDisk := func(d *Drive, size int64) func() bool {
+		return func() bool { f := d.copied(""); return f != nil && f.byName["a"].Size == size }
+	}
+	d, _ := start()
+	if _, err := d.List(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	soon("no listing on the disk", onDisk(d, 10))
+
+	// After a start it is there at once, and nobody asks the server for what is new enough.
+	d, _ = start()
+	if all, err := d.List(ctx, ""); err != nil || len(all) != 2 || s.lists != 1 {
+		t.Errorf("after a start: %v %v with %d requests", all, err, s.lists)
+	}
+	// An older one is shown at once too, and the new one takes its place in both.
+	s.change(content(20, 0))
+	d.age("", time.Minute)
+	if e, err := d.Lookup(ctx, "a"); err != nil || e.Size != 10 {
+		t.Errorf("an older one: %v %v", e, err)
+	}
+	soon("the new one is not on the disk", onDisk(d, 20))
+	soon("the new one is not shown", func() bool { e, err := d.Lookup(ctx, "a"); return err == nil && e.Size == 20 })
+
+	// Without a network, what was seen before is there after a start.
+	s.broken(ErrOffline)
+	d, _ = start()
+	if e, err := d.Lookup(ctx, "a"); err != nil || e.Size != 20 {
+		t.Errorf("without a network: %v %v", e, err)
+	}
+	if _, err := d.List(ctx, "sub"); !errors.Is(err, ErrOffline) {
+		t.Errorf("a folder that nobody saw: %v", err)
+	}
+
+	// What is known to be wrong does not come back from the disk, and neither does a folder that is gone.
+	s.broken(nil)
+	s.change(content(30, 0))
+	d.forget("a")
+	if e, err := d.Lookup(ctx, "a"); err != nil || e.Size != 30 {
+		t.Errorf("after it was found to be old: %v %v", e, err)
+	}
+	soon("the listing after that is not on the disk", onDisk(d, 30))
+	s.broken(ErrDenied)
+	d.age("", time.Hour)
+	if _, err := d.List(ctx, ""); !errors.Is(err, ErrDenied) {
+		t.Errorf("a folder that is closed now: %v", err)
+	}
+	soon("a listing that nobody may see any more is on the disk", func() bool { return d.copied("") == nil })
+
+	// Clearing takes the listings with it.
+	s.broken(nil)
+	d, c := start()
+	if _, err := d.List(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	soon("no listing on the disk", onDisk(d, 30))
+	c.Clear()
+	if d.copied("") != nil {
+		t.Error("it is there after clearing")
+	}
+}
+
+// BenchmarkListingOnTheDisk is a folder with 5,000 files after a start.
+func BenchmarkListingOnTheDisk(b *testing.B) {
+	c, err := OpenCopies(b.TempDir(), 1<<30)
+	if err != nil {
+		b.Fatal(err)
+	}
+	f := &folder{at: time.Now(), done: make(chan struct{})}
+	var all []Entry
+	for i := range 5000 {
+		all = append(all, Entry{Name: fmt.Sprintf("Quarterly report of the finance team %04d.xlsx", i), Size: int64(i) << 10, Modified: time.Now(), ETag: fmt.Sprintf(`"{0B9A2C3D-1111-4222-8333-44445555%04d},12"`, i)})
+	}
+	f.fill(all)
+	d := New(nil, NewMemory(1<<20), c, "x")
+	d.folders["big"] = f
+	d.copy("big", f)
+	for b.Loop() {
+		if d.copied("big") == nil {
+			b.Fatal("nothing")
+		}
+	}
+	has, _ := c.Size()
+	b.ReportMetric(float64(has), "bytes")
+}
+
 func TestManyLooksAreOneRequest(t *testing.T) {
 	s := &shelf{data: content(10, 0), wait: 50 * time.Millisecond}
 	d := New(s, NewMemory(1<<20), nil, "x")
@@ -229,10 +338,11 @@ func TestCopies(t *testing.T) {
 		all, _ = filepath.Glob(dir + "/*/[0-9a-f]*")
 		return all
 	}
-	for end := time.Now().Add(5 * time.Second); len(files()) < 3 && time.Now().Before(end); {
+	for end := time.Now().Add(5 * time.Second); len(files()) < 4 && time.Now().Before(end); {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if n := len(files()); n != 3 {
+	// Three parts and the listing.
+	if n := len(files()); n != 4 {
 		t.Fatalf("%d copies", n)
 	}
 

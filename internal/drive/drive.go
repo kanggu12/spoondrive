@@ -4,6 +4,7 @@ package drive
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"path"
@@ -91,6 +92,8 @@ type folder struct {
 	at      time.Time
 	// began is when the request went out.
 	began time.Time
+	// kept is how old the listing on the disk is that says the same, or zero.
+	kept time.Time
 	// missed is when a newer listing was wanted last and the server did not give one.
 	missed time.Time
 	// rows is the listing in the orders of the walk, which guards them.
@@ -189,6 +192,16 @@ func (d *Drive) entry(ctx context.Context, p string, shown time.Duration) (Entry
 func (d *Drive) folder(ctx context.Context, p string, shown time.Duration) (*folder, error) {
 	d.mu.Lock()
 	have := d.folders[p]
+	if have == nil && d.coming[p] == nil {
+		// It may be on the disk from before the last start.
+		d.mu.Unlock()
+		old := d.copied(p)
+		d.mu.Lock()
+		if have = d.folders[p]; have == nil && old != nil && !d.blocks.closed.Load() {
+			d.makeRoom()
+			d.folders[p], have = old, old
+		}
+	}
 	var age time.Duration
 	if have != nil {
 		// While the server is away there is no use in asking for each file again.
@@ -241,6 +254,96 @@ func (d *Drive) start(p string) *folder {
 // have joined.
 func (d *Drive) fetch(p string, f *folder) {
 	entries, err := d.remote.List(context.Background(), p)
+	f.fill(entries)
+	f.err = err
+	d.mu.Lock()
+	f.at = time.Now().Round(0)
+	if d.coming[p] != f {
+		// The library was closed meanwhile. Whoever waits gets the answer, and nobody else.
+		d.mu.Unlock()
+		close(f.done)
+		return
+	}
+	delete(d.coming, p)
+	gone := false
+	switch {
+	case errors.Is(err, ErrSignedOut) || errors.Is(err, ErrOffline):
+		if have := d.folders[p]; have != nil {
+			have.missed = time.Now()
+		}
+	case err == nil:
+		if have := d.folders[p]; have != nil && f.at.Sub(have.kept) < recent/2 && slices.EqualFunc(have.entries, f.entries, same) {
+			// What is on the disk says the same.
+			f.kept = have.kept
+		}
+		d.makeRoom()
+		d.folders[p] = f
+	case errors.Is(err, ErrNotFound) || errors.Is(err, ErrDenied):
+		// The folder is gone, and what was known about it with it.
+		delete(d.folders, p)
+		gone = true
+	}
+	d.mu.Unlock()
+	close(f.done)
+	// After the answer is out: a slow disk then costs nobody any time.
+	if gone {
+		d.blocks.copies.Drop(d.listing(p))
+	} else if err == nil && f.kept.IsZero() {
+		d.copy(p, f)
+	}
+}
+
+// same says whether two entries tell the same.
+func same(a, b Entry) bool {
+	return a.Name == b.Name && a.Folder == b.Folder && a.Size == b.Size && a.ETag == b.ETag && a.Modified.Equal(b.Modified)
+}
+
+// listing is the name of a listing among the copies. Those of files go on after the path, so the two never meet.
+func (d *Drive) listing(p string) string { return d.blocks.id + "\x00" + p + "\x00/" }
+
+// copy puts a listing on the disk.
+func (d *Drive) copy(p string, f *folder) {
+	if d.blocks.copies == nil {
+		return
+	}
+	all, err := json.Marshal(f.entries)
+	if err != nil {
+		return
+	}
+	d.mu.Lock()
+	at := f.at
+	d.mu.Unlock()
+	current := func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.folders[p] == f
+	}
+	d.blocks.copies.Replace(d.listing(p), at.Format(time.RFC3339Nano), all, current)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	f.kept = at
+}
+
+// copied returns a listing from the disk, or nil.
+func (d *Drive) copied(p string) *folder {
+	data, at, found := d.blocks.copies.Get(d.listing(p))
+	if !found {
+		return nil
+	}
+	f := &folder{done: make(chan struct{})}
+	var entries []Entry
+	var err error
+	if f.at, err = time.Parse(time.RFC3339Nano, at); err != nil || json.Unmarshal(data, &entries) != nil {
+		return nil
+	}
+	f.fill(entries)
+	f.kept = f.at
+	close(f.done)
+	return f
+}
+
+// fill takes the entries of an answer.
+func (f *folder) fill(entries []Entry) {
 	f.byName = make(map[string]Entry, len(entries))
 	for _, e := range entries {
 		// A name is one step down and nothing else, whatever the server sends.
@@ -254,30 +357,6 @@ func (d *Drive) fetch(p string, f *folder) {
 		f.byName[e.Name] = e
 		f.entries = append(f.entries, e)
 	}
-	f.err = err
-	d.mu.Lock()
-	f.at = time.Now().Round(0)
-	if d.coming[p] != f {
-		// The library was closed meanwhile. Whoever waits gets the answer, and nobody else.
-		d.mu.Unlock()
-		close(f.done)
-		return
-	}
-	delete(d.coming, p)
-	switch {
-	case errors.Is(err, ErrSignedOut) || errors.Is(err, ErrOffline):
-		if have := d.folders[p]; have != nil {
-			have.missed = time.Now()
-		}
-	case err == nil:
-		d.makeRoom()
-		d.folders[p] = f
-	case errors.Is(err, ErrNotFound) || errors.Is(err, ErrDenied):
-		// The folder is gone, and what was known about it with it.
-		delete(d.folders, p)
-	}
-	d.mu.Unlock()
-	close(f.done)
 }
 
 // makeRoom throws out the older half of the listings when there are many. mu is held.
@@ -302,9 +381,11 @@ func (d *Drive) makeRoom() {
 
 // forget drops the listing that a path is in, so that the next look at it asks the server.
 func (d *Drive) forget(p string) {
+	p = parent(p)
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	delete(d.folders, parent(p))
+	delete(d.folders, p)
+	d.mu.Unlock()
+	d.blocks.copies.Drop(d.listing(p))
 }
 
 // parent returns the folder that a path is in, with "" for the root.
