@@ -27,24 +27,28 @@ spoondrive runs as an ordinary user. For a whole server or a cluster there are a
 ## The install script
 
 ```sh
-curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.2.0/spoondrive-0.2.0-linux-installer.sh | sh
+curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.3.0/spoondrive-0.3.0-linux-installer.sh | sh
 ```
 
 The script downloads the archive for the machine's processor, checks its SHA-256 against the list in the release, and
 puts the program into `~/.local/bin`. The manual page and the completions for bash and fish go into `~/.local/share`. It
-does not need root. If `fuse3` or a browser is missing, or if `~/.local/bin` is not in your `PATH`, it prints the
-command that fixes it.
+does not need root.
+
+At a terminal it then starts [`spoondrive`](commands.md#spoondrive), which signs you in and lets you choose libraries.
+If the package `fuse3` is missing, that offers to install it. If `~/.local/bin` is not in your `PATH`, the script prints
+the line that adds it.
 
 | Variable | What it does |
 |:---|:---|
 | `SPOONDRIVE_BIN_DIR` | another folder for the program |
-| `SPOONDRIVE_VERSION` | another release, such as `v0.2.0` |
+| `SPOONDRIVE_VERSION` | another release, such as `v0.3.0` |
 | `SPOONDRIVE_BASE_URL` | another place to download from, for a mirror |
+| `SPOONDRIVE_SETUP` | `no` ends after the installation. Without a terminal it always ends there |
 
 The variables have to reach the shell that runs the script, so put them after the pipe:
 
 ```sh
-curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.2.0/spoondrive-0.2.0-linux-installer.sh | SPOONDRIVE_BIN_DIR=~/bin sh
+curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.3.0/spoondrive-0.3.0-linux-installer.sh | SPOONDRIVE_BIN_DIR=~/bin sh
 ```
 
 ## Packages
@@ -53,20 +57,20 @@ Download the file for your system from the [releases](https://github.com/kanggu1
 
 | System | Command |
 |:---|:---|
-| Debian, Ubuntu | `sudo apt install ./spoondrive-0.2.0-linux-x64.deb` |
-| Fedora, RHEL, Rocky Linux | `sudo dnf install ./spoondrive-0.2.0-linux-x64.rpm` |
-| openSUSE | `sudo zypper install --allow-unsigned-rpm ./spoondrive-0.2.0-linux-x64.rpm` |
-| Alpine | `sudo apk add --allow-untrusted ./spoondrive-0.2.0-linux-x64.apk` |
-| Arch Linux | `sudo pacman -U ./spoondrive-0.2.0-linux-x64.pkg.tar.zst` |
+| Debian, Ubuntu | `sudo apt install ./spoondrive-0.3.0-linux-x64.deb` |
+| Fedora, RHEL, Rocky Linux | `sudo dnf install ./spoondrive-0.3.0-linux-x64.rpm` |
+| openSUSE | `sudo zypper install --allow-unsigned-rpm ./spoondrive-0.3.0-linux-x64.rpm` |
+| Alpine | `sudo apk add --allow-untrusted ./spoondrive-0.3.0-linux-x64.apk` |
+| Arch Linux | `sudo pacman -U ./spoondrive-0.3.0-linux-x64.pkg.tar.zst` |
 
 On an arm64 machine, the names end in `arm64` instead of `x64`. The packages also install `fuse3`, the manual page, and
-the completions for bash, zsh and fish.
+the completions for bash, zsh and fish. Then run `spoondrive`.
 
 Every file of a release is signed with its build record. With the [GitHub CLI](https://cli.github.com) you can check
 that a file was built from this repository:
 
 ```sh
-gh attestation verify spoondrive-0.2.0-linux-x64.deb --repo kanggu12/spoondrive
+gh attestation verify spoondrive-0.3.0-linux-x64.deb --repo kanggu12/spoondrive
 ```
 
 ## From source
@@ -94,7 +98,7 @@ systemd=true
 
 ## A server without a screen
 
-Run `spoondrive login` there as well. When it finds no screen, it prints a line for another computer, any that has a
+Run `spoondrive` there as well. When it finds no screen, it prints a line for another computer, any that has a
 browser. That line opens a sign-in window on that computer, and puts a code on its clipboard once you are signed in.
 Paste the code at the server, and you are done.
 
@@ -114,23 +118,18 @@ a code on the clipboard once you are signed in.
 
   On Windows:
 
-    powershell -c "irm https://raw.githubusercontent.com/kanggu12/spoondrive/v0.2.0/scripts/signin.ps1 | iex"
+    powershell -c "irm https://raw.githubusercontent.com/kanggu12/spoondrive/v0.3.0/scripts/signin.ps1 | iex"
 
   On macOS or Linux:
 
-    curl -fsSL https://raw.githubusercontent.com/kanggu12/spoondrive/v0.2.0/scripts/signin.sh | bash
+    curl -fsSL https://raw.githubusercontent.com/kanggu12/spoondrive/v0.3.0/scripts/signin.sh | bash
 
   With spoondrive, also on WSL:
 
     spoondrive login --copy
 
-Or with nothing but the browser there:
-
-  1. Open https://www.office.com/launch/sharepoint and sign in.
-  2. Press F12 (Cmd-Option-I on a Mac), choose Network, and load the page again.
-  3. Right-click the first line of the list, and choose Copy, Copy as cURL.
-
-Paste it here and press Enter. What you paste is not shown.
+Paste the code here and press Enter. It does not show.
+If you can run nothing there, type ? and press Enter.
 
   Sign-in    Minji Kim, minji@contoso.com, contoso.sharepoint.com
   Libraries  14 in 6 sites
@@ -143,27 +142,37 @@ The two scripts, [signin.ps1](../scripts/signin.ps1) and [signin.sh](../scripts/
 Chrome, Edge, Brave, Vivaldi or Chromium with a profile of its own, and never see your password. On Windows the code
 stays out of the clipboard history.
 
+### With nothing but a browser
+
+If you can run none of these lines on the other computer, its browser is enough. `?` prints these steps at the server
+too:
+
+1. Open `https://www.office.com/launch/sharepoint` and sign in.
+2. Press F12 (Cmd-Option-I on a Mac), choose **Network**, and load the page again.
+3. Right-click the first line of the list, and choose **Copy**, **Copy as cURL**.
+4. Paste it at the server.
+
 ### Other ways to get the sign-in there
 
 | If | Then |
 |:---|:---|
 | you can reach the server with SSH | send the sign-in straight there: `spoondrive login --print \| ssh server spoondrive login --stdin` |
 | the same, but the computer with the browser does not have spoondrive | use one of the two lines below this table |
-| that computer has only Firefox or Safari | use the three steps with **Copy as cURL** |
-| your company blocks scripts or the remote control of browsers | use the same three steps. If the browser offers a cmd and a bash format, both work |
+| that computer has only Firefox or Safari | use [its developer tools](#with-nothing-but-a-browser) |
+| your company blocks scripts or the remote control of browsers | use them as well. If the browser offers a cmd and a bash format, both work |
 | you cannot paste at the server, as on some consoles | use a file: `spoondrive login --print > code` on the computer with the browser, then `spoondrive login --stdin < code` on the server |
 | the server has a screen but no suitable browser | run `spoondrive login`. It says what is missing and continues with the same steps |
 
 From macOS or Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kanggu12/spoondrive/v0.2.0/scripts/signin.sh | bash -s -- --print | ssh server spoondrive login --stdin
+curl -fsSL https://raw.githubusercontent.com/kanggu12/spoondrive/v0.3.0/scripts/signin.sh | bash -s -- --print | ssh server spoondrive login --stdin
 ```
 
 From Windows:
 
 ```powershell
-powershell -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kanggu12/spoondrive/v0.2.0/scripts/signin.ps1))) -Print" | ssh server spoondrive login --stdin
+powershell -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kanggu12/spoondrive/v0.3.0/scripts/signin.ps1))) -Print" | ssh server spoondrive login --stdin
 ```
 
 ## Behind a company proxy
@@ -208,17 +217,13 @@ old version, and `spoondrive` reminds you of it.
 ## Remove
 
 ```sh
-spoondrive down
-spoondrive logout
+spoondrive reset
 ```
 
-`down` stops the drive and removes it from systemd. `logout` deletes the sign-ins, the browser profile, the list of
-libraries and the copies. Then remove the package, or the files of the script:
+[`reset`](commands.md#spoondrive-reset) stops the drive, removes it from systemd, signs out, and deletes the settings,
+the copies, the log and the folder `~/SharePoint` if it is empty. Then remove the package, or the files of the script:
 
 ```sh
 rm ~/.local/bin/spoondrive ~/.local/share/man/man1/spoondrive.1.gz \
   ~/.local/share/bash-completion/completions/spoondrive ~/.local/share/fish/vendor_completions.d/spoondrive.fish
 ```
-
-What is left are the settings in `~/.config/spoondrive`, the log in `~/.local/state/spoondrive`, and the empty folder
-`~/SharePoint`.

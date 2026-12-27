@@ -9,6 +9,7 @@
 #                        the repository installs the latest)
 #   SPOONDRIVE_BIN_DIR   where the program goes (default: ~/.local/bin)
 #   SPOONDRIVE_BASE_URL  where releases are downloaded from (mirrors, tests)
+#   SPOONDRIVE_SETUP     "no" ends after the installation, and does not go on with the sign-in
 set -eu
 
 # The release this script installs. scripts/installers.sh writes it into the copy each release
@@ -118,6 +119,40 @@ any() {
   return 1
 }
 
+# in_path says whether this terminal finds the program by its name.
+in_path() { case ":$PATH:" in *":$bin_dir:"*) ;; *) return 1 ;; esac }
+by_name() {
+  folder=$(printf %s "$bin_dir" | sed "s|^$HOME/|\$HOME/|")
+  # Not set in cron, for example.
+  shell=${SHELL:-}
+  # The file that this shell reads at each start, so that it stays found.
+  case "${shell##*/}" in
+    bash) start=.bashrc ;;
+    zsh) start=.zshrc ;;
+    fish)
+      say "  fish_add_path \"$folder\""
+      return
+      ;;
+    *) start=.profile ;;
+  esac
+  say "  echo 'export PATH=\"$folder:\$PATH\"' >> ~/$start && . ~/$start"
+}
+
+# At a terminal it goes on by itself: the program signs in, and says what is missing. This script came
+# through a pipe, so the keyboard is at /dev/tty.
+if [ "${SPOONDRIVE_SETUP:-}" != no ] && [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
+  echo
+  # Ctrl-C there ends the program, and not this script, which still has something to say.
+  trap : INT
+  "$bin_dir/spoondrive" </dev/tty || :
+  if ! in_path; then
+    echo
+    say "To run spoondrive by its name, here and in every new terminal, run this once:"
+    by_name
+  fi
+  exit
+fi
+
 # Without this helper only root can mount.
 if ! any fusermount3 fusermount && [ "$(id -u)" != 0 ]; then
   say "It needs one more package: $(get fuse3)"
@@ -130,13 +165,12 @@ if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ ! -e /proc/sys/fs/binfmt_misc/
   grep -qs '^ID=ubuntu' /etc/os-release && browser="sudo snap install chromium"
   say "The sign-in needs Chrome, Edge, Chromium, Brave or Vivaldi: $browser"
 fi
-case ":$PATH:" in
-  *":$bin_dir:"*) echo && say "Next: spoondrive login" ;;
-  *)
-    echo
-    say "This terminal does not find it by name yet. Run this once, or open a new one:"
-    say "  export PATH=\"$(printf %s "$bin_dir" | sed "s|^$HOME/|\$HOME/|"):\$PATH\""
-    echo
-    say "Next: $short login"
-    ;;
-esac
+echo
+if in_path; then
+  say "Next: spoondrive"
+else
+  say "To run spoondrive by its name, here and in every new terminal, run this once:"
+  by_name
+  echo
+  say "Next: $short"
+fi

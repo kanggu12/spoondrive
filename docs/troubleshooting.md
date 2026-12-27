@@ -16,7 +16,8 @@ explains the messages, in the order in which you may meet them.
 ## Installing and starting
 
 - **`spoondrive: command not found`**: the install script puts the program into `~/.local/bin`, and your shell does not
-  look there. Open a new terminal, or add `export PATH="$HOME/.local/bin:$PATH"` to the startup file of your shell.
+  look there. Add `export PATH="$HOME/.local/bin:$PATH"` to the startup file of your shell, such as `~/.bashrc`, and
+  open a new terminal. The script prints a line that does both.
 - **"fusermount3 is missing"** or **"the drive needs the package fuse3"**: install the package. The message has the
   command for your system.
 - **"this system has no /dev/fuse"**: run `sudo modprobe fuse`. If that fails, the kernel was built without FUSE, as on
@@ -29,6 +30,8 @@ explains the messages, in the order in which you may meet them.
   [On WSL](install.md#wsl) you may have to turn that on. Elsewhere, run `spoondrive up`, or use
   [`spoondrive run`](commands.md#spoondrive-run).
 
+- **You want to start over**: `spoondrive reset` takes everything back to how it was after the installation.
+
 ## Signing in
 
 - **"the sign-in needs Chrome, Edge, Chromium, Brave or Vivaldi, and none of them is installed"**: install one of them,
@@ -39,8 +42,7 @@ explains the messages, in the order in which you may meet them.
 - **"… did not start"**, with the name of a browser: the message has what the browser said, and a command that starts it
   by hand, which often shows more. You can always sign in without a window instead: `spoondrive login --stdin`.
 - **"whoever runs this computer has turned off what the sign-in needs in the browser"**: a company policy forbids other
-  programs to control the browser. Sign in with **Copy as cURL**, which needs only the browser:
-  [the three steps](install.md#a-server-without-a-screen).
+  programs to control the browser. Sign in [with nothing but the browser](install.md#with-nothing-but-a-browser).
 - **You are asked for your address and password although you are signed in elsewhere**: the window has a browser profile
   of its own. It keeps the sign-in, so the next time is shorter.
 - **"does not accept this sign-in. It has expired, or your company lets it work only where it was made"**: the code is
@@ -122,8 +124,8 @@ measurements to compare with.
 
 - **"this container may not mount"**: the container was started without the rights to mount. The message names them, and
   [Docker](containers.md#docker) has the whole command.
-- **"is not a shared mount"**, from Docker: the system does not share mounts, which is usual without systemd. Run
-  `sudo mount --make-rshared /` first.
+- **"is not a shared mount"**, from Docker: the system does not share mounts, which is usual on WSL and without systemd.
+  [One line](containers.md#on-wsl-and-without-systemd) fixes it for good.
 - **The folder on the host is empty**: the container needs `:rshared` after the path of its volume. On Docker Desktop
   the folder stays empty, because containers there run in a virtual machine.
 - **Another container does not see the libraries after a restart of the drive**: mount the parent folder with `rslave`,
