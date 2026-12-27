@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"math"
+	"slices"
 	"strings"
+	"unicode"
 )
 
 // ErrPictures means that the pages of a document are pictures, as a scanner makes them.
@@ -150,6 +152,8 @@ const room = 0.13
 
 // flush writes the line down.
 func (p *painter) flush() {
+	var pieces []piece
+	put := func(said string, back bool) { pieces = append(pieces, piece{said, back}) }
 	for from := 0; from < len(p.line); {
 		// Letters of one size that all stand apart are words in a wide setting.
 		least, pairs, to := math.Inf(1), 0, from+1
@@ -169,18 +173,107 @@ func (p *painter) flush() {
 			}
 			switch {
 			case i > 0 && d.gap > 2.5+apart:
-				p.out.WriteByte('\t')
+				put("\t", false)
 			case before.said == " " || d.said == " ":
 			case d.gap > apart || i == from && min(d.size, before.size) < 0.5*max(d.size, before.size):
 				// A small letter behind a large one belongs to it. One that is much smaller is something else.
-				p.out.WriteByte(' ')
+				put(" ", false)
 			}
-			p.out.WriteString(d.said)
+			put(d.said, d.gap < -0.5)
 		}
 		from = to
 	}
+	for _, one := range inOrder(pieces) {
+		p.out.WriteString(one.said)
+	}
 	p.out.WriteByte('\n')
 	p.line = p.line[:0]
+}
+
+// piece is a letter of a line, or the room before one. back is whether it was drawn to the left of the last one.
+type piece struct {
+	said string
+	back bool
+}
+
+// Which way a piece is read.
+const (
+	neither = iota
+	leftward
+	rightward
+)
+
+func (p piece) way() int {
+	for _, r := range p.said {
+		switch {
+		case unicode.In(r, unicode.Hebrew, unicode.Arabic, unicode.Syriac, unicode.Thaana) && unicode.IsLetter(r):
+			return leftward
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			return rightward
+		}
+	}
+	return neither
+}
+
+var brackets = map[string]string{"(": ")", ")": "(", "[": "]", "]": "[", "{": "}", "}": "{"}
+
+// inOrder puts a line with Hebrew or Arabic into the order in which it is read. Most programs draw it from the
+// left to the right all the same.
+func inOrder(line []piece) []piece {
+	var left, right, back int
+	for _, p := range line {
+		switch p.way() {
+		case leftward:
+			left++
+			if p.back {
+				back++
+			}
+		case rightward:
+			// Numbers go this way in both.
+			if strings.ContainsFunc(p.said, unicode.IsLetter) {
+				right++
+			}
+		}
+	}
+	if left == 0 || back > left/2 {
+		return line
+	}
+	// turn reverses those parts of a line that go one way from their first letter to their last.
+	turn := func(line []piece, way int) {
+		for i := 0; i < len(line); i++ {
+			if line[i].way() != way {
+				continue
+			}
+			// A bracket belongs to it together with the other one only.
+			end, alone := i, false
+			for j := i; j < len(line) && (line[j].way() == way || line[j].way() == neither); j++ {
+				if brackets[line[j].said] != "" {
+					alone = !alone
+				}
+				if line[j].way() == way && !alone {
+					end = j
+				}
+			}
+			slices.Reverse(line[i : end+1])
+			i = end
+		}
+	}
+	if left > right {
+		// The whole line goes to the left, and the numbers and names in it do not.
+		slices.Reverse(line)
+		turn(line, rightward)
+		// A bracket is drawn the other way round. Some programs say what it means, and others what it looks like.
+		if i := slices.IndexFunc(line, func(p piece) bool { return brackets[p.said] != "" }); i >= 0 && strings.Contains(")]}", line[i].said) {
+			for i := range line {
+				if other := brackets[line[i].said]; other != "" {
+					line[i].said = other
+				}
+			}
+		}
+	} else {
+		turn(line, leftward)
+	}
+	return line
 }
 
 func (p *painter) text() string {
