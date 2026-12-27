@@ -15,6 +15,7 @@
 | [`spoondrive cache`](#spoondrive-cache) | show, limit or delete the copies on this disk |
 | [`spoondrive log`](#spoondrive-log) | show recent events |
 | [`spoondrive doctor`](#spoondrive-doctor) | check this computer for problems |
+| [`spoondrive mcp`](mcp.md) | let agents and editors use spoondrive |
 | `spoondrive completion bash`, `zsh`, `fish` | print the [completion script](install.md#completion) for a shell |
 | `spoondrive version` | print the version |
 | `spoondrive help COMMAND` | show what a command does, and its options |
@@ -30,7 +31,8 @@ spoondrive: 3 libraries match "doc"
 Try: spoondrive on Design/Documents
 ```
 
-[Troubleshooting](troubleshooting.md) explains the messages in more detail.
+[Troubleshooting](troubleshooting.md) explains the messages in more detail. For a program, every command prints
+[JSON](#output-for-scripts).
 
 ## Names and addresses
 
@@ -107,7 +109,6 @@ does not know is missing as well; turn it on [by its address](#names-and-address
 | Option | What it does |
 |:---|:---|
 | `--refresh` | ask SharePoint now |
-| `--json` | print the list as JSON |
 
 ## spoondrive on and off
 
@@ -157,7 +158,6 @@ terminal, long names are shortened in the middle, and the less important columns
 
 | Option | What it does |
 |:---|:---|
-| `--json` | print the same and more as JSON. `parts` has a 1 or a 0 for each 2 MB of a file |
 | `--up` | for scripts: exit with 0 if the drive is up and answers, and with 1 if not |
 | `--ready` | for scripts: exit with 0 if the drive is up and signed in, SharePoint answers, and every library that `run` was given is on |
 
@@ -228,6 +228,7 @@ files that could not be read.
 
 | Option | What it does |
 |:---|:---|
+| `-n COUNT` | print this many lines |
 | `--all` | print the whole log |
 | `-f` | keep printing new lines until Ctrl-C |
 
@@ -248,12 +249,24 @@ spoondrive: 1 problem found
 ```
 
 Checks FUSE, the folder, systemd, the browser, the disk space for copies, the drive and each sign-in. For every problem
-it prints a command that helps. It exits with 1 if it finds one. `--json` prints the results as JSON.
+it prints a command that helps. It exits with 1 if it finds one.
+
+## spoondrive mcp
+
+Offers all of this as tools to agents, editors and chat clients, which start it themselves:
+[Agents and editors](mcp.md).
+
+| Option | What it does |
+|:---|:---|
+| `--read-only` | offer only the tools that change nothing |
 
 ## Output for scripts
 
-`ls`, `status` and `doctor` take `--json`. When the output goes to a file or another program, colors and progress
-messages are left out. `NO_COLOR` turns off colors everywhere. Errors go to standard error.
+`--json` makes a command print its answer as JSON, and an error as well. It works with every command except `run`,
+`completion` and `mcp`: [Scripts and programs](api.md) has the answers.
+
+When the output goes to a file or another program, colors and progress messages are left out. `NO_COLOR` turns off
+colors everywhere. Errors go to standard error.
 
 | Exit code | What it means |
 |:---:|:---|

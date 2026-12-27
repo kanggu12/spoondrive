@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path"
 	"slices"
@@ -48,6 +49,7 @@ func (a *app) check(ready bool) error {
 	if err != nil {
 		return err
 	}
+	a.answer = st
 	if mount.On(st.Folder) == "" {
 		return errors.New("the folder is not on this system")
 	}
@@ -80,9 +82,7 @@ func (a *app) status([]string) error {
 	} else if err != nil {
 		return err
 	}
-	if a.has("json") {
-		return a.json(st)
-	}
+	a.answer = st
 	next := ""
 	for _, one := range st.Accounts {
 		who := one.Email
@@ -245,6 +245,7 @@ func (a *app) up([]string) error {
 			return err
 		}
 	}
+	a.answer = st
 	a.say("The drive is %s: %s", a.paint(green, "up"), a.places.Short(st.Folder))
 	switch {
 	case len(st.Accounts) == 0:
@@ -260,7 +261,20 @@ func (a *app) up([]string) error {
 	return nil
 }
 
+// running says whether the drive is up, for a program.
+type running struct {
+	Running bool `json:"running"`
+}
+
 func (a *app) down([]string) error {
+	if err := a.goDown(); err != nil {
+		return err
+	}
+	a.answer = running{false}
+	return nil
+}
+
+func (a *app) goDown() error {
 	a.wait("Drive", "stopping")
 	_, err := a.client.Status()
 	a.erase()
@@ -334,6 +348,9 @@ func (a *app) takeDown(now bool) error {
 		p := &problem{code: failed, text: "programs still use the folder", try: "spoondrive down --now"}
 		// Few people see that the shell they type in is one of them.
 		mine, others := above(), 0
+		if a.alone {
+			mine = nil
+		}
 		for _, name := range busy.Programs {
 			if at := strings.LastIndexByte(name, '('); at >= 0 && slices.Contains(mine, strings.Trim(name[at:], "()")) {
 				name += ", this terminal"
@@ -361,24 +378,37 @@ func (a *app) takeDown(now bool) error {
 	return errors.New("the drive does not stop")
 }
 
+// copies says how much there is on this disk.
+func (a *app) copies() (service.Copies, error) {
+	st, err := a.client.Status()
+	if errors.Is(err, service.ErrDown) {
+		st, err = a.resting()
+	}
+	return st.Copies, err
+}
+
+// deleted says how many bytes went, for a program.
+type deleted struct {
+	Bytes int64 `json:"bytes"`
+}
+
 func (a *app) cache(words []string) error {
 	switch {
 	case len(words) == 0:
-		st, err := a.client.Status()
-		if errors.Is(err, service.ErrDown) {
-			st, err = a.resting()
-		}
+		has, err := a.copies()
 		if err != nil {
 			return err
 		}
-		a.line("Copies", plain, of(st.Copies.Bytes, st.Copies.Limit))
-		a.line("Folder", plain, a.places.Short(st.Copies.Folder))
+		a.answer = has
+		a.line("Copies", plain, of(has.Bytes, has.Limit))
+		a.line("Folder", plain, a.places.Short(has.Folder))
 		return nil
 	case len(words) == 1 && words[0] == "clear":
 		had, err := a.clearCopies()
 		if err != nil {
 			return err
 		}
+		a.answer = deleted{had}
 		if had == 0 {
 			a.say("There are no copies on this disk.")
 			return nil
@@ -404,6 +434,11 @@ func (a *app) cache(words []string) error {
 		if _, err := a.client.Reload(); err != nil && !errors.Is(err, service.ErrDown) {
 			return err
 		}
+		has, err := a.copies()
+		if err != nil {
+			return err
+		}
+		a.answer = has
 		a.say("Copies can now use up to %s.", bytes(limit))
 		return nil
 	}
@@ -444,7 +479,41 @@ func parseSize(text string) (int64, error) {
 	return int64(n * float64(unit)), nil
 }
 
+// event is a line of the log, for a program.
+type event struct {
+	At   time.Time `json:"at,omitzero"`
+	Text string    `json:"text"`
+}
+
+// events takes lines of the log apart.
+func events(lines []string) []event {
+	out := make([]event, 0, len(lines))
+	for _, l := range lines {
+		l = strings.TrimSuffix(l, "\n")
+		e := event{Text: l}
+		if day, rest, found := strings.Cut(l, "  "); found {
+			if at, err := time.ParseInLocation(service.LogTime, day, time.Local); err == nil {
+				e = event{at, rest}
+			}
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
 func (a *app) log([]string) error {
+	most := 20
+	switch {
+	case a.has("f") && a.has("json"):
+		return &problem{code: misused, text: "-f does not end, and --json is one piece", try: "spoondrive log --json"}
+	case a.has("all"):
+		most = math.MaxInt
+	case a.has("n"):
+		var err error
+		if most, err = strconv.Atoi(a.flags["n"]); err != nil || most < 0 {
+			return &problem{code: misused, text: fmt.Sprintf("%q is not a number of lines", a.flags["n"]), try: "spoondrive log -n 100"}
+		}
+	}
 	text := func(p string) string {
 		data, err := os.ReadFile(p)
 		if err != nil {
@@ -456,10 +525,9 @@ func (a *app) log([]string) error {
 	lines := strings.SplitAfter(all, "\n")
 	// The last line ends with a line break, so the last piece is empty.
 	lines = lines[:len(lines)-1]
-	if !a.has("all") && len(lines) > 20 {
-		lines = lines[len(lines)-20:]
-	}
-	if len(lines) == 0 && !a.has("f") {
+	lines = lines[max(0, len(lines)-most):]
+	a.answer = events(lines)
+	if all == "" && !a.has("f") {
 		a.say("Nothing happened yet.")
 		return nil
 	}

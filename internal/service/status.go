@@ -24,10 +24,12 @@ const (
 type Status struct {
 	Version string `json:"version"`
 	// Commit tells two builds of one version apart.
-	Commit    string    `json:"commit,omitempty"`
-	Running   bool      `json:"running"`
-	Since     time.Time `json:"since,omitzero"`
-	Folder    string    `json:"folder"`
+	Commit  string    `json:"commit,omitempty"`
+	Running bool      `json:"running"`
+	Since   time.Time `json:"since,omitzero"`
+	Folder  string    `json:"folder"`
+	// Socket is where the service answers programs, while it runs.
+	Socket    string    `json:"socket,omitempty"`
 	Accounts  []Account `json:"accounts"`
 	Libraries []Library `json:"libraries"`
 	Copies    Copies    `json:"copies"`

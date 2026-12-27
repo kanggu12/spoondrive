@@ -62,7 +62,9 @@ to other folders first.
 - **A fix** comes with a test that fails without it. If a real server caused the problem, teach the fake one to behave
   the same way first.
 - **A new command or option** goes into the list in `internal/cli/cli.go`, which the help, the manual page and the
-  completions are made from, and into [Commands](../docs/commands.md). A test checks that it is described there.
+  completions are made from, and into [Commands](../docs/commands.md). Its answer goes into `a.answer`, which `--json`
+  prints. A tool and a request for it go into `internal/cli/programs.go`, [Agents and editors](../docs/mcp.md) and
+  [Scripts and programs](../docs/api.md). Tests check that nothing is missing in any of these.
 - **A new message** says what is wrong in one line, and what to type next. If the reason needs more words, add it to
   [Troubleshooting](../docs/troubleshooting.md).
 - **A new value of the chart** goes into `values.yaml`, `values.schema.json` and the

@@ -38,7 +38,8 @@ func isTerminal(f *os.File) bool {
 func (a *app) noScreen(host string) (string, string, sharepoint.Person, error) {
 	if !isTerminal(a.stdin) {
 		// Nobody is there to paste anything.
-		return "", "", sharepoint.Person{}, wrong("spoondrive help login", "this computer has no screen for a browser window")
+		return "", "", sharepoint.Person{}, &problem{code: failed, text: "this computer has no screen for a browser window",
+			more: []string{"In a terminal, spoondrive login takes the sign-in from another computer."}, try: "spoondrive help login"}
 	}
 	const why = "this computer has no screen"
 	if a.abroad() {

@@ -15,6 +15,9 @@ import (
 // two together never take more than twice this.
 const logSize = 1 << 20
 
+// LogTime is how a line of the log begins. Two spaces and the text follow.
+const LogTime = "2006-01-02 15:04:05"
+
 // Log is the file that says what happened, one line for each thing.
 type Log struct {
 	path string
@@ -59,7 +62,7 @@ func (l *Log) Again(format string, args ...any) {
 // write adds a line to the file. mu is held.
 func (l *Log) write(now time.Time, text string) {
 	// One line stays one line, and a file name with orders for a terminal in it gives none.
-	text = now.Format("2006-01-02 15:04:05") + "  " + strings.Map(func(r rune) rune {
+	text = now.Format(LogTime) + "  " + strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
 		}

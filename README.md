@@ -87,8 +87,10 @@ spoondrive doctor            # find out why something does not work
 - **Never mixes two versions.** When someone saves a file while you read it, the read ends with an error instead of
   returning half of each.
 - **Shows what is going on.** For each open file: which parts were read, how fast, and by which program.
-- **Fits scripts and clusters.** Every status is available as JSON, `spoondrive run` works without systemd, and the Helm
-  chart gives the libraries to pods as a volume.
+- **Works for agents and scripts too.** An [MCP server](docs/mcp.md) with a tool for everything above, JSON from every
+  command, and [HTTP on a Unix socket](docs/api.md). An agent can ask you to sign in, and never sees the sign-in.
+- **Fits servers and clusters.** `spoondrive run` works without systemd, and the Helm chart gives the libraries to pods
+  as a volume.
 
 ## How it works
 
@@ -136,7 +138,9 @@ As of December 2026.
 |:---|:---|
 | [Install](docs/install.md) | the script, packages, WSL, a server without a screen, company proxies, updating, removing |
 | [Containers and Kubernetes](docs/containers.md) | Docker, Compose, a sign-in from a file, the Helm chart |
-| [Commands](docs/commands.md) | every command and option, names and addresses, JSON, exit codes |
+| [Commands](docs/commands.md) | every command and option, names and addresses, exit codes |
+| [Agents and editors](docs/mcp.md) | the MCP server: connecting a client, and its tools |
+| [Scripts and programs](docs/api.md) | JSON from every command, errors, HTTP on a Unix socket |
 | [Troubleshooting](docs/troubleshooting.md) | what each message means and what to do, from the sign-in to a slow folder |
 | [Internals](docs/internals.md) | the sign-in, reading, copies, versions, speed, where everything is kept, the tests |
 

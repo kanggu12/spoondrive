@@ -38,9 +38,6 @@ func (a *app) doctor([]string) error {
 			f.Fix = fix
 		}
 		all = append(all, f)
-		if a.has("json") {
-			return
-		}
 		// Each shows up as soon as it is known, because the server can take a while.
 		mark := a.paint(green, "ok   ")
 		if !ok {
@@ -51,9 +48,7 @@ func (a *app) doctor([]string) error {
 			a.say("  %s %-10s %s %s", "     ", "", a.paint(dim, "Try:"), f.Fix)
 		}
 	}
-	if !a.has("json") {
-		a.say("%s", a.paint(bold, "spoondrive "+version.Version))
-	}
+	a.say("%s", a.paint(bold, "spoondrive "+version.Version))
 
 	if damaged != nil {
 		add("Settings", false, damaged.Error(), "spoondrive login")
@@ -144,16 +139,11 @@ func (a *app) doctor([]string) error {
 			bad++
 		}
 	}
-	if a.has("json") {
-		if err := a.json(all); err != nil {
-			return err
-		}
-	} else if bad == 0 {
-		a.say("No problems found.")
-	}
+	a.answer = all
 	if bad > 0 {
-		return &problem{code: failed, text: plural(bad, "problem", "problems") + " found"}
+		return &problem{code: failed, text: plural(bad, "problem", "problems") + " found", told: true}
 	}
+	a.say("No problems found.")
 	return nil
 }
 

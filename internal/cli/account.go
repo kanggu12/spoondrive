@@ -25,6 +25,15 @@ const signInTime = 10 * time.Minute
 // few is how many libraries fit under the lines of a sign-in.
 const few = 20
 
+// signedIn says who signed in where, for a program.
+type signedIn struct {
+	Host  string `json:"host"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	// Libraries is how many the search found.
+	Libraries int `json:"libraries"`
+}
+
 // login signs in and shows what can be opened.
 func (a *app) login(words []string) error {
 	if len(words) > 1 {
@@ -67,6 +76,8 @@ func (a *app) login(words []string) error {
 		}
 	}
 	switch {
+	case a.has("print") && a.has("json"):
+		return &problem{code: misused, text: "--print writes the sign-in itself, and --json something else", try: "spoondrive help login"}
 	case a.has("print") && a.has("copy"):
 		return &problem{code: misused, text: "the sign-in goes to one place: --print or --copy", try: "spoondrive help login"}
 	case a.has("print"):
@@ -74,15 +85,18 @@ func (a *app) login(words []string) error {
 	case a.has("copy"):
 		return a.copyOver(host)
 	}
-	host, err = a.signIn(host)
+	host, who, err := a.signIn(host)
 	if err != nil {
 		return err
 	}
+	in := &signedIn{Host: host, Name: who.Name, Email: who.Email}
+	a.answer = in
 	a.wait("Libraries", "looking for them")
 	found, err := a.search(host)
 	if err != nil && len(found) == 0 {
 		return err
 	}
+	in.Libraries = len(found)
 	sites := map[string]bool{}
 	for _, k := range found {
 		sites[k.Web] = true
@@ -123,17 +137,17 @@ func (a *app) findNext() {
 }
 
 // signIn signs somebody in to a server, or to the one that the sign-in leads to when it is "",
-// and returns the server.
-func (a *app) signIn(host string) (string, error) {
+// and returns the server and who it is.
+func (a *app) signIn(host string) (string, sharepoint.Person, error) {
 	host, cookie, who, err := a.obtain(host)
 	if err != nil {
-		return "", err
+		return "", who, err
 	}
 	if err := a.settle(host, cookie, who); err != nil {
-		return "", err
+		return "", who, err
 	}
 	a.line("Sign-in", plain, person(who.Name, who.Email, host))
-	return host, nil
+	return host, who, nil
 }
 
 // handOver signs in for another computer: the sign-in goes to the standard output, and all else that
@@ -177,6 +191,7 @@ func (a *app) copyOver(host string) error {
 	if err := toClipboard(to, strings.TrimSpace(sharepoint.Written(host, cookie))); err != nil {
 		return err
 	}
+	a.answer = service.Account{Host: host, Name: who.Name, Email: who.Email, State: service.Good}
 	a.line("Copied", plain, person(who.Name, who.Email, host))
 	a.next("paste it where spoondrive login waits")
 	return nil
@@ -304,6 +319,13 @@ func (a *app) remember(host string, who sharepoint.Person) error {
 	return err
 }
 
+// gone says what a sign-out took away, for a program.
+type gone struct {
+	Hosts []string `json:"hosts"`
+	// Bytes is how much the copies had.
+	Bytes int64 `json:"bytes"`
+}
+
 // logout forgets the sign-ins and all that came with them.
 func (a *app) logout(words []string) error {
 	c, err := config.Load(a.places)
@@ -343,6 +365,11 @@ func (a *app) logout(words []string) error {
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
+	away := gone{Hosts: []string{}, Bytes: had}
+	for _, one := range c.Accounts {
+		away.Hosts = append(away.Hosts, one.Host)
+	}
+	a.answer = away
 	if len(c.Accounts) == 0 && had == 0 {
 		a.say("Nobody is signed in.")
 		return nil
@@ -377,10 +404,11 @@ func (a *app) leave(host string) error {
 		f.Asked = slices.DeleteFunc(f.Asked, func(one string) bool { return one == host })
 	}))
 	// Nothing on a copy says which server it came from, so all of them go.
-	_, err = a.clearCopies()
+	had, err := a.clearCopies()
 	if err := errors.Join(append(errs, err)...); err != nil {
 		return err
 	}
+	a.answer = gone{Hosts: []string{host}, Bytes: had}
 	a.say("Signed out of %s.", bare(host))
 	return nil
 }

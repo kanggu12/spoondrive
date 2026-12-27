@@ -93,7 +93,23 @@ func (a *app) erase() {
 // note writes something beside the answer, where a program that reads the answer does not see it.
 func (a *app) note(format string, args ...any) {
 	a.finish()
-	fmt.Fprintf(a.err, "%s\n", a.mark(yellow, fmt.Sprintf(format, args...)))
+	text := fmt.Sprintf(format, args...)
+	a.notes = append(a.notes, text)
+	fmt.Fprintf(a.err, "%s\n", a.mark(yellow, text))
+}
+
+// placed is a library with its path on this computer.
+type placed struct {
+	config.Library
+	Folder string `json:"folder"`
+}
+
+func inFolder(folder string, all []config.Library) []placed {
+	out := make([]placed, 0, len(all))
+	for _, l := range all {
+		out = append(out, placed{l, filepath.Join(folder, l.Name)})
+	}
+	return out
 }
 
 func (a *app) ls(words []string) error {
@@ -109,16 +125,18 @@ func (a *app) ls(words []string) error {
 	if len(words) > 0 {
 		all = containing(all, words)
 	}
-	if a.has("json") {
-		type one struct {
-			config.Known
-			On bool `json:"on"`
-		}
-		out := make([]one, 0, len(all))
-		for _, k := range all {
-			out = append(out, one{k, isOn(c, k.Library)})
-		}
-		return a.json(out)
+	type one struct {
+		config.Known
+		On bool `json:"on"`
+	}
+	out := make([]one, 0, len(all))
+	for _, k := range all {
+		out = append(out, one{k, isOn(c, k.Library)})
+	}
+	a.answer = out
+	// For a program, no library is an answer as well.
+	if len(all) == 0 && a.has("json") {
+		return nil
 	}
 	if len(all) == 0 {
 		if total == 0 {
@@ -166,7 +184,7 @@ func (a *app) list(all []config.Known, c config.Config) {
 	a.table([]column{{title: "LIBRARY", shrink: true}, {title: "ITEMS", right: true, drop: 1}, {title: "CHANGED", drop: 2}, {title: "STATE"}}, rows)
 }
 
-func (a *app) json(v any) error {
+func (u *ui) json(v any) error {
 	var text strings.Builder
 	e := json.NewEncoder(&text)
 	e.SetIndent("", "  ")
@@ -184,7 +202,7 @@ func (a *app) json(v any) error {
 			safe.WriteRune(r)
 		}
 	}
-	_, err := io.WriteString(a.out, safe.String())
+	_, err := io.WriteString(u.out, safe.String())
 	return err
 }
 
@@ -256,6 +274,7 @@ func (a *app) on(words []string) error {
 		p.text = want[0].Name + " is on, but " + p.text
 		return p
 	}
+	a.answer = inFolder(c.Folder, want)
 	for _, l := range want {
 		a.say("%s is %s: %s", a.paint(bold, l.Name), a.paint(green, "on"), a.places.Short(filepath.Join(c.Folder, l.Name)))
 	}
@@ -400,7 +419,7 @@ func (a *app) address(raw string) (config.Library, error) {
 		if a.alone {
 			return none, &problem{code: needLogin, text: "nobody is signed in to " + bare(host), try: "spoondrive login"}
 		}
-		if _, err := a.signIn(host); err != nil {
+		if _, _, err := a.signIn(host); err != nil {
 			return none, err
 		}
 		s = a.server(host)
@@ -509,6 +528,7 @@ func (a *app) off(words []string) error {
 		}
 	}
 	if len(gone) == 0 {
+		a.answer = inFolder(c.Folder, nil)
 		return nil
 	}
 	if _, err = config.Change(a.places, func(c *config.Config) error {
@@ -520,6 +540,7 @@ func (a *app) off(words []string) error {
 	if _, err := a.client.Reload(); err != nil && !errors.Is(err, service.ErrDown) {
 		return err
 	}
+	a.answer = inFolder(c.Folder, gone)
 	for _, l := range gone {
 		a.say("%s is off.", a.paint(bold, l.Name))
 	}
@@ -583,8 +604,14 @@ func (a *app) open(words []string) error {
 			return wrong("cd "+quoted(folder), "no file manager opened on this computer")
 		}
 	}
+	a.answer = where{folder}
 	a.say("Opened %s", a.places.Short(folder))
 	return nil
+}
+
+// where is a folder, for a program.
+type where struct {
+	Folder string `json:"folder"`
 }
 
 // folder shows where the libraries are, or moves them.
@@ -594,6 +621,7 @@ func (a *app) folder(words []string) error {
 		return err
 	}
 	if len(words) == 0 {
+		a.answer = where{c.Folder}
 		a.say("%s", c.Folder)
 		return nil
 	}
@@ -604,11 +632,16 @@ func (a *app) folder(words []string) error {
 	if below, home := strings.CutPrefix(words[0], "~/"); home {
 		words[0] = filepath.Join(a.places.Home, below)
 	}
+	if a.alone && !filepath.IsAbs(words[0]) {
+		// Nobody knows which folder a program means that is asked from somewhere else.
+		return &problem{code: misused, text: "the path has to begin with / or ~/"}
+	}
 	to, err := filepath.Abs(words[0])
 	if err != nil {
 		return err
 	}
 	if to == c.Folder {
+		a.answer = where{to}
 		a.say("The folder is %s already.", a.places.Short(to))
 		return nil
 	}
@@ -635,6 +668,7 @@ func (a *app) folder(words []string) error {
 	}
 	// The old folder was made here and is empty now. With anything in it, this does nothing.
 	_ = os.Remove(c.Folder)
+	a.answer = where{to}
 	a.say("The folder is now %s", a.places.Short(to))
 	if !up && len(c.On) > 0 {
 		a.next("spoondrive up")

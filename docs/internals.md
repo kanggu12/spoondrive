@@ -20,12 +20,17 @@
 | `internal/mount` | shows libraries as folders, with FUSE |
 | `internal/signin` | opens the browser window and takes the cookies of the sign-in |
 | `internal/service` | keeps running in the background, and answers the commands |
-| `internal/cli` | the commands |
+| `internal/cli` | the commands, and the list of what programs can ask for |
+| `internal/mcp` | speaks MCP over standard input and output. It knows nothing about what the tools do |
 | `internal/config`, `internal/place` | the settings, and the paths of all files |
 | `internal/fakepoint` | a fake SharePoint for tests |
 
 Commands read and write the settings themselves. The service only reads them, when a command tells it to. The two talk
 HTTP over a Unix socket, in a folder that only its owner can enter.
+
+[Agents](mcp.md) and [other programs](api.md) go through the same commands. A tool or a request becomes the command line
+that a person would type, and its answer is what `--json` prints. The list in `internal/cli/programs.go` has all of them,
+and tests compare it with the commands and with the tables of the guides.
 
 ## The sign-in
 

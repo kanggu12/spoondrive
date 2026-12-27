@@ -1,0 +1,177 @@
+# Scripts and programs
+
+Everything that you can do with a command, a program can do too:
+
+| Way | Good for |
+|:---|:---|
+| [`--json`](#json-from-the-commands) after a command | scripts, and agents that have a shell |
+| [HTTP on a Unix socket](#http-on-a-unix-socket) | programs that ask often, such as a status bar or a dashboard |
+| [MCP](mcp.md) | agents, editors and chat clients |
+
+All three run the same code, take the same names and addresses, and give the same answers.
+
+## JSON from the commands
+
+```
+$ spoondrive on finance/doc --json
+[
+  {
+    "name": "Finance/Documents",
+    "host": "https://contoso.sharepoint.com",
+    "web": "/sites/finance",
+    "root": "/sites/finance/Shared Documents",
+    "folder": "/home/minji/SharePoint/Finance/Documents"
+  }
+]
+```
+
+The answer goes to standard output, in one piece and with nothing else. All commands take `--json` except `run`,
+`completion` and `mcp`.
+
+| Command | Answer |
+|:---|:---|
+| `login` | `host`, `name`, `email`, and the number of `libraries` |
+| `logout` | the `hosts` that you were signed in to, and how many `bytes` of copies were deleted |
+| `ls` | a list of libraries: `name`, `host`, `web`, `root`, `items`, `changed`, and whether it is `on` |
+| `on`, `off` | the libraries that were turned on or off, with the `folder` of each |
+| `status`, `up` | [the status](#the-status) |
+| `down` | `running`, which is `false` |
+| `open`, `folder` | the path of the `folder` |
+| `cache`, `cache size` | the `folder` of the copies, how many `bytes` they have, and their `limit` |
+| `cache clear` | how many `bytes` were deleted |
+| `log` | a list of events: `at` and `text` |
+| `doctor` | a list of checks: `name`, `ok`, `note`, and `fix` if something is wrong. It exits with 1 if there is a problem |
+| `help` | the commands with their options. `help on` describes one |
+| `version` | `version`, `commit` and `date` |
+
+Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
+
+### The status
+
+```json
+{
+  "version": "0.2.0",
+  "commit": "cc50b07",
+  "running": true,
+  "since": "2026-12-27T08:51:08Z",
+  "folder": "/home/minji/SharePoint",
+  "socket": "/run/user/1000/spoondrive/socket",
+  "accounts": [
+    {
+      "host": "https://contoso.sharepoint.com",
+      "name": "Minji Kim",
+      "email": "minji@contoso.com",
+      "state": "ok"
+    }
+  ],
+  "libraries": [
+    {
+      "name": "Design/Assets",
+      "folder": "/home/minji/SharePoint/Design/Assets",
+      "host": "https://contoso.sharepoint.com",
+      "state": "reading",
+      "pace": {
+        "speed": 6291456,
+        "last": "2026-12-27T09:12:41Z",
+        "from_server": 12582912,
+        "from_pc": 0
+      },
+      "files": [
+        {
+          "path": "film.mp4",
+          "size": 31457280,
+          "parts": "111111000000000",
+          "have": 12582912,
+          "received": 12582912,
+          "programs": ["mpv"],
+          "last": "2026-12-27T09:12:41Z"
+        }
+      ]
+    }
+  ],
+  "copies": {
+    "folder": "/home/minji/.cache/spoondrive/copies",
+    "bytes": 123731968,
+    "limit": 5368709120
+  }
+}
+```
+
+| Field | What it is |
+|:---|:---|
+| `state` of an account | `ok`, `signed out`, `offline`, `waiting` or `checking`. While it is `waiting`, `wait` has the seconds that are left |
+| `state` of a library | `on`, `reading` or `down`, or the state of its account if that is not `ok`: [what they mean](commands.md#spoondrive-status) |
+| `pace` | the `speed` in bytes per second, and how many bytes came from the server and from this disk since the start |
+| `parts` | a 1 or a 0 for each 2 MB of the file, in order: was it read? |
+| `have`, `received` | how many bytes of the file were read, and how many of them came from the server |
+| `missing` | the libraries that `spoondrive run` was started with and that are not on yet |
+
+### Errors
+
+An error is JSON as well. It goes to standard error, and standard output stays empty unless a part was done.
+
+```
+$ spoondrive on doc --json
+{
+  "error": "3 libraries match \"doc\"",
+  "kind": "failed",
+  "more": [
+    "Design/Documents",
+    "Finance/Documents",
+    "People & Culture/Documents"
+  ],
+  "try": "spoondrive on Design/Documents"
+}
+```
+
+| `kind` | Exit code | HTTP status | What it means |
+|:---|:---:|:---:|:---|
+| `failed` | 1 | 422 | it did not work, and `error` says why |
+| `usage` | 2 | 400 or 404 | the command or the request was wrong |
+| `sign-in` | 3 | 401 | somebody has to sign in first |
+| `running` | 4 | | `run` found that the drive is already up |
+
+`more` has details, such as the names that match. `try` is a command that helps.
+
+## HTTP on a Unix socket
+
+While the drive is up, it answers HTTP on a socket that only you can open. `spoondrive status --json` says where it is.
+
+```sh
+socket=$(spoondrive status --json | jq -r .socket)
+
+curl --unix-socket "$socket" http://localhost/api
+curl --unix-socket "$socket" http://localhost/api/status
+curl --unix-socket "$socket" -d names=finance/doc -d names=design/assets http://localhost/api/on
+curl --unix-socket "$socket" -X POST 'http://localhost/api/off?names=design/assets'
+```
+
+| Request | Parameters | What it does |
+|:---|:---|:---|
+| `GET /api/status` | | [the status](#the-status), without asking SharePoint |
+| `GET /api/libraries` | `words`, `refresh` | the libraries that you can open |
+| `POST /api/on` | `names` | show libraries in the folder |
+| `POST /api/off` | `names` | take libraries out |
+| `PUT /api/copies` | `size` | limit the copies, such as `10G` |
+| `DELETE /api/copies` | | delete the copies |
+| `GET /api/log` | `lines` | the last events, 20 unless you say how many |
+| `GET /api/doctor` | | check this computer for problems |
+| `POST /api/reload` | | read the settings again, after something other than spoondrive changed them |
+| `DELETE /api/accounts` | `address` | sign out: of one server, or without `address` of all |
+| `POST /api/stop` | `now` | stop the drive. If programs use the folder, the status is 409 and `programs` names them, unless `now` is `true` |
+
+- **Parameters** go into the query, or for `POST` and `PUT` also into a form. For several `names`, repeat the parameter.
+  An unknown one is an error, and so is an empty name or address: nothing changes then.
+- **Answers** are those of the commands. If the list of libraries is an old one because SharePoint did not answer, the
+  header `Note` says so.
+- **`GET /api`** lists all requests with their parameters, for a program that finds its way by itself.
+
+Signing in, starting the drive and moving the folder are not here, because they need your browser or the drive to be
+down. The commands do them.
+
+In a container, `docker exec spoondrive spoondrive status --json` and all other commands work as well.
+
+## Changes
+
+A new release may add fields, requests and parameters, so a program has to ignore those that it does not know. If one
+changes its meaning or goes away, the [changelog](../CHANGELOG.md) says so, and the minor number of the version goes up.

@@ -112,7 +112,7 @@ func (a *app) foreground(words []string) error {
 
 	var done sync.WaitGroup
 	done.Go(k.keep)
-	err := service.Run(ctx, a.places, service.Options{Log: k.log, Others: a.has("others"), Missing: k.stillMissing, Settings: settings, Ask: ask})
+	err := service.Run(ctx, a.places, service.Options{Log: k.log, Routes: a.routes, Others: a.has("others"), Missing: k.stillMissing, Settings: settings, Ask: ask})
 	stop()
 	done.Wait()
 	if errors.Is(err, service.ErrRunning) {

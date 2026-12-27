@@ -13,7 +13,9 @@ New here? The [Quick start](../README.md#quick-start) installs spoondrive, signs
 |:---|:---|
 | [Install](install.md) | requirements, the install script, packages, building from source, WSL, signing in on a server without a screen, the proxy of a company, updating, removing |
 | [Containers and Kubernetes](containers.md) | Docker, Compose, a sign-in from a file, reading the libraries from other containers, the Helm chart, and what to do when the sign-in expires there |
-| [Commands](commands.md) | every command and option, how to name a library, how to read the status, JSON, exit codes |
+| [Commands](commands.md) | every command and option, how to name a library, how to read the status, exit codes |
+| [Agents and editors](mcp.md) | the MCP server: connecting a client, its tools, signing in through it |
+| [Scripts and programs](api.md) | JSON from every command, the status field by field, errors, HTTP on a Unix socket |
 | [Troubleshooting](troubleshooting.md) | what each message means and what to do: installing, signing in, finding a library, reading files, stopping, speed |
 | [Internals](internals.md) | the parts of the code, how the sign-in, reading, copies and versions work, what happens when something fails, the speed, where everything is kept, the tests |
 | [The Helm chart](../deploy/helm/spoondrive/README.md) | every value of the chart |

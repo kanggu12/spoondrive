@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -33,6 +34,10 @@ type problem struct {
 	more []string
 	// try is a command that helps.
 	try string
+	// told is whether the answer of the command has it all, for a program that reads that.
+	told bool
+	// answer is what was done all the same, for a program that asks over MCP or the socket.
+	answer any
 }
 
 func (p *problem) Error() string { return p.text }
@@ -76,6 +81,10 @@ type app struct {
 	// guessed is whether the server of a sign-in is one that nobody named.
 	guessed bool
 	flags   map[string]string
+	// answer is what the command found or did, for a program: --json prints it.
+	answer any
+	// notes are what was said beside it.
+	notes []string
 }
 
 // has says whether an option was given.
@@ -86,40 +95,45 @@ var commands []command
 // The list is made here because help looks into it, and Go does not allow such a circle.
 func init() {
 	asJSON := flag{"json", "", "print JSON, for programs"}
+	forPrograms := []flag{asJSON}
 	commands = []command{
 		{"Account", "login", "[ADDRESS]", "sign in, in a browser window",
 			"Without an address, the sign-in leads to the SharePoint of your company. For another one, give it: contoso.sharepoint.com, or contoso for short.\n\nWhere no window can be shown, it says how to bring the sign-in from another computer. When that one has spoondrive too, either of these does it from there:\n\n  spoondrive login --copy\n  spoondrive login --print | ssh SERVER spoondrive login --stdin",
 			[]flag{{"browser", "PATH", "use this browser: Chrome, Edge, Chromium, Brave or Vivaldi"},
 				{"stdin", "", "sign in without a window, with what is pasted or piped in"},
 				{"copy", "", "put the sign-in on the clipboard, for another computer, and keep nothing here"},
-				{"print", "", "hand the sign-in to a pipe or a file, and keep nothing here"}}, (*app).login},
+				{"print", "", "hand the sign-in to a pipe or a file, and keep nothing here"}, asJSON}, (*app).login},
 		{"Account", "logout", "[ADDRESS]", "sign out on this computer",
-			"Deletes the sign-ins, the browser profile that was made for them, and the copies on this disk. With an address, only that server is signed out.", nil, (*app).logout},
+			"Deletes the sign-ins, the browser profile that was made for them, and the copies on this disk. With an address, only that server is signed out.", forPrograms, (*app).logout},
 		{"Libraries", "ls", "[WORDS]", "list the libraries you can open",
 			"With WORDS, only libraries whose names contain all of them.",
 			[]flag{{"refresh", "", "ask SharePoint again; otherwise the list is up to 10 minutes old"}, asJSON}, (*app).ls},
 		{"Libraries", "on", "NAME...", "show libraries in your folder",
-			"Part of the name is enough if only one library matches. An address copied from the browser works too: of a library, of a folder in one, or a link for sharing.", nil, (*app).on},
+			"Part of the name is enough if only one library matches. An address copied from the browser works too: of a library, of a folder in one, or a link for sharing.", forPrograms, (*app).on},
 		{"Libraries", "off", "NAME...", "remove libraries from your folder",
-			"Nothing on SharePoint changes. Files that are open can be read to their end.", nil, (*app).off},
-		{"Libraries", "open", "[NAME]", "open the folder in the file manager", "", nil, (*app).open},
+			"Nothing on SharePoint changes. Files that are open can be read to their end.", forPrograms, (*app).off},
+		{"Libraries", "open", "[NAME]", "open the folder in the file manager", "", forPrograms, (*app).open},
 		{"Drive", "status", "", "show what is on and what is being read",
 			"PARTS shows a file from its start to its end, filled where it was read.", []flag{asJSON,
 				{"up", "", "end with 1 unless the drive is up"}, {"ready", "", "end with 1 unless it is up, everybody is signed in and no library is missing"}}, (*app).status},
-		{"Drive", "up", "", "start the drive", "It also comes up by itself when you sign in to this computer, until it is taken down.", nil, (*app).up},
+		{"Drive", "up", "", "start the drive", "It also comes up by itself when you sign in to this computer, until it is taken down.", forPrograms, (*app).up},
 		{"Drive", "down", "", "stop the drive", "Libraries that are on come back at the next start.",
-			[]flag{{"now", "", "stop even while programs use the folder"}}, (*app).down},
+			[]flag{{"now", "", "stop even while programs use the folder"}, asJSON}, (*app).down},
 		{"Drive", "run", "[NAME...]", "run the drive in this terminal until Ctrl-C",
 			"For a container, or a system without systemd. The other commands work beside it.\n\nWith names, these libraries are on and no others. Without any, what was on before stays on. With --server and a file, it signs in by itself, and again whenever the file changes.",
 			[]flag{{"server", "ADDRESS", "the server that the file is for"}, {"sign-in", "FILE", "a file with a sign-in, such as login --print writes"},
 				{"cache", "SIZE", "how much the copies may take, as with cache size"}, {"none", "", "begin with no library on"}, {"others", "", "let everybody on this computer read the folder"}}, (*app).foreground},
-		{"Drive", "folder", "[PATH]", "show or change where the libraries appear", "", nil, (*app).folder},
+		{"Drive", "folder", "[PATH]", "show or change where the libraries appear", "", forPrograms, (*app).folder},
 		{"Drive", "cache", "[clear | size SIZE]", "show, limit or delete the copies on this disk",
-			"What was read once opens again without SharePoint. When the limit is reached, the least recently used copies are deleted first.\n\n  spoondrive cache size 10G\n  spoondrive cache clear", nil, (*app).cache},
-		{"Help", "log", "", "show recent events", "", []flag{{"f", "", "keep showing new lines until Ctrl-C"}, {"all", "", "show everything, not just the last 20 lines"}}, (*app).log},
-		{"Help", "doctor", "", "check this computer for problems", "", []flag{asJSON}, (*app).doctor},
-		{"Help", "help", "[COMMAND]", "show this list, or more about one command", "", nil, (*app).help},
-		{"Help", "version", "", "print the version", "", nil, (*app).version},
+			"What was read once opens again without SharePoint. When the limit is reached, the least recently used copies are deleted first.\n\n  spoondrive cache size 10G\n  spoondrive cache clear", forPrograms, (*app).cache},
+		{"Programs", "mcp", "", "let agents and editors use spoondrive (MCP)",
+			"The client starts it and talks to it over standard input and output. Most take this:\n\n  {\"mcpServers\": {\"spoondrive\": {\"command\": \"spoondrive\", \"args\": [\"mcp\"]}}}",
+			[]flag{{"read-only", "", "offer only the tools that change nothing"}}, (*app).mcp},
+		{"Help", "log", "", "show recent events", "", []flag{{"f", "", "keep showing new lines until Ctrl-C"},
+			{"n", "COUNT", "show so many lines, and not the last 20"}, {"all", "", "show everything"}, asJSON}, (*app).log},
+		{"Help", "doctor", "", "check this computer for problems", "", forPrograms, (*app).doctor},
+		{"Help", "help", "[COMMAND]", "show this list, or more about one command", "", forPrograms, (*app).help},
+		{"Help", "version", "", "print the version", "", forPrograms, (*app).version},
 		{"Help", "completion", "bash | zsh | fish", "print the completion script for a shell", "", nil, (*app).completion},
 		// Without a group they are not in the help: the first is run by systemd, the others at a
 		// press of Tab and when a release is made.
@@ -147,14 +161,26 @@ func Main(ctx context.Context, args []string, stdin, stdout, stderr *os.File) in
 	a := &app{ui: u, ctx: ctx, places: p, client: service.Dial(p), stdin: stdin, flags: map[string]string{}}
 	err = a.dispatch(args)
 	u.finish()
+	asJSON := a.has("json") || slices.Contains(args, "--json")
+	if a.has("json") && a.answer != nil {
+		// Also beside an error: it is what was done or found until then.
+		err = errors.Join(err, u.json(a.answer))
+	}
 	if err == nil {
 		return done
 	}
-	return a.report(err)
+	why := explain(err)
+	switch {
+	case !asJSON:
+		a.report(why)
+	case !why.told:
+		_ = (&ui{out: u.err}).json(why.Told())
+	}
+	return why.code
 }
 
-// report writes an error: what is wrong, and what to type.
-func (a *app) report(err error) int {
+// explain turns any error into one that says what helps.
+func explain(err error) *problem {
 	p := &problem{code: failed, text: err.Error()}
 	errors.As(err, &p)
 	if errors.Is(err, context.Canceled) {
@@ -170,6 +196,31 @@ func (a *app) report(err error) int {
 	if p.try == "" && errors.Is(err, drive.ErrOffline) {
 		p.text, p.try = away("", err), "spoondrive doctor"
 	}
+	return p
+}
+
+// kinds are the names of the codes, for programs.
+var kinds = map[int]string{failed: "failed", misused: "usage", needLogin: "sign-in", service.RunningCode: "running"}
+
+// told is a problem as a program reads it.
+type told struct {
+	Error string `json:"error"`
+	Kind  string `json:"kind"`
+	// More are lines under it, such as the names that were meant.
+	More []string `json:"more,omitempty"`
+	// Try is a command that helps, and Tool the tool that does the same.
+	Try    string `json:"try,omitempty"`
+	Tool   string `json:"tool,omitempty"`
+	Answer any    `json:"answer,omitempty"`
+}
+
+// Told is the problem for a program.
+func (p *problem) Told() any {
+	return told{Error: p.text, Kind: kinds[p.code], More: p.more, Try: p.try, Answer: p.answer}
+}
+
+// report writes an error: what is wrong, and what to type.
+func (a *app) report(p *problem) {
 	fmt.Fprintf(a.err, "%s %s\n", a.mark(red, "spoondrive:"), a.fit(clean(p.text), 0, len("spoondrive: ")))
 	for _, line := range p.more {
 		fmt.Fprintf(a.err, "  %s\n", a.fit(clean(line), 2, 0))
@@ -177,7 +228,6 @@ func (a *app) report(err error) int {
 	if p.try != "" {
 		fmt.Fprintf(a.err, "%s %s\n", a.mark(dim, "Try:"), clean(p.try))
 	}
-	return p.code
 }
 
 func (a *app) dispatch(args []string) error {
@@ -206,6 +256,10 @@ func (a *app) dispatch(args []string) error {
 	words, err := a.parse(c, rest)
 	if err != nil {
 		return err
+	}
+	if a.has("json") {
+		// What there is to say to a person goes nowhere. The answer comes at the end, in one piece.
+		a.ui = &ui{out: io.Discard, err: a.err, now: a.now}
 	}
 	if a.has("help") {
 		return a.help([]string{c.name})
@@ -297,6 +351,15 @@ func distance(a, b string) int {
 }
 
 func (a *app) help(words []string) error {
+	if len(words) == 0 {
+		var all []explained
+		for _, c := range commands {
+			if c.group != "" {
+				all = append(all, c.explained())
+			}
+		}
+		a.answer = all
+	}
 	if len(words) > 0 {
 		c := find(words[0])
 		if c == nil || c.group == "" {
@@ -306,6 +369,7 @@ func (a *app) help(words []string) error {
 			}
 			return p
 		}
+		a.answer = c.explained()
 		a.say("%s", strings.TrimSpace(a.paint(bold, "spoondrive "+c.name)+" "+c.args))
 		a.say("%s", upper(c.what)+".")
 		if c.more != "" {
@@ -354,6 +418,28 @@ func (a *app) help(words []string) error {
 	return nil
 }
 
+// explained is a command as a program reads about it.
+type explained struct {
+	Name    string   `json:"name"`
+	Args    string   `json:"args,omitempty"`
+	What    string   `json:"what"`
+	More    string   `json:"more,omitempty"`
+	Options []option `json:"options,omitempty"`
+}
+
+type option struct {
+	Name string `json:"name"`
+	What string `json:"what"`
+}
+
+func (c *command) explained() explained {
+	e := explained{Name: c.name, Args: c.args, What: c.what, More: c.more}
+	for _, f := range c.flags {
+		e.Options = append(e.Options, option{dashed(f), f.what})
+	}
+	return e
+}
+
 func dashed(f flag) string {
 	s := "--" + f.name
 	if len(f.name) == 1 {
@@ -373,6 +459,11 @@ func upper(s string) string {
 }
 
 func (a *app) version([]string) error {
+	a.answer = struct {
+		Version string `json:"version"`
+		Commit  string `json:"commit,omitempty"`
+		Date    string `json:"date,omitempty"`
+	}{version.Version, version.Commit, version.Date}
 	line := "spoondrive " + version.Version
 	if version.Commit != "" {
 		line += fmt.Sprintf(" (%s, %s)", version.Commit, version.Date)
@@ -382,7 +473,7 @@ func (a *app) version([]string) error {
 }
 
 func (a *app) serve([]string) error {
-	err := service.Run(a.ctx, a.places, service.Options{})
+	err := service.Run(a.ctx, a.places, service.Options{Routes: a.routes})
 	if errors.Is(err, service.ErrRunning) {
 		return &problem{code: service.RunningCode, text: err.Error()}
 	}

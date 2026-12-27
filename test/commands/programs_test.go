@@ -1,0 +1,479 @@
+package commands
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/fakepoint"
+)
+
+type object = map[string]any
+
+// json runs a command for a program. The answer is alone on the output, and an error alone beside it.
+func (p *person) json(code int, into any, args ...string) (fault struct {
+	Error, Kind, Try string
+	More             []string
+}) {
+	p.Helper()
+	c := p.command(append(args, "--json")...)
+	var out, errs bytes.Buffer
+	c.Stdout, c.Stderr = &out, &errs
+	_ = c.Run()
+	if got := c.ProcessState.ExitCode(); got != code {
+		p.Errorf("spoondrive %s ended with %d, want %d: %s%s", strings.Join(args, " "), got, code, &out, &errs)
+	}
+	if into == nil {
+		if out.Len() > 0 {
+			p.Errorf("spoondrive %s has an answer beside its error: %s", strings.Join(args, " "), &out)
+		}
+	} else if err := json.Unmarshal(out.Bytes(), into); err != nil {
+		p.Errorf("spoondrive %s: %v: %s%s", strings.Join(args, " "), err, &out, &errs)
+	}
+	if errs.Len() > 0 {
+		if err := json.Unmarshal(errs.Bytes(), &fault); err != nil || fault.Error == "" || fault.Kind == "" {
+			p.Errorf("spoondrive %s: the error is no JSON: %s", strings.Join(args, " "), &errs)
+		}
+	}
+	return fault
+}
+
+// TestAnswersForPrograms runs every command with --json.
+func TestAnswersForPrograms(t *testing.T) {
+	p := newPerson(t)
+	if f := p.json(3, nil, "on", "finance/doc"); f.Kind != "sign-in" || f.Try != "spoondrive login" {
+		t.Errorf("%+v", f)
+	}
+	in := p.command("login", p.host, "--stdin", "--json")
+	in.Stdin = strings.NewReader("Cookie: FedAuth=" + p.fake.SignIn() + "\n")
+	out, err := in.Output()
+	who := object{}
+	if json.Unmarshal(out, &who) != nil || err != nil || who["email"] != fakepoint.Email || who["host"] != p.host || who["libraries"].(float64) < 4 {
+		t.Fatalf("%v: %s", err, out)
+	}
+
+	var libraries []struct {
+		Name, Folder string
+		On           bool
+	}
+	path := p.file("Finance/Documents")
+	p.json(0, &libraries, "on", "finance/doc")
+	if len(libraries) != 1 || libraries[0].Name != "Finance/Documents" || libraries[0].Folder != path {
+		t.Errorf("%+v", libraries)
+	}
+	p.json(0, &libraries, "ls", "finance")
+	if len(libraries) < 2 || !libraries[0].On || libraries[1].On {
+		t.Errorf("%+v", libraries)
+	}
+	p.json(0, &libraries, "ls", "no such thing")
+	if len(libraries) != 0 {
+		t.Errorf("%+v", libraries)
+	}
+	if f := p.json(1, nil, "on", "doc"); f.Kind != "failed" || len(f.More) < 2 || !strings.HasPrefix(f.Try, "spoondrive on ") {
+		t.Errorf("%+v", f)
+	}
+	for _, wrong := range [][]string{{"on", ""}, {"off", ""}, {"logout", ""}, {"ls", "--no-such"}, {"nonsense"}, {"cache", "size", "much"}, {"log", "-f"}, {"log", "-n", "x"}, {"login", "--print"}} {
+		if f := p.json(2, nil, wrong...); f.Kind != "usage" {
+			t.Errorf("%v: %+v", wrong, f)
+		}
+	}
+
+	var one object
+	p.json(0, &one, "status")
+	if one["running"] != true || one["socket"] != p.home+"/run/spoondrive/socket" && one["socket"] != p.home+"/.local/state/spoondrive/socket" {
+		t.Errorf("%v", one)
+	}
+	p.json(0, &one, "status", "--ready")
+	p.json(0, &one, "folder")
+	if one["folder"] != p.file("") {
+		t.Errorf("%v", one)
+	}
+	p.json(0, &one, "folder", p.home+"/Elsewhere")
+	if one["folder"] != p.home+"/Elsewhere" {
+		t.Errorf("%v", one)
+	}
+	if _, err := os.ReadFile(p.home + "/Elsewhere/Finance/Documents/Notes.txt"); err != nil {
+		t.Error(err)
+	}
+	p.json(0, &one, "cache")
+	if one["bytes"].(float64) == 0 {
+		t.Errorf("%v", one)
+	}
+	p.json(0, &one, "cache", "size", "1G")
+	if one["limit"] != float64(1<<30) {
+		t.Errorf("%v", one)
+	}
+	one = nil
+	p.json(0, &one, "cache", "clear")
+	if one["bytes"].(float64) == 0 || len(one) != 1 {
+		t.Errorf("%v", one)
+	}
+	var lines []struct {
+		At   time.Time
+		Text string
+	}
+	p.json(0, &lines, "log", "-n", "2")
+	if len(lines) != 2 || time.Since(lines[1].At) > time.Hour || lines[1].Text == "" {
+		t.Errorf("%+v", lines)
+	}
+	var checks []struct {
+		Name string
+		OK   bool
+	}
+	// There is no browser here, and none is needed.
+	p.json(0, &checks, "doctor")
+	if len(checks) < 6 {
+		t.Errorf("%+v", checks)
+	}
+	one = nil
+	p.json(0, &one, "down")
+	if one["running"] != false {
+		t.Errorf("%v", one)
+	}
+	p.json(1, &checks, "doctor")
+	p.json(0, &one, "up")
+	if one["running"] != true {
+		t.Errorf("%v", one)
+	}
+	p.json(0, &libraries, "off", "finance/doc")
+	if len(libraries) != 1 {
+		t.Errorf("%+v", libraries)
+	}
+	p.json(0, &libraries, "off", "finance/doc")
+	if len(libraries) != 0 {
+		t.Errorf("off twice: %+v", libraries)
+	}
+	one = nil
+	p.json(0, &one, "version")
+	if one["version"] != "1.2.3" {
+		t.Errorf("%v", one)
+	}
+	var help []object
+	p.json(0, &help, "help")
+	if len(help) < 15 {
+		t.Errorf("%v", help)
+	}
+	one = nil
+	p.json(0, &one, "logout")
+	if hosts, _ := one["hosts"].([]any); len(hosts) != 1 || hosts[0] != p.host {
+		t.Errorf("%v", one)
+	}
+}
+
+// client is an MCP client.
+type client struct {
+	*person
+	in   io.WriteCloser
+	out  *bufio.Reader
+	run  *exec.Cmd
+	errs bytes.Buffer
+	next int
+}
+
+func (p *person) connect(more ...string) *client {
+	p.Helper()
+	c := &client{person: p, run: p.command(append([]string{"mcp"}, more...)...)}
+	in, err := c.run.StdinPipe()
+	if err != nil {
+		p.Fatal(err)
+	}
+	out, err := c.run.StdoutPipe()
+	if err != nil {
+		p.Fatal(err)
+	}
+	c.in, c.out, c.run.Stderr = in, bufio.NewReader(out), &c.errs
+	if err := c.run.Start(); err != nil {
+		p.Fatal(err)
+	}
+	p.Cleanup(func() { c.run.Process.Kill(); c.run.Wait() })
+	return c
+}
+
+func (c *client) ask(method string, params object) object {
+	c.Helper()
+	c.next++
+	text, _ := json.Marshal(object{"jsonrpc": "2.0", "id": c.next, "method": method, "params": params})
+	if _, err := c.in.Write(append(text, '\n')); err != nil {
+		c.Fatal(err)
+	}
+	line, err := c.out.ReadBytes('\n')
+	answer := object{}
+	if err != nil || json.Unmarshal(line, &answer) != nil || answer["id"] != float64(c.next) {
+		c.Fatalf("%s: %v: %s %s", method, err, line, &c.errs)
+	}
+	result, _ := answer["result"].(object)
+	if result == nil {
+		c.Fatalf("%s: %s", method, line)
+	}
+	return result
+}
+
+// call uses a tool and returns what it says.
+func (c *client) call(into any, tool string, arguments object) (failed bool) {
+	c.Helper()
+	result := c.ask("tools/call", object{"name": tool, "arguments": arguments})
+	text := result["content"].([]any)[0].(object)["text"].(string)
+	if strings.Contains(text, "FedAuth") || strings.Contains(text, "cookie") && tool != "check_computer" {
+		c.Errorf("%s gives the sign-in away: %s", tool, text)
+	}
+	if err := json.Unmarshal([]byte(text), into); err != nil {
+		c.Errorf("%s: %v: %s", tool, err, text)
+	}
+	return result["isError"] == true
+}
+
+// TestMCP does through an MCP client all that the commands do.
+func TestMCP(t *testing.T) {
+	p := newPerson(t)
+	c := p.connect()
+	hello := c.ask("initialize", object{"protocolVersion": "2025-06-18", "capabilities": object{}, "clientInfo": object{"name": "test", "version": "1"}})
+	if hello["protocolVersion"] != "2025-06-18" || hello["serverInfo"].(object)["version"] != "1.2.3" || hello["instructions"] == "" {
+		t.Errorf("%v", hello)
+	}
+	if _, err := c.in.Write([]byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	tools := c.ask("tools/list", object{})["tools"].([]any)
+	if len(tools) < 14 {
+		t.Errorf("%d tools", len(tools))
+	}
+
+	// Errors name the tool that helps.
+	fault := object{}
+	if !c.call(&fault, "turn_on", object{"names": []string{"finance/doc"}}) || fault["kind"] != "sign-in" || fault["tool"] != "sign_in" {
+		t.Errorf("%v", fault)
+	}
+	if fault = (object{}); !c.call(&fault, "sign_in", object{"address": p.host}) || !strings.Contains(fault["error"].(string), "no screen") {
+		t.Errorf("%v", fault)
+	}
+	p.signIn()
+	var list struct {
+		Total int
+		Rows  []object
+		Next  object
+	}
+	if c.call(&list, "list_libraries", object{"words": "finance"}) || list.Total != len(list.Rows) || list.Total < 2 {
+		t.Errorf("%+v", list)
+	}
+	// One name where a list goes is what many models write.
+	var on []object
+	if c.call(&on, "turn_on", object{"names": "finance/doc"}) || on[0]["folder"] != p.file("Finance/Documents") {
+		t.Errorf("%v", on)
+	}
+	notes, err := os.ReadFile(p.file("Finance/Documents/Notes.txt"))
+	if err != nil || len(notes) == 0 {
+		t.Error(err)
+	}
+	status := object{}
+	if c.call(&status, "get_status", nil) || status["running"] != true || !strings.Contains(asText(status), "Notes.txt") || strings.Contains(asText(status), `"parts"`) {
+		t.Errorf("%v", status)
+	}
+	if fault = (object{}); !c.call(&fault, "turn_on", object{"names": []string{""}}) || fault["kind"] != "usage" {
+		t.Errorf("%v", fault)
+	}
+	if fault = (object{}); !c.call(&fault, "turn_on", object{}) || fault["kind"] != "usage" {
+		t.Errorf("%v", fault)
+	}
+	if fault = (object{}); !c.call(&fault, "sign_out", object{"address": ""}) || fault["kind"] != "usage" {
+		t.Errorf("an empty address signs out: %v", fault)
+	}
+	if fault = (object{}); !c.call(&fault, "set_folder", object{"path": "Elsewhere"}) || fault["kind"] != "usage" {
+		t.Errorf("%v", fault)
+	}
+	one := object{}
+	if c.call(&one, "set_folder", object{"path": "~/Elsewhere"}) || one["folder"] != p.home+"/Elsewhere" {
+		t.Errorf("%v", one)
+	}
+	if one = (object{}); c.call(&one, "limit_copies", object{"size": "2G"}) || one["limit"] != float64(2<<30) {
+		t.Errorf("%v", one)
+	}
+	if one = (object{}); c.call(&one, "clear_copies", nil) || one["bytes"].(float64) == 0 {
+		t.Errorf("%v", one)
+	}
+	if c.call(&list, "get_log", object{"lines": "3"}) || list.Total != 3 {
+		t.Errorf("%+v", list)
+	}
+	var checks []object
+	if c.call(&checks, "check_computer", nil) || len(checks) < 6 {
+		t.Errorf("%v", checks)
+	}
+	if fault = (object{}); !c.call(&fault, "open_folder", object{"name": "finance/doc"}) || !strings.Contains(fault["error"].(string), "no screen") {
+		t.Errorf("%v", fault)
+	}
+
+	// A program that has a file open is named, and stays undisturbed until it is said otherwise.
+	tail := exec.Command("tail", "-f", p.home+"/Elsewhere/Finance/Documents/Notes.txt")
+	if err := tail.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { tail.Process.Kill(); tail.Wait() }()
+	p.soon("tail has the file", func() bool { return strings.Contains(asText(p.status()), "tail") })
+	if fault = (object{}); !c.call(&fault, "stop_drive", nil) || fault["tool"] != "stop_drive" || !strings.Contains(asText(fault["more"]), "tail") {
+		t.Errorf("%v", fault)
+	}
+	if one = (object{}); c.call(&one, "stop_drive", object{"now": true}) || one["running"] != false {
+		t.Errorf("%v", one)
+	}
+	p.soon("the service is gone", func() bool { return len(p.services()) == 0 })
+	if one = (object{}); c.call(&one, "start_drive", nil) || one["running"] != true {
+		t.Errorf("%v", one)
+	}
+	var off []object
+	if c.call(&off, "turn_off", object{"names": []string{"finance/doc"}}) || len(off) != 1 {
+		t.Errorf("%v", off)
+	}
+	if one = (object{}); c.call(&one, "sign_out", nil) || !strings.Contains(asText(one), p.host) {
+		t.Errorf("%v", one)
+	}
+	// It ends with its input, and leaves the drive up.
+	c.in.Close()
+	if !ending(c.run)(10*time.Second) || c.errs.Len() > 0 || len(p.services()) != 1 {
+		t.Errorf("it ended with %v and said %q", c.run.ProcessState, &c.errs)
+	}
+}
+
+// TestMCPThatOnlyReads offers nothing that changes something.
+func TestMCPThatOnlyReads(t *testing.T) {
+	p := newPerson(t)
+	c := p.connect("--read-only")
+	var names []string
+	for _, one := range c.ask("tools/list", object{})["tools"].([]any) {
+		names = append(names, one.(object)["name"].(string))
+		if one.(object)["annotations"].(object)["readOnlyHint"] != true {
+			t.Errorf("%v", one)
+		}
+	}
+	if want := []string{"get_status", "list_libraries", "get_log", "check_computer"}; !slices.Equal(names, want) {
+		t.Errorf("%v, want %v", names, want)
+	}
+	if _, err := c.in.Write([]byte(`{"jsonrpc":"2.0","id":"x","method":"tools/call","params":{"name":"sign_out"}}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := c.out.ReadString('\n'); err != nil || !strings.Contains(line, "Unknown tool") {
+		t.Errorf("%v: %s", err, line)
+	}
+}
+
+func asText(v any) string { text, _ := json.Marshal(v); return string(text) }
+
+// TestTheSocket asks the service as another program would.
+func TestTheSocket(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	socket := p.status().Socket
+	if i, err := os.Stat(filepath.Dir(socket)); err != nil || i.Mode().Perm() != 0o700 {
+		t.Errorf("%v %v", i, err)
+	}
+	web := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}}
+	ask := func(code int, into any, method, path string, form url.Values) {
+		t.Helper()
+		var body io.Reader
+		if form != nil {
+			body = strings.NewReader(form.Encode())
+		}
+		r, err := http.NewRequest(method, "http://localhost"+path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if form != nil {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		resp, err := web.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		text, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != code || resp.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("%s %s: %d, want %d: %s", method, path, resp.StatusCode, code, text)
+		}
+		if err := json.Unmarshal(text, into); err != nil {
+			t.Errorf("%s %s: %v: %s", method, path, err, text)
+		}
+		if bytes.Contains(text, []byte("FedAuth")) {
+			t.Errorf("%s %s gives the sign-in away", method, path)
+		}
+	}
+	var one object
+	var list []object
+	ask(200, &one, "GET", "/api", nil)
+	if len(one["operations"].([]any)) < 11 {
+		t.Errorf("%v", one)
+	}
+	ask(200, &list, "GET", "/api/libraries?words=finance&refresh=1", nil)
+	if len(list) < 2 || list[0]["on"] != true {
+		t.Errorf("%v", list)
+	}
+	ask(200, &list, "POST", "/api/on", url.Values{"names": {"design/assets", "finance/rep"}})
+	if len(list) != 2 || list[0]["folder"] != p.file("Design/Assets") {
+		t.Errorf("%v", list)
+	}
+	if _, err := os.ReadDir(p.file("Design/Assets")); err != nil {
+		t.Error(err)
+	}
+	ask(200, &list, "POST", "/api/off?names=design/assets", nil)
+	ask(200, &one, "GET", "/api/status", nil)
+	if n := len(one["libraries"].([]any)); n != 2 {
+		t.Errorf("%d are on: %v", n, one)
+	}
+	ask(200, &one, "PUT", "/api/copies?size=3G", nil)
+	if one["limit"] != float64(3<<30) {
+		t.Errorf("%v", one)
+	}
+	ask(200, &one, "DELETE", "/api/copies", nil)
+	ask(200, &list, "GET", "/api/log?lines=2", nil)
+	if len(list) != 2 {
+		t.Errorf("%v", list)
+	}
+	ask(200, &list, "GET", "/api/doctor", nil)
+	ask(200, &one, "POST", "/api/reload", nil)
+
+	// Nothing that was not understood is taken for something else.
+	for _, wrong := range []struct {
+		code         int
+		method, path string
+		form         url.Values
+	}{
+		{404, "GET", "/api/nothing", nil}, {404, "GET", "/", nil}, {404, "GET", "/api/on", nil},
+		{400, "POST", "/api/on", nil}, {400, "POST", "/api/on", url.Values{"name": {"finance/doc"}}}, {400, "POST", "/api/off?names=", nil},
+		{400, "DELETE", "/api/accounts", url.Values{"address": {"contoso"}}}, {400, "DELETE", "/api/accounts?address=", nil},
+		{422, "POST", "/api/on?names=doc", nil}, {400, "POST", "/api/stop?force=1", nil}, {400, "POST", "/api/stop?now=perhaps", nil},
+	} {
+		one = nil
+		ask(wrong.code, &one, wrong.method, wrong.path, wrong.form)
+		if one["error"] == "" || one["kind"] == "" || one["try"] == "" {
+			t.Errorf("%s %s: %v", wrong.method, wrong.path, one)
+		}
+	}
+	if st := p.status(); len(st.Accounts) != 1 || len(st.Libraries) != 2 {
+		t.Errorf("something changed: %+v", st)
+	}
+
+	p.fake.SignOut()
+	ask(200, &one, "DELETE", "/api/accounts", nil)
+	if !strings.Contains(asText(one), p.host) {
+		t.Errorf("%v", one)
+	}
+	one = nil
+	ask(401, &one, "GET", "/api/libraries", nil)
+	if one["kind"] != "sign-in" {
+		t.Errorf("%v", one)
+	}
+	ask(200, &one, "POST", "/api/stop", nil)
+	p.soon("the service is gone", func() bool { return len(p.services()) == 0 })
+}

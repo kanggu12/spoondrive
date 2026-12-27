@@ -50,6 +50,7 @@ type service struct {
 	memory   *drive.Memory
 	folder   *mount.Mount
 	missing  func() []string
+	routes   func(*http.ServeMux)
 	ask      time.Duration
 	// stop ends the service, and stopping is set when a command wants that.
 	stop     context.CancelFunc
@@ -79,6 +80,8 @@ type Options struct {
 	Others bool
 	// Missing returns the names that should be on and are not.
 	Missing func() []string
+	// Routes adds what programs can ask for on the socket beside what the service answers by itself.
+	Routes func(*http.ServeMux)
 	// Settings changes the settings before anything starts, once it is sure that no other service runs.
 	Settings func(*config.Config) error
 	// Ask is how often a server is asked whether the sign-in still holds, or 0 for not at all. A
@@ -156,7 +159,7 @@ func run(ctx context.Context, p place.Places, log *Log, o Options) error {
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	s := &service{places: p, log: log, missing: o.Missing, ask: o.Ask, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, memory: drive.NewMemory(memory), stop: stop,
+	s := &service{places: p, log: log, missing: o.Missing, routes: o.Routes, ask: o.Ask, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, memory: drive.NewMemory(memory), stop: stop,
 		servers: map[string]*sharepoint.Server{}, drives: map[string]*drive.Drive{}, states: map[string]string{}, probed: map[string]time.Time{}}
 	s.folder, err = mount.New(c.Folder, o.Others, s.trouble)
 	if err != nil {
@@ -369,6 +372,7 @@ func (s *service) status() Status {
 		folder = s.folder.Folder()
 	}
 	st := Status{Version: version.Version, Commit: version.Commit, Running: true, Since: s.since, Folder: folder,
+		Socket: s.places.Socket,
 		Copies: Copies{Folder: s.places.Copies, Bytes: has, Limit: limit}, Accounts: []Account{}, Libraries: []Library{}}
 	if s.missing != nil {
 		st.Foreground, st.Missing = true, s.missing()
@@ -396,18 +400,59 @@ func (s *service) status() Status {
 	return st
 }
 
-// handler answers the commands. The socket stands in a folder that only its owner can enter.
+// Send answers a request with JSON.
+func Send(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	e := json.NewEncoder(w)
+	// Names have '&' in them, and this is not for a web page.
+	e.SetEscapeHTML(false)
+	_ = e.Encode(v)
+}
+
+// yes says whether a parameter of a request is true. Any other parameter, or one that is neither true
+// nor false, is refused.
+func yes(w http.ResponseWriter, r *http.Request, name string) (is, ok bool) {
+	why := ""
+	if err := r.ParseForm(); err != nil {
+		why = err.Error()
+	}
+	for given := range r.Form {
+		if given != name {
+			why = fmt.Sprintf("%s %s has no parameter %q", r.Method, r.URL.Path, given)
+		}
+	}
+	if text, there := r.Form[name]; there {
+		var err error
+		if is, err = strconv.ParseBool(text[0]); err != nil {
+			why = name + " has to be true or false"
+		}
+	}
+	if why != "" {
+		Send(w, http.StatusBadRequest, map[string]string{"error": why, "kind": "usage", "try": "GET /api"})
+	}
+	return is, why == ""
+}
+
+// handler answers the commands and other programs. The socket stands in a folder that only its owner
+// can enter.
 func (s *service) handler() http.Handler {
 	m := http.NewServeMux()
-	send := func(w http.ResponseWriter, code int, v any) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(code)
-		json.NewEncoder(w).Encode(v)
+	send := Send
+	fault := func(w http.ResponseWriter, err error) {
+		send(w, http.StatusInternalServerError, map[string]string{"error": err.Error(), "kind": "failed"})
+	}
+	if s.routes != nil {
+		s.routes(m)
 	}
 	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) { send(w, http.StatusOK, s.status()) })
 	// The settings changed, or with ?signed-in=1 somebody signed in.
 	m.HandleFunc("POST /api/reload", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("signed-in") == "1" {
+		in, ok := yes(w, r, "signed-in")
+		if !ok {
+			return
+		}
+		if in {
 			s.mu.Lock()
 			for _, server := range s.servers {
 				server.SignedIn()
@@ -415,7 +460,7 @@ func (s *service) handler() http.Handler {
 			s.mu.Unlock()
 		}
 		if err := s.reload(); err != nil {
-			send(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			fault(w, err)
 			return
 		}
 		send(w, http.StatusOK, s.status())
@@ -429,17 +474,21 @@ func (s *service) handler() http.Handler {
 	})
 	// Takes the folder off. With ?now=1 also under programs that use it.
 	m.HandleFunc("POST /api/stop", func(w http.ResponseWriter, r *http.Request) {
+		now, ok := yes(w, r, "now")
+		if !ok {
+			return
+		}
 		s.stopping.Store(true)
-		if err := s.folder.Close(r.URL.Query().Get("now") == "1"); err != nil {
+		if err := s.folder.Close(now); err != nil {
 			s.stopping.Store(false)
 			if errors.Is(err, mount.ErrBusy) {
-				send(w, http.StatusConflict, map[string]any{"error": err.Error(), "programs": mount.Users(s.folder.Folder())})
+				send(w, http.StatusConflict, map[string]any{"error": err.Error(), "kind": "failed", "programs": mount.Users(s.folder.Folder())})
 			} else {
-				send(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				fault(w, err)
 			}
 			return
 		}
-		send(w, http.StatusOK, map[string]string{})
+		send(w, http.StatusOK, map[string]bool{"running": false})
 		// The answer has to be out before this process goes.
 		go func() { time.Sleep(50 * time.Millisecond); s.stop() }()
 	})
