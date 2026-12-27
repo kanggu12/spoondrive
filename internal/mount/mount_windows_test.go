@@ -1,0 +1,201 @@
+package mount
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/fakepoint"
+	"github.com/kanggu12/spoondrive/internal/sharepoint"
+)
+
+const docs = "/sites/finance/Shared Documents"
+
+// large is more than any limit of the parts of Windows that could stand in the way: 50 MB, 2 GB and 4 GB.
+const large = 5<<30 + 12345
+
+// lettered puts the documents of a fake SharePoint on a letter.
+func lettered(t *testing.T) (*Mount, *fakepoint.Server) {
+	t.Helper()
+	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
+		t.Skip("this puts a drive on the system, and runs only on one that is thrown away")
+	}
+	fake := fakepoint.New().Sample()
+	at := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+	fake.Put(docs+"/Recording.bin", fakepoint.File{Size: large, Modified: at})
+	fake.Put(docs+"/회의 자료/보고서 (최종).txt", fakepoint.File{Data: []byte("안녕하세요\n"), Modified: at})
+	server := httptest.NewServer(fake)
+	t.Cleanup(server.Close)
+	sessions := &sharepoint.Sessions{}
+	if err := sessions.Save(server.URL, "FedAuth="+fake.SignIn()); err != nil {
+		t.Fatal(err)
+	}
+	files := sharepoint.NewServer(server.URL, sessions, "test").Files(docs, "/sites/finance")
+	free := Free()
+	if len(free) == 0 {
+		t.Fatal("no letter is free")
+	}
+	began := time.Now()
+	m, err := New(free[len(free)-1], func(library, file string, err error) { t.Logf("%s: %s: %v", library, file, err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s after %s", m.Folder(), time.Since(began).Round(time.Millisecond))
+	t.Cleanup(func() {
+		if err := m.Close(); err != nil && !slices.Contains(Free(), m.letter) {
+			t.Error(err)
+		}
+	})
+	m.Set([]Library{{Name: "Finance/Documents", Drive: drive.New(files, drive.NewMemory(64<<20), nil, "test")}})
+	return m, fake
+}
+
+// TestLetter reads what is on the drive as any program of Windows does.
+func TestLetter(t *testing.T) {
+	m, _ := lettered(t)
+	in := func(p string) string { return filepath.Join(m.Folder(), "Finance", "Documents", filepath.FromSlash(p)) }
+	names := func(p string) (all []string) {
+		entries, err := os.ReadDir(p)
+		if err != nil {
+			t.Error(err)
+		}
+		for _, e := range entries {
+			all = append(all, e.Name())
+		}
+		return all
+	}
+	if got := names(m.Folder()); !slices.Equal(got, []string{"Finance"}) {
+		t.Errorf("the drive has %q", got)
+	}
+	if got := names(in("")); !slices.Contains(got, "Recording.bin") || !slices.Contains(got, "회의 자료") {
+		t.Errorf("the library has %q", got)
+	}
+	if data, err := os.ReadFile(in("회의 자료/보고서 (최종).txt")); err != nil || string(data) != "안녕하세요\n" {
+		t.Errorf("%q %v", data, err)
+	}
+	// Windows takes a name in any case.
+	if data, err := os.ReadFile(strings.ToUpper(in("Notes.txt"))); err != nil || !strings.Contains(string(data), "Friday") {
+		t.Errorf("in capitals: %q %v", data, err)
+	}
+	if _, err := os.Stat(in("Nothing.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a name that is not there: %v", err)
+	}
+}
+
+// TestNoLimit reads from the middle and from the end of a file of 5 GB, and fetches no more than parts of it.
+func TestNoLimit(t *testing.T) {
+	m, fake := lettered(t)
+	f, err := os.Open(filepath.Join(m.Folder(), "Finance", "Documents", "Recording.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if i, err := f.Stat(); err != nil || i.Size() != large {
+		t.Fatalf("%v %v", i, err)
+	}
+	for _, off := range []int64{0, 3 << 30, large - 1<<20} {
+		began, buf := time.Now(), make([]byte, 1<<20)
+		if n, err := f.ReadAt(buf, off); n != len(buf) || err != nil && !errors.Is(err, io.EOF) {
+			t.Fatalf("at %d: %d %v", off, n, err)
+		}
+		if !bytes.Equal(buf, fake.Bytes(docs+"/Recording.bin", off, int64(len(buf)))) {
+			t.Errorf("at %d there is something else", off)
+		}
+		t.Logf("1 MB at %d MB in %s", off>>20, time.Since(began).Round(time.Millisecond))
+	}
+	t.Logf("asked: %v", fake.Counts())
+}
+
+// TestSpeed reads a file from its beginning on, as a copy does.
+func TestSpeed(t *testing.T) {
+	m, _ := lettered(t)
+	f, err := os.Open(filepath.Join(m.Folder(), "Finance", "Documents", "Recording.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	began := time.Now()
+	n, err := io.CopyBuffer(struct{ io.Writer }{io.Discard}, io.LimitReader(f, 512<<20), make([]byte, 1<<20))
+	if n != 512<<20 || err != nil {
+		t.Fatal(n, err)
+	}
+	t.Logf("%.0f MB/s", 512/time.Since(began).Seconds())
+}
+
+// TestNothingChanges tries to write, to delete and to rename.
+func TestNothingChanges(t *testing.T) {
+	m, _ := lettered(t)
+	folder := filepath.Join(m.Folder(), "Finance", "Documents")
+	notes := filepath.Join(folder, "Notes.txt")
+	for what, err := range map[string]error{
+		"write":  os.WriteFile(notes, []byte("x"), 0o644),
+		"new":    os.WriteFile(filepath.Join(folder, "New.txt"), []byte("x"), 0o644),
+		"delete": os.Remove(notes),
+		"rename": os.Rename(notes, filepath.Join(folder, "Other.txt")),
+		"folder": os.Mkdir(filepath.Join(folder, "New"), 0o755),
+	} {
+		if !errors.Is(err, os.ErrPermission) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if data, err := os.ReadFile(notes); err != nil || !strings.Contains(string(data), "Friday") {
+		t.Errorf("%q %v", data, err)
+	}
+}
+
+// TestManyAtOnce has many programs read.
+func TestManyAtOnce(t *testing.T) {
+	m, fake := lettered(t)
+	var all sync.WaitGroup
+	for i := range 32 {
+		all.Go(func() {
+			f, err := os.Open(filepath.Join(m.Folder(), "Finance", "Documents", "Recording.bin"))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer f.Close()
+			off, buf := int64(i)*(150<<20)+7, make([]byte, 100_000)
+			if n, err := f.ReadAt(buf, off); err != nil || !bytes.Equal(buf[:n], fake.Bytes(docs+"/Recording.bin", off, int64(n))) {
+				t.Errorf("at %d: %d %v", off, n, err)
+			}
+		})
+	}
+	all.Wait()
+}
+
+// TestTheLetter takes a letter, leaves it, and takes it again.
+func TestTheLetter(t *testing.T) {
+	m, _ := lettered(t)
+	letter := m.letter
+	if _, err := New(letter, nil); !errors.Is(err, ErrLetter) {
+		t.Errorf("a letter that is taken: %v", err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(Free(), letter) {
+		t.Error("the letter is still there")
+	}
+	again, err := New(letter, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Close(); err != nil {
+		t.Error(err)
+	}
+	for text, want := range map[string]string{"s": "S:", `T:\`: "T:", " u: ": "U:", "": "", "SS": "", "1": ""} {
+		if got, err := Letter(text); got != want || (err == nil) != (want != "") {
+			t.Errorf("%q: %q %v", text, got, err)
+		}
+	}
+}

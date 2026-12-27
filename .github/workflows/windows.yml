@@ -1,0 +1,40 @@
+name: Windows
+
+on:
+  push:
+    branches: [windows]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  letter:
+    name: the drive on a letter
+    runs-on: windows-latest
+    env:
+      # A runner is thrown away after this.
+      SPOONDRIVE_THROWAWAY: 1
+      CGO_ENABLED: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+      - name: WinFsp
+        shell: pwsh
+        run: |
+          $file = 'winfsp-2.2.26323.msi'
+          Invoke-WebRequest "https://github.com/winfsp/winfsp/releases/download/v2.2/$file" -OutFile $file
+          $sign = Get-AuthenticodeSignature $file
+          "$($sign.Status) $($sign.SignerCertificate.Subject)"
+          (Get-FileHash $file).Hash
+          if ($sign.Status -ne 'Valid') { throw 'the installer of WinFsp is not signed' }
+          $p = Start-Process msiexec -ArgumentList "/i $file /qn /norestart" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "msiexec: $($p.ExitCode)" }
+      - name: the engine
+        run: go test -count=1 ./internal/drive ./internal/sharepoint ./internal/config ./internal/place
+      - name: the letter
+        if: always()
+        run: go test -count=1 -v ./internal/mount

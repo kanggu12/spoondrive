@@ -1,4 +1,5 @@
-// Package mount shows libraries as folders of a Linux system. It can only read.
+//go:build !windows
+
 package mount
 
 import (
@@ -10,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -23,70 +23,6 @@ import (
 // known is how long the kernel uses a name and its size again before it asks. The drive answers
 // out of memory, so asking costs little, and a change shows up soon.
 const known = time.Second
-
-// Library is a library in the folder.
-type Library struct {
-	// Name is Site/Library.
-	Name  string
-	Drive *drive.Drive
-}
-
-// Trouble is told about every read that failed.
-type Trouble func(library, file string, err error)
-
-// tree is what the folder has in it: sites, and in each its libraries.
-type tree struct {
-	// windows is whether programs of Windows read here too.
-	windows bool
-	trouble Trouble
-	started time.Time
-	// ending is set while the folder is taken off, and then nobody goes on waiting.
-	ending atomic.Bool
-
-	// mu guards sites.
-	mu    sync.Mutex
-	sites map[string]map[string]Library
-}
-
-// set replaces the libraries. Files that are open stay readable until they are closed, because
-// each of them holds its library.
-func (t *tree) set(all []Library) {
-	sites := map[string]map[string]Library{}
-	for _, l := range all {
-		site, name, _ := strings.Cut(l.Name, "/")
-		if sites[site] == nil {
-			sites[site] = map[string]Library{}
-		}
-		sites[site][name] = l
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.sites = sites
-}
-
-// names returns what is in the folder, or in one site of it, in order.
-func (t *tree) names(site string) (all []string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if site == "" {
-		for name := range t.sites {
-			all = append(all, name)
-		}
-	}
-	for name := range t.sites[site] {
-		all = append(all, name)
-	}
-	slices.Sort(all)
-	return all
-}
-
-// library returns a library of a site.
-func (t *tree) library(site, name string) (Library, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	l, found := t.sites[site][name]
-	return l, found
-}
 
 // shelf is the folder itself, or a site in it. Nothing in it comes from the network.
 type shelf struct {

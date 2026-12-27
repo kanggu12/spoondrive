@@ -1,9 +1,10 @@
+//go:build !windows
+
 package mount
 
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,17 +21,12 @@ import (
 // kind is the type under which the system lists the drive. It also tells our mounts from others.
 const kind = "fuse.spoondrive"
 
-// ErrBusy means that a program still uses the folder.
-var ErrBusy = errors.New("the folder is in use")
-
 // Mount is the folder while it is on the system.
 type Mount struct {
 	folder string
 	tree   *tree
 	server *fuse.Server
 }
-
-func atEnd(err error) bool { return errors.Is(err, io.EOF) }
 
 // New puts the folder on the system, with nothing in it. With others everybody on the system can
 // read it, and otherwise only who runs this.

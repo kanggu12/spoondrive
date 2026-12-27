@@ -1,0 +1,375 @@
+package mount
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/winfsp/cgofuse/fuse"
+	"golang.org/x/sys/windows"
+
+	"github.com/kanggu12/spoondrive/internal/drive"
+)
+
+// ErrNoWinFsp means that the driver is missing that shows folders as drives.
+var ErrNoWinFsp = errors.New("WinFsp is missing. It comes with the installer of spoondrive")
+
+// ErrLetter means that the letter belongs to another drive.
+var ErrLetter = errors.New("another drive has this letter")
+
+// starting is how long the letter may take to appear.
+const starting = 15 * time.Second
+
+// Mount is the drive while it has its letter.
+type Mount struct {
+	letter string
+	tree   *tree
+	host   *fuse.FileSystemHost
+	// over is closed when the letter is gone, whoever took it.
+	over chan struct{}
+}
+
+// New gives the drive a letter such as "S:", with nothing in it.
+func New(letter string, trouble Trouble) (*Mount, error) {
+	letter, err := Letter(letter)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(Free(), letter) {
+		return nil, fmt.Errorf("%s: %w", letter, ErrLetter)
+	}
+	m := &Mount{letter: letter, tree: &tree{trouble: trouble, started: time.Now()}, over: make(chan struct{})}
+	ctx, end := context.WithCancel(context.Background())
+	l := &letters{tree: m.tree, ctx: ctx, end: end, open: map[uint64]*reading{}, up: make(chan struct{})}
+	m.host = fuse.NewFileSystemHost(l)
+	// A listing brings the sizes and the times with it, and Windows need not ask for each file.
+	m.host.SetCapReaddirPlus(true)
+	m.host.SetCapCaseInsensitive(true)
+	failed := make(chan error, 1)
+	go func() {
+		defer close(m.over)
+		// cgofuse panics when the DLL is not there.
+		defer func() {
+			if r := recover(); r != nil {
+				failed <- ErrNoWinFsp
+			}
+		}()
+		if !m.host.Mount(letter, []string{
+			"-o", "volname=SharePoint",
+			"-o", "FileSystemName=spoondrive",
+			// Files belong to whoever runs this.
+			"-o", "uid=-1", "-o", "gid=-1",
+			// How long Windows uses a size and a listing again before it asks, in thousandths of a second.
+			"-o", "FileInfoTimeout=1000", "-o", "DirInfoTimeout=1000",
+		}) {
+			failed <- errors.New("WinFsp gave the drive no letter")
+		}
+	}()
+	select {
+	case <-l.up:
+	case err := <-failed:
+		end()
+		return nil, err
+	case <-time.After(starting):
+		m.host.Unmount()
+		end()
+		return nil, fmt.Errorf("%s did not appear in %s", letter, starting)
+	}
+	// The driver says that it is up a moment before the letter is there for programs.
+	for until := time.Now().Add(starting); slices.Contains(Free(), letter); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(until) {
+			m.host.Unmount()
+			end()
+			return nil, fmt.Errorf("%s did not appear in %s", letter, starting)
+		}
+	}
+	return m, nil
+}
+
+// Folder returns the letter with the root of the drive.
+func (m *Mount) Folder() string { return m.letter + `\` }
+
+// Set says which libraries are on the drive.
+func (m *Mount) Set(all []Library) { m.tree.set(all) }
+
+// Wait returns when the letter is gone, whoever took it.
+func (m *Mount) Wait() { <-m.over }
+
+// Close takes the letter back.
+func (m *Mount) Close() error {
+	m.tree.ending.Store(true)
+	if !m.host.Unmount() {
+		m.tree.ending.Store(false)
+		return errors.New("Windows did not give the letter back")
+	}
+	<-m.over
+	return nil
+}
+
+// Letter reads a letter as people write it: s, S: or S:\.
+func Letter(text string) (string, error) {
+	l := strings.ToUpper(strings.TrimRight(strings.TrimSpace(text), `:\/`))
+	if len(l) != 1 || l[0] < 'A' || l[0] > 'Z' {
+		return "", fmt.Errorf("%q is not a letter for a drive", text)
+	}
+	return l + ":", nil
+}
+
+// Free returns the letters that no drive has. A and B are left out, because Windows keeps them for disks that nobody
+// has any more, and shows them oddly.
+func Free() (all []string) {
+	taken, err := windows.GetLogicalDrives()
+	if err != nil {
+		return nil
+	}
+	for i := 2; i < 26; i++ {
+		if taken&(1<<i) == 0 {
+			all = append(all, string(rune('A'+i))+":")
+		}
+	}
+	return all
+}
+
+// letters answers what Windows asks about the drive.
+type letters struct {
+	fuse.FileSystemBase
+	tree *tree
+	// ctx ends when the drive does, and then nobody goes on waiting.
+	ctx context.Context
+	end context.CancelFunc
+	up  chan struct{}
+
+	// mu guards the two below.
+	mu   sync.Mutex
+	last uint64
+	open map[uint64]*reading
+}
+
+// reading is an open file.
+type reading struct {
+	library string
+	path    string
+	entry   drive.Entry
+	file    *drive.File
+	seen    drive.Seen
+	closed  func()
+}
+
+func (l *letters) Init()    { close(l.up) }
+func (l *letters) Destroy() { l.end() }
+
+// find says what a path is: a folder of ours with a site or the sites in it, or something in a library.
+func (l *letters) find(p string) (lib Library, rest string, ours bool, err int) {
+	site, below, _ := strings.Cut(strings.Trim(p, "/"), "/")
+	if site == "" {
+		return Library{}, "", true, 0
+	}
+	name, rest, _ := strings.Cut(below, "/")
+	if name == "" {
+		if !slices.Contains(l.tree.names(""), site) {
+			return Library{}, "", false, -fuse.ENOENT
+		}
+		return Library{}, site, true, 0
+	}
+	lib, found := l.tree.library(site, name)
+	if !found {
+		return Library{}, "", false, -fuse.ENOENT
+	}
+	return lib, rest, false, 0
+}
+
+// entry looks a path in a library up.
+func (l *letters) entry(lib Library, p string) (drive.Entry, int) {
+	if p == "" {
+		return drive.Entry{Folder: true, Modified: l.tree.started}, 0
+	}
+	e, err := lib.Drive.Lookup(l.ctx, p)
+	return e, l.failed(lib, p, err)
+}
+
+func (l *letters) Getattr(p string, s *fuse.Stat_t, fh uint64) int {
+	if r := l.reading(fh); r != nil {
+		l.fill(s, r.entry)
+		return 0
+	}
+	lib, rest, ours, no := l.find(p)
+	switch {
+	case no != 0:
+		return no
+	case ours:
+		l.fill(s, drive.Entry{Folder: true})
+		return 0
+	}
+	e, no := l.entry(lib, rest)
+	if no == 0 {
+		l.fill(s, e)
+	}
+	return no
+}
+
+func (l *letters) fill(s *fuse.Stat_t, e drive.Entry) {
+	s.Mode, s.Nlink, s.Size = fuse.S_IFREG|0o644, 1, e.Size
+	if e.Folder {
+		s.Mode = fuse.S_IFDIR | 0o755
+	}
+	s.Blksize, s.Blocks = 4096, (e.Size+511)/512
+	at := e.Modified
+	if at.IsZero() {
+		at = l.tree.started
+	}
+	t := fuse.NewTimespec(at)
+	s.Atim, s.Mtim, s.Ctim, s.Birthtim = t, t, t, t
+}
+
+func (l *letters) Readdir(p string, put func(string, *fuse.Stat_t, int64) bool, _ int64, _ uint64) int {
+	lib, rest, ours, no := l.find(p)
+	if no != 0 {
+		return no
+	}
+	put(".", nil, 0)
+	put("..", nil, 0)
+	var all []drive.Entry
+	if ours {
+		for _, name := range l.tree.names(rest) {
+			all = append(all, drive.Entry{Name: name, Folder: true})
+		}
+	} else {
+		var err error
+		if all, err = lib.Drive.List(l.ctx, rest); err != nil {
+			return l.failed(lib, rest, err)
+		}
+	}
+	for _, e := range all {
+		var s fuse.Stat_t
+		l.fill(&s, e)
+		if !put(e.Name, &s, 0) {
+			break
+		}
+	}
+	return 0
+}
+
+// Statfs answers how large the drive is. SharePoint does not say. Windows shows a drive of no size as a broken one, so
+// it gets the size that SharePoint gives a site at most, all of it taken: nothing can be written here.
+func (l *letters) Statfs(_ string, s *fuse.Statfs_t) int {
+	s.Bsize, s.Frsize, s.Namemax = 4096, 4096, 255
+	s.Blocks = (25 << 40) / 4096
+	return 0
+}
+
+func (l *letters) Open(p string, how int) (int, uint64) {
+	if how&fuse.O_ACCMODE != fuse.O_RDONLY || how&fuse.O_TRUNC != 0 {
+		return -fuse.EACCES, ^uint64(0)
+	}
+	lib, rest, ours, no := l.find(p)
+	if ours {
+		no = -fuse.EISDIR
+	}
+	if no != 0 {
+		return no, ^uint64(0)
+	}
+	e, no := l.entry(lib, rest)
+	if no != 0 {
+		return no, ^uint64(0)
+	}
+	program := ""
+	if _, _, pid := fuse.Getcontext(); pid > 0 {
+		program = programOf(uint32(pid))
+	}
+	r := &reading{library: lib.Name, path: rest, entry: e}
+	r.file = lib.Drive.OpenAt(rest, e, &r.seen)
+	r.closed = lib.Drive.Opened(rest, e.Size, program)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.last++
+	l.open[l.last] = r
+	return 0, l.last
+}
+
+func (l *letters) reading(fh uint64) *reading {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.open[fh]
+}
+
+func (l *letters) Read(_ string, buf []byte, off int64, fh uint64) int {
+	r := l.reading(fh)
+	if r == nil {
+		return -fuse.EBADF
+	}
+	n, err := r.file.ReadAt(l.ctx, buf, off)
+	// A part before a failure is one too, because the program would take it for the end of the file.
+	if err != nil && n < len(buf) && !atEnd(err) {
+		return l.failed(Library{Name: r.library}, r.path, err)
+	}
+	return n
+}
+
+func (l *letters) Release(_ string, fh uint64) int {
+	l.mu.Lock()
+	r := l.open[fh]
+	delete(l.open, fh)
+	l.mu.Unlock()
+	if r != nil {
+		r.closed()
+	}
+	return 0
+}
+
+// What would change something is refused as a file that may not be changed. Programs then open it for reading, where a
+// disk that is read-only makes Word give up.
+
+func (l *letters) Mknod(string, uint32, uint64) int         { return -fuse.EACCES }
+func (l *letters) Mkdir(string, uint32) int                 { return -fuse.EACCES }
+func (l *letters) Unlink(string) int                        { return -fuse.EACCES }
+func (l *letters) Rmdir(string) int                         { return -fuse.EACCES }
+func (l *letters) Rename(string, string) int                { return -fuse.EACCES }
+func (l *letters) Chmod(string, uint32) int                 { return -fuse.EACCES }
+func (l *letters) Chown(string, uint32, uint32) int         { return -fuse.EACCES }
+func (l *letters) Utimens(string, []fuse.Timespec) int      { return -fuse.EACCES }
+func (l *letters) Create(string, int, uint32) (int, uint64) { return -fuse.EACCES, ^uint64(0) }
+func (l *letters) Truncate(string, int64, uint64) int       { return -fuse.EACCES }
+func (l *letters) Write(string, []byte, int64, uint64) int  { return -fuse.EACCES }
+
+// failed tells about an error, and turns it into the one that programs know.
+func (l *letters) failed(lib Library, p string, err error) int {
+	if err == nil {
+		return 0
+	}
+	number := -fuse.EIO
+	switch {
+	case errors.Is(err, context.Canceled):
+		return -fuse.EINTR
+	case errors.Is(err, drive.ErrNotFound):
+		return -fuse.ENOENT
+	case errors.Is(err, drive.ErrDenied):
+		number = -fuse.EACCES
+	case errors.Is(err, drive.ErrNotFile):
+		number = -fuse.EISDIR
+	case errors.Is(err, drive.ErrSignedOut), errors.Is(err, drive.ErrOffline):
+		number = -fuse.ETIMEDOUT
+	}
+	l.tree.trouble(lib.Name, p, err)
+	return number
+}
+
+// programOf returns the name of a program, or "" when it is gone or not ours to look at.
+func programOf(pid uint32) string {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n := uint32(len(buf))
+	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil {
+		return ""
+	}
+	name := path.Base(strings.ReplaceAll(windows.UTF16ToString(buf[:n]), `\`, "/"))
+	return strings.TrimSuffix(name, ".exe")
+}
