@@ -31,11 +31,16 @@ fmt:
 tidy:
 	go mod tidy -diff
 
+# What is only in the program for Windows is checked too, by tools that run here.
+WINDOWS := env GOOS=windows CGO_ENABLED=0
+
 vet:
 	go vet ./...
+	$(WINDOWS) go vet ./...
 
 lint:
 	go run $(STATICCHECK) ./...
+	go run -exec "$(WINDOWS)" $(STATICCHECK) ./...
 	shellcheck scripts/*.sh
 	scripts/versions.sh
 
@@ -52,6 +57,7 @@ window:
 ## vuln: known vulnerabilities in the code that the program reaches
 vuln:
 	go run $(GOVULNCHECK) ./...
+	go run -exec "$(WINDOWS)" $(GOVULNCHECK) ./...
 
 ## notices: docs/THIRD_PARTY_NOTICES.md from what the program is built from
 notices:

@@ -36,7 +36,8 @@ type Trouble func(library, file string, err error)
 
 // tree is what the folder has in it: sites, and in each its libraries.
 type tree struct {
-	// windows is whether programs of Windows read here too.
+	// windows is whether programs of Windows read here too, on WSL.
+	//lint:ignore U1000 the drive on Windows itself has no use for it
 	windows bool
 	trouble Trouble
 	started time.Time
