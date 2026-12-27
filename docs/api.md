@@ -141,11 +141,15 @@ $ spoondrive find budget --json -n 1
 | `total` | how many there are. `next` is the `offset` for the ones after these, if there are more |
 | `type` | the ending of the name in small letters, or `folder`. An empty file has no `size` |
 | `summary` | with `search`, the places in the file that have the words |
-| `gaps` | the libraries that are missing in the answer, or that may have changed since: `library` and `why`. `as_of` says how old their names are, and `done` and `of` how many of them are here while they arrive |
+| `gaps` | the libraries that are missing in the answer, or that may have changed since: `library` and `why`, such as `signed out`. `as_of` says how old their names are, and `done` and `of` how many of them are here while they arrive |
+
+`find --count-by` answers with the number of `files`, their `bytes`, and in how many `folders` they are. `groups` has the
+same for each type, folder, month or year. There are at most 1,000 of them, and `more_groups` says how many are left out.
 
 `read` answers with the file and its `text`. `length` is how many bytes of text there are in all, and `next` the
-`offset` where this answer ended. With `--about` there are `passages` instead, each with its `offset` and `text`. `cut`
-is `true` for a document with more than 8 MB of text, which ends there.
+`offset` where this answer ended. With `--about` there are `passages` instead, each with its `offset` and `text`, and
+none if nothing in the document is about the words. `cut` is `true` if the document goes on where the text ends: at most
+8 MB of it are taken out.
 
 ### Errors
 

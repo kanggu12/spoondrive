@@ -338,7 +338,7 @@ func (a *app) read(words []string) error {
 		show(got.Text)
 	}
 	if got.Cut && got.Next == 0 {
-		a.notes = append(a.notes, "The document goes on. Only the first 8 MB of its text are taken out.")
+		a.notes = append(a.notes, "The document goes on. No more than 8 MB of text are taken out.")
 	}
 	return nil
 }

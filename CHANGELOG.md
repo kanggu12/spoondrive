@@ -20,7 +20,8 @@ thousands.
 - The same for programs: the tools `find_files`, `list_folder`, `count_files`, `search_text` and `read_file`, and
   `GET /api/files`, `/api/folder`, `/api/count`, `/api/search` and `/api/text`.
 - spoondrive sends no more than 2,400 requests in 5 minutes to a server. Microsoft takes 3,000 from one person, and
-  slows down or blocks whoever sends more. `spoondrive status --json` says how many there were.
+  slows down or blocks whoever sends more. `spoondrive status --json` says how many there were, also before a restart.
+- Without a network, folders that you never opened show what is in them, if `find` was used in the library before.
 
 ### Changed
 

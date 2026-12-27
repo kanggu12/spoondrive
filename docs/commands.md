@@ -10,7 +10,7 @@
 | [`spoondrive ls`](#spoondrive-ls) | list the libraries that you can open |
 | [`spoondrive on`, `off`](#spoondrive-on-and-off) | show libraries in your folder, or take them out |
 | [`spoondrive open`](#spoondrive-open) | open the folder in the file manager |
-| [`spoondrive find`](#spoondrive-find) | find files by name, kind, age and size |
+| [`spoondrive find`](#spoondrive-find) | find files by name, type, age and size |
 | [`spoondrive search`](#spoondrive-search) | find files by what is in them |
 | [`spoondrive read`](#spoondrive-read) | print the text of a document |
 | [`spoondrive status`](#spoondrive-status) | show what is on and what is being read |
@@ -271,13 +271,18 @@ $ spoondrive find --in finance/documents --count-by type
 5 files, 96 MB, in 2 folders
 ```
 
-Finds files and folders in all libraries that are on. All words have to be in the name or in the folders above it, and
-one of them in the name. `*.docx` stands for a whole name. Without words, the newest files come first.
+Finds files and folders in all libraries that are on. All words have to be in the name or in the folders above it, up to
+the name of the library, and one of them in the name itself. `*.docx` stands for a whole name. Without words, the newest
+files come first.
 
 **No folder is opened for this.** The first `find` asks SharePoint for all names in a library at once, which takes a few
 seconds for a library with 5,000 files. They stay on this disk, and from then on SharePoint is only asked whether
-something changed. After that, a search through 100,000 names takes 4 ms. If the names of a library are not here yet, a
-line says so under the answer, and how far it is.
+something changed. After that, a search through 100,000 names takes 4 ms. If the names of a library are not here yet, or
+may have changed since, a line under the answer says so, and from when they are. Without a network, `find` answers with
+the names from before.
+
+A script gets the rows on standard output. That there are more of them, or that a library is missing, is on standard
+error: `50 of 120. More with -n 500`.
 
 | Option | What it does |
 |:---|:---|
@@ -286,10 +291,10 @@ line says so under the answer, and how far it is.
 | `--newer TIME`, `--older TIME` | changed since then, or not since then: a day such as `2026-12-19`, or `7d`, `2w`, `3m` and `1y` ago |
 | `--larger SIZE`, `--smaller SIZE` | at least or at most so large, such as `10M` |
 | `--sort ORDER` | `best`, `newest`, `oldest`, `largest`, `smallest` or `name`. It is `best` with words, and `newest` without |
-| `-n COUNT`, `--offset COUNT` | show so many instead of the first 50, and pass over so many |
+| `-n COUNT`, `--offset COUNT` | show so many instead of the first 50, at most 5,000 at a time, and pass over so many |
 | `--count-by WHAT` | count the files and add up their sizes, by `type`, `folder`, `month` or `year` |
 | `--here` | list what is in one folder, as it is on SharePoint now |
-| `--wait SECONDS` | wait so long for names that are not here yet. In a terminal, `find` waits until they are |
+| `--wait SECONDS` | wait at most so long for names that are not here yet. Without it, `find` waits until they are in a terminal, and not at all in a script |
 
 ## spoondrive search
 
@@ -303,7 +308,8 @@ Finds files by what is in them, with the search of SharePoint. It has read all f
 PDFs, so nothing is downloaded. All words have to be in the file. `'"travel costs"'` finds exactly these words, and `OR`
 between two words finds either. What was saved a few minutes ago may not be in there yet.
 
-`--in`, `--type`, `-n` and `--offset` work as for [`find`](#spoondrive-find).
+`--in`, `--type`, `-n` and `--offset` work as for [`find`](#spoondrive-find), with at most 500 files at a time.
+SharePoint finds files only, so `--type folder` does not work here.
 
 ## spoondrive read
 
@@ -323,6 +329,9 @@ Only the parts of the file that have text in them are downloaded. A presentation
 | `-n BYTES`, `--offset BYTES` | print so much, and begin there |
 
 A tab stands between the cells of a table, and a line with its number or name before each page, slide and sheet.
+Word documents end with their footnotes and comments, and slides with what the speaker noted. Of a document with more
+than 8 MB of text, the first 8 MB are printed.
+
 Pictures have no text here, so a scan has none, and a file with a password gives none either. The old formats of Office
 (`.doc`, `.xls`, `.ppt`) and mails (`.msg`) are not read here. [`search`](#spoondrive-search) finds words in some of
 those too.

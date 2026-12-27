@@ -79,7 +79,8 @@ something away. Clients use this to decide when to ask you first.
 | `check_computer` | reads | what `spoondrive doctor` finds, with the command that fixes each problem |
 
 The tools for files answer with 50 of them, or with 30,000 bytes of text. `limit` asks for another number, and `offset`
-reads on. `find_files` and `count_files` wait up to `wait_seconds` for the names in a library that are not here yet.
+reads on, up to 5,000 files at a time, and 500 with `search_text`. `find_files` and `count_files` wait up to
+`wait_seconds` for the names in a library that are not here yet.
 
 Nothing on SharePoint can be changed, with any of them.
 
@@ -107,8 +108,8 @@ In a library with 4,700 files and folders, all names came with 2 requests in 5 s
 one request for each of them. The text of a presentation of 325 MB came with 8 requests, and the second time with none.
 
 **It stays below the limits of Microsoft.** Microsoft takes 3,000 requests in 5 minutes from one person, and slows down
-or blocks whoever sends more. spoondrive never sends more than 2,400, whatever a client asks for, and stops when
-SharePoint asks for a pause. `get_status` says how many requests went out in the last 5 minutes.
+or blocks whoever sends more. spoondrive never sends more than 2,400, whatever a client asks for and also over a restart,
+and stops when SharePoint asks for a pause. `get_status` says how many requests went out in the last 5 minutes.
 
 The files are also ordinary files in the folder that `get_status` names, and a client can open them with its own tools.
 What it reads that way is downloaded at that moment. A `grep` through the contents of a whole library downloads all of

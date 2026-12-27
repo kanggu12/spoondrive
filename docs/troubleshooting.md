@@ -134,8 +134,9 @@ measurements to compare with.
 - **Every time**: the copies may be too small for what you work with. `spoondrive cache` shows how much they use, and
   `spoondrive cache size 20G` raises the limit.
 - **A program goes through thousands of small files**: after 1,200 requests in a row, spoondrive sends 4 each second, to
-  stay below what Microsoft takes from one person. `spoondrive status --json` has the number of `requests` in the last 5
-  minutes. [`find`](commands.md#spoondrive-find), [`search`](commands.md#spoondrive-search) and
+  stay below what Microsoft takes from one person. Folders go first, so that you can still look around meanwhile.
+  `spoondrive status --json` has the number of `requests` in the last 5 minutes, and a restart does not begin a new count.
+  [`find`](commands.md#spoondrive-find), [`search`](commands.md#spoondrive-search) and
   [`read`](commands.md#spoondrive-read) answer most questions about many files with a few requests.
 - **The state is `waiting`**: SharePoint asked for a pause, because it is busy or got too many requests. The drive waits
   as long as SharePoint asks, and continues by itself.

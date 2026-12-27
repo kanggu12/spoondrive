@@ -101,12 +101,12 @@ spoondrive repeats this one request every minute.
 | A file | pieces of 2 MB. If a program reads a file in order, the next 3 are fetched ahead. If several programs want the same piece, it is fetched once |
 | A long file from start to end | after 16 MB in order, one request brings 4 pieces, and two such requests are ahead of the program |
 | Many small files | once a program has read 3 files in the order of the folder, the next ones are fetched ahead: 4 at a time, and at most 16 in total. The same goes for folders |
-| Requests at the same time | 6 for each server. 5 of them are for files, so a folder still opens quickly while large files are read |
-| Requests in 5 minutes | at most 2,400 for each server. Microsoft takes 3,000 from one person, and slows down or blocks whoever sends more. The first 1,200 go out as fast as they can, and then 4 each second. Folders go before the contents of files |
+| Requests at the same time | 6 for each server. 5 of them are for files, so a folder still opens quickly while large files are read, and one of the 5 is kept free of the requests with several pieces, for small files |
+| Requests in 5 minutes | at most 2,400 for each server. Microsoft takes 3,000 from one person, and slows down or blocks whoever sends more. The first 1,200 go out as fast as they can, and then 4 each second. Folders go before the contents of files. The count goes on after a restart |
 | A pause that the server asks for (429, 503) | all requests to this server wait |
 | A broken connection, or an answer 408, 500, 502 or 504 | the request is repeated, 3 times |
 | A server that sends nothing | the request ends after 60 seconds. A slow connection that still delivers data is not cut off |
-| No network, or signed out | a read waits for up to 2 minutes, counted from when the server was lost, and then fails. Without a network, a folder that was not opened before fails after a few seconds, or after about 10 if the network swallows the requests. When signed out, it waits for [the new sign-in](#when-it-ends) |
+| No network, or signed out | a read waits for up to 2 minutes, counted from when the server was lost, and then fails. Without a network, a folder that was not opened before comes from the [index of names](#names-words-and-search), and without one fails after a few seconds, or after about 10 if the network swallows the requests. When signed out, it waits for [the new sign-in](#when-it-ends) |
 | A signal to a program that waits | the program keeps waiting, unless the signal ends it |
 
 SharePoint sends names with `[`, `]` and non-ASCII letters unescaped, which the standard does not allow. Strict readers
@@ -198,18 +198,24 @@ real reason. [Troubleshooting](troubleshooting.md#reading-files) lists the messa
 type, size and date of each: 4,700 of them in 3 to 5 seconds, where a walk through 1,100 folders takes 1,100 requests.
 The index is kept on this disk, and used again while the mark of the library is the same. SharePoint changes this mark
 with every change, and asking for it takes one small request, at most every 30 seconds. An index of 100,000 names takes
-24 MB of memory, is read from the disk in 12 ms, and answers in 4 ms.
+24 MB of memory, is read from the disk in 12 ms, and answers in 4 ms. When SharePoint does not answer, the index also says
+what is in a folder that nobody opened before.
 
 **Words.** Office files and PDFs have a table that says where each part is. spoondrive reads this table and then only
 the parts with words in them, through the same pieces and copies as every program. The text is kept beside the copies
 under the version of the file, so a changed file is read anew. If a page has no font in it, it has no text, and a scan
 is given up after 20 such pages.
 
+A document comes from somebody else, and a few kilobytes of it can unpack to terabytes or lead in circles. So there is an
+end to everything: 8 MB of text, 256 MB out of an Office file, and 512 MB of work for a PDF. The worst files that we made
+took 13 seconds and 320 MB of memory, and the drive went on beside them. Of 944 PDFs, 99.8% of the letters that
+`pdftotext` of Poppler finds were there, and 99.95% of those here are in its text too.
+
 **Passages.** `--about` cuts the text into paragraphs and ranks them with BM25, the usual formula of search engines.
 Korean, Chinese and Japanese, which are not cut into words by spaces, count by pairs of letters.
 
 **Search.** `search` hands the words to the search of SharePoint, for the libraries that are on, and takes its order.
-This is one request for all libraries of a server.
+This is one request for all libraries of a server, and one for each 500 results after that.
 
 ## The service
 
