@@ -75,15 +75,17 @@ for pid in $pids; do wait "$pid"; done
 # All of them make the same of it, but for the empty lines between the parts.
 for helm in $helms; do diff -rB "$work/${helms%% *}" "$work/$helm"; done
 
+mkdir "$work/schemas"
 for version in $kubernetes; do
   for f in "$work/${helms%% *}"/*.yaml; do
-    # The schemas are fetched each time. One that does not come is asked for again.
-    for left in 3 2 1 0; do
-      docker run --rm -i --security-opt no-new-privileges ghcr.io/yannh/kubeconform:v0.8.0 \
-        -strict -summary -kubernetes-version "$version" <"$f" >"$work/said" 2>&1 && break
+    # Each schema is fetched once, because GitHub gives only so many in a minute. One that does not come
+    # is asked for again, later each time.
+    for pause in 5 20 60 0; do
+      docker run --rm -i --security-opt no-new-privileges --user "$(id -u):$(id -g)" -v "$work/schemas:/schemas" \
+        ghcr.io/yannh/kubeconform:v0.8.0 -cache /schemas -strict -summary -kubernetes-version "$version" <"$f" >"$work/said" 2>&1 && break
       cat "$work/said" >&2
-      if [ "$left" = 0 ] || ! grep -q "failed downloading schema" "$work/said"; then exit 1; fi
-      sleep 5
+      if [ "$pause" = 0 ] || ! grep -q "failed downloading schema" "$work/said"; then exit 1; fi
+      sleep "$pause"
     done
     echo "Kubernetes $version, $(basename "$f"): $(cat "$work/said")"
   done
