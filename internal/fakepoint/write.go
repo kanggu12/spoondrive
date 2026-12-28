@@ -15,6 +15,9 @@ import (
 	"time"
 )
 
+// longest is how long the path of an address may be, as one reads it. What is behind the question mark does not count.
+const longest = 401
+
 // upload is a file that comes in pieces.
 type upload struct {
 	path string
@@ -274,7 +277,8 @@ func (s *Server) step(r *http.Request, q string, data []byte, f Faults) (int, an
 		s.counts["token"]++
 		return http.StatusOK, map[string]any{"FormDigestTimeoutSeconds": 1800, "FormDigestValue": token}
 	}
-	is := aStep.FindStringSubmatch(q)
+	// The path of the file can stand behind the question mark.
+	is := aStep.FindStringSubmatch(strings.Replace(q, "(decodedurl=@f)", "(decodedurl="+r.URL.Query().Get("@f")+")", 1))
 	if is == nil {
 		return http.StatusInternalServerError, nil
 	}

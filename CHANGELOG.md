@@ -4,6 +4,20 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [0.7.1] - 2026-12-28
+
+Large files arrive in deep folders too.
+
+### Fixed
+
+- SharePoint refused files of more than 64 MB when their path there was longer than about 250 characters. The file stayed
+  on this computer and waited, and a new one stood on SharePoint empty. Such files go out now, also those that still wait
+  from before.
+
+### Changed
+
+- The packages, the image and the Helm chart say in their descriptions that programs save files too.
+
 ## [0.7.0] - 2026-12-28
 
 Programs can save files, in the folders that you open for it and in no other. Nothing that was saved gets lost on the way
@@ -278,6 +292,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.7.1]: https://github.com/kanggu12/spoondrive/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/kanggu12/spoondrive/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/kanggu12/spoondrive/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/kanggu12/spoondrive/compare/v0.5.2...v0.6.0

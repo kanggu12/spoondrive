@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/fakepoint"
@@ -179,6 +180,34 @@ func TestALargeFileGoesOutInPieces(t *testing.T) {
 	}
 	if got, _ := fake.Has(docs + "/" + p); string(got) != long(10_000) {
 		t.Error("it changed all the same")
+	}
+}
+
+// TestALargeFileFarDown has files in folders so deep that the path does not fit into the address of a piece any more.
+func TestALargeFileFarDown(t *testing.T) {
+	small(t)
+	fake, files := opened(t)
+	odd := "it's 100% & more + =@f, #1 [회의록] 😀 "
+	for _, name := range []string{"x", odd} {
+		// 400 is all that SharePoint takes. The last ones that fit into the address, and the first that do not, are among these.
+		for n := 180; n <= 400; n += 11 {
+			folder := docs + "/Quarter 4/" + strings.Repeat("deep ", 20) + "down"
+			fake.Folder(folder)
+			p := folder + "/" + name
+			p += strings.Repeat("y", max(n-len(utf16.Encode([]rune(p)))-3, 0)) + ".bin"
+			at, content := strings.TrimPrefix(p, docs+"/"), long(4000+n)
+			tag, err := put(files, at, content, "")
+			if err != nil {
+				t.Errorf("a path with %d characters: %v", n, err)
+				continue
+			}
+			if got, _ := fake.Has(p); string(got) != content {
+				t.Errorf("a path with %d characters: other bytes than were sent", n)
+			}
+			if _, err := put(files, at, long(5000), tag); err != nil {
+				t.Errorf("the next version at a path with %d characters: %v", n, err)
+			}
+		}
 	}
 }
 

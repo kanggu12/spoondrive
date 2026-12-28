@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 )
 
 // File is a file on the server. One without data has made-up content of its size.
@@ -348,6 +349,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Retry-After", f.RetryAfter)
 		}
 		w.WriteHeader(http.StatusTooManyRequests)
+	case len(utf16.Encode([]rune(r.URL.Path))) > longest:
+		// It says so before it looks at who asks, and has no number for it.
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(w, "<html><title>The length of the URL for this request exceeds the configured maxUrlLength value.</title></html>")
 	case p == "/signin":
 		s.signInPage(w, r)
 	case !in:

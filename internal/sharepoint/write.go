@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/kanggu12/spoondrive/internal/drive"
@@ -311,11 +312,11 @@ func (l *Files) inPieces(ctx context.Context, file string, content io.ReaderAt, 
 
 // piece sends one piece of a file, after first if that is there.
 func (l *Files) piece(ctx context.Context, file, step string, part *drive.Part, content io.ReaderAt, n int64, first func() error) (*answer, error) {
-	at := fmt.Sprintf("%s/_api/web/GetFileByServerRelativePath(decodedurl=%s)/%s(uploadId=guid'%s'", l.web, quoted(path.Join(l.root, file)), step, part.ID)
+	call := fmt.Sprintf("%s(uploadId=guid'%s'", step, part.ID)
 	if step != "StartUpload" {
-		at += fmt.Sprintf(",fileOffset=%d", part.Sent)
+		call += fmt.Sprintf(",fileOffset=%d", part.Sent)
 	}
-	at += ")?$select=ETag"
+	at := l.call(file, call+")", "$select=ETag")
 	for again := false; ; again = true {
 		token, err := l.token(ctx, file, again)
 		if err != nil {
@@ -338,8 +339,20 @@ func (l *Files) piece(ctx context.Context, file, step string, part *drive.Part, 
 	}
 }
 
-// quoted is a path as a parameter of the REST interface.
-func quoted(p string) string { return "'" + url.PathEscape(strings.ReplaceAll(p, "'", "''")) + "'" }
+// longest is how long an address of the REST interface may be up to its question mark, as the server reads it.
+const longest = 400
+
+// call is the address at which something is asked of a file. Its path stands in it as long as that fits, and after the question
+// mark otherwise, where the server does not count.
+func (l *Files) call(file, what, query string) string {
+	p := strings.ReplaceAll(path.Join(l.root, file), "'", "''")
+	const of = "/_api/web/GetFileByServerRelativePath(decodedurl="
+	at := l.web + of + "'" + url.PathEscape(p) + "')/" + what
+	if read, err := url.PathUnescape(at); err == nil && len(utf16.Encode([]rune(read))) <= longest {
+		return at + "?" + query
+	}
+	return l.web + of + "@f)/" + what + "?@f='" + strings.ReplaceAll(url.QueryEscape(p), "+", "%20") + "'&" + query
+}
 
 // token returns what the REST interface wants to see with everything that changes something, so that no page in the browser
 // can send that in somebody's name.
