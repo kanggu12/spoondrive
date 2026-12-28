@@ -357,6 +357,10 @@ func (s *story) write(p, text string, how, who int) error {
 		if err := s.deletes(p, who); err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
+		if over, err := s.d.Lookup(s.Context(), p); err == nil && s.read[fmt.Sprint(who, p)] == "" {
+			// What it has deleted was only here, and somebody else has a file with that name. It has never read that, and writes over it.
+			s.shows(p, over)
+		}
 	case ways + 1:
 		// As sed -i.bak, and as many programs that keep one old version.
 		bak := p + ".bak"
