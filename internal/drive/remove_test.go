@@ -338,8 +338,14 @@ func (n *counter) count() int {
 // bench is a drive on which something can be deleted too.
 func bench(t *testing.T, c *cabinet, dir string) (*Drive, *counter) {
 	t.Helper()
+	return benchFor(t, c, dir, nil)
+}
+
+// benchFor is bench for a test that hears of the trouble. What the last start has left can lead to some at once.
+func benchFor(t *testing.T, c *cabinet, dir string, hears func(Trouble)) (*Drive, *counter) {
+	t.Helper()
 	d, n := New(c, NewMemory(1<<20), nil, "x"), &counter{}
-	d.Brake = n
+	d.Brake, d.Trouble = n, hears
 	if err := d.Allow([]string{"open"}, dir, t.Logf); err != nil {
 		t.Fatal(err)
 	}
@@ -353,6 +359,8 @@ func looks(t *testing.T, d *Drive) {
 	time.Sleep(fresh)
 	d.names(t, "open")
 	time.Sleep(time.Second)
+	// The first one was the old listing, and this is the one that came after it.
+	d.names(t, "open")
 }
 
 // cannot expects that a file is neither deleted nor lost, for a reason.
@@ -450,6 +458,7 @@ func TestDeletingWhereItIsNotAllowed(t *testing.T) {
 		time.Sleep(time.Minute)
 		d.names(t, "open/a/b")
 		time.Sleep(time.Second)
+		d.names(t, "open/a/b")
 		cannot(t, "after the brake", d.Remove(t.Context(), "open/a/b/y", nil), ErrBraked)
 		cannot(t, "a folder after the brake", d.Remove(t.Context(), "open/a/b/z", nil), ErrBraked)
 		expect(t, "requests", c.requests(), []string{"recycle open/a/b/x"})
@@ -583,6 +592,7 @@ func TestWhatWasSavedHereGoesFirst(t *testing.T) {
 		// A program is not done with it.
 		c.save("open/Open.txt", "whole")
 		looks(t, d)
+		time.Sleep(justNow)
 		f, err := d.Open(ctx, "open/Open.txt")
 		if err != nil {
 			t.Fatal(err)
@@ -829,6 +839,8 @@ func TestFoldersWithSomethingUnseen(t *testing.T) {
 		time.Sleep(time.Minute)
 		c.save("open/in/y", "y")
 		time.Sleep(time.Minute)
+		cannot(t, "a new one that no listing had", d.Remove(t.Context(), "open/in/y", nil), ErrBusy)
+		expect(t, "the folder", d.names(t, "open/in"), []string{"y"})
 		d.delete(t, "open/in/y")
 		c.with(func() { c.slowCount = 2 })
 		d.delete(t, "open/in")
@@ -1075,4 +1087,153 @@ func TestAskingAboutAFolder(t *testing.T) {
 		time.Sleep(time.Minute)
 		finish(t, d)
 	})
+}
+
+// TestANewFileThatNobodyHasSeen deletes a file by its name, which somebody else has just made. The drive knows it because of a window.
+func TestANewFileThatNobodyHasSeen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const p = "open/New.txt"
+		c := newCabinet()
+		d, _ := bench(t, c, t.TempDir())
+		d.names(t, "open")
+		w := d.Watch("open", func(bool) {})
+		time.Sleep(20 * time.Second)
+		c.save(p, "theirs")
+		time.Sleep(26 * time.Second)
+		// The system looks for the name in the folder. Nobody gets to see that.
+		if all, err := d.Names(t.Context(), "open"); err != nil || len(all) != 2 {
+			t.Errorf("%q %v", all, err)
+		}
+		cannot(t, "nobody has seen it", d.Remove(t.Context(), p, nil), ErrBusy)
+		expect(t, "the bin", c.thrown(), []string{})
+		// Now it is in a list, as before each rm -r.
+		d.names(t, "open")
+		d.delete(t, p)
+		expect(t, "the bin", c.thrown(), []string{p + ": theirs"})
+		over(w)
+		finish(t, d)
+	})
+}
+
+// TestTheirsUnderTheNameAgain has a program save a file by the version it has read, while somebody else has saved it. A window has the
+// drive know of that. What came from here goes beside the file, and the name stands for the other version then, which was never shown.
+func TestTheirsUnderTheNameAgain(t *testing.T) {
+	for _, away := range []time.Duration{0, 2 * time.Minute} {
+		for _, name := range []string{"open/Plan.txt", "open/Other.txt", "open/in/Plan.txt", "open/Plan.old"} {
+			t.Run(name+" "+away.String(), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					const p = "open/Plan.txt"
+					c := newCabinet()
+					c.folders["open/in"] = true
+					d, _ := bench(t, c, t.TempDir())
+					readBy(t, d, p, saver)
+					w := d.Watch("open", func(bool) {})
+					time.Sleep(20 * time.Second)
+					c.save(p, "theirs")
+					time.Sleep(2 * time.Minute)
+					if away > 0 {
+						c.with(func() { c.fail = func(string, string) error { return ErrOffline } })
+					}
+					if err := saves(t, d, p, "mine", 0, saver); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(away)
+					c.with(func() { c.fail = nil })
+					time.Sleep(time.Minute)
+					if !c.got("mine") || c.has(p) != "theirs" {
+						t.Fatalf("there is %q, and it has %q", c.names(), c.has(p))
+					}
+					// By now the program means what it has saved, and the name stands for something else.
+					if name != p {
+						if err := d.Rename(By(t.Context(), saver), p, name, false); err != nil {
+							t.Fatal(err)
+						}
+						time.Sleep(20 * time.Second)
+					}
+					cannot(t, "nobody has seen it", d.Remove(By(t.Context(), saver), name, nil), ErrBusy)
+					cannot(t, "at once", d.Remove(By(t.Context(), saver), name, nil), ErrBusy)
+					expect(t, "the bin", c.thrown(), []string{})
+					d.names(t, parent(name))
+					time.Sleep(justNow)
+					d.delete(t, name)
+					if name == "open/Plan.old" {
+						// The server gives it the name of a backup only after a minute.
+						name = p
+					}
+					expect(t, "the bin", c.thrown(), []string{name + ": theirs"})
+					over(w)
+					finish(t, d)
+				})
+			})
+		}
+	}
+}
+
+// TestUnseenInAFolderThatMoves gives a folder another name in which somebody else has just saved a file and made one. Nobody here has
+// seen that before, and nobody has afterwards.
+func TestUnseenInAFolderThatMoves(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newCabinet()
+		c.folders["open/in"] = true
+		c.save("open/in/Plan.txt", "the plan")
+		c.save("open/in/Known.txt", "known")
+		d, _ := bench(t, c, t.TempDir())
+		d.names(t, "open/in")
+		w := d.Watch("open/in", func(bool) {})
+		time.Sleep(20 * time.Second)
+		c.save("open/in/Plan.txt", "theirs")
+		c.save("open/in/New.txt", "new")
+		time.Sleep(26 * time.Second)
+		if all, _ := d.Names(t.Context(), "open/in"); len(all) != 3 {
+			t.Fatalf("the drive knows only of %q", all)
+		}
+		over(w)
+		d.move(t, "open/in", "open/on")
+		cannot(t, "another version", d.Remove(t.Context(), "open/on/Plan.txt", nil), ErrBusy)
+		cannot(t, "a new file", d.Remove(t.Context(), "open/on/New.txt", nil), ErrBusy)
+		d.delete(t, "open/on/Known.txt")
+		d.names(t, "open/on")
+		time.Sleep(justNow)
+		d.delete(t, "open/on/Plan.txt")
+		d.delete(t, "open/on/New.txt")
+		expect(t, "the bin", c.thrown(), []string{"open/on/Known.txt: known", "open/on/Plan.txt: theirs", "open/on/New.txt: new"})
+		finish(t, d)
+	})
+}
+
+// TestReadIsSeen has a program read the beginning of a version that was in no list yet. It knows that one, and can delete it by its name.
+// One that has only opened it does not.
+func TestReadIsSeen(t *testing.T) {
+	for _, reads := range []bool{false, true} {
+		t.Run(fmt.Sprint(reads), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const p = "open/Plan.txt"
+				c := newCabinet()
+				d, _ := bench(t, c, t.TempDir())
+				d.names(t, "open")
+				w := d.Watch("open", func(bool) {})
+				time.Sleep(20 * time.Second)
+				c.save(p, strings.Repeat("theirs", 1<<20))
+				time.Sleep(26 * time.Second)
+				f, err := d.Open(By(t.Context(), saver), p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if reads {
+					if _, err := f.ReadAt(t.Context(), make([]byte, 6), 0); err != nil {
+						t.Fatal(err)
+					}
+				}
+				f.Done()
+				time.Sleep(justNow)
+				if reads {
+					d.delete(t, p)
+				} else {
+					cannot(t, "only open", d.Remove(t.Context(), p, nil), ErrBusy)
+				}
+				over(w)
+				finish(t, d)
+			})
+		})
+	}
 }

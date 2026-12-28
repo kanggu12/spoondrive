@@ -522,7 +522,7 @@ func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *P
 	*part = Part{}
 	was := j.to.contents()
 	// So that whoever looks sees what is there now, and not the version that this began with.
-	o.drive.patch(j.path, now, false)
+	o.drive.beside(j.path, now)
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if j.d.to != j.to {

@@ -68,8 +68,7 @@ var (
 const (
 	// awaited is how long a program waits for something to be deleted or moved, with all that has to come before.
 	awaited = 20 * time.Second
-	// justNow is how long a version is new. The system looks a name up when a program wants to delete it, and what comes with that is
-	// nothing that anybody has seen.
+	// justNow is how long a version is new after a program has got to know it. A person needs a moment to see it too.
 	justNow = 5 * time.Second
 	// buried is how long something that was deleted stays hidden, whatever a listing says.
 	buried = 30 * time.Second
@@ -454,6 +453,12 @@ func (o *outbox) removeBackup(ctx context.Context, until time.Time, p string, a 
 	}
 	have := a.there
 	have.draft = nil
+	if have.Name != "" {
+		// Whoever gave it that name may have meant the version of before.
+		if _, err := o.meant(ctx, until, p, have, nil); err != nil {
+			return err
+		}
+	}
 	if _, err := o.recycle(ctx, until, p, have, a.to.now()); err != nil {
 		return err
 	}
@@ -481,6 +486,8 @@ func (o *outbox) meant(ctx context.Context, until time.Time, p string, have Entr
 		if same, err := o.untouched(ctx, until, p, have, was); err != nil {
 			return "", err
 		} else if !same {
+			// The program hears of that version now, and means it when it tries again.
+			o.drive.sawOne(p, have)
 			return "", errNewer
 		}
 	}
@@ -495,16 +502,20 @@ func (o *outbox) meant(ctx context.Context, until time.Time, p string, have Entr
 	return tag, err
 }
 
-// latest says what a file was before somebody else saved it a moment ago.
+// latest says what a file was before somebody else saved it, if a program here has seen the new version only a moment ago, or not yet.
 func (d *Drive) latest(p string) (n news, there bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	f := d.folders[parent(p)]
+	f := d.last(parent(p))
 	if f == nil {
 		return n, false
 	}
 	n, there = f.news[path.Base(p)]
-	return n, there && time.Since(n.at) < justNow
+	if n.was.Name == "" && !n.at.IsZero() {
+		// A new file. Whoever lists a folder and deletes what is in there means that one too.
+		return n, false
+	}
+	return n, there && (n.at.IsZero() || time.Since(n.at) < justNow)
 }
 
 // untouched says whether a version is the same as an older one but for its tag: nobody has saved it since, or it is what went there
@@ -644,6 +655,8 @@ func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have En
 			if e == nil && !now.Folder && !same {
 				// Whoever is told of it now and tries again a moment later means this one.
 				o.drive.patch(p, now, false)
+				// The program hears of that one now, and means it when it tries again.
+				o.drive.sawOne(p, now)
 			} else {
 				o.drive.forget(p)
 			}

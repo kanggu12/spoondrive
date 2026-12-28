@@ -90,7 +90,8 @@ func (d *Drive) Named(ctx context.Context, p string) (string, Entry, error) {
 	}
 	at := ""
 	for _, name := range strings.Split(p, "/") {
-		all, err := d.List(ctx, at)
+		// Whoever asks for a name does not get to see the others.
+		all, _, err := d.shown(ctx, at, recent)
 		if err != nil {
 			return "", Entry{}, err
 		}

@@ -165,7 +165,7 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 		return nil, ErrClosed
 	}
 	f.mu.Lock()
-	number, plain, view, who := f.numbered(), f.plain, f.view, f.who
+	number, plain, view, who, since := f.numbered(), f.plain, f.view, f.who, f.opened
 	f.mu.Unlock()
 	if plain {
 		return nil, ErrClosed
@@ -201,6 +201,7 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 	o.starting[number] = &starting{f.here().path, done}
 	d := o.newDraft(f.here().path)
 	d.number, d.ofServer = number, true
+	_, unseen := f.drive.unseen(f.here().path, f.here().entry, since)
 	switch {
 	case view != nil:
 		d.to = &target{tag: f.here().entry.ETag, was: f.here().entry}
@@ -208,12 +209,12 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 			// Otherwise something from here has taken its place since then, and this does not go on from that.
 			d.to.of = v.of
 		}
-	case keep && (from >= f.here().entry.Size || o.own(f.here().path, []int{who}) == nil):
+	case keep && (from >= f.here().entry.Size || o.own(f.here().path, []int{who}) == nil && !unseen):
 		// What is there now stays in it, whoever has seen that.
 		d.to = &target{tag: f.here().entry.ETag, was: f.here().entry}
 	default:
 		// Some programs write all of a file before they cut off the rest of the old one.
-		d.to = o.takes(f.here().path, f.here().entry, who)
+		d.to = o.takes(f.here().path, f.here().entry, since, who)
 	}
 	fits := d.to.tag == f.here().entry.ETag
 	o.mu.Unlock()
@@ -1369,7 +1370,7 @@ func (o *outbox) replace(d *draft, p string, there Entry, exists bool) error {
 	case exists && to == nil:
 		return ErrStays
 	case exists:
-		to = o.takes(p, there, d.writers()...)
+		to = o.takes(p, there, time.Now(), d.writers()...)
 	}
 	d.mu.Lock()
 	// It is as the server has it only in its own place.
@@ -1396,7 +1397,7 @@ func (o *outbox) putAside(d *draft, from string, e Entry, program int) *draft {
 	} else {
 		a.there = e
 		d = o.newDraft(from)
-		d.to = o.takes(from, e, program)
+		d.to = o.takes(from, e, time.Now(), program)
 		d.from = o.drive.OpenAt(from, e, new(Seen))
 		d.from.plain = true
 		d.size, d.modified, d.ready, d.settled, d.settledAt = e.Size, e.Modified, true, true, time.Now()

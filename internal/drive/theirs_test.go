@@ -364,6 +364,8 @@ func TestAnOldHandle(t *testing.T) {
 		time.Sleep(time.Minute)
 		c.save(p, "theirs")
 		time.Sleep(20 * time.Minute)
+		d.names(t, "open")
+		time.Sleep(justNow)
 		d.over(t, p, "of the second")
 		time.Sleep(time.Minute)
 		if err := a.Truncate(t.Context(), 0); err != nil {
@@ -1067,4 +1069,58 @@ func saves(t *testing.T, d *Drive, p, text string, how, program int) error {
 		return errors.Join(err, d.Rename(mover, old, p, true))
 	}
 	return d.Remove(ctx, old, nil)
+}
+
+// TestOverAVersionThatNobodyHasSeen has a program write to a name without a look at what is there, as an export does. Somebody else has
+// saved that a moment ago. The drive may know of it already, because the folder is in view, and no program here does.
+func TestOverAVersionThatNobodyHasSeen(t *testing.T) {
+	for how := range ways {
+		for _, p := range []string{"open/Plan.txt", "open/New.txt"} {
+			for _, knows := range []string{"", "the drive", "a listing just now", "a listing"} {
+				t.Run(fmt.Sprintf("%s, %d, %s knows it", p, how, knows), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						c := newCabinet()
+						d, _ := bench(t, c, t.TempDir())
+						d.names(t, "open")
+						var w *Watched
+						if knows != "" {
+							w = d.Watch("open", func(bool) {})
+						}
+						time.Sleep(20 * time.Second)
+						c.save(p, "theirs")
+						time.Sleep(20 * time.Second)
+						list := func() ([]Entry, bool) {
+							all, err := d.List(t.Context(), "open")
+							return all, err == nil
+						}
+						if knows == "the drive" {
+							list = func() ([]Entry, bool) { return d.Shown("open") }
+						}
+						for has := knows == ""; !has; time.Sleep(time.Second) {
+							all, _ := list()
+							has = slices.ContainsFunc(all, func(e Entry) bool { return "open/"+e.Name == p && e.Size == int64(len("theirs")) })
+						}
+						if knows == "a listing" {
+							time.Sleep(justNow)
+						}
+						// A listing that is too old for this ends some of them with an error, and nothing has happened then.
+						err := saves(t, d, p, "mine", how, saver)
+						time.Sleep(time.Hour)
+						switch got := c.has(p); {
+						case strings.HasPrefix(knows, "a listing"):
+							if err != nil || got != "mine" {
+								t.Errorf("%v, and it has %q", err, got)
+							}
+						case got != "theirs" || err == nil && !c.got("mine"):
+							t.Errorf("%v, and there is %q: %q", err, c.names(), got)
+						}
+						if w != nil {
+							over(w)
+						}
+						finish(t, d)
+					})
+				})
+			}
+		}
+	}
 }

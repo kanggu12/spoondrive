@@ -337,11 +337,7 @@ func (o *outbox) land(ctx context.Context, v *voyage, err error) {
 		now, sure := o.landed(ctx, v)
 		stop()
 		drafts = o.relocate(v, now, sure)
-		o.drive.unlist(v.From, v.Folder)
-		if v.Folder {
-			o.drive.unlist(v.To, true)
-		}
-		o.drive.patch(v.To, now, sure)
+		o.drive.moved(v.From, v.To, now, sure)
 		o.tell("%s is now %s%s", v.From, v.To, called(ctx))
 	} else if v.key != "" {
 		o.drive.forget(v.From)

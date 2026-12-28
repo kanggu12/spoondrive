@@ -33,12 +33,11 @@ func play(t *testing.T, dir string) *played {
 }
 
 func (p *played) start(dir string) {
-	p.d, p.brake = bench(p.T, p.c, dir)
-	p.d.Trouble = func(t Trouble) {
+	p.d, p.brake = benchFor(p.T, p.c, dir, func(t Trouble) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		p.heard = append(p.heard, t)
-	}
+	})
 	// Without an answer from the server there is nothing to look at.
 	_, _ = p.d.List(p.Context(), "open")
 }
@@ -134,6 +133,7 @@ func TestProgramsThatDeleteToSave(t *testing.T) {
 		{"the new one takes the place of a third", func(p *played) {
 			p.c.save("open/Third.txt", "third")
 			looks(p.T, p.d)
+			time.Sleep(justNow)
 			p.writes(saver, "open/x.tmp", "other")
 			p.removes(saver, "open/Plan.txt")
 			p.renames(saver, "open/x.tmp", "open/Third.txt")

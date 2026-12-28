@@ -47,6 +47,8 @@ type view struct {
 const (
 	// knownFor is how long a version is known after the last program closed it.
 	knownFor = 12 * time.Hour
+	// oursFor is how long it is known that a file came from here. A report that something writes anew each month is in that time.
+	oursFor = 40 * 24 * time.Hour
 	// mostPrograms and mostViews are how many are remembered before those are forgotten that have ended. Each run of a command is a
 	// program of its own.
 	mostPrograms = 100
@@ -682,12 +684,23 @@ func subset(some, others []int) bool {
 	return !slices.ContainsFunc(some, func(one int) bool { return !slices.Contains(others, one) })
 }
 
-// takes is where a new version of a file goes that some programs made, and which a listing has as now. mu is held.
-func (o *outbox) takes(p string, now Entry, programs ...int) *target {
+// takes is where a new version of a file goes that some programs made, and which a listing has as now. They began with it at since. mu
+// is held.
+func (o *outbox) takes(p string, now Entry, since time.Time, programs ...int) *target {
 	v := o.seen(p, programs)
 	switch {
 	case v == nil:
-		return &target{tag: now.ETag, was: now}
+		was, unseen := o.drive.unseen(p, now, since)
+		if !unseen {
+			return &target{tag: now.ETag, was: now}
+		}
+		// Somebody else saved it, and nobody here knows that yet. The new version goes by the one before, and so beside the file.
+		t := &target{tag: cmp.Or(was.ETag, outdated), was: was}
+		if u, there := o.fromUs[p]; there && u.guid == guid(cmp.Or(was.ETag, now.ETag)) {
+			// It can still be the one from here, in which SharePoint has written something.
+			t.of = u.of
+		}
+		return t
 	case v.is(now):
 		return &target{tag: now.ETag, was: now, of: v.of}
 	case v.ETag == "":
@@ -711,7 +724,7 @@ func (o *outbox) instead(p string, a *absent, programs ...int) *target {
 	}
 	if a.there.ETag != "" {
 		if o.own(p, programs) != nil {
-			return o.takes(p, a.there, programs...)
+			return o.takes(p, a.there, time.Now(), programs...)
 		}
 	} else if v := o.another(p, a.to, a.d.programs, programs); v != nil {
 		// The new one goes beside the file, and what was put away for it is still the last that the others know.

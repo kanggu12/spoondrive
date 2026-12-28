@@ -136,17 +136,24 @@ type folder struct {
 	why    error
 	// rows is the listing in the orders of the walk, which guards them.
 	rows [orders]*row
-	// news are the files that somebody else has just saved, as far as the listing before this one says that.
+	// news are the files that somebody else has saved, as far as the listing before this one says that, until a while after a program
+	// here has seen the new version. One that is gone is among them until somebody has seen that.
 	news map[string]news
 	// later is what came to be in the folder from here while this listing was on its way. It was asked for before that.
 	later []Entry
 }
 
-// news is what a file was before somebody saved it, and when that was seen.
+// news is what a file was before somebody saved it. at is when the drive showed the new version to a program first, or zero as long
+// as it has shown it to none.
 type news struct {
 	was Entry
 	at  time.Time
+	// told is the version because of which something from here went beside the file. A person has heard of that one.
+	told Entry
 }
+
+// counts says whether that is still worth to know.
+func (n news) counts() bool { return n.at.IsZero() || time.Since(n.at) < justNow }
 
 // age is how old a listing is by the clock on the wall, which goes on while the computer sleeps.
 func (f *folder) age() time.Duration {
@@ -227,12 +234,95 @@ func (d *Drive) Look(ctx context.Context, p string) ([]Entry, error) {
 	return all, err
 }
 
+// Names returns what is in a folder for the system, which looks for a name there. That shows nothing to anybody.
+func (d *Drive) Names(ctx context.Context, p string) (names []string, err error) {
+	all, _, err := d.shown(ctx, p, recent)
+	for _, e := range all {
+		names = append(names, e.Name)
+	}
+	return names, err
+}
+
 func (d *Drive) list(ctx context.Context, p string, old time.Duration) ([]Entry, error) {
 	all, _, err := d.shown(ctx, p, old)
 	if err == nil {
+		d.saw(p, all)
 		d.step(p, true)
 	}
 	return all, err
+}
+
+// saw notes that a program has got a listing, with all that is new in it.
+func (d *Drive) saw(p string, all []Entry) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	f := d.folders[p]
+	if f == nil || len(f.news) == 0 {
+		return
+	}
+	byName := make(map[string]Entry, len(all))
+	for _, e := range all {
+		byName[e.Name] = e
+	}
+	for name, n := range f.news {
+		if !n.at.IsZero() {
+			continue
+		}
+		is, there := f.byName[name]
+		switch e, shown := byName[name]; {
+		case !there && !shown:
+			// It is gone, and whatever comes with this name is another file.
+			delete(f.news, name)
+		case there && shown && alike(e, is):
+			f.news[name] = news{was: n.was, at: time.Now()}
+		}
+	}
+}
+
+// last returns the last listing of a folder, also one that counts no more. What nobody has seen is noted in that too. mu is held.
+func (d *Drive) last(p string) *folder { return cmp.Or(d.folders[p], d.forgotten[p]) }
+
+// sawOne notes that a program has got to know a file as it is now: it has read it, or could not delete it because of that version. A
+// program that only asks for a name is not one of them. The system asks before everything that a program does with a file.
+func (d *Drive) sawOne(p string, e Entry) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if f := d.last(parent(p)); f != nil {
+		if n, there := f.news[e.Name]; there && n.at.IsZero() && alike(e, f.byName[e.Name]) {
+			f.news[e.Name] = news{was: n.was, at: time.Now()}
+		}
+	}
+}
+
+// unseen says that no program here had got this version of a file by since, and what the file was before that. A file that is new was
+// nothing. What a listing had is for a program to write over, as rsync does it at once.
+func (d *Drive) unseen(p string, now Entry, since time.Time) (was Entry, is bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	f := d.last(parent(p))
+	if f == nil {
+		return was, false
+	}
+	n, there := f.news[path.Base(p)]
+	if !there || !n.at.IsZero() && !n.at.After(since) || !alike(now, f.byName[path.Base(p)]) || n.told.Name != "" && alike(now, n.told) {
+		return was, false
+	}
+	return n.was, true
+}
+
+// beside notes that something from here went beside a file because of a version that somebody else has saved. There is one copy for each
+// of those, and not one more each time that a program saves without a look at the file. To delete it, somebody still has to see it.
+func (d *Drive) beside(p string, now Entry) {
+	d.patch(p, now, false)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if f := d.last(parent(p)); f != nil {
+		if n, there := f.news[path.Base(p)]; there {
+			n.told = now
+			n.told.Name = path.Base(p)
+			f.news[path.Base(p)] = n
+		}
+	}
 }
 
 // shown returns what is in a folder for whoever looks at it: what the server has, and over that what is only here.
@@ -457,7 +547,7 @@ func (d *Drive) fetch(p string, f *folder) {
 			have.missed, have.why = time.Now(), err
 		}
 	case err == nil:
-		f.compare(cmp.Or(d.folders[p], d.forgotten[p]))
+		f.compare(d.last(p))
 		delete(d.forgotten, p)
 		if have := d.folders[p]; have != nil && f.at.Sub(have.kept) < recent/2 && d.blocks.copies.Has(d.listing(p)) && slices.EqualFunc(have.entries, f.entries, same) {
 			// What is on the disk says the same.
@@ -628,10 +718,9 @@ func (d *Drive) patch(p string, e Entry, ours bool) {
 			delete(next.news, e.Name)
 		} else if was, there := have.byName[e.Name]; !there || !alike(was, e) {
 			// Otherwise a listing with it has come meanwhile, and that has noted what was there before.
-			if next.news == nil {
-				next.news = map[string]news{}
+			if n, unseen := have.news[e.Name]; !unseen || !n.at.IsZero() {
+				next.note(e.Name, news{was: was})
 			}
-			next.news[e.Name] = news{was, time.Now()}
 		}
 		next.entries = slices.DeleteFunc(slices.Clone(have.entries), func(o Entry) bool { return o.Name == e.Name })
 		next.entries = append(next.entries, e)
@@ -644,27 +733,84 @@ func (d *Drive) patch(p string, e Entry, ours bool) {
 	d.tell(above, false)
 }
 
+// moved notes that something has another place on the server now. sure is whether nobody else has saved it meanwhile. What nobody here
+// has seen before is as new in the other place.
+func (d *Drive) moved(from, to string, now Entry, sure bool) {
+	d.mu.Lock()
+	var n news
+	noted := false
+	if f := d.last(parent(from)); f != nil {
+		n, noted = f.news[path.Base(from)]
+	}
+	inside := map[string]*folder{}
+	if now.Folder {
+		for _, all := range []map[string]*folder{d.forgotten, d.folders} {
+			for at, f := range all {
+				if below(from, at) && slices.ContainsFunc(slices.Collect(maps.Values(f.news)), news.counts) {
+					inside[to+at[len(from):]] = f
+				}
+			}
+		}
+	}
+	d.mu.Unlock()
+	d.unlist(from, now.Folder)
+	if now.Folder {
+		d.unlist(to, true)
+		d.mu.Lock()
+		// The next listing is held against them.
+		maps.Copy(d.forgotten, inside)
+		d.mu.Unlock()
+	}
+	d.patch(to, now, sure)
+	if now.Folder || !sure || !noted || !n.counts() {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if f, name := d.folders[parent(to)], path.Base(to); f != nil && alike(now, f.byName[name]) {
+		f.note(name, n)
+	}
+}
+
 // compare notes what is new in a listing after the one before.
 func (f *folder) compare(before *folder) {
 	if before == nil {
 		return
 	}
-	for _, e := range f.entries {
-		if was, there := before.byName[e.Name]; there && !e.Folder && !was.Folder && !alike(was, e) {
-			if f.news == nil {
-				f.news = map[string]news{}
-			}
-			f.news[e.Name] = news{was, time.Now()}
-		}
-	}
 	for name, n := range before.news {
-		if _, newer := f.news[name]; !newer && time.Since(n.at) < justNow {
-			if f.news == nil {
-				f.news = map[string]news{}
-			}
-			f.news[name] = n
+		// Of several versions that nobody here has seen, the one before the first counts.
+		if n.counts() {
+			f.note(name, n)
 		}
 	}
+	for _, was := range before.entries {
+		if was.Folder {
+			continue
+		}
+		e, there := f.byName[was.Name]
+		if n, noted := f.news[was.Name]; noted && n.at.IsZero() || there && (e.Folder || alike(was, e)) {
+			continue
+		}
+		// Another version, or none any more.
+		f.note(was.Name, news{was: was})
+	}
+	for _, e := range f.entries {
+		if _, there := before.byName[e.Name]; there || e.Folder {
+			continue
+		}
+		if n, noted := f.news[e.Name]; !noted || !n.at.IsZero() {
+			// It is new, and was nothing before.
+			f.note(e.Name, news{})
+		}
+	}
+}
+
+// note adds something to the news.
+func (f *folder) note(name string, n news) {
+	if f.news == nil {
+		f.news = map[string]news{}
+	}
+	f.news[name] = n
 }
 
 // alike says whether nobody has saved a file between two listings. The server gives it another tag by itself now and then, and keeps

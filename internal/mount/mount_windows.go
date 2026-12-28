@@ -420,13 +420,9 @@ func (l *letters) find(p string) (lib Library, rest string, ours bool, no int) {
 func (l *letters) written(lib Library, p string) (string, error) {
 	at := ""
 	for name := range strings.SplitSeq(p, "/") {
-		all, err := lib.Drive.List(l.ctx, at)
+		names, err := lib.Drive.Names(l.ctx, at)
 		if err != nil {
 			return "", err
-		}
-		names := make([]string, len(all))
-		for i, e := range all {
-			names[i] = e.Name
 		}
 		right, found := named(names, name)
 		if !found {

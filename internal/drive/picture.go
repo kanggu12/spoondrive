@@ -112,8 +112,8 @@ func (x *Picture) compare() {
 		x.told = time.Now()
 	}
 	x.mu.Unlock()
-	if some {
-		x.tell(n)
+	if some && x.tell(n) {
+		x.drive.saw(x.p, now)
 	}
 }
 

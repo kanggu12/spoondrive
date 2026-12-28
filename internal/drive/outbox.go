@@ -1193,7 +1193,12 @@ func (o *outbox) rest() {
 	o.expire()
 	maps.DeleteFunc(o.tombs, func(_ string, t tomb) bool { return time.Since(t.at) > entombed })
 	maps.DeleteFunc(o.thrown, func(_ string, t thrown) bool { return time.Since(t.at) > aside })
-	maps.DeleteFunc(o.fromUs, func(_ string, v ours) bool { return time.Since(v.at) > knownFor })
+	maps.DeleteFunc(o.fromUs, func(_ string, v ours) bool { return time.Since(v.at) > oursFor })
+	if len(o.fromUs) > mostViews {
+		all := slices.SortedFunc(maps.Values(o.fromUs), func(a, b ours) int { return a.at.Compare(b.at) })
+		// The older half goes, so that this is not done each time.
+		maps.DeleteFunc(o.fromUs, func(_ string, v ours) bool { return v.at.Before(all[len(all)/2].at) })
+	}
 	if now := time.Now(); now.Sub(o.tidied) > time.Minute {
 		o.tidied = now
 		o.tidyAll()

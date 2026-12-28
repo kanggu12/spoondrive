@@ -491,6 +491,89 @@ func TestLook(t *testing.T) {
 	})
 }
 
+// TestNobodyHasSeenTheNewVersion deletes a file that somebody else has saved long ago, by the clock of the drive. No program here has
+// got to know that, because the listing with it came behind the scenes. Whoever hears of it and tries again means that version.
+func TestNobodyHasSeenTheNewVersion(t *testing.T) {
+	const p = "open/Plan.txt"
+	for _, how := range []string{"in view", "listed", "told"} {
+		t.Run(how, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := newCabinet()
+				d, _ := bench(t, c, t.TempDir())
+				all, err := d.Look(t.Context(), "open")
+				if err != nil {
+					t.Fatal(err)
+				}
+				tell := func(News) bool { return how == "told" }
+				x := d.Picture("open", time.Second, tell)
+				x.Gave(all, false)
+				var w *Watched
+				if how != "listed" {
+					w = d.Watch("open", func(bool) { x.Look() })
+				}
+				time.Sleep(time.Minute)
+				c.save(p, "the second plan")
+				if how == "listed" {
+					// This one still gets the old listing, and the new one comes a moment later.
+					if _, err := d.List(t.Context(), "open"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				time.Sleep(25 * time.Second)
+				del := func() error {
+					e, err := d.MayRemove(t.Context(), p)
+					if err != nil {
+						return err
+					}
+					return d.Remove(t.Context(), p, &e)
+				}
+				if how != "told" {
+					if n, there := d.latest(p); !there || !n.at.IsZero() {
+						t.Errorf("it is news since %s, %v", n.at, there)
+					}
+					cannot(t, "nobody has seen it", del(), ErrBusy)
+					expect(t, "the bin", c.thrown(), []string{})
+					time.Sleep(justNow)
+				}
+				if err := del(); err != nil {
+					t.Error(err)
+				}
+				expect(t, "the bin after that", c.thrown(), []string{p + ": the second plan"})
+				if w != nil {
+					over(w)
+				}
+				finish(t, d)
+			})
+		})
+	}
+}
+
+// TestSeveralNewVersions has two versions come behind the scenes. A program that has read the first one of all is not asked about the
+// second: neither is what it has on the screen. A file that went and came again is another one.
+func TestSeveralNewVersions(t *testing.T) {
+	entry := func(id, version int, size int64) Entry {
+		return Entry{Name: "a", Size: size, ETag: fmt.Sprintf(`"{%d},%d"`, id, version), Modified: time.Unix(int64(version), 0)}
+	}
+	listing := func(before *folder, all ...Entry) *folder {
+		f := &folder{}
+		f.fill(all)
+		f.compare(before)
+		return f
+	}
+	first := listing(nil, entry(1, 1, 1))
+	third := listing(listing(first, entry(1, 2, 2)), entry(1, 3, 3))
+	if n, there := third.news["a"]; !there || !n.at.IsZero() || !alike(n.was, entry(1, 1, 1)) {
+		t.Errorf("the third is news after %+v, %v", n.was, there)
+	}
+	again := listing(listing(first), entry(2, 1, 1))
+	if n, there := again.news["a"]; !there || !alike(n.was, entry(1, 1, 1)) {
+		t.Errorf("another file with the name is news after %+v, %v", n.was, there)
+	}
+	if n, there := listing(first, entry(1, 1, 1)).news["a"]; there {
+		t.Errorf("the same is news after %+v", n.was)
+	}
+}
+
 // TestLookIsSlow goes through many folders on a server that takes its time.
 func TestLookIsSlow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

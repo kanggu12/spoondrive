@@ -459,6 +459,9 @@ func (f *File) ReadAt(ctx context.Context, buf []byte, off int64) (int, error) {
 	f.mu.Unlock()
 	if first && !f.quiet {
 		f.drive.step(f.here().path, false)
+		if !f.plain {
+			f.drive.sawOne(f.here().path, f.here().entry)
+		}
 	}
 	n := 0
 	// to is the last block that this is about.
