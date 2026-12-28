@@ -1,12 +1,15 @@
 package config
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
@@ -145,5 +148,213 @@ func TestFoldersThatAreOpen(t *testing.T) {
 	change(func(c *Config) { c.On = []Library{two} })
 	if c = change(func(c *Config) { c.On = []Library{one, two} }); open(c, one) != "" || open(c, two) != "Icons" {
 		t.Errorf("%q", c.Write)
+	}
+}
+
+// finance is a library for the tests about folders, and design another one.
+var (
+	finance = Library{Name: "Finance/Documents", Host: "https://contoso.sharepoint.com", Root: "/sites/finance/Shared Documents"}
+	design  = Library{Name: "Design/Assets", Host: "https://contoso.sharepoint.com", Root: "/sites/design/Assets"}
+)
+
+// stands is what counts of the settings for one library: the folders for saving, and those for deleting too.
+func stands(c Config, l Library) string {
+	return strings.Join(c.Open(l), "|") + " / " + strings.Join(c.Deletes(l), "|")
+}
+
+func TestFoldersOpenForDeleting(t *testing.T) {
+	saving := func(folders ...string) func(*Config) {
+		return func(c *Config) {
+			for _, f := range folders {
+				c.Allow(finance, f)
+			}
+		}
+	}
+	deleting := func(folder string, before ...string) func(*Config) {
+		return func(c *Config) { saving(before...)(c); c.AllowDeleting(finance, folder) }
+	}
+	for _, c := range []struct {
+		what    string
+		before  func(*Config)
+		do      func(*Config) ([]string, error)
+		want    string
+		lowered string
+		above   string
+	}{
+		{"saving only, inside a folder for deleting", deleting("A"), func(c *Config) ([]string, error) { return c.OnlySave(finance, "A/B") }, "A / A", "", "A"},
+		{"the same deeper", deleting("A/B", "A"), func(c *Config) ([]string, error) { return c.OnlySave(finance, "A/B/C") }, "A / A/B", "", "A/B"},
+		{"inside all of the library", deleting(""), func(c *Config) ([]string, error) { return c.OnlySave(finance, "A") }, " / ", "", "all"},
+		{"saving only, above a folder for deleting", deleting("A/B", "A"), func(c *Config) ([]string, error) { return c.OnlySave(finance, "A") }, "A / ", "A/B", ""},
+		{"above one that was open by itself", deleting("A/B"), func(c *Config) ([]string, error) { return c.OnlySave(finance, "A") }, "A / ", "A/B", ""},
+		{"saving only for that very folder", deleting("A"), func(c *Config) ([]string, error) { return c.OnlySave(finance, "A") }, "A / ", "A", ""},
+		{"and for one of two", func(c *Config) { deleting("A")(c); deleting("B")(c) }, func(c *Config) ([]string, error) { return c.OnlySave(finance, "A") }, "A|B / B", "A", ""},
+		{"a name that begins the same", deleting("A"), func(c *Config) ([]string, error) { return c.OnlySave(finance, "A B") }, "A|A B / A", "", ""},
+		{"deleting in a part", saving("A"), func(c *Config) ([]string, error) { c.AllowDeleting(finance, "A/B"); return nil, nil }, "A / A/B", "", ""},
+		{"deleting in all of it after that", deleting("A/B", "A"), func(c *Config) ([]string, error) { c.AllowDeleting(finance, "A"); return nil, nil }, "A / A", "", ""},
+		{"deleting where it is on already", deleting("A"), func(c *Config) ([]string, error) { c.AllowDeleting(finance, "A/B"); return nil, nil }, "A / A", "", ""},
+		{"nobody spoke of deleting", deleting("A/B"), func(c *Config) ([]string, error) { c.Allow(finance, "A"); return nil, nil }, "A / A/B", "", ""},
+		{"closing the part alone", deleting("A/B", "A"), func(c *Config) ([]string, error) { c.Refuse(finance, "A/B"); return nil, nil }, "A / A/B", "", ""},
+		{"closing the one above", deleting("A/B", "A"), func(c *Config) ([]string, error) { c.Refuse(finance, "A"); return nil, nil }, " / ", "", ""},
+		{"closing everything", deleting("A/B", "A"), func(c *Config) ([]string, error) { c.CloseAll(); return nil, nil }, " / ", "", ""},
+	} {
+		now := Config{On: []Library{finance, design}, Link: "https://contoso.sharepoint.com/:f:/s/finance/x"}
+		c.before(&now)
+		now.AllowDeleting(design, "Icons")
+		now.Link = "a link"
+		was := now
+		stood := stands(was, finance)
+		lowered, err := c.do(&now)
+		var above *AboveError
+		switch {
+		case c.above == "" && err != nil:
+			t.Errorf("%s: %v", c.what, err)
+		case c.above != "" && (!errors.As(err, &above) || above.Folder != strings.TrimPrefix(c.above, "all")):
+			t.Errorf("%s: %v, want that it is in %s", c.what, err, c.above)
+		case c.above != "" && now.Link == "":
+			t.Errorf("%s: a refusal changed something", c.what)
+		}
+		if is := stands(now, finance); is != c.want || strings.Join(lowered, "|") != c.lowered {
+			t.Errorf("%s: %q and lowered %q, want %q and %q", c.what, is, lowered, c.want, c.lowered)
+		}
+		if is := stands(now, design); is != "Icons / Icons" && c.what != "closing everything" {
+			t.Errorf("%s: another library has %q", c.what, is)
+		}
+		// Whoever looked before still has what was there then.
+		if stands(was, finance) != stood || stands(was, design) != "Icons / Icons" {
+			t.Errorf("%s: a copy from before has %q and %q", c.what, stands(was, finance), stands(was, design))
+		}
+	}
+}
+
+func TestDeletingIsPartOfSaving(t *testing.T) {
+	p := places(t)
+	change := func(f func(*Config)) Config {
+		t.Helper()
+		if _, err := Change(p, func(c *Config) error { f(c); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	// Somebody has written it by hand.
+	by := `{"on": [{"name": "Finance/Documents", "host": "https://contoso.sharepoint.com", "root": "/sites/finance/Shared Documents"}],
+		"write": {"https://contoso.sharepoint.com/sites/finance/Shared Documents": ["Plans", "Reports/2026"]},
+		"delete": {"https://contoso.sharepoint.com/sites/finance/Shared Documents": ["", "Plans B", "Plans/2026", "Reports", "Reports/2026"],
+			"https://contoso.sharepoint.com/sites/design/Assets": ["Icons"]}}`
+	if err := place.Write(p.Config, []byte(by)); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if want := "Plans|Reports/2026 / Plans/2026|Reports/2026"; err != nil || stands(c, finance) != want || len(c.Deletes(design)) != 0 {
+		t.Errorf("by hand: %q, want %q; %v", stands(c, finance), want, err)
+	}
+	if c.Allow(finance, "Plans B"); stands(c, finance) != "Plans|Plans B|Reports/2026 / Plans/2026|Reports/2026" {
+		t.Errorf("saving opened a folder for deleting: %q", stands(c, finance))
+	}
+	if c = change(func(*Config) {}); len(c.Delete) != 1 || strings.Join(c.Delete[finance.ID()], "|") != "Plans/2026|Reports/2026" {
+		t.Errorf("after a change: %q", c.Delete)
+	}
+
+	c = change(func(c *Config) { c.Refuse(finance, "Plans") })
+	if stands(c, finance) != "Reports/2026 / Reports/2026" {
+		t.Errorf("one is closed: %q", stands(c, finance))
+	}
+	// It is not there for the day on which saving is on again.
+	if c = change(func(c *Config) { c.Allow(finance, "Plans") }); stands(c, finance) != "Plans|Reports/2026 / Reports/2026" {
+		t.Errorf("and open again: %q", stands(c, finance))
+	}
+	change(func(c *Config) { c.On = append(c.On, design); c.AllowDeleting(design, "Icons") })
+	change(func(c *Config) { c.On = c.On[1:] })
+	if c = change(func(c *Config) { c.On = append(c.On, finance) }); stands(c, finance) != " / " || stands(c, design) != "Icons / Icons" || len(c.Delete) != 1 {
+		t.Errorf("a library was off: %q and %q", stands(c, finance), stands(c, design))
+	}
+	if c = change(func(c *Config) { c.CloseAll() }); c.Write != nil || c.Delete != nil {
+		t.Errorf("all is closed: %q %q", c.Write, c.Delete)
+	}
+}
+
+func TestTheBrakeHolds(t *testing.T) {
+	p := places(t)
+	at := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	if _, err := Change(p, func(c *Config) error {
+		c.On = []Library{finance, design}
+		c.AllowDeleting(finance, "Plans")
+		c.AllowDeleting(design, "Icons")
+		c.Braked = at
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for what, do := range map[string]func(c *Config) error{
+		"a restart":                   func(*Config) error { return nil },
+		"saving in another folder":    func(c *Config) error { c.Allow(finance, "Reports"); return nil },
+		"saving in that folder":       func(c *Config) error { _, err := c.OnlySave(design, "Icons"); return err },
+		"saving in a part of another": func(c *Config) error { _, err := c.OnlySave(finance, "Plans/2027"); return err },
+		"closing one":                 func(c *Config) error { c.Refuse(design, "Icons"); return nil },
+		"closing all":                 func(c *Config) error { c.CloseAll(); return nil },
+	} {
+		// Each begins with the settings as they are on the disk, and none of them writes.
+		c, err := Load(p)
+		if err != nil || !c.Braked.Equal(at) {
+			t.Fatalf("%v, %v", c.Braked, err)
+		}
+		if err := do(&c); err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+		if n := len(c.Deletes(finance)) + len(c.Deletes(design)); n != 0 || c.Braked.IsZero() {
+			t.Errorf("%s: %d folders are open for deleting again", what, n)
+		}
+	}
+	// A person says where, and it is there only.
+	c, err := Change(p, func(c *Config) error { c.AllowDeleting(finance, "Plans/2027"); return nil })
+	if err != nil || !c.Braked.IsZero() || stands(c, finance) != "Plans / Plans/2027" || stands(c, design) != "Icons / " {
+		t.Errorf("%q and %q, %v, %v", stands(c, finance), stands(c, design), c.Braked, err)
+	}
+}
+
+func TestSettingsOfOlderVersions(t *testing.T) {
+	p := places(t)
+	// The settings as version 0.7.0 knows them.
+	type before struct {
+		Folder   string              `json:"folder"`
+		Copies   int64               `json:"copies"`
+		Accounts []Account           `json:"accounts"`
+		On       []Library           `json:"on"`
+		Write    map[string][]string `json:"write,omitempty"`
+		ByHand   bool                `json:"by_hand,omitempty"`
+		Own      *Place              `json:"own,omitempty"`
+		Link     string              `json:"link,omitempty"`
+		Renew    string              `json:"renew,omitempty"`
+	}
+	write := func(v any) {
+		t.Helper()
+		data, err := json.Marshal(v)
+		if err == nil {
+			err = place.Write(p.Config, data)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(before{On: []Library{finance}, Write: map[string][]string{finance.ID(): {"Plans"}}})
+	c, err := Load(p)
+	if err != nil || stands(c, finance) != "Plans / " {
+		t.Errorf("from 0.7.0: %q, %v", stands(c, finance), err)
+	}
+	// Back to 0.7.0, which writes its own, and here again.
+	if _, err := Change(p, func(c *Config) error { c.AllowDeleting(finance, "Plans"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(p.Config)
+	var old before
+	if err != nil || !strings.Contains(string(data), `"delete"`) || json.Unmarshal(data, &old) != nil {
+		t.Fatalf("%s, %v", data, err)
+	}
+	write(old)
+	if c, err = Load(p); err != nil || stands(c, finance) != "Plans / " {
+		t.Errorf("after 0.7.0 had it: %q, %v", stands(c, finance), err)
 	}
 }

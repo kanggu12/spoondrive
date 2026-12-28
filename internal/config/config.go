@@ -59,6 +59,11 @@ type Config struct {
 	// Write are the folders that are open for changes: paths in a library, by its ID. "" is all of it, and a library that is
 	// not here can only be read.
 	Write map[string][]string `json:"write,omitempty"`
+	// Delete are those of them in which programs may also delete, move and rename what is on SharePoint, in the same way. Deletes
+	// says which of them count.
+	Delete map[string][]string `json:"delete,omitempty"`
+	// Braked is when so much was deleted that it was stopped. Nothing can be deleted then until a person opens a folder for it again.
+	Braked time.Time `json:"braked,omitzero"`
 	// ByHand is whether somebody chose them after the drive was started with a folder of its own. It does not open that one again then.
 	ByHand bool `json:"by_hand,omitempty"`
 	// Own is the folder that the drive was started with, once it has been found.
@@ -72,30 +77,98 @@ type Config struct {
 // Open are the folders of a library in which something may be changed.
 func (c Config) Open(l Library) []string { return c.Write[l.ID()] }
 
-// Allow opens a folder of a library for changes. It takes the place of those below it.
-func (c *Config) Allow(l Library, folder string) {
-	if c.Write == nil {
-		c.Write = map[string][]string{}
+// Deletes are the folders of a library in which something may be deleted, moved and renamed. Each of them is open for changes: this
+// looks, since somebody can have written the settings by hand.
+func (c Config) Deletes(l Library) []string {
+	if !c.Braked.IsZero() {
+		return nil
 	}
-	open := slices.DeleteFunc(slices.Clone(c.Open(l)), func(f string) bool { return f == folder || drive.Inside([]string{folder}, f) })
+	return within(c.Delete[l.ID()], c.Open(l))
+}
+
+// within are those of some folders that are among others or below one of them.
+func within(some, others []string) []string {
+	return slices.DeleteFunc(slices.Clone(some), func(f string) bool { return !slices.Contains(others, f) && !drive.Inside(others, f) })
+}
+
+// with adds a folder to others. It takes the place of those below it.
+func with(open []string, folder string) []string {
+	open = slices.DeleteFunc(slices.Clone(open), func(f string) bool { return f == folder || drive.Inside([]string{folder}, f) })
 	if !drive.Inside(open, folder) {
 		open = append(open, folder)
 	}
 	slices.Sort(open)
-	c.Write[l.ID()], c.Link = open, ""
+	return open
 }
 
-// Refuse closes folders of a library again.
+// set gives a library other folders in one of the two lists. Whoever has a copy of the settings keeps what is in there.
+func set(list *map[string][]string, l Library, open []string) {
+	now := maps.Clone(*list)
+	if now == nil {
+		now = map[string][]string{}
+	}
+	if now[l.ID()] = open; len(open) == 0 {
+		delete(now, l.ID())
+	}
+	*list = now
+}
+
+// Allow opens a folder of a library for changes. It takes the place of those below it, and says nothing about deleting: where that is
+// on it stays on.
+func (c *Config) Allow(l Library, folder string) {
+	set(&c.Write, l, with(c.Open(l), folder))
+	c.Link = ""
+}
+
+// AllowDeleting opens a folder of a library for changes, and for deleting, moving and renaming. After the brake it is open there and
+// nowhere else: a person names each folder again.
+func (c *Config) AllowDeleting(l Library, folder string) {
+	if !c.Braked.IsZero() {
+		c.Delete, c.Braked = nil, time.Time{}
+	}
+	c.Allow(l, folder)
+	set(&c.Delete, l, with(c.Deletes(l), folder))
+}
+
+// AboveError means that a folder cannot be for saving only, because it is in one that is open for deleting too.
+type AboveError struct {
+	// Folder is that one, and "" is all of the library.
+	Folder string
+}
+
+func (e *AboveError) Error() string {
+	if e.Folder == "" {
+		return "all of its library is open for deleting too"
+	}
+	return "it is in " + e.Folder + ", which is open for deleting too"
+}
+
+// OnlySave opens a folder of a library for changes, and closes it and all below it for deleting. It returns the folders that were
+// open for that. In a folder that stays open for deleting it changes nothing and returns an *AboveError.
+func (c *Config) OnlySave(l Library, folder string) (lowered []string, err error) {
+	deletes := c.Deletes(l)
+	for _, f := range deletes {
+		if drive.Inside([]string{f}, folder) {
+			return nil, &AboveError{f}
+		}
+	}
+	c.Allow(l, folder)
+	below := func(f string) bool { return f == folder || drive.Inside([]string{folder}, f) }
+	// After the brake these are in the settings too, and none of them counts.
+	set(&c.Delete, l, slices.DeleteFunc(slices.Clone(c.Delete[l.ID()]), below))
+	return slices.DeleteFunc(deletes, func(f string) bool { return !below(f) }), nil
+}
+
+// CloseAll closes all folders of all libraries, for changes and for deleting. Nothing else may empty Write, which would leave Delete behind.
+func (c *Config) CloseAll() { c.Write, c.Delete = nil, nil }
+
+// Refuse closes folders of a library again. Where nothing can be saved any more nothing can be deleted either.
 func (c *Config) Refuse(l Library, folders ...string) {
 	if len(c.Open(l)) == 0 {
 		return
 	}
-	open := slices.DeleteFunc(slices.Clone(c.Open(l)), func(f string) bool { return slices.Contains(folders, f) })
-	if c.Write = maps.Clone(c.Write); len(open) > 0 {
-		c.Write[l.ID()] = open
-	} else {
-		delete(c.Write, l.ID())
-	}
+	set(&c.Write, l, slices.DeleteFunc(slices.Clone(c.Open(l)), func(f string) bool { return slices.Contains(folders, f) }))
+	set(&c.Delete, l, within(c.Delete[l.ID()], c.Open(l)))
 }
 
 // Left notes that folders were closed because their sign-in went, and was is how it was before. If the folder that the drive was started
@@ -164,7 +237,16 @@ func Load(p place.Places) (Config, error) {
 		// Starting over would lose what is on, so a person decides: a sign-in starts over.
 		return c, fmt.Errorf("%w: %s", ErrDamaged, p.Short(p.Config))
 	}
+	c.trim()
 	return c, nil
+}
+
+// trim takes out of the folders for deleting what is not open for changes. Otherwise it would count from the day on which it is.
+func (c *Config) trim() {
+	maps.DeleteFunc(c.Delete, func(id string, open []string) bool {
+		c.Delete[id] = within(open, c.Write[id])
+		return len(c.Delete[id]) == 0
+	})
 }
 
 // ErrDamaged means that the settings cannot be read.
@@ -195,6 +277,7 @@ func Change(p place.Places, f func(*Config) error) (Config, error) {
 		maps.DeleteFunc(c.Write, func(id string, open []string) bool {
 			return len(open) == 0 || !slices.ContainsFunc(c.On, func(l Library) bool { return l.ID() == id })
 		})
+		c.trim()
 		data, err := json.MarshalIndent(c, "", "  ")
 		if err != nil {
 			return err

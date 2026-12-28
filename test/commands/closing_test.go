@@ -177,6 +177,42 @@ func TestRunOpensItsFolderAgain(t *testing.T) {
 	}
 }
 
+// TestRunSaysNothingAboutDeleting starts a drive where somebody had opened its folder for deleting too. It cannot look the folder up yet, so
+// what is in the settings counts.
+func TestRunSaysNothingAboutDeleting(t *testing.T) {
+	p := newPerson(t)
+	p.fake.Folder(plans)
+	const its = "Finance/Documents/Plans"
+	r, said, ends := p.begin(p.secret(), "--write", its, "finance/doc")
+	p.soon("its folder is open", func() bool { return p.open() == its })
+	p.stop(r, said, ends)
+
+	settings := p.home + "/.config/spoondrive/config.json"
+	read := func() (all map[string]any) {
+		data, err := os.ReadFile(settings)
+		if err = errors.Join(err, json.Unmarshal(data, &all)); err != nil {
+			t.Fatal(err)
+		}
+		return all
+	}
+	all := read()
+	if all["delete"] = all["write"]; all["write"] == nil {
+		t.Fatalf("nothing is open: %v", all)
+	}
+	data, err := json.Marshal(all)
+	if err = errors.Join(err, os.WriteFile(settings, data, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	p.fake.Hide(plans, true)
+	r, said, ends = p.begin(p.secret(), "--write", its, "finance/doc")
+	// The start takes this away, and it comes back when the folder has been found.
+	p.soon("it has started", func() bool { return read()["own"] == nil })
+	if all := read(); all["own"] != nil || all["write"] == nil || all["delete"] != nil {
+		t.Errorf("open are %v, for deleting %v, and its own is %v: %s", all["write"], all["delete"], all["own"], said)
+	}
+	p.stop(r, said, ends)
+}
+
 // TestALibraryThatIsNotThere names three libraries, one of which nobody has.
 func TestALibraryThatIsNotThere(t *testing.T) {
 	p := newPerson(t)

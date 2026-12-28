@@ -647,7 +647,7 @@ func (a *app) logout(words []string) error {
 	errs := []error{a.sessions().Clear(), place.Sweep(a.places.State)}
 	// The libraries leave the folder at once, and nothing new is copied. They come back with the next sign-in, and for reading only.
 	if len(c.Write) > 0 && err == nil {
-		errs = append(errs, a.close(c, func(now *config.Config) error { was := *now; now.Write = nil; now.Left(was); return nil }))
+		errs = append(errs, a.close(c, func(now *config.Config) error { was := *now; now.CloseAll(); now.Left(was); return nil }))
 	} else if _, err := a.client.Reload(); err != nil && !errors.Is(err, service.ErrDown) {
 		errs = append(errs, err)
 	}

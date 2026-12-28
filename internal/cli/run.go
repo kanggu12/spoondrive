@@ -99,7 +99,7 @@ func (a *app) foreground(words []string) error {
 			})
 			if k.write == "" {
 				// This line says all that is on, and so also that nothing is open for changes.
-				c.Write = nil
+				c.CloseAll()
 			}
 		}
 		if k.write != "" {
@@ -107,7 +107,8 @@ func (a *app) foreground(words []string) error {
 			for _, l := range c.On {
 				c.Refuse(l, slices.DeleteFunc(slices.Clone(c.Open(l)), func(p string) bool { return same || mayOpen(write, l, p) })...)
 			}
-			c.ByHand, c.Own = false, nil
+			// It says nothing about deleting, and what stays open until its folder has been found is for saving only.
+			c.ByHand, c.Own, c.Delete = false, nil, nil
 		}
 		return nil
 	}
@@ -512,7 +513,7 @@ func (k *keeper) open() {
 				// Somebody chose others a moment ago.
 				return nil
 			}
-			c.Write = nil
+			c.CloseAll()
 			c.Allow(l, p)
 			if sharepoint.SharedLink(sharepoint.Full(k.write)) != nil {
 				c.Link = k.write
