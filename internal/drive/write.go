@@ -509,8 +509,11 @@ func (d *draft) bring(ctx context.Context) error {
 	_, err = d.out.fetch(ctx, data, from.here().path, from.here().entry)
 	d.io.Lock()
 	defer d.io.Unlock()
-	if err != nil || d.from == nil {
-		// Without it, or somebody else was faster.
+	d.out.mu.Lock()
+	over := d.dead && d.users == 0
+	d.out.mu.Unlock()
+	if err != nil || d.from == nil || over {
+		// Without it, or somebody else was faster, or it has ended meanwhile and nobody would ever delete this.
 		data.Close()
 		_ = system.Remove(d.out.file(id))
 		return err

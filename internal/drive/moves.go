@@ -698,9 +698,16 @@ func (o *outbox) backs(ctx context.Context, p string, a *absent) {
 	}
 	// It becomes a file of its own. What is in it has to be here before the new version is there.
 	for wait := time.Second; ; wait = min(2*wait, rarely) {
-		err := d.bring(ctx)
 		o.mu.Lock()
+		// The program can have given it its old name again, and then nobody needs what is in it.
 		over := !d.here || len(o.open) == 0
+		o.mu.Unlock()
+		var err error
+		if !over {
+			err = d.bring(ctx)
+		}
+		o.mu.Lock()
+		over = !d.here || len(o.open) == 0
 		if err != nil && !over && !refused(err) {
 			_ = o.pause(ctx, time.Now().Add(wait), o.moved, nil)
 			o.mu.Unlock()
