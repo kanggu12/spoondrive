@@ -1071,7 +1071,7 @@ func (d *Drive) rename(ctx context.Context, from, to string, replace bool) error
 			return err
 		}
 	}
-	if have.draft == nil && !have.Folder && have.ETag == "" && scratch(path.Base(to)) {
+	if have.draft == nil && !have.Folder && have.ETag == "" && (scratch(path.Base(to)) || backupName(from, to)) {
 		if have.ETag, err = o.named(ctx, from, have); err != nil {
 			return err
 		}

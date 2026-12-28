@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path"
@@ -99,6 +100,8 @@ func (o *outbox) waitsFor(ctx context.Context, until time.Time, p string, have E
 		f.gone.Store(true)
 	}
 	next.pledged = true
+	// A listing out of an index has no tags.
+	have.ETag = cmp.Or(have.ETag, tag)
 	d := o.putAside(have.draft, p, have, asks(ctx))
 	// There is no other name under which anybody finds it. Whoever has it open can write to it, and that counts if the file stays.
 	o.take(d)
