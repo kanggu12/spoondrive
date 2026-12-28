@@ -733,7 +733,13 @@ func (o *outbox) removeFolder(ctx context.Context, until time.Time, p string, on
 		return nil
 	}
 	o.mu.Lock()
-	if err = o.clears(ctx, until, p); err == nil {
+	for err = o.clears(ctx, until, p); err == nil && o.judged(p); err = o.clears(ctx, until, p) {
+		// Something in it was deleted a moment ago, and is still there on the server.
+		if err = o.pause(ctx, until, o.moved, errMoving); err != nil {
+			break
+		}
+	}
+	if err == nil {
 		err = o.mayTake(p)
 	}
 	switch {
@@ -792,6 +798,16 @@ func (o *outbox) removeFolder(ctx context.Context, until time.Time, p string, on
 	o.drive.unlist(p, true)
 	o.tell("%s was deleted%s", p, called(ctx))
 	return nil
+}
+
+// judged says whether something in a folder was deleted here and waits for what becomes of a new version. mu is held.
+func (o *outbox) judged(folder string) bool {
+	for p, a := range o.aways {
+		if a.verdict != nil && parent(p) == folder {
+			return true
+		}
+	}
+	return false
 }
 
 // itemCount asks how much is in a folder. What was just deleted there may still be counted for a moment.
