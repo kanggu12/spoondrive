@@ -478,7 +478,7 @@ func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *P
 		j.to.set(now.ETag, "")
 		return "", errAgain
 	}
-	if was := j.to.before(); !now.Folder && was.ETag != "" && was.Size == now.Size && was.Modified.Equal(now.Modified) {
+	if was := j.to.before(); !now.Folder && was.ETag != "" && alike(was, now) {
 		// Nobody has saved it since the listing. The next try takes the place of the version as it is called now.
 		part.Tag = now.ETag
 		j.to.renamed(now)
