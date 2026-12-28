@@ -213,9 +213,12 @@ func inExplorer(t *testing.T, at string, usual *habits, put func(name, data stri
 		order("close window")
 		until("the window is gone", func(s screen) bool { return s.Title == "" })
 	}()
+	// The first program of Windows on a computer of GitHub can take most of a minute to start, and this one is among the first.
+	limit = 2 * time.Minute
 	if !until("the window is there", func(s screen) bool { return shows(s, "Alpha.txt") && shows(s, "Beta.txt") }) {
 		return is
 	}
+	limit = 40 * time.Second
 	// It takes a moment until Explorer keeps the folder open, and the drive sees that.
 	time.Sleep(3 * time.Second)
 
