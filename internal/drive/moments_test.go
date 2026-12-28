@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -765,4 +766,320 @@ func TestWhatCameWhileAListingWasOnItsWay(t *testing.T) {
 		}
 		expect(t, one.name+", how often", n, 1)
 	}
+}
+
+// anew ends the drive and starts the next one with what is on the disk.
+func (p *played) anew(dir string) *played {
+	p.Helper()
+	if err := p.d.Allow(nil, "", p.Logf); err != nil {
+		p.Fatal(err)
+	}
+	next := &played{T: p.T, c: p.c}
+	next.start(dir)
+	return next
+}
+
+// TestWrittenWhileItWaits has a program write to a file that another one deletes in order to save it. The file is another one then, and
+// what is written to the old one goes nowhere, whenever that is.
+func TestWrittenWhileItWaits(t *testing.T) {
+	for _, when := range []string{"before the new one has the name", "after that", "both"} {
+		for _, replace := range []bool{false, true} {
+			for _, saved := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, may replace %v, saved here before %v", when, replace, saved), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						dir := t.TempDir()
+						p := play(t, dir)
+						f, _ := p.opens(saver, "open/Plan.txt")
+						if saved {
+							p.overwrites(f, "saved before")
+							time.Sleep(20 * time.Second)
+						}
+						p.writes(another, "open/x.tmp", "the new plan")
+						p.removes(another, "open/Plan.txt")
+						if when != "after that" {
+							p.overwrites(f, "written to the old one")
+							expect(t, "the folder, where it was deleted", p.d.names(t, "open"), []string{"x.tmp"})
+						}
+						if err := p.d.Rename(p.by(another), "open/x.tmp", "open/Plan.txt", replace); err != nil {
+							t.Errorf("giving it the name: %v", err)
+						}
+						// Nothing has had the time to look at the old one since.
+						if when != "before the new one has the name" {
+							p.overwrites(f, "written to the old one, later")
+						}
+						shut(t, f)
+						time.Sleep(30 * time.Minute)
+						p.d.Rest()
+						time.Sleep(time.Minute)
+						expect(t, "the server", p.c.names(), []string{"Plan.txt"})
+						expect(t, "the file", p.c.has("open/Plan.txt"), "the new plan")
+						expect(t, "what waits", len(p.d.Changes()), 0)
+						expect(t, "what a person hears", fmt.Sprintf("%+v", p.heard), "[]")
+						p = p.anew(dir)
+						time.Sleep(time.Hour)
+						expect(t, "the server after a restart", p.c.names(), []string{"Plan.txt"})
+						expect(t, "what a person hears then", fmt.Sprintf("%+v", p.heard), "[]")
+						finish(t, p.d)
+						expect(t, "what is left on the disk", len(left(t, dir)), 0)
+					})
+				})
+			}
+		}
+	}
+}
+
+// TestALogIsDeletedWhileItIsWritten has a script write its report and delete a log then, to which a program adds a line each second. The
+// report is a file of its own, and so the log goes.
+func TestALogIsDeletedWhileItIsWritten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := play(t, t.TempDir())
+		f, _ := p.opens(saver, "open/Plan.txt")
+		for i := range 40 {
+			if _, err := f.WriteAt(t.Context(), []byte("a line\n"), int64(12+7*i)); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			if i == 20 {
+				time.Sleep(20 * time.Second)
+				p.writes(another, "open/Report.txt", "a report")
+				p.removes(another, "open/Plan.txt")
+			}
+			time.Sleep(time.Second)
+		}
+		shut(t, f)
+		time.Sleep(10 * time.Minute)
+		expect(t, "the server", p.c.names(), []string{"Report.txt"})
+		expect(t, "what a person hears", fmt.Sprintf("%+v", p.heard), "[]")
+		finish(t, p.d)
+	})
+}
+
+// TestAFolderIsClosedWhileAFileWaits closes the folder while nobody knows yet what becomes of a file in it, to which a program has
+// written since it was deleted. That is somewhere then, and the folder is as on the server.
+func TestAFolderIsClosedWhileAFileWaits(t *testing.T) {
+	const text = "written to the old one"
+	for i := range 20 {
+		synctest.Test(t, func(t *testing.T) {
+			dir, unsent := t.TempDir(), t.TempDir()
+			p := play(t, dir)
+			f, _ := p.opens(saver, "open/Plan.txt")
+			p.writes(another, "open/Report.txt", "a report")
+			p.c.with(func() { p.c.slow = 5 * time.Second })
+			p.removes(another, "open/Plan.txt")
+			p.overwrites(f, text)
+			open := func(folders []string) {
+				if err := p.d.Allow(folders, "", t.Logf); err != nil {
+					t.Fatal(err)
+				}
+				p.d.AllowDeleting(folders)
+				if _, err := p.d.Rescue(unsent); err != nil {
+					t.Fatal(err)
+				}
+			}
+			open(nil)
+			time.Sleep(time.Hour)
+			expect(t, "what was written", len(keptIn(t, unsent, text)), 1)
+			expect(t, "in the file", p.d.has(t, "open/Plan.txt"), p.c.has("open/Plan.txt"))
+			open([]string{"open"})
+			if err := saves(t, p.d, "open/Plan.txt", "the next one", 0, another); err != nil {
+				t.Error(err)
+			}
+			time.Sleep(time.Hour)
+			if !p.c.some(func(data string) bool { return data == "the next one" }) {
+				t.Errorf("round %d: the next one is not on the server: %+v, %q", i, p.d.Changes(), p.c.names())
+			}
+			f.Done()
+			finish(t, p.d)
+			expect(t, "what is left of it in the outbox", len(keptIn(t, dir, text)), 0)
+		})
+		if t.Failed() {
+			return
+		}
+	}
+}
+
+// TestWrittenWithoutATag has a program write to a file that waits, and that it has opened from a listing without tags. The file stays,
+// and what the program has saved is in it.
+func TestWrittenWithoutATag(t *testing.T) {
+	for _, meanwhile := range []bool{false, true} {
+		t.Run(fmt.Sprint("written while it waits: ", meanwhile), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := play(t, t.TempDir())
+				p.d.mu.Lock()
+				l := p.d.folders["open"]
+				e := l.byName["Plan.txt"]
+				e.ETag = ""
+				l.byName["Plan.txt"], l.entries[0] = e, e
+				p.d.mu.Unlock()
+				f, _ := p.opens(saver, "open/Plan.txt")
+				p.c.with(func() {
+					p.c.fail = func(what, _ string) error {
+						if what == "recycle" {
+							return ErrLocked
+						}
+						return nil
+					}
+				})
+				p.writes(another, "open/Report.txt", "a report")
+				p.removes(another, "open/Plan.txt")
+				if meanwhile {
+					p.overwrites(f, "written while it waits")
+				}
+				time.Sleep(time.Minute)
+				p.overwrites(f, "saved after that")
+				shut(t, f)
+				time.Sleep(10 * time.Minute)
+				expect(t, "the server", p.c.names(), []string{"Plan.txt", "Report.txt"})
+				expect(t, "the file", p.c.has("open/Plan.txt"), "saved after that")
+				finish(t, p.d)
+			})
+		})
+	}
+}
+
+// TestAllHearThatAFileIsGone has many wait until it is clear what becomes of a file, as whoever deletes its folder does. Some of them look
+// a moment before that, and none waits for ever.
+func TestAllHearThatAFileIsGone(t *testing.T) {
+	for _, stays := range []bool{false, true} {
+		t.Run(fmt.Sprint("it stays: ", stays), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := play(t, t.TempDir())
+				name := "open/Report.txt"
+				if stays {
+					// The program never gives this its name.
+					name = "open/x.tmp"
+				}
+				p.writes(another, name, "a report")
+				p.removes(another, "open/Plan.txt")
+				o := p.d.out.Load()
+				var waiting atomic.Int32
+				for range 200 {
+					waiting.Add(1)
+					go func() {
+						o.mu.Lock()
+						defer o.mu.Unlock()
+						for until := time.Now().Add(5 * time.Minute); o.judged("open") && time.Now().Before(until); {
+							_ = o.pause(context.Background(), until, o.moved, nil)
+						}
+						waiting.Add(-1)
+					}()
+				}
+				time.Sleep(2 * time.Minute)
+				expect(t, "how many wait", int(waiting.Load()), 0)
+				time.Sleep(time.Hour)
+				finish(t, p.d)
+			})
+		})
+	}
+}
+
+// TestHowLongAFolderWaits deletes the files of a folder, and the folder right after that. It hears of the last one at once.
+func TestHowLongAFolderWaits(t *testing.T) {
+	for i := range 300 {
+		synctest.Test(t, func(t *testing.T) {
+			c := newCabinet()
+			c.folders["open/out"] = true
+			c.save("open/out/a.txt", "a")
+			d, _ := bench(t, c, t.TempDir())
+			looks(t, d)
+			d.names(t, "open/out")
+			c.with(func() { c.slow = 300 * time.Millisecond })
+			if err := saves(t, d, "open/out/new.txt", "new", 0, saver); err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range []string{"open/out/a.txt", "open/out/new.txt"} {
+				if err := asksFor(t, d, saver, p); err != nil {
+					t.Errorf("%s: %v", p, err)
+				}
+			}
+			began := time.Now()
+			if err := asksFor(t, d, saver, "open/out"); err != nil || time.Since(began) > 5*time.Second {
+				t.Errorf("round %d: after %v: %v", i, time.Since(began), err)
+			}
+			finish(t, d)
+		})
+		if t.Failed() {
+			return
+		}
+	}
+}
+
+// TestAFolderOverWhatIsOnlyHere gives a folder the name of one that somebody else has moved away, and in which a program has left
+// something that never goes to the server. What a person can miss is in the folder with that name then.
+func TestAFolderOverWhatIsOnlyHere(t *testing.T) {
+	// Excel saves under a name like the last one, and leaves the file there if it cannot go on.
+	for _, name := range []string{"Thumbs.db", "x.tmp", "1A2B3C4D"} {
+		for _, isNew := range []bool{false, true} {
+			for _, both := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, a new folder: %v, in both: %v", name, isNew, both), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						dir := t.TempDir()
+						p := &played{T: t, c: newCabinet()}
+						p.c.folders["open/Photos"], p.c.folders["open/in"] = true, true
+						p.c.save("open/in/a.txt", "a")
+						p.start(dir)
+						p.d.make(t, "open/Photos/"+name, "of the old one")
+						time.Sleep(20 * time.Second)
+						p.c.with(func() { delete(p.c.folders, "open/Photos"); p.c.folders["open/Photos 2025"] = true })
+						looks(t, p.d)
+						from := "open/in"
+						if isNew {
+							from = "open/New folder"
+							if _, err := p.d.Mkdir(t.Context(), from); err != nil {
+								t.Fatal(err)
+							}
+						}
+						if both {
+							p.d.make(t, from+"/"+name, "of the new one")
+						}
+						err := p.d.Rename(t.Context(), from, "open/Photos", true)
+						if both && name == "1A2B3C4D" {
+							cannot(t, "with a file of a person in both", err, ErrBusy)
+							expect(t, "in the one", p.d.has(t, "open/Photos/"+name), "of the old one")
+							expect(t, "in the other", p.d.has(t, from+"/"+name), "of the new one")
+							finish(t, p.d)
+							return
+						}
+						if err != nil {
+							t.Error(err)
+							finish(t, p.d)
+							return
+						}
+						want := "of the old one"
+						if both {
+							want = "of the new one"
+						}
+						expect(t, "in it", p.d.has(t, "open/Photos/"+name), want)
+						time.Sleep(time.Hour)
+						if !p.c.some(func(data string) bool { return data != "of the old one" && data != "of the new one" }) {
+							t.Error("the others are gone")
+						}
+						finish(t, p.d)
+					})
+				})
+			}
+		}
+	}
+}
+
+// TestABackupThatIsPutAway has an editor save a file that got the name of a backup within the last minute. It puts that out of the way
+// first. The file has its new name, and is not there under the old one again.
+func TestABackupThatIsPutAway(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := play(t, t.TempDir())
+		p.renames(another, "open/Plan.txt", "open/Plan.old")
+		time.Sleep(10 * time.Second)
+		p.writes(saver, "open/~WRD0000.tmp", "edited")
+		p.renames(saver, "open/Plan.old", "open/~WRL0001.tmp")
+		p.renames(saver, "open/~WRD0000.tmp", "open/Plan.old")
+		p.removes(saver, "open/~WRL0001.tmp")
+		time.Sleep(time.Hour)
+		looks(t, p.d)
+		expect(t, "the server", p.c.names(), []string{"Plan.old"})
+		expect(t, "the file", p.c.has("open/Plan.old"), "edited")
+		expect(t, "here", p.d.names(t, "open"), []string{"Plan.old"})
+		finish(t, p.d)
+	})
 }
