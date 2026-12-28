@@ -34,7 +34,7 @@ func opened(t *testing.T) (work string, d *drive.Drive, fake *fakepoint.Server) 
 			d = l.Drive
 		}
 	}
-	if err := d.Allow([]string{"Work"}, t.TempDir(), t.Logf); err != nil {
+	if err := d.Allow([]string{"Work"}, t.TempDir(), teller(t)); err != nil {
 		t.Fatal(err)
 	}
 	return folder + "/Finance/Documents/Work", d, fake
@@ -334,7 +334,7 @@ func TestWhenItIsClosedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := d.Allow(nil, "", t.Logf); err != nil {
+	if err := d.Allow(nil, "", teller(t)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.WriteString("x"); !errors.Is(err, syscall.EACCES) {

@@ -14,6 +14,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -46,6 +48,10 @@ func TestMain(m *testing.M) {
 		os.Stdout.WriteString("on\n")
 		select {}
 	}
+	// The drive and the programs that use it are one process here, which they never are otherwise. A collection of garbage stops all
+	// that goes on in it. It waits for a thread that starts a program or touches a page of a file, that one waits for the drive, and
+	// the drive has been stopped: nothing goes on any more. So there is one only before each test.
+	debug.SetGCPercent(-1)
 	// For all tests at once: a read ahead of one test can still go on when the next begins.
 	sharepoint.Patience = 0
 	os.Exit(m.Run())
@@ -57,6 +63,8 @@ func setup(t *testing.T) (string, *Mount, *fakepoint.Server, []Library) {
 	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
 		t.Skip("mounts a folder: scripts/throwaway.sh runs it")
 	}
+	// Here nothing waits for a drive.
+	runtime.GC()
 	fake := fakepoint.New().Sample().Abroad()
 	web := httptest.NewServer(fake)
 	t.Cleanup(web.Close)
@@ -149,7 +157,7 @@ func TestNothingCanBeChanged(t *testing.T) {
 	const want = syscall.EACCES
 	for _, l := range all {
 		if l.Name == "Finance/Documents" {
-			if err := l.Drive.Allow([]string{"Quarter 3"}, t.TempDir(), t.Logf); err != nil {
+			if err := l.Drive.Allow([]string{"Quarter 3"}, t.TempDir(), teller(t)); err != nil {
 				t.Fatal(err)
 			}
 		}

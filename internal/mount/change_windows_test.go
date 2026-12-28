@@ -50,7 +50,7 @@ func newDesk(t *testing.T) *desk {
 	}
 	files := sharepoint.NewServer(server.URL, sessions, "test").Files(docs, "/sites/finance")
 	d := drive.New(files, drive.NewMemory(64<<20), nil, "test")
-	if err := d.Allow([]string{"Plans"}, t.TempDir(), t.Logf); err != nil {
+	if err := d.Allow([]string{"Plans"}, t.TempDir(), teller(t)); err != nil {
 		t.Fatal(err)
 	}
 	free := Free()
@@ -62,7 +62,7 @@ func newDesk(t *testing.T) *desk {
 		if err := m.Close(true); err != nil {
 			t.Error(err)
 		}
-		if err := d.Allow(nil, "", t.Logf); err != nil {
+		if err := d.Allow(nil, "", teller(t)); err != nil {
 			t.Error(err)
 		}
 	})
@@ -557,7 +557,7 @@ func TestRoomForCopies(t *testing.T) {
 	if free == 0 || free > here || free != total {
 		t.Errorf("%d free of %d, and here %d", free, total, here)
 	}
-	if err := d.drive.Allow(nil, "", t.Logf); err != nil {
+	if err := d.drive.Allow(nil, "", teller(t)); err != nil {
 		t.Fatal(err)
 	}
 	// Windows asks again after a second.
