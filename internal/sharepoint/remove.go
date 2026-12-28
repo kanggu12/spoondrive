@@ -75,9 +75,9 @@ func (l *Files) AllowDeleting(folders []string) {
 	l.deleting = slices.Clone(folders)
 }
 
-// act sends a request that deletes, moves or restores, before until is over. It goes out once at most. If it went out and no answer says what became of
-// it, the error is ErrUnsure, and for every other error nothing has happened. Somebody who gives up before it goes out keeps it
-// from doing so, and after that it goes to its end. p and to are the paths that it is about.
+// act sends a request that deletes, moves or restores, before until is over. It goes out once at most. If it went out and no answer
+// says what became of it, the error is ErrUnsure, and for every other error nothing has happened. Somebody who gives up before it goes
+// out keeps it from doing so, and after that it goes to its end. p and to are the paths that it is about.
 func (l *Files) act(ctx context.Context, until time.Time, does deed, call string, body any, p string, to ...string) (*answer, error) {
 	content, err := json.Marshal(body)
 	if err != nil {
