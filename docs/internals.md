@@ -207,6 +207,10 @@ listing, a restart, a sign-in or a change of the settings, and the drive never m
 the drive showed when the program asked, and SharePoint refuses it if there is another one by then. For a folder,
 SharePoint has to say that it is empty, also of what the account does not see. Everything goes into the recycle bin.
 
+**What nobody has seen stays.** A version that somebody else saved is new for 5 seconds after the drive has first heard of
+it, and is not deleted in that time, however often a program tries. The drive compares it by its number, size and time,
+and looks into the file if only its tag is new.
+
 **What comes before.** What was saved in the file goes to SharePoint first. So do new files of the same name, and new
 files that the same program closed within the last minute, in all libraries: it may have made them out of the one that it
 deletes. If one of them does not arrive within 20 seconds, nothing is deleted.

@@ -3,6 +3,7 @@
 package drive
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -88,6 +89,8 @@ type Drive struct {
 	folders map[string]*folder
 	// coming are the requests for listings that are under way.
 	coming map[string]*folder
+	// forgotten are listings that count no more. The next one is held against them, to find what is new in it.
+	forgotten map[string]*folder
 	// walk follows programs that go through many files. Its lock is taken before mu.
 	walk walk
 	// index names everything there is, or is nil where the remote cannot say that.
@@ -120,6 +123,8 @@ type folder struct {
 	rows [orders]*row
 	// news are the files that somebody else has just saved, as far as the listing before this one says that.
 	news map[string]news
+	// later is what came to be in the folder from here while this listing was on its way. It was asked for before that.
+	later []Entry
 }
 
 // news is what a file was before somebody saved it, and when that was seen.
@@ -142,7 +147,7 @@ func (f *folder) age() time.Duration {
 func New(r Remote, memory *Memory, copies *Copies, id string) *Drive {
 	a := newActivity()
 	b := newBlocks(r, memory, copies, id, a)
-	return &Drive{remote: r, blocks: b, Activity: a, folders: map[string]*folder{}, coming: map[string]*folder{}, index: newIndexer(r, copies, id, b.closed.Load)}
+	return &Drive{remote: r, blocks: b, Activity: a, folders: map[string]*folder{}, coming: map[string]*folder{}, forgotten: map[string]*folder{}, index: newIndexer(r, copies, id, b.closed.Load)}
 }
 
 // Rest lets go of what was fetched ahead for a program that is gone. It is called now and then.
@@ -169,6 +174,7 @@ func (d *Drive) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	clear(d.folders)
+	clear(d.forgotten)
 	// A listing on its way was asked for by somebody who may have signed out by now.
 	clear(d.coming)
 }
@@ -378,6 +384,9 @@ func (d *Drive) fetch(p string, f *folder) {
 	}
 	f.asked = asked
 	f.err, f.at = err, at
+	if err == nil {
+		f.amend()
+	}
 	if d.coming[p] != f {
 		// The library was closed meanwhile. Whoever waits gets the answer, and nobody else.
 		d.mu.Unlock()
@@ -392,7 +401,8 @@ func (d *Drive) fetch(p string, f *folder) {
 			have.missed, have.why = time.Now(), err
 		}
 	case err == nil:
-		f.compare(d.folders[p])
+		f.compare(cmp.Or(d.folders[p], d.forgotten[p]))
+		delete(d.forgotten, p)
 		if have := d.folders[p]; have != nil && f.at.Sub(have.kept) < recent/2 && d.blocks.copies.Has(d.listing(p)) && slices.EqualFunc(have.entries, f.entries, same) {
 			// What is on the disk says the same.
 			f.kept = have.kept
@@ -409,6 +419,7 @@ func (d *Drive) fetch(p string, f *folder) {
 	case errors.Is(err, ErrNotFound) || errors.Is(err, ErrDenied):
 		// The folder is gone, and what was known about it with it.
 		delete(d.folders, p)
+		delete(d.forgotten, p)
 		gone = true
 	}
 	d.mu.Unlock()
@@ -516,20 +527,51 @@ func (d *Drive) makeRoom() {
 func (d *Drive) forget(p string) {
 	p = parent(p)
 	d.mu.Lock()
-	delete(d.folders, p)
+	if have := d.folders[p]; have != nil {
+		if len(d.forgotten) >= manyFolders/10 {
+			// Nobody has looked at most of these since.
+			clear(d.forgotten)
+		}
+		d.forgotten[p] = have
+		delete(d.folders, p)
+	}
 	d.mu.Unlock()
 	d.index.doubt(p)
 	d.blocks.copies.Drop(d.listing(p))
 }
 
-// patch puts what the server has just got into what is known of its folder, so that it need not be asked for that.
-func (d *Drive) patch(p string, e Entry) {
+// amend puts what came into the folder from here after a listing was asked for into it, unless it has something newer there already.
+func (f *folder) amend() {
+	for _, e := range f.later {
+		is, there := f.byName[e.Name]
+		if there && (is.Folder || guid(is.ETag) != "" && (guid(is.ETag) != guid(e.ETag) || turn(is.ETag) >= turn(e.ETag))) {
+			continue
+		}
+		f.entries = append(slices.DeleteFunc(f.entries, func(o Entry) bool { return o.Name == e.Name }), e)
+		f.byName[e.Name] = e
+	}
+	f.later = nil
+}
+
+// patch puts what the server has at a path now into what is known of its folder, so that it need not be asked for that. ours is whether
+// it went there from here, and otherwise nobody here has seen it yet.
+func (d *Drive) patch(p string, e Entry, ours bool) {
 	above := parent(p)
 	d.index.doubt(above)
 	d.mu.Lock()
+	if coming := d.coming[above]; coming != nil {
+		coming.later = append(coming.later, e)
+	}
 	if have := d.folders[above]; have != nil {
 		next := &folder{done: have.done, at: have.at, asked: have.asked, began: have.began, missed: have.missed, why: have.why, byName: maps.Clone(have.byName), news: maps.Clone(have.news)}
-		delete(next.news, e.Name)
+		if ours {
+			delete(next.news, e.Name)
+		} else {
+			if next.news == nil {
+				next.news = map[string]news{}
+			}
+			next.news[e.Name] = news{have.byName[e.Name], time.Now()}
+		}
 		next.entries = slices.DeleteFunc(slices.Clone(have.entries), func(o Entry) bool { return o.Name == e.Name })
 		next.entries = append(next.entries, e)
 		next.byName[e.Name] = e
@@ -589,7 +631,7 @@ func (d *Drive) unlist(p string, isFolder bool) {
 	}
 	var gone []string
 	if isFolder {
-		for _, all := range []map[string]*folder{d.folders, d.coming} {
+		for _, all := range []map[string]*folder{d.folders, d.coming, d.forgotten} {
 			for at := range all {
 				if below(p, at) {
 					gone = append(gone, at)

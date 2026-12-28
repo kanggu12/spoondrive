@@ -189,7 +189,7 @@ func (o *outbox) send(j job) {
 		e, err = o.deliver(j)
 	}
 	if err == nil {
-		o.drive.patch(j.path, e)
+		o.drive.patch(j.path, e, true)
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -518,7 +518,7 @@ func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *P
 	*part = Part{}
 	was := j.to.contents()
 	// So that whoever looks sees what is there now, and not the version that this began with.
-	o.drive.patch(j.path, now)
+	o.drive.patch(j.path, now, false)
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if j.d.to != j.to {

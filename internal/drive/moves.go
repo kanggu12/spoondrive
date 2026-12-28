@@ -296,7 +296,7 @@ func (o *outbox) land(ctx context.Context, v *voyage, err error) {
 		if v.Folder {
 			o.drive.unlist(v.To, true)
 		}
-		o.drive.patch(v.To, now)
+		o.drive.patch(v.To, now, sure)
 		o.tell("%s is now %s%s", v.From, v.To, called(ctx))
 	} else if v.key != "" {
 		o.drive.forget(v.From)
