@@ -6,6 +6,8 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
 Programs can delete, move and rename, in the folders where you turn that on.
 
 ### Added
@@ -314,6 +316,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.8.0]: https://github.com/kanggu12/spoondrive/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/kanggu12/spoondrive/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/kanggu12/spoondrive/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/kanggu12/spoondrive/compare/v0.6.0...v0.6.1
