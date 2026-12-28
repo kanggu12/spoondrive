@@ -295,7 +295,12 @@ func (a *app) show(want []config.Library) (config.Config, error) {
 	}
 	st, err := a.client.Reload()
 	if errors.Is(err, service.ErrDown) {
-		st, err = a.start()
+		if st, err = a.start(); err == nil {
+			// The start can choose another letter, when somebody else has this one.
+			if now, err := config.Load(a.places); err == nil {
+				c = now
+			}
+		}
 	}
 	if err != nil {
 		// It is noted, and only the drive is missing.
@@ -305,8 +310,16 @@ func (a *app) show(want []config.Library) (config.Config, error) {
 		return c, p
 	}
 	a.answer = inFolder(c.Folder, want)
+	var names, at []string
 	for _, l := range want {
-		a.isOn(l.Name, a.places.Short(filepath.Join(c.Folder, l.Name)))
+		names, at = append(names, l.Name), append(at, a.places.Short(filepath.Join(c.Folder, l.Name)))
+	}
+	if a.choosing {
+		a.added(names, at)
+	} else {
+		for i := range names {
+			a.isOn(names[i], at[i])
+		}
 	}
 	for _, one := range st.Accounts {
 		if one.State == service.SignedOut && slices.ContainsFunc(want, func(l config.Library) bool { return l.Host == one.Host }) {
@@ -471,7 +484,7 @@ func (a *app) address(raw string) (config.Library, error) {
 			return none, wrong("spoondrive ls", "there is no site that you can open at %s, or it has no libraries", web)
 		}
 		if len(in) != 1 {
-			p := &problem{code: failed, text: fmt.Sprintf("that is a site, and it has %s", plural(len(in), "library", "libraries")), try: "spoondrive ls"}
+			p := &problem{code: failed, text: fmt.Sprintf("that is a site, and it has %s", plural(len(in), "library", "libraries")), try: "spoondrive ls", found: in}
 			for _, k := range in {
 				p.more = append(p.more, k.Name)
 				p.try = "spoondrive on " + quoted(in[0].Name)
@@ -611,6 +624,11 @@ func (a *app) open(words []string) error {
 		return err
 	}
 	a.answer = where{folder}
+	if a.guided {
+		a.say("")
+		a.did("Opened " + a.places.Short(folder))
+		return nil
+	}
 	a.say("Opened %s", a.places.Short(folder))
 	return nil
 }

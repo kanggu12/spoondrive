@@ -31,10 +31,17 @@ to SharePoint.
 
 ### Changed
 
+- The first steps are easier to follow. A line shows how far you are, the numbers that you can type stand out, and
+  examples show how to choose one library, several, or all from one to another. What is on has a mark, and the end lists
+  the commands for every day. `reset` and the install scripts look the same way.
+- Numbers can also be typed as `1 - 3` or `1~3`. If one of them is not in the list, it says which, and nothing is turned
+  on. Before, `9` in a list of 7 could turn on a library with a 9 in its name.
+- After the address of a site with several libraries, you choose among them by number.
 - `spoondrive run` with names of libraries closes all folders that `--write` does not name.
 
 ### Fixed
 
+- On Windows, when another drive had `S:`, the first steps still spoke of `S:` after they had taken another letter.
 - On Windows, a file could open in the version from up to ten minutes ago after somebody else had saved it. It is now at
   most 30 seconds old, as on Linux.
 

@@ -38,6 +38,8 @@ type problem struct {
 	more []string
 	// try is a command that helps.
 	try string
+	// found are the libraries that an address can mean, to choose from.
+	found []config.Known
 	// told is whether the answer of the command has it all, for a program that reads that.
 	told bool
 	// answer is what was done all the same, for a program that asks over MCP or the socket, and notes
@@ -94,6 +96,10 @@ type app struct {
 	showed *atomic.Bool
 	// chooses is whether a list of the libraries to choose from follows the sign-in.
 	chooses bool
+	// guided is whether somebody goes through the first steps, from the sign-in to the open folder.
+	guided bool
+	// choosing is whether libraries are turned on out of a list, where somebody goes on to type.
+	choosing bool
 	// guessed is whether the server of a sign-in is one that nobody named.
 	guessed bool
 	flags   map[string]string

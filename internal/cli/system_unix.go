@@ -85,8 +85,8 @@ func (a *app) prepare() error {
 	if _, err := exec.LookPath("sudo"); err != nil || !strings.HasPrefix(how, "sudo ") {
 		return missing
 	}
-	a.say("The drive needs one more package:\n\n  %s\n", a.paint(copper, how))
-	if !a.agree("Install it now?", true) {
+	a.say("\n  %s\n\n    %s\n", a.fit("The drive needs one more package:", 2, 0), a.paint(copper, how))
+	if !a.agree("  "+a.paint(bold, "Install it now?"), true) {
 		return missing
 	}
 	c := exec.CommandContext(a.ctx, "sh", "-c", how)
@@ -94,7 +94,6 @@ func (a *app) prepare() error {
 	if err := c.Run(); err != nil || ready() != nil {
 		return missing
 	}
-	a.say("")
 	return nil
 }
 

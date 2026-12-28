@@ -1123,7 +1123,7 @@ func TestWithoutAScreen(t *testing.T) {
 	time.Sleep(time.Second)
 	enter("  -b 'WSS=" + strings.Repeat("x", 6000) + "; FedAuth=" + p.fake.SignIn() + "; other=1' \\\n  --compressed\n")
 	// What was pasted is no answer to what comes now.
-	p.soon("it asks which libraries", func() bool { return strings.HasSuffix(said.String(), "> ") })
+	p.soon("it asks which libraries", func() bool { return strings.Contains(said.String(), "Your choice") })
 	enter("\n")
 	if !ends(20 * time.Second) {
 		_ = c.Process.Kill()
@@ -1240,7 +1240,7 @@ func TestNoBrowserHere(t *testing.T) {
 		if _, err := in.Write([]byte(p.host + " FedAuth=" + p.fake.SignIn() + "\n")); err != nil {
 			t.Fatal(err)
 		}
-		p.soon("it asks what to have: "+name, func() bool { return strings.Contains(said.String(), "What do you want in") })
+		p.soon("it asks what to have: "+name, func() bool { return strings.Contains(said.String(), "Which ones do you want in") })
 		if _, err := in.Write([]byte("\n")); err != nil {
 			t.Fatal(err)
 		}

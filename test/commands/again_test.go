@@ -511,7 +511,7 @@ func TestWhatTheWindowSays(t *testing.T) {
 	desk := p.desk()
 	did := func() string { return told(desk, "browser") }
 	x := p.terminal(program + " login " + p.host)
-	x.sees("numbers, or part of a name.")
+	x.sees("Your choice")
 	if !strings.Contains(did(), "shows Choose your libraries in the terminal\n") {
 		t.Errorf("before the choice: %s", did())
 	}

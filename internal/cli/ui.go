@@ -41,6 +41,8 @@ type ui struct {
 	all bool
 	// blocks is whether the terminal can show more than ASCII.
 	blocks bool
+	// old is whether this is a console of Windows whose font has few signs.
+	old bool
 	// width is how many columns there are, or 0 for no limit.
 	width int
 	now   func() time.Time
@@ -65,6 +67,7 @@ func newUI(stdout, stderr *os.File) *ui {
 	u.all = os.Getenv("COLORTERM") == "truecolor" || os.Getenv("COLORTERM") == "24bit" || os.Getenv("WT_SESSION") != "" || runtime.GOOS == "windows"
 	// Windows takes text as it is, and the fonts of its terminals have the blocks.
 	u.blocks = runtime.GOOS == "windows"
+	u.old = u.blocks && os.Getenv("WT_SESSION") == ""
 	// The first of these that is set decides, as in the C library.
 	for _, name := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
 		if v := strings.ToLower(os.Getenv(name)); v != "" {
@@ -263,11 +266,14 @@ func (u *ui) fit(text string, indent, first int) string {
 // isOn says where a library is. A path that does not fit beside the name gets a line of its own, so that
 // the terminal does not break it in the middle.
 func (u *ui) isOn(name, at string) {
-	between := " "
-	if u.width > 0 && width(name+" is on: "+at) > u.width {
-		between = "\n  "
+	between, before := " ", ""
+	if u.live {
+		before = u.tick() + " "
 	}
-	u.say("%s is %s:%s%s", u.paint(bold, name), u.paint(green, "on"), between, at)
+	if u.width > 0 && width(before+name+" is on: "+at) > u.width {
+		between = "\n" + strings.Repeat(" ", max(2, len([]rune(before))))
+	}
+	u.say("%s%s is %s:%s%s", u.paint(green, before), u.paint(bold, name), u.paint(green, "on"), between, at)
 }
 
 // next says what to type now.

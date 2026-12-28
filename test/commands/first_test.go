@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kanggu12/spoondrive/internal/fakepoint"
 )
@@ -81,7 +82,7 @@ func TestTheFirstTime(t *testing.T) {
 	x.types(cookie)
 	x.sees(fakepoint.Email)
 	x.sees("1  Design/Assets")
-	x.sees("> ")
+	x.sees("› ")
 	// Ctrl-C, before anything was chosen.
 	x.types("\x03")
 	if !x.ends(10 * time.Second) {
@@ -89,25 +90,25 @@ func TestTheFirstTime(t *testing.T) {
 	}
 	x = p.terminal(program)
 	x.sees(fakepoint.Email)
-	x.sees("numbers, or part of a name.")
-	x.sees("> ")
+	x.sees("Which ones do you want in ~/SharePoint?")
+	x.sees("› ")
 	x.types("9\n")
-	x.sees("the list goes from 1 to")
-	x.sees("> ")
+	x.sees("9 is not in the list, which goes from 1 to")
+	x.sees("› ")
 	x.types("nothing\n")
-	x.sees("no library has \"nothing\" in its name")
-	x.sees("> ")
+	x.sees("No library has \"nothing\" in its name")
+	x.sees("› ")
 	x.types("doc\n")
-	if list := x.sees("> "); !strings.Contains(list, "1  Design/Documents") || !strings.Contains(list, "2  Finance/Documents") || strings.Contains(list, "Design/Assets") {
+	if list := x.sees("› "); !strings.Contains(list, "1  Design/Documents") || !strings.Contains(list, "2  Finance/Documents") || strings.Contains(list, "Design/Assets") {
 		t.Errorf("%s", list)
 	}
 	x.types("2\n")
 	x.sees("Finance/Documents is on")
-	x.sees("More? Press Enter when you are done.")
-	x.sees("> ")
+	x.sees("1 library is in ~/SharePoint now. Type more, or press Enter when you are done.")
+	x.sees("› ")
 	x.types("design/assets\n")
 	x.sees("Design/Assets is on")
-	x.sees("> ")
+	x.sees("› ")
 	x.types("\n")
 	if !x.ends(10 * time.Second) {
 		t.Fatalf("it goes on: %s", x.said)
@@ -152,25 +153,28 @@ func TestManyLibraries(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := p.terminal(program, "DISPLAY=:9", "PATH="+bin+":"+os.Getenv("PATH"))
-	x.sees("The 10 that changed last. A word finds the others.")
-	if list := x.sees("numbers, or part of a name."); !strings.Contains(list, "\n  10  ") || strings.Contains(list, "\n  11  ") || strings.Contains(list, "Reports") {
+	x.sees("The 10 that changed last, of ")
+	if list := x.sees("Which ones do you want in ~/SharePoint?"); !strings.Contains(list, "\n  10  ") || strings.Contains(list, "\n  11  ") || strings.Contains(list, "Reports") {
 		t.Errorf("%s", list)
 	}
-	x.sees("> ")
+	x.sees("› ")
 	x.types("archive\n")
 	x.sees("and 20 more. Another word narrows it down.")
-	x.sees("> ")
+	x.sees("› ")
 	x.types("1-2, 20\n")
 	x.sees("Finance/Archive 00 is on")
 	x.sees("Finance/Archive 01 is on")
 	x.sees("Finance/Archive 19 is on")
-	x.sees("> ")
+	x.sees("› ")
 	x.types(p.host + "/sites/finance/Archive%2035\n")
 	x.sees("Finance/Archive 35 is on")
 	x.types("\n")
-	x.sees("Open the folder now? [Y/n] ")
+	x.sees("✓ Sign in ─── ✓ Choose ─── ● Open")
+	x.sees("Open ~/SharePoint now? [Y/n] ")
 	x.types("\n")
-	x.sees("Opened ~/SharePoint")
+	x.sees("✓ Opened ~/SharePoint")
+	x.sees("All set. From now on:")
+	x.sees("spoondrive on                add more libraries")
 	if !x.ends(10 * time.Second) {
 		t.Errorf("it goes on: %s", x.said)
 	}
@@ -262,7 +266,7 @@ func TestReset(t *testing.T) {
 	x.sees("Reset? [y/N] ")
 	x.types("y\n")
 	x.sees("Signed out of")
-	x.sees("spoondrive is as it was after the installation.")
+	x.sees("✓ spoondrive is as it was after the installation")
 	if !x.ends(10 * time.Second) {
 		t.Errorf("it goes on: %s", x.said)
 	}
@@ -301,6 +305,89 @@ func (p *person) files() string {
 
 // TestWhileChoosing is what people type there that is no library, and what can happen meanwhile.
 func TestWhileChoosing(t *testing.T) {
+	library := func(p *person, name string) {
+		root := "/sites/finance/" + name
+		p.fake.Library("/sites/finance", "Finance", root, name)
+		p.fake.Put(root+"/a.txt", fakepoint.File{Size: 10, Modified: time.Now().AddDate(0, -1, 0)})
+	}
+	t.Run("a number that is not in the list", func(t *testing.T) {
+		p := newPerson(t)
+		library(p, "Plans 2019")
+		p.signIn()
+		x := p.terminal(program)
+		x.sees("› ")
+		for _, typed := range []string{"1 99", "99", "0", "1-9", "2 0", "2 2019"} {
+			x.types(typed + "\n")
+			x.sees("is not in the list, which goes from 1 to ")
+			x.sees("› ")
+			if on := p.on(); on != "" {
+				t.Fatalf("%q turned %q on", typed, on)
+			}
+		}
+		// A year is no number of the list.
+		x.types("2019\n")
+		x.sees("Finance/Plans 2019 is on")
+	})
+	t.Run("the address of a site", func(t *testing.T) {
+		p := newPerson(t)
+		p.signIn()
+		x := p.terminal(program)
+		x.sees("› ")
+		x.types(p.host + "/sites/finance\n")
+		x.sees("That site has 2 libraries. Choose by these numbers now:")
+		x.sees("1  Finance/Documents")
+		x.sees("› ")
+		x.types("2\n")
+		x.sees("Finance/Reports is on")
+		x.sees("› ")
+		x.types("https://example.com/x\n")
+		x.sees("× example.com is not a SharePoint address")
+	})
+	t.Run("no example ends it", func(t *testing.T) {
+		p := newPerson(t)
+		p.fake.Library("/sites/cs", "CS", "/sites/cs/Exit Interviews", "Exit Interviews")
+		p.fake.Put("/sites/cs/Exit Interviews/a.txt", fakepoint.File{Size: 10, Modified: time.Now()})
+		p.signIn()
+		x := p.terminal(program)
+		if all := x.sees("› "); strings.Contains(all, "    exit ") || !strings.Contains(all, "    interviews ") {
+			t.Errorf("%s", all)
+		}
+	})
+	t.Run("a narrow window", func(t *testing.T) {
+		p := newPerson(t)
+		library(p, "A library with quite a long name for a narrow window")
+		p.signIn()
+		x := p.terminal("sh -c 'stty cols 40; " + program + "'")
+		x.sees("› ")
+		x.types("1-3\n")
+		x.sees("› ")
+		x.types("\n")
+		x.sees("spoondrive write on FOLDER")
+		x.sees("all commands")
+		x.ends(5 * time.Second)
+		for line := range strings.SplitSeq(x.said.String(), "\n") {
+			if line = strings.TrimRight(line, "\r"); utf8.RuneCountInString(line) > 40 && !strings.Contains(line, "\r") {
+				t.Errorf("%q is wider than the window", line)
+			}
+		}
+	})
+	t.Run("the sign-in expires when something is on", func(t *testing.T) {
+		p := newPerson(t)
+		p.signIn()
+		x := p.terminal(program)
+		x.sees("› ")
+		x.types("1\n")
+		x.sees("› ")
+		p.fake.SignOut()
+		x.types(p.host + "/sites/finance/Never%20Seen\n")
+		x.sees("Press Enter to sign in again.")
+		x.types("\n")
+		all := x.sees("Paste the code here and press Enter")
+		x.types("curl '" + p.host + "/sites/finance' -b 'FedAuth=" + p.fake.SignIn() + "'\n")
+		if all += x.sees("1 library is back"); strings.Contains(all, "○ Open") {
+			t.Errorf("it announces what does not come: %s", all)
+		}
+	})
 	t.Run("words for being done", func(t *testing.T) {
 		p := newPerson(t)
 		p.fake.Library("/sites/finance", "Finance", "/sites/finance/Notes", "Notes")
@@ -308,11 +395,11 @@ func TestWhileChoosing(t *testing.T) {
 		x := p.terminal(program)
 		// This Enter comes before the question.
 		x.types("\n")
-		x.sees("numbers, or part of a name.")
-		x.sees("> ")
+		x.sees("Which ones do you want in ~/SharePoint?")
+		x.sees("› ")
 		x.types("design/assets\n")
-		x.sees("More?")
-		x.sees("> ")
+		x.sees("Type more")
+		x.sees("› ")
 		x.types("no\n")
 		if !x.ends(10*time.Second) || p.on() != "Design/Assets" {
 			t.Errorf("%s is on: %s", p.on(), x.said)
@@ -322,10 +409,10 @@ func TestWhileChoosing(t *testing.T) {
 		x.sees("spoondrive on adds more")
 		x = p.terminal(program + " on")
 		x.sees("1  Design/Assets")
-		x.sees("> ")
+		x.sees("› ")
 		x.types("finance/notes\n")
 		x.sees("Finance/Notes is on")
-		x.sees("> ")
+		x.sees("› ")
 		x.types("\x04")
 		if !x.ends(10 * time.Second) {
 			t.Errorf("it goes on: %s", x.said)
@@ -336,7 +423,7 @@ func TestWhileChoosing(t *testing.T) {
 		p := newPerson(t)
 		p.signIn()
 		x := p.terminal(program)
-		x.sees("> ")
+		x.sees("› ")
 		p.fake.SignOut()
 		x.types(p.host + "/sites/finance/Never%20Seen\n")
 		x.sees("signed out of")
@@ -344,8 +431,8 @@ func TestWhileChoosing(t *testing.T) {
 		x.types("\n")
 		x.sees("Paste the code here and press Enter")
 		x.types("curl '" + p.host + "/sites/finance' -b 'FedAuth=" + p.fake.SignIn() + "'\n")
-		x.sees("numbers, or part of a name.")
-		x.sees("> ")
+		x.sees("Which ones do you want in ~/SharePoint?")
+		x.sees("› ")
 		x.types("finance/doc\n")
 		x.sees("Finance/Documents is on")
 	})
@@ -357,15 +444,15 @@ func TestWhileChoosing(t *testing.T) {
 		x := p.terminal(program + " login " + web.URL)
 		x.sees("Paste the code here and press Enter")
 		x.types("curl '" + web.URL + "/sites/finance' -b 'FedAuth=" + fake.SignIn() + "'\n")
-		x.sees("Paste its address from the browser.")
-		x.sees("> ")
+		x.sees("Paste its address from the browser, and press Enter.")
+		x.sees("› ")
 		x.types("finance\n")
 		x.sees("is not an address of SharePoint")
-		x.sees("> ")
+		x.sees("› ")
 		x.types("\n")
 		x.sees("Next: spoondrive")
 		x = p.terminal(program)
-		x.sees("Paste its address from the browser.")
+		x.sees("Paste its address from the browser, and press Enter.")
 	})
 }
 

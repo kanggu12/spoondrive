@@ -94,6 +94,10 @@ func (a *app) login(words []string) error {
 		return err
 	}
 	a.chooses = true
+	// Who has something on already gets that back, and has no steps to go.
+	before, err := config.Load(a.places)
+	a.guided = err == nil && len(before.On) == 0 && a.asks()
+	a.stage(0)
 	host, who, err := a.signIn(host)
 	if err != nil {
 		return err

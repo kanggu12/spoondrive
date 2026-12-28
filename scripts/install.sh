@@ -24,6 +24,16 @@ secure="--proto =https --proto-redir =https --tlsv1.2"
 [ -n "${SPOONDRIVE_BASE_URL:-}" ] && from="" || from=$secure
 
 say() { printf '%s\n' "$*"; }
+# At a terminal the lines stand where those of the program do, and what is done has a mark.
+in="" mark=""
+if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then
+  case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+    *[Uu][Tt][Ff]*) mark=✓ ;;
+    *) mark=+ ;;
+  esac
+  [ -n "${NO_COLOR:-}" ] || mark=$(printf '\033[32m%s\033[0m' "$mark")
+  in="  " mark="  $mark "
+fi
 fail() {
   printf 'spoondrive install: %s\n' "$*" >&2
   exit 1
@@ -70,7 +80,7 @@ trap 'rm -rf "$tmp"; rm -f "$new"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-say "Downloading $archive"
+say "${in}Downloading $archive"
 # shellcheck disable=SC2086 # the options are words of their own
 curl $from -fsSL "$base/$version/$archive" -o "$tmp/$archive" || fail "could not download $archive"
 # shellcheck disable=SC2086
@@ -100,7 +110,7 @@ short=$bin_dir/spoondrive
 case "$short" in
   "$HOME"/*) short="~${short#"$HOME"}" ;;
 esac
-say "Installed $short, version ${version#v}"
+say "${mark}Installed $short, version ${version#v}"
 
 # The command that installs a package here, or nothing.
 get() {

@@ -67,15 +67,19 @@ own.
 $ spoondrive
 spoondrive 0.6.1  SharePoint as a folder, signed in through your browser
 
-  1  Sign in    in a browser window
-  2  Choose     which libraries you want
-  3  Open them  in ~/SharePoint
+  ● Sign in   in a browser window
+  ○ Choose    the libraries that you want
+  ○ Open      ~/SharePoint
 
-Press Enter to begin.
+  Press Enter to begin.
+
+  ● Sign in ─── ○ Choose ─── ○ Open
 
   Window     opened Microsoft Edge
   Sign-in    Minji Kim, minji@contoso.com, contoso.sharepoint.com
   Libraries  5 in 3 sites
+
+  ✓ Sign in ─── ● Choose ─── ○ Open
 
      LIBRARY                     ITEMS  CHANGED
   1  Design/Assets                   2  Dec 24
@@ -84,27 +88,39 @@ Press Enter to begin.
   4  Finance/Reports                88  Dec 19
   5  People & Culture/Documents     31  Dec 2
 
-What do you want in ~/SharePoint? Type numbers, or part of a name.
-> 3 1
-Finance/Documents is on: ~/SharePoint/Finance/Documents
-Design/Assets is on: ~/SharePoint/Design/Assets
+  Which ones do you want in ~/SharePoint? Type it like this, and press Enter:
 
-More? Press Enter when you are done.
->
+    2           one of them
+    1 3         several, with a space or a comma between
+    1-3         all from 1 to 3
+    assets      those with this word in their name
+    https://…   any other, by its address from the browser
 
-Open the folder now? [Y/n]
+  Your choice › 3 1
+
+  ✓ Finance/Documents is on   ~/SharePoint/Finance/Documents
+  ✓ Design/Assets is on       ~/SharePoint/Design/Assets
+
+  2 libraries are in ~/SharePoint now. Type more, or press Enter when you are done.
+
+  Your choice ›
+
+  ✓ Sign in ─── ✓ Choose ─── ● Open
+
+  Open ~/SharePoint now? [Y/n]
 ```
 
 In a terminal, the logo stands above this. Without a command, spoondrive does what comes next. The first time that is
 the sign-in and the choice of libraries. You can stop with Ctrl-C at any point, and the next `spoondrive` goes on from
 there. When a sign-in expired, it offers to sign in again. When all is well, it shows [the status](#spoondrive-status).
 
-At the `>` you can type:
+At `Your choice` you can type:
 
 | Type | What happens |
 |:---|:---|
-| `3`, `1 3` or `1-3` | these libraries of the list are on |
-| a word, such as `finance` | the library with this word in its name is on. If there are several, you get them as a new list |
+| `3`, `1 3`, `1,3` or `1-3` | these libraries of the list are on. If one of the numbers is not in the list, nothing changes, and you can type again |
+| a longer number, such as `2026` | like a word: the library with this number in its name is on |
+| a word, such as `finance` | the library with this word in its name is on. If there are several, you get them as a new list, with numbers of its own |
 | an address from the browser | that library is on, or that folder: [Names and addresses](#names-and-addresses) |
 | nothing, or `no` | you are done |
 
@@ -200,14 +216,20 @@ saved are not on SharePoint yet, `logout` names them and changes nothing.
 
 ```
 $ spoondrive reset
-This signs out of contoso.sharepoint.com, takes the libraries out of
-~/SharePoint, and deletes the settings, the copies and the log on this computer.
-Nothing on SharePoint changes.
 
-Reset? [y/N] y
-Signed out of contoso.sharepoint.com.
-Deleted 118 MB of copies from this disk.
-spoondrive is as it was after the installation.
+  Starting over does this:
+
+    • signs out of contoso.sharepoint.com
+    • takes the libraries out of ~/SharePoint
+    • deletes the settings, the copies and the log on this computer
+
+  Nothing on SharePoint changes.
+
+  Reset? [y/N] y
+
+  ✓ Signed out of contoso.sharepoint.com
+  ✓ Deleted 118 MB of copies from this disk
+  ✓ spoondrive is as it was after the installation
 
 Next: spoondrive
 ```
@@ -249,8 +271,8 @@ does not know is missing as well; turn it on [by its address](#names-and-address
 
 ```
 $ spoondrive on finance/doc design/assets
-Finance/Documents is on: ~/SharePoint/Finance/Documents
-Design/Assets is on: ~/SharePoint/Design/Assets
+✓ Finance/Documents is on: ~/SharePoint/Finance/Documents
+✓ Design/Assets is on: ~/SharePoint/Design/Assets
 ```
 
 `on` shows libraries in the folder, and starts the drive if it is down. `off` takes them out. A file that a program has
@@ -510,7 +532,7 @@ shows what you chose with `on` and `off`.
 | `--sign-in FILE` | read the sign-in from this file: the output of `spoondrive login --print`, a request copied as cURL, or a Cookie header. If the file gets a new sign-in, the drive uses it within seconds |
 | `--none` | start with no library on |
 | `--cache SIZE` | limit the copies, like `spoondrive cache size` |
-| `--write FOLDER` | let programs save in this folder and in no other, like [`spoondrive write on`](#spoondrive-write). Its library has to be on. The drive opens the folder again after a new sign-in. Once you use `write on` or `write off`, what you chose counts until the next `run`. An address from **Share** works too: nothing is open until the drive has found out where it leads |
+| `--write FOLDER` | let programs save in this folder and in no other, like [`spoondrive write on`](#spoondrive-write). Its library has to be on. The drive opens the folder again after a new sign-in, unless you closed it with `write off`. What else you open with `write on` counts until the next `run` or a new sign-in. An address from **Share** works too: nothing is open until the drive has found out where it leads |
 | `--owner UID[:GID]` | who can save, and whom the files belong to, as `1000` or `1000:100`. Without it, that is the user who runs the drive. For a container that runs as root. Linux only |
 | `--others` | let every user of this computer read the folder. Unless you are root, `/etc/fuse.conf` has to contain the line `user_allow_other`. Linux only |
 

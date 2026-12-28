@@ -2,12 +2,14 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/service"
 )
 
@@ -333,5 +335,43 @@ func TestALongPathHasALineOfItsOwn(t *testing.T) {
 		if out.String() != want {
 			t.Errorf("%d columns: %q", columns, out.String())
 		}
+	}
+}
+
+// People type numbers in many ways, and mean the same.
+func TestNumbered(t *testing.T) {
+	for line, want := range map[string]string{
+		"2": "[1]", "2,8": "[1 7]", "2, 8": "[1 7]", "2 8": "[1 7]", " 2 ,8, ": "[1 7]", "2;8": "[1 7]", "2，8": "[1 7]", "２、８": "[1 7]",
+		"1-3": "[0 1 2]", "1 - 3": "[0 1 2]", "1~3": "[0 1 2]", "1–3,3 9": "[0 1 2 8]", "3 1 3": "[2 0]",
+		"0": "[] 0", "11": "[] 11", "2 11": "[] 11", "8 - 12": "[] 8-12", "3-1": "[] 3-1", "99999999999999999999": "[] 99999999999999999999",
+		"": "[]", "design": "[]", "2 design": "[]", "2026 plan": "[]", "1-": "[]", "-1": "[]", "1-2-3": "[]", ",": "[]",
+	} {
+		picked, wrong := numbered(line, 10)
+		if got := strings.TrimSpace(fmt.Sprint(picked) + " " + wrong); got != want {
+			t.Errorf("%q: %s, and not %s", line, got, want)
+		}
+	}
+}
+
+// What the examples say has to work: the numbers are in the list, and the word finds something.
+func TestExamples(t *testing.T) {
+	var all []config.Known
+	for i, name := range []string{"Design/Assets", "Design/Documents", "서울 사무소/문서", "Finance/Documents", "[2026] Plans & Budgets - Global/Documents"} {
+		all = append(all, config.Known{Library: config.Library{Name: name, Root: fmt.Sprint(i)}})
+		var out strings.Builder
+		a := &app{ui: &ui{out: &out, blocks: true, width: 60}}
+		a.examples(all, all)
+		for line := range strings.SplitSeq(strings.TrimSpace(out.String()), "\n") {
+			typed, _, _ := strings.Cut(strings.TrimSpace(line), "   ")
+			if picked, _ := numbered(typed, len(all)); len(picked) == 0 && !strings.HasPrefix(typed, "https://") && len(config.Match(all, typed)) == 0 {
+				t.Errorf("%q leads to nothing in %d", typed, len(all))
+			}
+			if width(line) > 60 {
+				t.Errorf("%q is too wide", line)
+			}
+		}
+	}
+	if word := telling(all, all); word != "assets" {
+		t.Errorf("%q", word)
 	}
 }

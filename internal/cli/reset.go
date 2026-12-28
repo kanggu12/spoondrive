@@ -34,21 +34,21 @@ func (a *app) reset([]string) error {
 		if !a.asks() {
 			return &problem{code: misused, text: "reset deletes the sign-in, the settings and the copies, and asks before it does", try: "spoondrive reset --yes"}
 		}
-		signsOut := ""
-		if len(c.Accounts) > 0 {
-			var hosts []string
-			for _, one := range c.Accounts {
-				hosts = append(hosts, bare(one.Host))
-			}
-			signsOut = "signs out of " + strings.Join(hosts, " and ") + ", "
+		var does []string
+		for _, one := range c.Accounts {
+			does = append(does, "signs out of "+bare(one.Host))
 		}
 		what := "the settings, the copies and the log"
 		if stays {
 			what = "the settings and the copies"
 		}
-		a.say("%s", a.wrap("This "+signsOut+"takes the libraries out of "+a.places.Short(c.Folder)+", and deletes "+what+" on this computer. Nothing on SharePoint changes.", 0))
-		a.say("")
-		if !a.agree("Reset?", false) {
+		does = append(does, "takes the libraries out of "+a.places.Short(c.Folder), "deletes "+what+" on this computer")
+		a.say("\n  %s\n", a.paint(bold, "Starting over does this:"))
+		for _, one := range does {
+			a.say("    %s %s", a.paint(dim, a.either("•", "-")), a.fit(one, 6, 0))
+		}
+		a.say("\n  %s\n", a.fit("Nothing on SharePoint changes.", 2, 0))
+		if !a.agree("  "+a.paint(bold, "Reset?"), false) {
 			return &problem{code: failed, text: "nothing was changed"}
 		}
 	}
@@ -108,16 +108,19 @@ func (a *app) reset([]string) error {
 		return &problem{code: failed, text: "something could not be deleted, and the rest is gone", more: strings.Split(err.Error(), "\n"), try: "spoondrive reset"}
 	}
 	went, _ := a.answer.(gone)
+	if a.live && !a.has("yes") {
+		a.say("")
+	}
 	for _, one := range c.Accounts {
 		went.Hosts = append(went.Hosts, one.Host)
-		a.say("Signed out of %s.", bare(one.Host))
+		a.did("Signed out of " + bare(one.Host))
 	}
 	a.answer = went
 	if went.Bytes > 0 {
-		a.say("Deleted %s of copies from this disk.", bytes(went.Bytes))
+		a.did("Deleted " + bytes(went.Bytes) + " of copies from this disk")
 	}
 	a.kept()
-	a.say("spoondrive is as it was after the installation.")
+	a.did("spoondrive is as it was after the installation")
 	if a.live {
 		a.next("spoondrive")
 	}

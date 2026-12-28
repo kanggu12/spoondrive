@@ -32,6 +32,15 @@
   }
   if ($kind -eq 2) { throw 'spoondrive install: this window runs as an administrator, and nothing was installed. Run the same line in an ordinary PowerShell window' }
   $repo = 'kanggu12/spoondrive'
+  # Where somebody looks at it, the lines stand where those of the program do, and what is done has a mark. This file is
+  # plain ASCII, because an old PowerShell takes any other letter apart when it downloads it.
+  $seen = -not [Console]::IsOutputRedirected
+  $in = if ($seen) { '  ' } else { '' }
+  $did = {
+    param($text)
+    if ($seen) { Write-Host "  $([char]$(if ($env:WT_SESSION) { 0x2713 } else { 0x221A })) " -ForegroundColor Green -NoNewline }
+    Write-Host $text
+  }
   # The release this script installs, written in by scripts/installers.sh.
   $release = ''
   $web = New-Object Net.WebClient
@@ -72,7 +81,7 @@
   # Runs the program and gives what it says. In Windows PowerShell a word on the other output would be an error.
   $run = { param($words) $ErrorActionPreference = 'Continue'; & $exe @words 2>&1 | ForEach-Object { "$_" } }
   try {
-    Write-Host "Downloading $name.zip"
+    Write-Host "${in}Downloading $name.zip"
     [void][IO.Directory]::CreateDirectory($work)
     $zip = Join-Path $work "$name.zip"
     & $get "$base/v$version/$name.zip" $zip
@@ -92,7 +101,7 @@
     $fsp = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry32').OpenSubKey('SOFTWARE\WinFsp')
     $dll = if ($fsp -and $fsp.GetValue('InstallDir')) { Join-Path $fsp.GetValue('InstallDir') "bin\winfsp-$(if ($arch -eq 'arm64') { 'a64' } else { 'x64' }).dll" }
     if (-not $dll -or -not [IO.File]::Exists($dll) -or [Diagnostics.FileVersionInfo]::GetVersionInfo($dll).FileMajorPart -lt 2) {
-      Write-Host 'Installing WinFsp, the driver that gives the drive its letter. Windows asks you to allow it.'
+      Write-Host "${in}Installing WinFsp, the driver that gives the drive its letter. Windows asks you to allow it."
       $msi = Get-ChildItem -LiteralPath $from -Filter 'winfsp-*.msi' | Select-Object -First 1
       try { $p = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart" -Verb RunAs -Wait -PassThru }
       catch { throw 'spoondrive install: Windows was not allowed to install WinFsp, and nothing was installed. Run this again and choose Yes' }
@@ -175,7 +184,7 @@
     $link.Description = 'SharePoint as a drive'
     $link.Save()
   } catch { }
-  Write-Host "Installed $exe, version $version"
+  & $did "Installed $exe, version $version"
   # Where nobody looks, as in a script, it is only installed.
   if ($env:SPOONDRIVE_SETUP -eq 'no' -or [Console]::IsOutputRedirected -or [Console]::IsInputRedirected) { Write-Host "`nNext: spoondrive"; return }
   Write-Host ''
