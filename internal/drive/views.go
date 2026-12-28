@@ -687,6 +687,11 @@ func (o *outbox) takes(p string, now Entry, programs ...int) *target {
 // one wrote the new version is known. mu is held.
 func (o *outbox) instead(p string, a *absent, programs ...int) *target {
 	delete(o.aways, p)
+	if a.verdict != nil {
+		// The program has deleted it, and what another one writes to it from now on goes nowhere.
+		defer o.bury(a.d)
+		o.stir()
+	}
 	if a.backup {
 		a.grip = o.hold(false, p)
 		o.stir()

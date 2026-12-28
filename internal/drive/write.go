@@ -480,6 +480,8 @@ func (o *outbox) returns(d *draft) {
 	case d.dead:
 	case d.here:
 		o.kick()
+	case o.aways[d.path] != nil && o.aways[d.path].d == d:
+		// It is deleted as far as anybody here knows. What is written to it counts only if it stays.
 	case o.at(d.path) == nil:
 		// It takes the way of every file that somebody else changed meanwhile, and gets a name of its own there.
 		o.put(d)
