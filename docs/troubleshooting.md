@@ -129,6 +129,9 @@ Programs show an error of the system when they cannot read a file. The line in `
   desktop. It goes out when they close it.
 - **"there is no room left for it on SharePoint"**: the site has reached its limit. Delete something there, and run
   `spoondrive send`.
+- **Excel cannot save a new workbook, and Word can**: Excel makes no file in a folder with `[` or `]` in its name, or below
+  one. It is the same on an ordinary disk. In Explorer, right-click and choose **New**, or save the workbook elsewhere
+  and copy it here. Excel changes and saves a workbook that is there already.
 - **A second file with "(conflict …)" in its name**: somebody else saved the file after you had opened it. Their version has
   the old name, and yours has the new one. Compare the two, and delete one in the browser.
 - **A second file with "(recovered …)" in its name**: the computer or the program stopped while the file was being
