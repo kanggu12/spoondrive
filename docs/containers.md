@@ -58,6 +58,9 @@ All other [commands](commands.md) work the same way after `docker exec spoondriv
 To update, run `docker pull ghcr.io/kanggu12/spoondrive` and `docker rm -f spoondrive`, then the first command again.
 The volume keeps the sign-in and the libraries that are on.
 
+A window of the host does not show by itself what others change on SharePoint, because the container cannot see who looks
+at the folder. It does so when it reads the folder again.
+
 The host has to be Linux. On Docker Desktop, containers run in a virtual machine, and the libraries do not appear
 outside of it.
 
@@ -80,7 +83,7 @@ Windows and the folder in Explorer.
 [compose.yaml](../compose.yaml) contains all of the above, and is the only file you need:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.9.0/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.10.0/compose.yaml
 docker compose up -d
 
 docker compose exec spoondrive spoondrive
@@ -230,7 +233,7 @@ Helm 3.14 or newer or Helm 4. Pods read the libraries through a volume claim.
 3. Install the chart, and wait until every node has the libraries:
 
    ```sh
-   helm install spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version 0.9.0 --namespace spoondrive -f values.yaml
+   helm install spoondrive oci://ghcr.io/kanggu12/charts/spoondrive --version 0.10.0 --namespace spoondrive -f values.yaml
    kubectl rollout status --namespace spoondrive daemonset/spoondrive
    ```
 

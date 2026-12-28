@@ -23,6 +23,7 @@
 | `internal/text` | takes the words out of documents: Office files, PDFs and plain text, and finds the passages about something |
 | `internal/mount` | shows libraries as folders, with FUSE on Linux and WinFsp on Windows |
 | `internal/signin` | opens the browser window and takes the cookies of the sign-in |
+| `internal/explorer` | on WSL, asks Explorer which folders it shows, and has it read one of them again |
 | `internal/service` | keeps running in the background, and answers the commands |
 | `internal/cli` | the commands, and the list of what programs can ask for |
 | `internal/mcp` | speaks MCP over standard input and output. It knows nothing about what the tools do |
@@ -100,6 +101,7 @@ spoondrive repeats this one request every minute.
 | What | How |
 |:---|:---|
 | A folder | one `PROPFIND` for everything in it. The listing is used for 30 seconds. After that a program waits for a new one, and gets the old one if the server does not answer within 2 seconds. Explorer, and a program that goes through many folders, get one of up to 10 minutes at once while the new one is fetched. So do all others while the server is slow, and those after the first 4 within 10 seconds |
+| A name that is not in the listing | if the listing is older than 30 seconds, the folder is listed again before the answer is that there is no such file. That takes 2 seconds at most, and happens 4 times in 10 seconds. It does not happen for names that programs only try, such as `desktop.ini` and those with a dot in front |
 | A file | pieces of 2 MB. If a program reads a file in order, the next 3 are fetched ahead. If several programs want the same piece, it is fetched once |
 | A long file from start to end | after 16 MB in order, one request brings 4 pieces, and two such requests are ahead of the program |
 | Many small files | once a program has read 3 files in the order of the folder, the next ones are fetched ahead: 4 at a time, and at most 16 in total. The same goes for folders |
@@ -278,10 +280,10 @@ as SharePoint Online was in our tests, the fake one sent 3 GB in order at 62 to 
 
 ## What others change
 
-A window of Explorer keeps its folder open, and so the drive knows which folders somebody looks at. For each library with
-such a folder it sends SharePoint one small question: how many files there are, and when the last one was changed or
-deleted. If the answer is another than before, the drive lists the open folders again, and tells Explorer what came,
-went or changed in them. The rest of the library costs nothing.
+The drive knows which folders somebody looks at. For each library with such a folder it sends SharePoint one small
+question: how many files there are, and when the last one was changed or deleted. If the answer is another than before,
+the drive lists these folders again, and tells the windows what came, went or changed in them. The rest of the library
+costs nothing.
 
 | What | How often |
 |:---|:---|
@@ -292,12 +294,34 @@ went or changed in them. The rest of the library costs nothing.
 | The same folder again | after 10 times as long as its listing took. If the changes were always elsewhere, or the folder cannot be listed, after 20, 40 and then 80 seconds |
 | No folder is open | never |
 
-If more than 100 things changed, Explorer reads the folder once more as a whole. If the folder itself was deleted, it is
-told so after the second answer that says that.
+If the folder itself was deleted, the windows are told so after the second answer that says that.
 
-This is for the drive on Windows. Linux has no way for a folder like this one to tell programs of a change on the
-server, so a file manager there shows it when it reads the folder again. The same goes for Explorer in
-`\\wsl.localhost`.
+How the drive finds the windows and talks to them depends on the system:
+
+- **Explorer with a drive letter** keeps the folder of a window open, and takes the news from the drive. If more than
+  100 things changed, it reads the folder once more as a whole.
+- **Programs of Linux** listen to a folder with inotify, as all file managers do. The drive reads in `/proc` who listens
+  to one of its folders. It looks there only when a program has just listed one or listens already, and at most every
+  second. FUSE has no way to tell those programs of a change on the server, because the kernel tells them only of what
+  is done on this computer. So the drive starts a small process, `spoondrive herald`, which does on this computer what
+  somebody else did on SharePoint: it makes the file, deletes it, or sets its time. The kernel tells the windows of
+  that, and asks the drive to do it. The drive knows the process, does nothing, and says that it is done.
+- **Explorer in `\\wsl.localhost`** hears nothing from Windows. After a program of Windows has listed a folder there, a
+  PowerShell without a window asks Explorer which folders it shows. When something changed in one of them, also through
+  a program of Linux, Explorer reads it again. The PowerShell ends when Explorer shows none of them any more and no
+  program of Windows has listed one for 2 minutes.
+
+What the herald asks for never reaches SharePoint, and nothing here is deleted by it. The drive says yes only to the one
+thing that it has just told the process to do, and only if its own listing says that this is so already: a file that is
+there cannot be deleted in this way. All else that the process asks for is refused, and so is a herald that another
+drive has left behind.
+
+What a window could not be told is told again after some seconds, as when a program held the folder at that moment. A
+version that somebody else saved counts as seen, so that you can delete it, only when a window has heard of it and is
+still open after that.
+
+In a container, the drive does not see the programs outside, and tells them nothing. They see a change when they read the
+folder again.
 
 ## Versions
 
@@ -396,6 +420,9 @@ After a crash, the new service first removes the old mount, which no program cou
 per user: it holds a lock that the system releases however the service ends. The lock file also contains the path of the
 socket, for shells whose variables differ from those of the shell that started the drive.
 
+The service notices when the computer has slept. The connections from before are of no use then, and it makes new ones,
+reads the open folders again, and sends what waits, at once and then every few seconds until the network is back.
+
 `spoondrive run` is the same service in the foreground. A small part next to it signs in from the file and turns on the
 libraries that the command names. Every 10 minutes it asks the server whether the sign-in is still valid, so that
 `spoondrive status --ready` is right even if nobody reads anything.
@@ -469,7 +496,7 @@ that is deleted afterwards and has no access to the folders of the computer or t
 | `make window` | the sign-in with a real Chromium |
 | `make check` | gofmt, `go vet`, staticcheck, shellcheck, the checks of the release numbers, and then `make test` |
 | `make chart` | the Helm chart: `helm lint`, the schemas of Kubernetes, and values that the chart has to refuse |
-| `.github/workflows/windows.yml` | on GitHub, because it needs Windows: the tests on a drive letter, and a release as people install it, on Windows Server 2022 and 2025 and on Windows 11 for ARM, from the installation to the removal |
+| `.github/workflows/windows.yml` | on GitHub, because it needs Windows: the tests on a drive letter, a window of Explorer on a folder of WSL, and a release as people install it, on Windows Server 2022 and 2025 and on Windows 11 for ARM, from the installation to the removal |
 | `make packages` | the packages of `make snapshot`, installed and removed on seven distributions |
 
 The fake SharePoint has the same quirks as the real one, and refuses the same requests. Tests can make it slow, let it

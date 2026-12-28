@@ -65,7 +65,7 @@ own.
 
 ```
 $ spoondrive
-spoondrive 0.9.0  SharePoint as a folder, signed in through your browser
+spoondrive 0.10.0  SharePoint as a folder, signed in through your browser
 
   ● Sign in   in a browser window
   ○ Choose    the libraries that you want
@@ -351,7 +351,9 @@ your copy too. Compare the two and keep what you need. The drive has to know whi
 are cases in which it cannot, such as after a restart of the drive: [Conflicts](internals.md#saving) names them. What
 was there before is then in the version history of SharePoint.
 
-A notification tells you when that happens, and when SharePoint does not take a file. Its button opens the folder.
+A notification tells you when that happens, and when SharePoint does not take a file. Its button opens the folder. If you
+open a document in Office or LibreOffice that somebody else has open already, a notification says who, a few seconds
+later.
 
 A file can be as large as SharePoint takes them, 250 GB. One of more than 64 MB goes out in parts, and appears for
 others when all of it is there.
@@ -390,7 +392,7 @@ finished by then, as it can on Windows, a notification tells you.
 
 ```
   NOT ON SHAREPOINT YET             SIZE  STATE
-  Finance/Documents/Plans/May.docx  84 KB  somebody else has it open
+  Finance/Documents/Plans/May.docx  84 KB  Sora Lee has it open
 ```
 
 It is tried again by itself, and at once with [`spoondrive send`](#spoondrive-send). `write off`, `off`, `logout` and
@@ -631,7 +633,7 @@ that did not answer, and files that could not be read.
 
 ```
 $ spoondrive doctor
-spoondrive 0.9.0
+spoondrive 0.10.0
   ok    FUSE       /dev/fuse and fusermount3
   ok    Folder     ~/SharePoint
   ok    Start      systemd keeps the drive up

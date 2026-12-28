@@ -115,9 +115,9 @@ Programs show an error of the system when they cannot read a file. The line in `
 - **Word, Excel or another program opens the document as read-only**: its folder is [not open for changes](#saving-files).
 - **An old version is shown**: a file that you open is at most 30 seconds old, but a program that has it open keeps its
   version. Close the file and open it again.
-- **A window does not show what somebody else has just added**: on the drive of Windows it mostly comes within 10 to 20
-  seconds. It can take over a minute while a lot changes elsewhere in the library, and 5 minutes in a window that nobody
-  has used for hours. On Linux, and under `\\wsl.localhost`, read the folder again, in Explorer with F5.
+- **A window does not show what somebody else has just added**: it mostly comes within 10 to 20 seconds. It can take over
+  a minute while a lot changes elsewhere in the library, and 5 minutes in a window that nobody has used for hours. If
+  the drive runs in a container, read the folder again.
 
 ## Saving files
 
@@ -135,8 +135,10 @@ Programs show an error of the system when they cannot read a file. The line in `
 - **Thousands of files take long to arrive**: each needs one request, and spoondrive stays below what Microsoft takes from
   one person. The first 1,200 go out at once, and after that about 14,000 in an hour. You can go on working, and stop
   the computer: the rest follows when it is on again.
-- **"somebody else has it open"**: SharePoint lets nobody change a file that somebody has open in Word or Excel on the
-  desktop. It goes out when they close it.
+- **"Sora Lee has it open", or "somebody else has it open"**: SharePoint lets nobody change a file that somebody has open
+  in Word or Excel on the desktop. It goes out when they close it.
+- **"you have it open somewhere else"**: the same, and it is you, in a browser or on another computer. Close it there.
+  SharePoint can take some minutes to notice that.
 - **"there is no room left for it on SharePoint"**: the site has reached its limit. Delete something there, and run
   `spoondrive send`.
 - **Excel cannot save a new workbook, and Word can**: Excel makes no file in a folder with `[` or `]` in its name, or below

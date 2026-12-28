@@ -6,6 +6,39 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-29
+
+The file managers of Linux show by themselves what others change, and you hear who has a document open.
+
+### Added
+
+- A folder that is open in a file manager of Linux, such as Files, Dolphin or Thunar, changes when somebody else adds,
+  saves, renames or deletes something in it. So does one that Explorer has open under `\\wsl.localhost`. As with the drive
+  letter, it mostly takes 10 to 20 seconds.
+- Other programs that listen to a folder with inotify hear of these changes too, such as `inotifywait` and editors.
+- If you open a document in Office or LibreOffice that somebody else has open on SharePoint, a notification says who. This
+  works in folders that you opened with `write on`.
+
+### Changed
+
+- For a file that waits because somebody has it open, `spoondrive status` and the notification say who that is, or that
+  you have it open somewhere else yourself. The notification comes after 2 minutes instead of 10 when it is somebody
+  else.
+- After the computer has slept, the drive goes on at once. Before, saved files could wait for up to some minutes, and the
+  first folder until the old connections had failed.
+
+### Fixed
+
+- A file that somebody else had just made was not found when a program opened it by its path, until the folder had been
+  listed again. If its list of the folder is older than 30 seconds, the drive now asks SharePoint before it says that
+  there is no such file.
+- If the drive ran as root and crashed while a program that it had started was still there, such as a notification, the
+  folder hung, and with it every program that looked into it, until that one had ended.
+- If a program went through thousands of folders just when the drive asked SharePoint about another one, or right after you
+  had saved something there, the drive could forget what that folder had looked like before. If somebody else saved a file
+  in it then, a program that wrote a file of that name without reading it first could replace that version. It now keeps
+  both, as always.
+
 ## [0.9.0] - 2026-12-29
 
 Explorer shows by itself what others change on SharePoint.
