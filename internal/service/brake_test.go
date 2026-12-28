@@ -214,8 +214,13 @@ func TestBrakedIsInTheSettings(t *testing.T) {
 	s := &service{places: p, log: &Log{Out: out}, ctx: over}
 	s.brake = newBrake(p.Deleted(), time.Now, s.braked)
 	s.config = change(func(c *config.Config) { c.On = []config.Library{l}; c.AllowDeleting(l, "Plans") })
-	if n := takes(s.brake, 105); n != 100 {
+	if n := takes(s.brake, 60); n != 60 {
 		t.Errorf("%d are deleted", n)
+	}
+	// The settings are read again after each command, and that is no new beginning.
+	s.unbrake(s.config)
+	if n := takes(s.brake, 45); n != 40 {
+		t.Errorf("then %d", n)
 	}
 	c, err := config.Load(p)
 	if err != nil || c.Braked.IsZero() || len(c.Deletes(l)) != 0 || strings.Join(c.Open(l), "|") != "Plans" {
