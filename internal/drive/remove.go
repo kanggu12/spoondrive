@@ -355,6 +355,9 @@ func (o *outbox) removeFile(ctx context.Context, until time.Time, p string, have
 			return err
 		}
 	}
+	if waits, err := o.waitsFor(ctx, until, p, have, tag); waits || err != nil {
+		return err
+	}
 	if err := o.copies(ctx, until, path.Base(p), asks(ctx)); err != nil {
 		return err
 	}
@@ -455,30 +458,45 @@ func (o *outbox) copies(ctx context.Context, until time.Time, name string, progr
 	return nil
 }
 
+// rests waits until nothing else happens to a file, and says whether it is still as it was. mu is held, and free meanwhile.
+func (o *outbox) rests(ctx context.Context, until time.Time, p string, have Entry) error {
+	if err := o.clears(ctx, until, p); err != nil {
+		return err
+	}
+	if err := o.mayTake(p); err != nil {
+		return err
+	}
+	one := have.draft
+	if o.at(p) != one {
+		return errAgain
+	}
+	if one == nil {
+		if o.starting[o.drive.Number(p, have)] != nil {
+			return errWriting
+		}
+		return nil
+	}
+	one.mu.Lock()
+	defer one.mu.Unlock()
+	if !one.settled {
+		// Somebody has saved it once more.
+		return errAgain
+	}
+	return nil
+}
+
 // recycle deletes a version of a file. If it was there as have, all that programs save there from now on is a new file.
 func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have Entry, tag string) (bin string, err error) {
 	one, writes := have.draft, 0
 	o.mu.Lock()
-	if err = o.clears(ctx, until, p); err == nil {
-		err = o.mayTake(p)
-	}
-	switch {
-	case err != nil:
-	case o.at(p) != one:
-		err = errAgain
-	case one != nil:
-		one.mu.Lock()
-		if writes = one.writes; !one.settled {
-			// Somebody has saved it once more.
-			err = errAgain
-		}
-		one.mu.Unlock()
-	case o.starting[o.drive.Number(p, have)] != nil:
-		err = errWriting
-	}
-	if err != nil {
+	if err = o.rests(ctx, until, p, have); err != nil {
 		o.mu.Unlock()
 		return "", err
+	}
+	if one != nil {
+		one.mu.Lock()
+		writes = one.writes
+		one.mu.Unlock()
 	}
 	h := o.hold(false, p)
 	o.mu.Unlock()
@@ -521,6 +539,9 @@ func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have En
 
 	o.mu.Lock()
 	o.tombs[p] = tomb{guid: guid(tag), at: time.Now()}
+	if program := asks(ctx); program != 0 && bin != "" {
+		o.thrown[p] = thrown{recall{bin, guid(tag)}, program, time.Now()}
+	}
 	switch d := o.at(p); {
 	case d == nil:
 		if o.starting[o.drive.Number(p, have)] == nil {

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -302,9 +303,14 @@ func (c *cabinet) requests() []string {
 }
 
 // counter is a brake that says no after a number of files.
-type counter struct{ taken, most int }
+type counter struct {
+	mu          sync.Mutex
+	taken, most int
+}
 
 func (n *counter) Take() error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	if n.taken >= cmp.Or(n.most, 1000) {
 		return ErrBraked
 	}
@@ -312,7 +318,17 @@ func (n *counter) Take() error {
 	return nil
 }
 
-func (n *counter) Give() { n.taken-- }
+func (n *counter) Give() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.taken--
+}
+
+func (n *counter) count() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.taken
+}
 
 // bench is a drive on which something can be deleted too.
 func bench(t *testing.T, c *cabinet, dir string) (*Drive, *counter) {
@@ -360,7 +376,7 @@ func TestDeletedFilesGoIntoTheBin(t *testing.T) {
 		expect(t, "the folder", d.names(t, "open"), []string{"in/"})
 		expect(t, "the server", c.names(), []string{"in/", "in/Deep.txt"})
 		expect(t, "the bin", c.thrown(), []string{"open/Plan.txt: the old plan"})
-		expect(t, "the brake", n.taken, 1)
+		expect(t, "the brake", n.count(), 1)
 		cannot(t, "once more", d.Remove(t.Context(), "open/Plan.txt", nil), ErrNotFound)
 
 		// What a program writes to a file that is gone goes nowhere, as on any disk.
@@ -638,7 +654,7 @@ func TestCopiesArriveFirst(t *testing.T) {
 		d, _ := bench(t, c, t.TempDir())
 		into, _ := bench(t, other, t.TempDir())
 		d.Others = func() []*Drive { return []*Drive{d, into} }
-		const mv, another = 7, 8
+		const mv = saver
 		by := func(program int) context.Context { return By(t.Context(), program) }
 		make := func(d *Drive, p, data string, program int) {
 			f, err := d.Create(by(program), p, true)

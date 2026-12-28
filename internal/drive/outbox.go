@@ -159,6 +159,8 @@ type target struct {
 	// tried are the sums of what went out since then without an answer. The server may have one of them, and then it did not
 	// take those after it.
 	tried []string
+	// back is what a program deleted there before it wrote this, or nil.
+	back *recall
 	// The lock of the outbox guards these.
 	//
 	// busy is whether something is on its way there. One goes out after the other.
@@ -284,8 +286,8 @@ type draft struct {
 	home string
 	// over are the drafts whose place it took. They are on the disk until it is there itself.
 	over []*draft
-	// here is whether it can be found under its path.
-	here bool
+	// here is whether it can be found under its path, and pledged whether a file that was deleted waits for what becomes of this one.
+	here, pledged bool
 	// users are the open files, and programs those that have read it or, if that is true, written it.
 	users    int
 	programs map[int]bool
@@ -355,6 +357,7 @@ type record struct {
 	Touched  time.Time
 	Ready    bool
 	Part     Part
+	Back     *recall `json:",omitempty"`
 }
 
 // version is what a listing said of the version that a file began with, as long as nobody has looked into that.
@@ -377,6 +380,8 @@ type absent struct {
 	d *draft
 	// there is the version on the server, or nothing if something from here goes there.
 	there Entry
+	// verdict is set when the program did not move it, but deleted it.
+	verdict *verdict
 }
 
 // outbox has the changes of a library that the server does not have yet. They are on the disk before a program hears that
@@ -415,6 +420,8 @@ type outbox struct {
 	tombs map[string]tomb
 	// fromUs has what went to the server from here, so that nobody takes it for what somebody else saved.
 	fromUs map[string]ours
+	// thrown has what programs have just deleted.
+	thrown map[string]thrown
 	// busy counts what is on its way, and moved is closed whenever something was sent or failed.
 	busy  int
 	moved chan struct{}
@@ -450,6 +457,8 @@ type Trouble struct {
 	// Kept is the name of what was saved here, after somebody else changed the file too. It is empty for a file that is
 	// still waiting, and Why then says what for.
 	Kept, Why string
+	// Stays is why a file was not deleted or moved after all, when a program has heard that it was.
+	Stays string
 	// Hole is whether only a part of the file is here. It goes out when somebody saves it once more, and not by itself.
 	Hole bool
 }
@@ -474,7 +483,7 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 	if begins {
 		// Also when nothing is open. An editor can have a file on the screen before somebody opens its folder, and saves it after that.
 		o = &outbox{drive: d, remote: remote, dir: dir, tell: tell, sync: (*os.File).Sync, runs: system.Runs, in: map[string]map[string]*draft{}, numbers: map[uint64]*draft{},
-			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]*starting{}, tombs: map[string]tomb{}, fromUs: map[string]ours{}, wake: make(chan struct{}, 1), moved: make(chan struct{})}
+			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]*starting{}, tombs: map[string]tomb{}, fromUs: map[string]ours{}, thrown: map[string]thrown{}, wake: make(chan struct{}, 1), moved: make(chan struct{})}
 		o.remover, _ = remote.(Remover)
 		if err := o.load(); err != nil {
 			return err
@@ -487,6 +496,8 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 		// Otherwise nothing has changed for what waits, and somebody would hear of the same refusal once more.
 		o.open = slices.Clone(folders)
 		o.again()
+		// What waits for something else has to look whether it still may.
+		o.stir()
 	}
 	return nil
 }
@@ -650,6 +661,11 @@ func (o *outbox) gives(old, to *draft) {
 	old.mu.Unlock()
 	old.was = nil
 	to.over = append(to.over, old)
+	for _, a := range o.aways {
+		if a.verdict != nil && a.verdict.next == old {
+			a.verdict.next = to
+		}
+	}
 }
 
 // took deletes the drafts whose place this one took.
@@ -740,6 +756,7 @@ func (d *draft) record() (r record, needed bool) {
 		if was := d.to.before(); was.ETag != "" && was.ETag == r.Tag {
 			r.Was = &version{was.Size, was.Modified}
 		}
+		r.Back = d.to.recalls()
 	}
 	r.Origin = d.origin
 	return r, !d.dead && d.from == nil
@@ -979,6 +996,10 @@ func (o *outbox) revive(key string, r record) (d *draft, changed bool, err error
 			d.to.was = Entry{Name: name, Size: r.Was.Size, Modified: r.Was.Modified, ETag: r.Tag}
 		}
 		d.partTo = d.to
+		if r.Back != nil && d.path == r.Path && o.remover != nil {
+			d.to.back = r.Back
+			o.remover.Threw(r.Back.Bin, r.Path)
+		}
 	}
 	return d, changed, nil
 }
@@ -1111,7 +1132,7 @@ func (o *outbox) over(p string, f *folder) []Entry {
 // expire puts back what a program moved out of the way and did not replace. mu is held.
 func (o *outbox) expire() {
 	for p, a := range o.aways {
-		if time.Since(a.at) > aside {
+		if a.verdict == nil && time.Since(a.at) > aside {
 			delete(o.aways, p)
 		}
 	}
@@ -1126,6 +1147,7 @@ func (o *outbox) rest() {
 	defer o.mu.Unlock()
 	o.expire()
 	maps.DeleteFunc(o.tombs, func(_ string, t tomb) bool { return time.Since(t.at) > entombed })
+	maps.DeleteFunc(o.thrown, func(_ string, t thrown) bool { return time.Since(t.at) > aside })
 	maps.DeleteFunc(o.fromUs, func(_ string, v ours) bool { return time.Since(v.at) > knownFor })
 	if now := time.Now(); now.Sub(o.tidied) > time.Minute {
 		o.tidied = now

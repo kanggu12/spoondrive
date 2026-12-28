@@ -418,6 +418,9 @@ func (o *outbox) upload(j job, id string, size int64, part *Part, of *string) (s
 		// If this fails, the version is as one that nobody has looked at.
 		*of, _ = sum(data, size)
 	}
+	if err := o.recall(j); err != nil {
+		return "", err
+	}
 	tried := j.to.try(*of)
 	if tried {
 		// The computer can go off while the file arrives. What the server has then came from here, and the next version, which may

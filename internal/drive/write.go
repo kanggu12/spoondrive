@@ -801,13 +801,14 @@ func (o *outbox) taken(ctx context.Context, p string) error {
 		return err
 	}
 	name := path.Base(p)
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	for _, e := range f.entries {
-		if e.Name != name && strings.EqualFold(e.Name, name) {
+		// What was deleted has no name any more, and what is saved in the place of one that is out of the way is its next version.
+		if at := path.Join(parent(p), e.Name); e.Name != name && strings.EqualFold(e.Name, name) && o.aways[at] == nil && !o.hidden(at, e, f.asked) {
 			return ErrExists
 		}
 	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
 	for other := range o.in[parent(p)] {
 		if other != name && strings.EqualFold(other, name) {
 			return ErrExists
@@ -849,6 +850,10 @@ func (d *Drive) Create(ctx context.Context, p string, only bool) (*File, error) 
 		case !errors.Is(err, ErrNotFound):
 			return nil, err
 		}
+		if as := o.away(p); as != p {
+			p = as
+			continue
+		}
 		if err := o.taken(ctx, p); err != nil {
 			return nil, err
 		}
@@ -884,7 +889,7 @@ func (o *outbox) create(p string, program int) (*File, error) {
 		return nil, nil
 	}
 	if !scratch(path.Base(p)) {
-		n.to = &target{}
+		n.to = o.place(p, program)
 	}
 	var older *draft
 	if a := o.aways[p]; a != nil {
@@ -933,6 +938,11 @@ func (d *Drive) Mkdir(ctx context.Context, p string) (Entry, error) {
 		return Entry{}, err
 	}
 	o.mu.Lock()
+	if o.aways[o.awayAs(p)] != nil {
+		// The file is still there on the server.
+		o.mu.Unlock()
+		return Entry{}, errMoving
+	}
 	n := o.newDraft(p)
 	n.folder, n.to = true, &target{}
 	o.mu.Unlock()
@@ -988,9 +998,14 @@ const longestCalm = 20 * time.Second
 // old one out of the way first. It gets that other name only here.
 func (d *Drive) Rename(ctx context.Context, from, to string, replace bool) error {
 	for {
-		if err := d.rename(ctx, from, to, replace); !errors.Is(err, errAgain) {
-			return err
+		err := d.rename(ctx, from, to, replace)
+		if errors.Is(err, errAgain) {
+			continue
 		}
+		if o := d.out.Load(); err != nil && o != nil {
+			o.untaken(from, to, err)
+		}
+		return err
 	}
 }
 
@@ -1006,6 +1021,7 @@ func (d *Drive) rename(ctx context.Context, from, to string, replace bool) error
 	if err != nil {
 		return err
 	}
+	to = o.away(to)
 	there, err := d.Lookup(ctx, to)
 	exists := err == nil
 	if !exists && !errors.Is(err, ErrNotFound) {
@@ -1182,7 +1198,7 @@ func (o *outbox) moveFolder(d *draft, to string) {
 
 // replace gives a draft that is only here another name. If a file has that name, the draft becomes its next version. mu is held.
 func (o *outbox) replace(d *draft, p string, there Entry, exists bool) error {
-	to := &target{}
+	to := o.place(p, d.writers()...)
 	d.mu.Lock()
 	from := ""
 	if scratch(path.Base(p)) {

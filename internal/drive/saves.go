@@ -1,0 +1,255 @@
+package drive
+
+import (
+	"context"
+	"errors"
+	"path"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Some programs delete a file to save it. They write the new version under another name first, delete the old one, and give the new
+// one its name. Others delete the old one, and write it anew. Taken literally, the file would lose its history, its links and who
+// may see it. So the first wait until it is clear what the program is about, and the second get the old one back out of the bin.
+
+// verdict is what a file waits for that a program has deleted here.
+type verdict struct {
+	// next is what may take its place, tag the version that was deleted, and have what the program saw.
+	next *draft
+	tag  string
+	have Entry
+	// files are those that had it open.
+	files map[*File]bool
+}
+
+// recall is what is needed to get something back out of the recycle bin. ID is the number that the file has.
+type recall struct{ Bin, ID string }
+
+// thrown is a file that a program has just deleted.
+type thrown struct {
+	recall
+	program int
+	at      time.Time
+}
+
+// lately is how long after it was written a file can be what a delete waits for, when nobody knows which program deletes. A
+// program goes on at once, and a person does not.
+const lately = 5 * time.Second
+
+// spare finds the new version for whose sake a program may be deleting a file, or nil. Each counts for one file only: a script
+// that writes a list and deletes ten files means that. mu is held.
+func (o *outbox) spare(p string, program int) (next *draft) {
+	var at time.Time
+	for name, d := range o.in[parent(p)] {
+		d.mu.Lock()
+		whole, touched := d.ready && !d.settled && !d.dead, d.touched
+		d.mu.Unlock()
+		if d.folder || !whole || d.pledged || d.was != nil || d.to != nil && (d.to.now() != "" || d.to.copied) || marks(name) || touched.Before(at) {
+			continue
+		}
+		if program == 0 {
+			if !scratch(name) || time.Since(touched) > lately {
+				continue
+			}
+		} else if !d.programs[program] || time.Since(touched) > aside {
+			continue
+		}
+		next, at = d, touched
+	}
+	return next
+}
+
+// marks says whether a file with this name never becomes another one: it says that a program has a file open, or how a folder looks.
+func marks(name string) bool {
+	low := strings.ToLower(name)
+	return strings.HasPrefix(low, "~$") || strings.HasPrefix(low, ".~lock.") || strings.HasPrefix(low, "._") || strings.HasPrefix(low, ".#") ||
+		low == ".ds_store" || low == "thumbs.db" || low == "desktop.ini"
+}
+
+// waitsFor puts a file out of the way that a program deletes, if that program may be about to save it. It says whether it did.
+func (o *outbox) waitsFor(ctx context.Context, until time.Time, p string, have Entry, tag string) (bool, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	next := o.spare(p, asks(ctx))
+	if next == nil {
+		return false, nil
+	}
+	if err := o.rests(ctx, until, p, have); err != nil {
+		return false, err
+	}
+	v := &verdict{next: next, tag: tag, have: have}
+	v.have.draft = nil
+	if have.draft == nil {
+		v.files = o.opened(p, have)
+	}
+	for f := range v.files {
+		f.gone.Store(true)
+	}
+	next.pledged = true
+	d := o.putAside(have.draft, p, have, asks(ctx))
+	// There is no other name under which anybody finds it.
+	o.take(d)
+	o.bury(d)
+	a := o.aways[p]
+	a.verdict = v
+	go o.judge(context.WithoutCancel(ctx), p, a)
+	return true, nil
+}
+
+// judge waits until it is clear what became of the new version, and deletes the old one only then.
+func (o *outbox) judge(ctx context.Context, p string, a *absent) {
+	v := a.verdict
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for until := a.at.Add(aside); ; {
+		if o.aways[p] != a {
+			// Its place is taken, and what was there is the version before that.
+			return
+		}
+		next := v.next
+		next.mu.Lock()
+		settled, dead := next.settled, next.dead
+		next.mu.Unlock()
+		if err := o.mayTake(p); err != nil {
+			o.unhide(p, a, err)
+			return
+		}
+		if dead || settled && next.to != nil {
+			// The new one is a file of its own, or the program has deleted that too.
+			break
+		}
+		if left := time.Until(until); left <= 0 {
+			if next.to == nil || !next.to.busy {
+				o.unhide(p, a, errors.New("the program did not finish saving"))
+				return
+			}
+			// A large one takes its time.
+			until = time.Now().Add(lately)
+		}
+		_ = o.pause(ctx, until, o.moved, nil)
+	}
+	o.mu.Unlock()
+	until := time.Now().Add(awaited)
+	err := o.copies(ctx, until, path.Base(p), asks(ctx))
+	if err == nil {
+		_, err = o.recycle(ctx, until, p, v.have, v.tag)
+	}
+	o.mu.Lock()
+	switch {
+	case o.aways[p] != a:
+	case err == nil || errors.Is(err, ErrNotFound):
+		delete(o.aways, p)
+	default:
+		o.unhide(p, a, err)
+	}
+}
+
+// unhide shows a file again that was not deleted after all, and has a person hear why. mu is held.
+func (o *outbox) unhide(p string, a *absent, why error) {
+	delete(o.aways, p)
+	if v := a.verdict; len(v.files) > 0 {
+		number := o.drive.Number(p, v.have)
+		if o.files[number] == nil {
+			o.files[number] = map[*File]bool{}
+		}
+		for f := range v.files {
+			f.gone.Store(false)
+			o.files[number][f] = true
+		}
+	}
+	o.tell("%s is there again: %v", p, why)
+	o.trouble(Trouble{Path: p, Stays: why.Error()})
+}
+
+// untaken returns what a program gave another name to instead, when it could not give it the name of a file that waits for that.
+func (o *outbox) untaken(from, to string, why error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if a := o.aways[to]; a != nil && a.verdict != nil && a.verdict.next == o.at(from) {
+		o.unhide(to, a, why)
+	}
+}
+
+// away finds the name of a file that a program put out of the way, in any case. What it saves there is the next version of that.
+func (o *outbox) away(p string) string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.awayAs(p)
+}
+
+// awayAs is away for who holds mu.
+func (o *outbox) awayAs(p string) string {
+	if o.aways[p] == nil && o.at(p) == nil {
+		for at := range o.aways {
+			if strings.EqualFold(at, p) && parent(at) == parent(p) {
+				return at
+			}
+		}
+	}
+	return p
+}
+
+// place is where a new file goes. If one of its programs has just deleted the one that was there, that is to come back first.
+// mu is held.
+func (o *outbox) place(p string, programs ...int) *target {
+	t := &target{}
+	if was, there := o.thrown[p]; there && time.Since(was.at) < aside && slices.Contains(programs, was.program) {
+		t.back = &was.recall
+	}
+	return t
+}
+
+func (t *target) recalls() *recall {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.back
+}
+
+// recalled notes that there is nothing to get back any more.
+func (t *target) recalled() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.back = nil
+}
+
+// recall gets back what a program deleted right before it wrote a new file there, so that this is the next version of it. When that
+// is not possible, the file goes out as a new one.
+func (o *outbox) recall(j job) error {
+	back := j.to.recalls()
+	if back == nil {
+		return nil
+	}
+	ctx := context.Background()
+	is := func(e Entry) bool { return !e.Folder && guid(e.ETag) == back.ID }
+	now, err := o.remote.Stat(ctx, j.path)
+	if errors.Is(err, ErrNotFound) && j.to.now() == "" && o.remover != nil {
+		why := o.remover.Restore(ctx, back.Bin)
+		if now, err = o.remote.Stat(ctx, j.path); errors.Is(err, ErrNotFound) && why != nil && !refused(why) {
+			// It can still work.
+			return why
+		}
+		if err == nil && is(now) && o.drive.Brake != nil {
+			o.drive.Brake.Give()
+		}
+		if errors.Is(err, ErrNotFound) {
+			o.tell("%s goes to SharePoint as a new file, since the old one did not come back out of the recycle bin: %v", j.path, why)
+		}
+	}
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	j.to.recalled()
+	if err != nil || !is(now) {
+		// What somebody else put there is dealt with like any other.
+		return nil
+	}
+	if j.to.now() == "" {
+		j.to.set(now.ETag, "")
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.tombs, j.path)
+	delete(o.thrown, j.path)
+	return nil
+}
