@@ -167,9 +167,17 @@ func toOurselves() {
 
 // Set says which libraries are in the folder.
 func (m *Mount) Set(all []Library) {
-	before := m.tree.contents()
+	r := &m.tree.rack
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.telling {
+		r.shown = m.tree.contents()
+	}
 	m.tree.set(all)
-	go m.tree.others(m.root, before)
+	if !r.telling {
+		r.telling = true
+		go m.tree.others(m.root)
+	}
 }
 
 // Close takes the folder off the system. With now it also does so under programs that use it.

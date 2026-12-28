@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -515,6 +516,53 @@ func TestLibrariesInView(t *testing.T) {
 	if got := append(top.said(), site.said()...); len(got) > 0 {
 		t.Errorf("nothing is another, and they heard %q", got)
 	}
+}
+
+// TestLibrariesInAHurry takes a library on and off the drive faster than anybody can be told. Nothing piles up, and the window shows what
+// is there in the end.
+func TestLibrariesInAHurry(t *testing.T) {
+	folder, m, _, all := setup(t)
+	time.Sleep(200 * time.Millisecond)
+	w := windowOn(t, folder, "nautilus")
+	lib := all[slices.IndexFunc(all, func(l Library) bool { return l.Name == "Finance/Documents" })]
+	most, before := 0, runtime.NumGoroutine()
+	for began := time.Now(); time.Since(began) < time.Second; {
+		m.Set([]Library{lib})
+		m.Set(all)
+		most = max(most, runtime.NumGoroutine())
+	}
+	if most > before+50 {
+		t.Errorf("there were %d goroutines, and %d before", most, before)
+	}
+	quiet := func() bool {
+		m.tree.rack.mu.Lock()
+		defer m.tree.rack.mu.Unlock()
+		return !m.tree.rack.telling
+	}
+	for until := time.Now().Add(10 * time.Second); !quiet(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("they are told on and on")
+		}
+	}
+	// What was told last may be on its way to the window.
+	time.Sleep(300 * time.Millisecond)
+	there := true
+	for _, one := range w.said() {
+		switch one {
+		case "folder gone 서울 사무소":
+			there = false
+		case "folder came 서울 사무소":
+			there = true
+		}
+	}
+	t.Logf("%d news", len(w.said()))
+	if !there {
+		t.Error("the window shows no library that is there")
+	}
+	// It hears of the next one too.
+	w.forget()
+	m.Set([]Library{lib})
+	w.until(t, 5*time.Second, "folder gone 서울 사무소")
 }
 
 // TestCloseWhileItTells takes the drive off in the middle of a lot of news, and with a window on it.

@@ -550,6 +550,8 @@ func TestASiteWhileItsLibraryGoes(t *testing.T) {
 			default:
 				m.Set(nil)
 				m.Set(all)
+				// Nothing of what this leaves behind is collected here, and that would be gigabytes.
+				time.Sleep(100 * time.Microsecond)
 			}
 		}
 	}()

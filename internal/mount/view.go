@@ -28,6 +28,7 @@ type own struct {
 		sync.Mutex
 		out map[string]uint64
 	}
+	rack rack
 }
 
 const (
@@ -274,36 +275,79 @@ func (t *tree) outs(site, name string) uint64 {
 	return t.taken.out[site+"/"+name]
 }
 
-// others tells whoever has the folder or a site of it in view that other libraries are on now. before are the names from then.
-func (t *tree) others(root *fs.Inode, before map[string][]string) {
-	now := t.contents()
-	if maps.EqualFunc(before, now, slices.Equal) {
-		return
-	}
-	listen := listeners(t.herald.folder)
-	tell := func(in *fs.Inode, at string, was, is []string) {
-		if in == nil {
+// rack is what open windows show of the libraries.
+type rack struct {
+	mu sync.Mutex
+	// shown are the names of the libraries that they have heard of last, while telling. One at a time tells them: several would pile up
+	// when libraries come and go in a hurry, and a window could hear last what was true first.
+	shown   map[string][]string
+	telling bool
+}
+
+// others tells whoever has the folder or a site of it in view that other libraries are on now, until they have heard of all.
+func (t *tree) others(root *fs.Inode) {
+	r := &t.rack
+	for {
+		r.mu.Lock()
+		before, now := r.shown, t.contents()
+		if maps.EqualFunc(before, now, slices.Equal) || t.ending.Load() {
+			r.shown, r.telling = nil, false
+			r.mu.Unlock()
 			return
+		}
+		r.mu.Unlock()
+		shown := t.othersThan(root, before, now)
+		r.mu.Lock()
+		r.shown = shown
+		r.mu.Unlock()
+	}
+}
+
+// othersThan tells them of the difference, and returns what they show after that.
+func (t *tree) othersThan(root *fs.Inode, before, now map[string][]string) map[string][]string {
+	listen := listeners(t.herald.folder)
+	// What was true a moment ago is of no use to anybody, and to insist on it would keep the next news waiting.
+	still := func() bool { return maps.EqualFunc(t.contents(), now, slices.Equal) }
+	tell := func(in *fs.Inode, at string, was, is []string) []string {
+		if in == nil {
+			return is
 		}
 		if _, some := listen[in.StableAttr().Ino]; !some {
-			return
+			return is
 		}
+		shown := slices.Clone(was)
 		say := func(what deed, names, but []string) {
 			for _, name := range names {
-				if !slices.Contains(but, name) && !t.ending.Load() {
-					t.insist(errand{order{Deed: what, Folder: true, In: at, Name: name}, in, drive.Entry{Name: name, Folder: true}})
+				if slices.Contains(but, name) || !t.insist(errand{order{Deed: what, Folder: true, In: at, Name: name}, in, drive.Entry{Name: name, Folder: true}}, still) {
+					continue
+				}
+				if what == came {
+					shown = append(shown, name)
+				} else {
+					shown = slices.DeleteFunc(shown, func(n string) bool { return n == name })
 				}
 			}
 		}
 		say(gone, was, is)
 		say(came, is, was)
+		slices.Sort(shown)
+		return shown
 	}
-	for site, names := range now {
-		if was, there := before[site]; there {
-			tell(root.GetChild(site), filepath.Join(t.herald.folder, site), was, names)
+	shown := map[string][]string{}
+	for _, site := range tell(root, t.herald.folder, slices.Sorted(maps.Keys(before)), slices.Sorted(maps.Keys(now))) {
+		was, there := before[site]
+		is, has := now[site]
+		switch {
+		case !has:
+			// They could not be told that it is gone.
+			shown[site] = was
+		case !there:
+			shown[site] = is
+		default:
+			shown[site] = tell(root.GetChild(site), filepath.Join(t.herald.folder, site), was, is)
 		}
 	}
-	tell(root, t.herald.folder, slices.Sorted(maps.Keys(before)), slices.Sorted(maps.Keys(now)))
+	return shown
 }
 
 // heard passes on that a folder may have another content. It does not wait.
@@ -325,17 +369,21 @@ func (t *tree) heard(one *looked, left bool) {
 		_, e := one.node.now()
 		e.Name, e.Folder = name, true
 		// It is told once only, and a program can keep the folder above for some seconds.
-		go t.insist(errand{order{Deed: gone, Folder: true, In: t.herald.at(one.library, up.where("")), Name: name}, above, e})
+		go t.insist(errand{order{Deed: gone, Folder: true, In: t.herald.at(one.library, up.where("")), Name: name}, above, e}, func() bool { return true })
 	})
 }
 
-// insist has the herald do one thing that nobody comes back to, and has it try again for a while when that does not work.
-func (t *tree) insist(e errand) {
-	for pause := time.Second; !t.ending.Load() && t.herald.tell(e) != nil && pause < 20*time.Second; pause *= 2 {
-		for until := time.Now().Add(pause); time.Now().Before(until) && !t.ending.Load(); {
-			time.Sleep(100 * time.Millisecond)
+// insist tells of something that is told only once, and tries again for some seconds when a program is in the way. It stops when that is
+// not so any more, and says whether there is nothing more to tell.
+func (t *tree) insist(e errand, still func() bool) bool {
+	for pause := time.Second; t.herald.tell(e) != nil && pause < 20*time.Second; pause *= 2 {
+		for until := time.Now().Add(pause); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+			if t.ending.Load() || !still() {
+				return false
+			}
 		}
 	}
+	return true
 }
 
 // say has the herald do what is new in a folder.
