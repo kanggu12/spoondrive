@@ -41,7 +41,7 @@ jobs:
       - run: go vet ./...
       - name: the engine
         shell: bash
-        run: go test -count=1 $(go list ./internal/... | grep -v internal/mount)
+        run: go test -count=1 -timeout 20m $(go list ./internal/... | grep -v internal/mount)
       - name: the sign-in, with the browser that is here
         if: always()
         shell: bash
