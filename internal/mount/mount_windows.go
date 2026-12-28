@@ -503,7 +503,7 @@ func (l *letters) asks(lib Library, p string, e drive.Entry) {
 		l.asked = map[string]asked{}
 	}
 	now := time.Now()
-	maps.DeleteFunc(l.asked, func(_ string, a asked) bool { return now.Sub(a.at) > time.Hour })
+	maps.DeleteFunc(l.asked, func(_ string, a asked) bool { return now.Sub(a.at) > 24*time.Hour })
 	l.asked[lib.Name+"/"+strings.ToLower(p)] = asked{e, now}
 }
 
@@ -743,6 +743,10 @@ func (l *letters) Mkdir(p string, _ uint32) int {
 func (l *letters) Unlink(p string) int {
 	lib, rest, no := l.mine(p)
 	if no != 0 {
+		if lib.Drive != nil && l.answered(lib, rest) != nil {
+			// Somebody closed the folder since the program had its answer.
+			lib.Drive.Refused(rest, drive.ErrClosed)
+		}
 		return no
 	}
 	err := lib.Drive.Remove(l.ctx, rest, l.answered(lib, rest))
@@ -871,7 +875,7 @@ func (l *letters) failed(lib Library, p string, err error) int {
 	case errors.Is(err, drive.ErrBusy):
 		// "The requested resource is in use."
 		number = -fuse.EBUSY
-	case errors.Is(err, drive.ErrStays), errors.Is(err, drive.ErrBraked):
+	case errors.Is(err, drive.ErrStays), errors.Is(err, drive.ErrBraked), errors.Is(err, drive.ErrRefused):
 		number = -fuse.EACCES
 	case errors.Is(err, drive.ErrName):
 		number = -fuse.EINVAL

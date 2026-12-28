@@ -238,7 +238,7 @@ func (o *outbox) embark(ctx context.Context, until time.Time, v *voyage, have En
 }
 
 // sail has the server move it, and writes down before that what is about to happen.
-func (o *outbox) sail(ctx context.Context, v *voyage, have Entry) error {
+func (o *outbox) sail(ctx context.Context, v *voyage, have Entry) (err error) {
 	is, err := o.remover.Facts(ctx, v.From, v.Folder)
 	if err != nil {
 		return err

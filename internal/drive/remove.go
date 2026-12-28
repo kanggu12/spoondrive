@@ -356,7 +356,7 @@ func (o *outbox) off(p string, err error) {
 func (d *Drive) Refused(p string, err error) {
 	// Of these two, a person hears in other words.
 	if o := d.out.Load(); o != nil && !errors.Is(err, errOff) && !errors.Is(err, ErrBraked) {
-		o.trouble(Trouble{Path: p, Stays: err.Error()})
+		o.trouble(Trouble{Path: p, Stays: err.Error(), Unsure: errors.Is(err, ErrUnsure)})
 	}
 }
 
@@ -364,6 +364,9 @@ func (o *outbox) remove(ctx context.Context, until time.Time, p string, shown *E
 	moves := o.drive.trail.length()
 	if have, err = o.drive.Lookup(ctx, p); err != nil {
 		return have, err
+	}
+	if shown != nil && shown.Folder != have.Folder {
+		return have, errNewer
 	}
 	o.mu.Lock()
 	one := o.at(p)
@@ -631,10 +634,10 @@ func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have En
 		// Somebody else was faster.
 		o.drive.forget(p)
 	}
+	o.spared(err)
 	if err != nil {
 		return "", err
 	}
-	o.spared(err)
 
 	o.mu.Lock()
 	o.tombs[p] = tomb{guid: guid(tag), at: time.Now()}
@@ -754,10 +757,10 @@ func (o *outbox) removeFolder(ctx context.Context, until time.Time, p string, on
 			err = nil
 		}
 	}
+	o.spared(err)
 	if err != nil {
 		// What is in it, and whether it is there, has to be asked again.
 		o.drive.forget(path.Join(p, "x"))
-	o.spared(err)
 		o.drive.forget(p)
 		return err
 	}

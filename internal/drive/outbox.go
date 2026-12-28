@@ -467,8 +467,9 @@ type Trouble struct {
 	Kept, Why string
 	// Stays is why a file was not deleted after all, when a program has heard that it was. With Move, the same for one that was moved,
 	// and with Open too, nobody knows yet where it is.
-	Stays      string
-	Move, Open bool
+	// With Unsure, nobody knows yet whether it was deleted.
+	Stays              string
+	Move, Open, Unsure bool
 	// Off is set when a program wanted to delete or move something in the folder Path, which is open for saving only, and Braked when
 	// so much was deleted that all of it was stopped.
 	Off, Braked bool

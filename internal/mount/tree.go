@@ -461,7 +461,7 @@ func errno(err error) syscall.Errno {
 		return syscall.ENOENT
 	case errors.Is(err, drive.ErrBusy):
 		return syscall.EBUSY
-	case errors.Is(err, drive.ErrDenied), errors.Is(err, drive.ErrClosed), errors.Is(err, drive.ErrStays), errors.Is(err, drive.ErrBraked):
+	case errors.Is(err, drive.ErrDenied), errors.Is(err, drive.ErrClosed), errors.Is(err, drive.ErrStays), errors.Is(err, drive.ErrBraked), errors.Is(err, drive.ErrRefused):
 		return syscall.EACCES
 	case errors.Is(err, drive.ErrChanged):
 		return syscall.ESTALE

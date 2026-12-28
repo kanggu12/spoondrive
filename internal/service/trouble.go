@@ -122,12 +122,14 @@ func apiece(all []drive.Trouble) (kinds [][]drive.Trouble) {
 			return 2
 		case t.Stays != "" && t.Move:
 			return 3
-		case t.Stays != "":
+		case t.Stays != "" && t.Unsure:
 			return 4
+		case t.Stays != "":
+			return 5
 		}
-		return 5
+		return 6
 	}
-	some := make([][]drive.Trouble, 6)
+	some := make([][]drive.Trouble, 7)
 	for _, t := range all {
 		some[of(t)] = append(some[of(t)], t)
 	}

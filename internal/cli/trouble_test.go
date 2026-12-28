@@ -40,6 +40,10 @@ func TestWhatANotificationSays(t *testing.T) {
 		{[]drive.Trouble{{Path: "Finance/Documents/Plan.docx", Stays: "it is in use: somebody else has just saved it"}}, "Plan.docx was not deleted",
 			"It is in use: somebody else has just saved it. It is still there."},
 		{[]drive.Trouble{{Path: "a/x.txt", Stays: "x"}, {Path: "a/y.txt", Stays: "y"}}, "2 files were not deleted", "x.txt and y.txt. They are still there. The log says why: spoondrive log"},
+		{[]drive.Trouble{{Path: "a/x.txt", Stays: "the server did not say whether it was done", Unsure: true}}, "Nobody knows yet whether x.txt was deleted",
+			"The server did not say whether it was done. The folder shows it again if it is still there."},
+		{[]drive.Trouble{{Path: "a/x.txt", Stays: "x", Unsure: true}, {Path: "a/y.txt", Stays: "y", Unsure: true}}, "Nobody knows yet whether 2 files were deleted",
+			"x.txt and y.txt. The folder shows them again if they are still there."},
 		{[]drive.Trouble{{Path: "a/x.txt", Stays: "it is there already", Move: true}}, "x.txt was not moved", "It is there already. It has its old name again."},
 		{[]drive.Trouble{{Path: "a/x.txt", Stays: "x", Move: true}, {Path: "a/y.txt", Stays: "y", Move: true}, {Path: "a/z.txt", Stays: "y", Move: true}}, "3 files were not moved",
 			"x.txt, y.txt and 1 more. They have their old names again. The log says why: spoondrive log"},
@@ -53,5 +57,20 @@ func TestWhatANotificationSays(t *testing.T) {
 		if n := worry(c.all); n.Title != c.title || n.Text != c.text || n.Button == "" || n.Tag == "" || n.Command == "" {
 			t.Errorf("%+v\nwant %s\n     %s", n, c.title, c.text)
 		}
+	}
+}
+
+// TestNoticesBesideEachOther has all kinds of them in one moment. On Windows, one with the tag of another would take its place.
+func TestNoticesBesideEachOther(t *testing.T) {
+	seen := map[string]int{}
+	for i, one := range []drive.Trouble{
+		{Why: "x"}, {Braked: true}, {Off: true}, {Stays: "x"}, {Stays: "x", Unsure: true}, {Stays: "x", Move: true}, {Stays: "x", Move: true, Open: true},
+	} {
+		one.Path = "a/x.txt"
+		tag := worry([]drive.Trouble{one}).Tag
+		if was, there := seen[tag]; there {
+			t.Errorf("%d and %d are both %q", was, i, tag)
+		}
+		seen[tag] = i
 	}
 }

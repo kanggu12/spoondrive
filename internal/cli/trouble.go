@@ -90,7 +90,19 @@ func listed(names []string) string {
 // stays does the same for what was not deleted or moved. All of them are of one kind.
 func stays(n notice.Notice, all []drive.Trouble) notice.Notice {
 	first := all[0]
-	n.Tag = "deleting"
+	// On Windows, one with the same tag takes the place of the one before it, and these can come at the same moment.
+	switch n.Tag = "deleting"; {
+	case first.Braked:
+		n.Tag = "brake"
+	case first.Off:
+		n.Tag = "deleting-off"
+	case first.Open:
+		n.Tag = "moving"
+	case first.Move:
+		n.Tag = "moved"
+	case first.Unsure:
+		n.Tag = "deleting-unsure"
+	}
 	var names []string
 	for _, t := range all {
 		if name := path.Base(t.Path); !slices.Contains(names, name) {
@@ -99,7 +111,6 @@ func stays(n notice.Notice, all []drive.Trouble) notice.Notice {
 	}
 	switch {
 	case first.Braked:
-		n.Tag = "brake"
 		n.Title = fmt.Sprintf("%d files were deleted in %d minutes", service.MostDeleted, int(service.DeletedIn.Minutes()))
 		n.Text = "Deleting is off now. The recycle bin of SharePoint has them. To go on: spoondrive write on --delete " + quoted(first.Path)
 	case first.Off:
@@ -111,6 +122,9 @@ func stays(n notice.Notice, all []drive.Trouble) notice.Notice {
 	case len(names) > 1 && first.Move:
 		n.Title = fmt.Sprintf("%d files were not moved", len(names))
 		n.Text = listed(names) + ". They have their old names again. The log says why: spoondrive log"
+	case len(names) > 1 && first.Unsure:
+		n.Title = fmt.Sprintf("Nobody knows yet whether %d files were deleted", len(names))
+		n.Text = listed(names) + ". The folder shows them again if they are still there."
 	case len(names) > 1:
 		n.Title = fmt.Sprintf("%d files were not deleted", len(names))
 		n.Text = listed(names) + ". They are still there. The log says why: spoondrive log"
@@ -120,6 +134,9 @@ func stays(n notice.Notice, all []drive.Trouble) notice.Notice {
 	case first.Move:
 		n.Title = names[0] + " was not moved"
 		n.Text = upper(first.Stays) + ". It has its old name again."
+	case first.Unsure:
+		n.Title = "Nobody knows yet whether " + names[0] + " was deleted"
+		n.Text = upper(first.Stays) + ". The folder shows it again if it is still there."
 	default:
 		n.Title = names[0] + " was not deleted"
 		n.Text = upper(first.Stays) + ". It is still there."
