@@ -445,6 +445,8 @@ func TestHowLongALargeFileTakes(t *testing.T) {
 		if took := time.Since(began); took > awaited+time.Second {
 			t.Errorf("the answer took %v: %v", took, err)
 		}
+		// What was being read then is still on its way.
+		time.Sleep(time.Minute)
 		finish(t, p.d)
 	})
 }
