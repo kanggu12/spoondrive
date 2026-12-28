@@ -27,7 +27,7 @@ func newClock() *clock { return &clock{time.Date(2026, 12, 28, 9, 0, 0, 0, time.
 // takes deletes n times and returns how often that was let through.
 func takes(b *brake, n int) (through int) {
 	for range n {
-		if b.take() == nil {
+		if b.take("Finance/Documents/Plans/x.txt") == nil {
 			through++
 		}
 	}
@@ -36,21 +36,21 @@ func takes(b *brake, n int) (through int) {
 
 func TestTheHundredAndFirst(t *testing.T) {
 	c, told := newClock(), 0
-	b := newBrake(filepath.Join(t.TempDir(), "deleted.json"), c.now, func() error { told++; return nil })
+	b := newBrake(filepath.Join(t.TempDir(), "deleted.json"), c.now, func(string) error { told++; return nil })
 	for i := range 100 {
-		if err := b.take(); err != nil || told != 0 {
+		if err := b.take(""); err != nil || told != 0 {
 			t.Fatalf("the %dth: %v, told %d times", i+1, err, told)
 		}
 		c.at = c.at.Add(5 * time.Second)
 	}
 	for range 3 {
-		if err := b.take(); !errors.Is(err, drive.ErrBraked) || told != 1 {
+		if err := b.take(""); !errors.Is(err, drive.ErrBraked) || told != 1 {
 			t.Errorf("%v, told %d times", err, told)
 		}
 	}
 	// Time alone does not let go of it.
 	c.at = c.at.Add(24 * time.Hour)
-	if err := b.take(); !errors.Is(err, drive.ErrBraked) || told != 1 {
+	if err := b.take(""); !errors.Is(err, drive.ErrBraked) || told != 1 {
 		t.Errorf("the next day: %v, told %d times", err, told)
 	}
 	b.release()
@@ -61,9 +61,9 @@ func TestTheHundredAndFirst(t *testing.T) {
 
 func TestSlowlyThereIsNoEnd(t *testing.T) {
 	c := newClock()
-	b := newBrake(filepath.Join(t.TempDir(), "deleted.json"), c.now, func() error { t.Error("it stops"); return nil })
+	b := newBrake(filepath.Join(t.TempDir(), "deleted.json"), c.now, func(string) error { t.Error("it stops"); return nil })
 	for i := range 500 {
-		if err := b.take(); err != nil {
+		if err := b.take(""); err != nil {
 			t.Fatalf("the %dth: %v", i+1, err)
 		}
 		// A hundred of them take ten minutes exactly.
@@ -77,7 +77,7 @@ func TestSlowlyThereIsNoEnd(t *testing.T) {
 func TestTheCountGoesOnAfterARestart(t *testing.T) {
 	c, told := newClock(), 0
 	path := filepath.Join(t.TempDir(), "deleted.json")
-	again := func() *brake { return newBrake(path, c.now, func() error { told++; return nil }) }
+	again := func() *brake { return newBrake(path, c.now, func(string) error { told++; return nil }) }
 	if n := takes(again(), 60); n != 60 {
 		t.Fatal(n)
 	}
@@ -99,7 +99,7 @@ func TestTheCountGoesOnAfterARestart(t *testing.T) {
 
 func TestNoCountNoDeleting(t *testing.T) {
 	c, told := newClock(), 0
-	tell := func() error { told++; return nil }
+	tell := func(string) error { told++; return nil }
 	dir := t.TempDir()
 	// Something else has the place of the folder, so that nobody can write there, root neither.
 	in := filepath.Join(dir, "state")
@@ -112,7 +112,7 @@ func TestNoCountNoDeleting(t *testing.T) {
 	}
 	// It could be read, and cannot be written any more.
 	b := newBrake(filepath.Join(dir, "later", "deleted.json"), c.now, tell)
-	if err := b.take(); err != nil {
+	if err := b.take(""); err != nil {
 		t.Fatal(err)
 	}
 	if err := errors.Join(os.Remove(b.path), os.Remove(filepath.Dir(b.path)), os.WriteFile(filepath.Dir(b.path), nil, 0o600)); err != nil {
@@ -120,7 +120,7 @@ func TestNoCountNoDeleting(t *testing.T) {
 	}
 	told = 0
 	for range 200 {
-		if err := b.take(); err == nil || errors.Is(err, drive.ErrBraked) {
+		if err := b.take(""); err == nil || errors.Is(err, drive.ErrBraked) {
 			t.Fatalf("a full disk is no reason to stop for good: %v", err)
 		}
 	}
@@ -146,7 +146,7 @@ func TestAClockThatWentBack(t *testing.T) {
 		t.Fatal(n)
 	}
 	c.at = c.at.Add(-time.Hour)
-	b := newBrake(path, c.now, func() error { return nil })
+	b := newBrake(path, c.now, func(string) error { return nil })
 	if n := takes(b, 5); n != 5 {
 		t.Fatal(n)
 	}
@@ -163,11 +163,11 @@ func TestAClockThatWentBack(t *testing.T) {
 
 func TestManyAtOnce(t *testing.T) {
 	var told, through atomic.Int32
-	b := newBrake(filepath.Join(t.TempDir(), "deleted.json"), time.Now, func() error { told.Add(1); return nil })
+	b := newBrake(filepath.Join(t.TempDir(), "deleted.json"), time.Now, func(string) error { told.Add(1); return nil })
 	var all sync.WaitGroup
 	for range 200 {
 		all.Go(func() {
-			switch err := b.take(); {
+			switch err := b.take(""); {
 			case err == nil:
 				through.Add(1)
 			case !errors.Is(err, drive.ErrBraked):
@@ -184,7 +184,7 @@ func TestManyAtOnce(t *testing.T) {
 // TestItStopsWhateverTheSettingsDo has settings that cannot be written, so that the next one to delete something has to try again.
 func TestItStopsWhateverTheSettingsDo(t *testing.T) {
 	told, fails := 0, errors.New("the disk is full")
-	b := newBrake(filepath.Join(t.TempDir(), "deleted.json"), newClock().now, func() error { told++; return fails })
+	b := newBrake(filepath.Join(t.TempDir(), "deleted.json"), newClock().now, func(string) error { told++; return fails })
 	if n := takes(b, 103); n != 100 || told != 3 {
 		t.Errorf("%d are deleted, told %d times", n, told)
 	}
@@ -213,7 +213,11 @@ func TestBrakedIsInTheSettings(t *testing.T) {
 	end()
 	s := &service{places: p, log: &Log{Out: out}, ctx: over}
 	s.brake = newBrake(p.Deleted(), time.Now, s.braked)
-	s.config = change(func(c *config.Config) { c.On = []config.Library{l}; c.AllowDeleting(l, "Plans") })
+	s.config = change(func(c *config.Config) {
+		c.On = []config.Library{l}
+		c.AllowDeleting(l, "Icons")
+		c.AllowDeleting(l, "Plans")
+	})
 	if n := takes(s.brake, 60); n != 60 {
 		t.Errorf("%d are deleted", n)
 	}
@@ -223,7 +227,7 @@ func TestBrakedIsInTheSettings(t *testing.T) {
 		t.Errorf("then %d", n)
 	}
 	c, err := config.Load(p)
-	if err != nil || c.Braked.IsZero() || len(c.Deletes(l)) != 0 || strings.Join(c.Open(l), "|") != "Plans" {
+	if err != nil || c.Braked.IsZero() || len(c.Deletes(l)) != 0 || strings.Join(c.Open(l), "|") != "Icons|Plans" {
 		t.Errorf("%+v, %v", c, err)
 	}
 	if want := "100 files were deleted in 10 minutes, so deleting is off now. The recycle bin of SharePoint has them. To go on: spoondrive write on --delete Finance/Documents/Plans\n"; !strings.HasSuffix(out.String(), want) || strings.Count(out.String(), "\n") != 1 {
@@ -242,15 +246,15 @@ func TestBrakedIsInTheSettings(t *testing.T) {
 
 // TestBroughtBack deletes files that come back out of the recycle bin right after, as when a program does that to save them.
 func TestBroughtBack(t *testing.T) {
-	b := newBrake(filepath.Join(t.TempDir(), "deleted.json"), time.Now, func() error { t.Error("it stops"); return nil })
+	b := newBrake(filepath.Join(t.TempDir(), "deleted.json"), time.Now, func(string) error { t.Error("it stops"); return nil })
 	for range 3 * MostDeleted {
-		if err := b.take(); err != nil {
+		if err := b.take(""); err != nil {
 			t.Fatal(err)
 		}
 		b.give()
 	}
 	b.give()
-	if err := b.take(); err != nil || len(b.at) != 1 {
+	if err := b.take(""); err != nil || len(b.at) != 1 {
 		t.Errorf("%d count, %v", len(b.at), err)
 	}
 }

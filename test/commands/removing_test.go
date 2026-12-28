@@ -241,6 +241,29 @@ func TestTooMuchAtOnce(t *testing.T) {
 	p.left("after a person said so", "new.txt")
 }
 
+// TestNothingWasDeleted has a server that refuses each of many files. Then none of them is in the recycle bin, and nobody says so.
+func TestNothingWasDeleted(t *testing.T) {
+	var there []string
+	for i := range service.MostDeleted + 20 {
+		there = append(there, fmt.Sprintf("many/%03d.txt", i))
+	}
+	p := newCleaner(t, there...)
+	p.want(0, "", "down")
+	folder := p.desk()
+	p.want(0, "", "up")
+	for i := range there {
+		p.fake.Open(plans+"/"+there[i], true)
+	}
+	p.refuses("busy", "rm -r many")
+	if n := len(p.fake.Bin()); n != 0 || !p.status().Braked.IsZero() || strings.Contains(told(folder, "notices"), "were deleted") {
+		t.Errorf("%d are in the recycle bin, and it stopped at %v: %s", n, p.status().Braked, told(folder, "notices"))
+	}
+	for i := range there {
+		p.fake.Open(plans+"/"+there[i], false)
+	}
+	p.does("rm many/000.txt")
+}
+
 // TestDeletingIsNotOn tells a person once where files can be saved only.
 func TestDeletingIsNotOn(t *testing.T) {
 	p := newWriter(t, "a.txt", "b.txt")

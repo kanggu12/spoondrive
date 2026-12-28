@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"slices"
 	"sync"
 	"time"
@@ -26,8 +27,9 @@ type brake struct {
 	// path is the file with the times, so that a restart is no way around it.
 	path string
 	now  func() time.Time
-	// tripped is called without the lock when it stops. If it fails, it is called again the next time that something is to be deleted.
-	tripped func() error
+	// tripped is called without the lock when it stops, with the place of what was to be deleted next. If it fails, it is called again
+	// the next time that something is to be deleted.
+	tripped func(at string) error
 
 	mu sync.Mutex
 	// at are the times that count, once the file was read.
@@ -37,13 +39,13 @@ type brake struct {
 	held, noted bool
 }
 
-func newBrake(path string, now func() time.Time, tripped func() error) *brake {
+func newBrake(path string, now func() time.Time, tripped func(at string) error) *brake {
 	return &brake{path: path, now: now, tripped: tripped}
 }
 
-// take is asked before each request that deletes something, and an error means that it must not go out. It counts whatever becomes of
-// the request, because an answer can get lost.
-func (b *brake) take() error {
+// take is asked before each request that deletes something, and an error means that it must not go out. at is where, with the name of
+// the library. It counts until somebody knows that nothing came of the request, because an answer can get lost.
+func (b *brake) take(at string) error {
 	b.mu.Lock()
 	if !b.held {
 		now := b.now()
@@ -63,7 +65,7 @@ func (b *brake) take() error {
 	tell := !b.noted
 	b.noted = true
 	b.mu.Unlock()
-	if tell && b.tripped() != nil {
+	if tell && b.tripped(at) != nil {
 		b.mu.Lock()
 		b.noted = false
 		b.mu.Unlock()
@@ -71,7 +73,7 @@ func (b *brake) take() error {
 	return drive.ErrBraked
 }
 
-// give takes one back that is there again, out of the recycle bin.
+// give takes one back that is there again, out of the recycle bin, or that never went.
 func (b *brake) give() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -84,11 +86,14 @@ func (b *brake) give() {
 	}
 }
 
-// brakes is the brake as a drive has it.
-type brakes struct{ *brake }
+// brakes is the brake as a drive has it, which knows places in its library.
+type brakes struct {
+	*brake
+	library string
+}
 
-func (b brakes) Take() error { return b.take() }
-func (b brakes) Give()       { b.give() }
+func (b brakes) Take(p string) error { return b.take(path.Join(b.library, p)) }
+func (b brakes) Give()               { b.give() }
 
 // release lets go after a person turned deleting on again, and counts from 0.
 func (b *brake) release() {
@@ -134,15 +139,16 @@ func (b *brake) write(at []time.Time) error {
 }
 
 // braked turns deleting off in the settings, where a restart and a sign-in leave it.
-func (s *service) braked() error {
+func (s *service) braked(at string) error {
 	now := seconds(time.Now())
-	// folder is one of those in which it was on, for the command that turns it on again.
+	// folder is the one in which it happened, for the command that turns it on again.
 	folder := "FOLDER"
 	if _, err := config.Change(s.places, func(c *config.Config) error {
 		for _, l := range c.On {
-			if in := NewLibrary(*c, l, "", "").Delete; len(in) > 0 {
-				folder = in[0]
-				break
+			for _, in := range NewLibrary(*c, l, "", "").Delete {
+				if drive.Inside([]string{in}, at) {
+					folder = in
+				}
 			}
 		}
 		c.Braked = now

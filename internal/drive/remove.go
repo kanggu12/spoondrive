@@ -47,9 +47,9 @@ var ErrBusy = errors.New("it is in use")
 
 // Brake counts what is deleted.
 type Brake interface {
-	// Take is asked before each request that deletes something, and an error means that it must not go out.
-	Take() error
-	// Give takes one back that is there again.
+	// Take is asked before each request that deletes something, which is at p, and an error means that it must not go out.
+	Take(p string) error
+	// Give takes one back that is there again, or that did not go after all.
 	Give()
 }
 
@@ -604,7 +604,7 @@ func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have En
 		o.mu.Unlock()
 	}()
 
-	if err := o.brake(); err != nil {
+	if err := o.brake(p); err != nil {
 		return "", err
 	}
 	bin, err = o.remover.Recycle(ctx, p, tag)
@@ -634,6 +634,7 @@ func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have En
 	if err != nil {
 		return "", err
 	}
+	o.spared(err)
 
 	o.mu.Lock()
 	o.tombs[p] = tomb{guid: guid(tag), at: time.Now()}
@@ -667,11 +668,18 @@ func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have En
 }
 
 // brake counts one more, and says whether that is too many.
-func (o *outbox) brake() error {
+func (o *outbox) brake(p string) error {
 	if o.drive.Brake == nil {
 		return ErrBraked
 	}
-	return o.drive.Brake.Take()
+	return o.drive.Brake.Take(p)
+}
+
+// spared takes back what brake has counted, when nothing went away after all. Without an answer nobody knows that, and then it counts.
+func (o *outbox) spared(err error) {
+	if err != nil && !errors.Is(err, ErrUnsure) && o.drive.Brake != nil {
+		o.drive.Brake.Give()
+	}
 }
 
 // wentAway finds out what became of a request to delete a version when nobody has said so. why is what is known until then.
@@ -735,7 +743,7 @@ func (o *outbox) removeFolder(ctx context.Context, until time.Time, p string, on
 		o.drive.forget(path.Join(p, "x"))
 		return ErrNotEmpty
 	}
-	if err := o.brake(); err != nil {
+	if err := o.brake(p); err != nil {
 		return err
 	}
 	_, err = o.remover.RecycleFolder(ctx, p)
@@ -749,6 +757,7 @@ func (o *outbox) removeFolder(ctx context.Context, until time.Time, p string, on
 	if err != nil {
 		// What is in it, and whether it is there, has to be asked again.
 		o.drive.forget(path.Join(p, "x"))
+	o.spared(err)
 		o.drive.forget(p)
 		return err
 	}

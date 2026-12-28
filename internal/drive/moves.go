@@ -262,9 +262,10 @@ func (o *outbox) sail(ctx context.Context, v *voyage, have Entry) error {
 	o.mu.Unlock()
 	if out {
 		// Nobody can move it back from there, and so it counts like something that was deleted.
-		if err := o.brake(); err != nil {
+		if err := o.brake(v.From); err != nil {
 			return err
 		}
+		defer func() { o.spared(err) }()
 	}
 	data, err := json.Marshal(v.note)
 	if err != nil {

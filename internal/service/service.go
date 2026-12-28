@@ -386,7 +386,7 @@ func (s *service) apply(c config.Config) (moved Moved) {
 			if s.troubles != nil {
 				d.Trouble = func(t drive.Trouble) { s.troubles.add(d, l.Name, t) }
 			}
-			d.Brake, d.Others = brakes{s.brake}, s.others
+			d.Brake, d.Others = brakes{s.brake, l.Name}, s.others
 			d.Elsewhere = func(p string) string { return s.elsewhere(l, p) }
 			s.drives[id] = d
 		}

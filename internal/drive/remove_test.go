@@ -312,7 +312,7 @@ type counter struct {
 	taken, most int
 }
 
-func (n *counter) Take() error {
+func (n *counter) Take(string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.taken >= cmp.Or(n.most, 1000) {
@@ -941,6 +941,68 @@ func TestAFolderThatFillsMeanwhile(t *testing.T) {
 		expect(t, "requests", len(c.requests()), 1)
 		time.Sleep(time.Hour)
 		expect(t, "the server", c.names(), []string{"Plan.txt", "in/", "in/New.txt"})
+		finish(t, d)
+	})
+}
+
+// TestTheBrakeCountsWhatWentAway has requests that come to nothing. Only those count that somebody can find in the recycle bin.
+func TestTheBrakeCountsWhatWentAway(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newCabinet()
+		c.folders["open/in"], c.folders["shut/in"] = true, true
+		d, n := bench(t, c, t.TempDir())
+		if err := d.Allow([]string{"open", "shut"}, t.TempDir(), t.Logf); err != nil {
+			t.Fatal(err)
+		}
+		for _, one := range []struct {
+			why   error
+			hears error
+			count int
+		}{{ErrDenied, ErrDenied, 0}, {ErrLocked, ErrBusy, 0}, {ErrSignedOut, ErrSignedOut, 0}, {ErrOffline, ErrOffline, 0}, {ErrRefused, ErrRefused, 0}, {ErrUnsure, ErrUnsure, 3}} {
+			looks(t, d)
+			c.with(func() {
+				c.fail = func(what, _ string) error {
+					if strings.HasPrefix(what, "recycle") || strings.HasPrefix(what, "move") {
+						return one.why
+					}
+					return nil
+				}
+			})
+			if err := d.Remove(t.Context(), "open/Plan.txt", nil); !errors.Is(err, one.hears) && !errors.Is(err, one.why) {
+				t.Errorf("a file: %v, want %v", err, one.hears)
+			}
+			if err := d.Remove(t.Context(), "open/in", nil); err == nil {
+				t.Error("a folder: it is gone")
+			}
+			// From there nobody can move it back, and so it counts too.
+			if err := d.Rename(t.Context(), "open/Plan.txt", "shut/in/Plan.txt", true); err == nil {
+				t.Error("a move: it is gone")
+			}
+			expect(t, one.why.Error(), n.count(), one.count)
+			c.with(func() { c.fail = nil })
+			time.Sleep(20 * time.Minute)
+		}
+		finish(t, d)
+	})
+}
+
+// TestAFolderInThePlaceOfAFile has somebody put an empty folder where a program has seen a file a moment ago, and the other way round.
+func TestAFolderInThePlaceOfAFile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newCabinet()
+		c.folders["open/in"] = true
+		d, _ := bench(t, c, t.TempDir())
+		looks(t, d)
+		file, _ := d.Lookup(t.Context(), "open/Plan.txt")
+		folder, _ := d.Lookup(t.Context(), "open/in")
+		c.remove("open/Plan.txt")
+		c.with(func() { delete(c.folders, "open/in"); c.folders["open/Plan.txt"] = true })
+		c.save("open/in", "a file")
+		looks(t, d)
+		time.Sleep(time.Minute)
+		cannot(t, "a folder", d.Remove(t.Context(), "open/Plan.txt", &file), ErrBusy)
+		cannot(t, "a file", d.Remove(t.Context(), "open/in", &folder), ErrBusy)
+		expect(t, "requests", len(c.requests()), 0)
 		finish(t, d)
 	})
 }

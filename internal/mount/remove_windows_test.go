@@ -20,8 +20,8 @@ import (
 // loose is a brake that never stops anything.
 type loose struct{}
 
-func (loose) Take() error { return nil }
-func (loose) Give()       {}
+func (loose) Take(string) error { return nil }
+func (loose) Give()             {}
 
 // newCleaner is a desk whose folder is open for deleting too. heard returns what a person was told.
 func newCleaner(t *testing.T) (d *desk, heard func() []drive.Trouble) {
