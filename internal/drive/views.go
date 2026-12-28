@@ -773,7 +773,7 @@ func (f *File) apart(ctx context.Context, d *draft, keep bool) (*draft, error) {
 	f.mu.Unlock()
 	o.mu.Lock()
 	p := d.path
-	fits = fits && d.here && o.may(p) == nil && o.another(p, d.to, d.programs, []int{who}) != nil
+	fits = fits && o.counts(d) && o.may(p) == nil && o.another(p, d.to, d.programs, []int{who}) != nil
 	n := o.newDraft(p)
 	o.mu.Unlock()
 	if !fits {
@@ -814,6 +814,13 @@ func (f *File) apart(ctx context.Context, d *draft, keep bool) (*draft, error) {
 	o.mu.Unlock()
 	f.mu.Unlock()
 	return n, nil
+}
+
+// counts says whether anything comes of what a program writes to a draft that it has open. That is also so for one that gave way to a
+// newer version on the server, and not for one that is deleted, or was taken elsewhere when its folder was closed. mu is held.
+func (o *outbox) counts(d *draft) bool {
+	a := o.aways[d.path]
+	return !d.dead && (a == nil || a.d != d)
 }
 
 // reads reads a draft for as long as somebody wants it.

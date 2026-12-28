@@ -1486,6 +1486,165 @@ func TestPartsBelongToOnePlace(t *testing.T) {
 	}
 }
 
+// TestAnOldVersionAndALookInBetween has a program open what another one here has saved, to write a new version over it. It has read the
+// one before, and somebody else saved in between. Before the first write a listing shows that SharePoint has changed something about
+// the file, and what was sent from here gives way to that.
+func TestAnOldVersionAndALookInBetween(t *testing.T) {
+	for name, writes := range map[string]func(ctx context.Context, f *File, text string) error{
+		"cut off first": func(ctx context.Context, f *File, text string) error {
+			if err := f.Shared().Truncate(ctx, 0); err != nil {
+				return err
+			}
+			_, err := f.WriteAt(ctx, []byte(text), 0)
+			return err
+		},
+		"cut off last": func(ctx context.Context, f *File, text string) error {
+			if _, err := f.Shared().WriteAt(ctx, []byte(text), 0); err != nil {
+				return err
+			}
+			return f.Truncate(ctx, int64(len(text)))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, p := newCabinet(), "open/Plan.txt"
+				d, _ := bench(t, c, t.TempDir())
+				_ = readBy(t, d, p, 2)
+				time.Sleep(time.Hour)
+				c.save(p, "of a colleague")
+				time.Sleep(time.Hour)
+				all := readBy(t, d, p, 3) + ", and more"
+				if err := saves(t, d, p, all, 0, 3); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Minute)
+				if c.has(p) != all {
+					t.Fatalf("it has %q", c.has(p))
+				}
+				ctx := By(t.Context(), 2)
+				f, err := d.Create(ctx, p, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.with(func() { c.files[p].version++ })
+				time.Sleep(fresh + time.Second)
+				d.names(t, "open")
+				if err := errors.Join(writes(ctx, f, "mine"), f.Flush()); err != nil {
+					t.Error(err)
+				}
+				f.Done()
+				time.Sleep(time.Hour)
+				if c.has(p) != all || !c.got("mine") || len(c.names()) != 2 {
+					t.Errorf("there is %q, and the file has %q", c.names(), c.has(p))
+				}
+				finish(t, d)
+			})
+		})
+	}
+}
+
+// TestAnOldVersionOfWhatIsGone has a program write into a file that it has open and that is not in its place any more, or not to be
+// written to. It has read an older version, and that makes no copy out of what counts for nobody.
+func TestAnOldVersionOfWhatIsGone(t *testing.T) {
+	const p = "open/Plan.txt"
+	shut := func(t *testing.T, d *Drive, dir string) {
+		for _, all := range [][]string{nil, {"open"}} {
+			if err := d.Allow(all, dir, t.Logf); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, one := range map[string]struct {
+		// sent is whether what is in it went to the server before that.
+		sent bool
+		goes func(t *testing.T, d *Drive, dir string)
+		says error
+		has  string
+		// copies is whether what the program writes goes beside the file.
+		copies bool
+	}{
+		"deleted": {true, func(t *testing.T, d *Drive, _ string) {
+			time.Sleep(justNow)
+			if err := d.Remove(By(t.Context(), 3), p, nil); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Hour)
+		}, nil, "nothing", false},
+		"deleted for a new one": {true, func(t *testing.T, d *Drive, _ string) {
+			ctx := By(t.Context(), 3)
+			if err := errors.Join(saves(t, d, "open/x.tmp", "new", 0, 3), d.Remove(ctx, p, nil)); err != nil {
+				t.Fatal(err)
+			}
+		}, nil, "new", false},
+		"deleted for a new one long ago": {true, func(t *testing.T, d *Drive, _ string) {
+			ctx := By(t.Context(), 3)
+			if err := errors.Join(saves(t, d, "open/x.tmp", "new", 0, 3), d.Remove(ctx, p, nil), d.Rename(ctx, "open/x.tmp", p, true)); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Hour)
+		}, nil, "new", false},
+		// What was sent is on the server like any other file then.
+		"closed and open again":           {true, shut, nil, "of a colleague, and more", true},
+		"closed and open again, not sent": {false, shut, nil, "of a colleague, and more", true},
+		"taken elsewhere": {false, func(t *testing.T, d *Drive, dir string) {
+			err := d.Allow(nil, dir, t.Logf)
+			if _, wrong := d.Rescue(t.TempDir()); errors.Join(err, wrong, d.Allow([]string{"open"}, dir, t.Logf)) != nil {
+				t.Fatal(err, wrong)
+			}
+		}, ErrClosed, "of a colleague", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, dir := newCabinet(), t.TempDir()
+				d, _ := bench(t, c, dir)
+				_ = readBy(t, d, p, 2)
+				time.Sleep(time.Hour)
+				c.save(p, "of a colleague")
+				time.Sleep(time.Hour)
+				all := readBy(t, d, p, 3) + ", and more"
+				if !one.sent {
+					// From here on the server cannot be reached.
+					c.with(func() { c.fail = func(string, string) error { return ErrOffline } })
+				}
+				if err := saves(t, d, p, all, 0, 3); err != nil {
+					t.Fatal(err)
+				}
+				if one.sent {
+					time.Sleep(time.Minute)
+					d.names(t, "open")
+				}
+				ctx := By(t.Context(), 2)
+				f, err := d.Create(ctx, p, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// As every program asks how long it is.
+				_, _ = f.Now()
+				one.goes(t, d, dir)
+				c.with(func() { c.fail = nil })
+				if err := f.Shared().Truncate(ctx, 0); !errors.Is(err, one.says) {
+					t.Errorf("to cut it off: %v", err)
+				}
+				if _, err := f.WriteAt(ctx, []byte("mine"), 0); !errors.Is(err, one.says) {
+					t.Errorf("to write: %v", err)
+				}
+				_ = f.Flush()
+				if _, err := d.Lookup(t.Context(), "open/x.tmp"); err == nil {
+					if err := d.Rename(By(t.Context(), 3), "open/x.tmp", p, true); err != nil {
+						t.Error(err)
+					}
+				}
+				f.Done()
+				time.Sleep(time.Hour)
+				if c.has(p) != one.has || c.got("mine") != one.copies || !one.copies && len(c.names()) > 1 {
+					t.Errorf("there is %q, and the file has %q", c.names(), c.has(p))
+				}
+				finish(t, d)
+			})
+		})
+	}
+}
+
 // Somebody opens the copy beside the file and brings the two together there. The program that made the copy still has its own text on
 // the screen, and saves it once more. Nobody may be able to tell the two programs apart, and they can even be one.
 func TestSomebodyBringsTheTwoTogether(t *testing.T) {
