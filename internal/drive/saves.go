@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -150,7 +149,7 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 	}
 	o.mu.Unlock()
 	until := time.Now().Add(awaited)
-	err := o.copies(ctx, until, path.Base(p), asks(ctx))
+	err := o.copies(ctx, until, p, asks(ctx))
 	if err == nil {
 		_, err = o.recycle(ctx, until, p, v.have, v.tag)
 	}

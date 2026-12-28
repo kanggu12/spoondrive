@@ -435,7 +435,7 @@ func (o *outbox) removeFile(ctx context.Context, until time.Time, p string, have
 	if waits, err := o.waitsFor(ctx, until, p, have, tag); waits || err != nil {
 		return err
 	}
-	if err := o.copies(ctx, until, path.Base(p), asks(ctx)); err != nil {
+	if err := o.copies(ctx, until, p, asks(ctx)); err != nil {
 		return err
 	}
 	_, err := o.recycle(ctx, until, p, have, tag)
@@ -533,7 +533,12 @@ func (o *outbox) untouched(ctx context.Context, p string, now, was Entry) (bool,
 
 // copies sends new files that may be what a program has made of the one that it deletes now: it moves something to another library,
 // or packs it. If one of them could not be sent after all, the last one would be gone. Those that are still open do not count.
-func (o *outbox) copies(ctx context.Context, until time.Time, name string, program int) error {
+func (o *outbox) copies(ctx context.Context, until time.Time, p string, program int) error {
+	name := path.Base(p)
+	o.mu.Lock()
+	// from is whether the program has read what it deletes, and so may have made the new file of it.
+	from := program != 0 && o.own(p, []int{program}) != nil
+	o.mu.Unlock()
 	all := []*Drive{o.drive}
 	if o.drive.Others != nil {
 		all = o.drive.Others()
@@ -551,6 +556,8 @@ func (o *outbox) copies(ctx context.Context, until time.Time, name string, progr
 			closed, lately := d.ready, time.Since(d.touched) < aside
 			d.mu.Unlock()
 			_, by := d.programs[program]
+			// A large one takes longer than that to arrive. One that SharePoint does not take is not in the way for ever.
+			lately = lately || from && !d.refused
 			return closed && (strings.EqualFold(path.Base(d.path), name) || lately && (by || program == 0))
 		}); err != nil {
 			return err

@@ -213,7 +213,8 @@ and looks into the file if only its tag is new.
 
 **What comes before.** What was saved in the file goes to SharePoint first. So do new files of the same name, and new
 files that the same program closed within the last minute, in all libraries: it may have made them out of the one that it
-deletes. If one of them does not arrive within 20 seconds, nothing is deleted.
+deletes. If the program has read that one, they count for as long as they are on their way, as a large ZIP file is. If
+one of them does not arrive within 20 seconds, nothing is deleted.
 
 **No answer.** Such a request goes out once. If no answer comes back, the drive looks whether the file is still there, and
 says that it was deleted only if it is not. For a move, a note is on the disk before the request, with the number that
