@@ -828,6 +828,27 @@ func TestWrittenWhileItWaits(t *testing.T) {
 	}
 }
 
+// TestReplacedWhileItWaits has nobody find a file any more from the moment on in which another one takes its place.
+func TestReplacedWhileItWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := play(t, t.TempDir())
+		f, _ := p.opens(saver, "open/Plan.txt")
+		p.writes(another, "open/x.tmp", "the new plan")
+		p.removes(another, "open/Plan.txt")
+		p.overwrites(f, "written to the old one")
+		o := p.d.out.Load()
+		o.mu.Lock()
+		a := o.aways["open/Plan.txt"]
+		o.instead("open/Plan.txt", a, another)
+		a.d.mu.Lock()
+		expect(t, "whether it is over", a.d.dead, true)
+		a.d.mu.Unlock()
+		o.mu.Unlock()
+		shut(t, f)
+		finish(t, p.d)
+	})
+}
+
 // TestALogIsDeletedWhileItIsWritten has a script write its report and delete a log then, to which a program adds a line each second. The
 // report is a file of its own, and so the log goes.
 func TestALogIsDeletedWhileItIsWritten(t *testing.T) {
@@ -861,6 +882,8 @@ func TestALogIsDeletedWhileItIsWritten(t *testing.T) {
 func TestAFolderIsClosedWhileAFileWaits(t *testing.T) {
 	const text = "written to the old one"
 	for i := range 20 {
+		// In every other round, what waits for the file has not heard yet that the folder is closed.
+		unheard := i%2 == 0
 		synctest.Test(t, func(t *testing.T) {
 			dir, unsent := t.TempDir(), t.TempDir()
 			p := play(t, dir)
@@ -874,6 +897,15 @@ func TestAFolderIsClosedWhileAFileWaits(t *testing.T) {
 					t.Fatal(err)
 				}
 				p.d.AllowDeleting(folders)
+				if _, err := p.d.Rescue(unsent); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if unheard {
+				o := p.d.out.Load()
+				o.mu.Lock()
+				o.open = nil
+				o.mu.Unlock()
 				if _, err := p.d.Rescue(unsent); err != nil {
 					t.Fatal(err)
 				}
@@ -944,35 +976,43 @@ func TestWrittenWithoutATag(t *testing.T) {
 func TestAllHearThatAFileIsGone(t *testing.T) {
 	for _, stays := range []bool{false, true} {
 		t.Run(fmt.Sprint("it stays: ", stays), func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				p := play(t, t.TempDir())
-				name := "open/Report.txt"
-				if stays {
-					// The program never gives this its name.
-					name = "open/x.tmp"
-				}
-				p.writes(another, name, "a report")
-				p.removes(another, "open/Plan.txt")
-				o := p.d.out.Load()
-				var waiting atomic.Int32
-				for range 200 {
-					waiting.Add(1)
-					go func() {
-						o.mu.Lock()
-						defer o.mu.Unlock()
-						for until := time.Now().Add(5 * time.Minute); o.judged("open") && time.Now().Before(until); {
-							_ = o.pause(context.Background(), until, o.moved, nil)
-						}
-						waiting.Add(-1)
-					}()
-				}
-				time.Sleep(2 * time.Minute)
-				expect(t, "how many wait", int(waiting.Load()), 0)
-				time.Sleep(time.Hour)
-				finish(t, p.d)
-			})
+			// Who of them looks before that is a matter of luck.
+			for range 40 {
+				allHear(t, stays)
+			}
 		})
 	}
+}
+
+func allHear(t *testing.T, stays bool) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		p := play(t, t.TempDir())
+		name := "open/Report.txt"
+		if stays {
+			// The program never gives this its name.
+			name = "open/x.tmp"
+		}
+		p.writes(another, name, "a report")
+		p.removes(another, "open/Plan.txt")
+		o := p.d.out.Load()
+		var waiting atomic.Int32
+		for range 200 {
+			waiting.Add(1)
+			go func() {
+				o.mu.Lock()
+				defer o.mu.Unlock()
+				for until := time.Now().Add(5 * time.Minute); o.judged("open") && time.Now().Before(until); {
+					_ = o.pause(context.Background(), until, o.moved, nil)
+				}
+				waiting.Add(-1)
+			}()
+		}
+		time.Sleep(2 * time.Minute)
+		expect(t, "how many wait", int(waiting.Load()), 0)
+		time.Sleep(time.Hour)
+		finish(t, p.d)
+	})
 }
 
 // TestHowLongAFolderWaits deletes the files of a folder, and the folder right after that. It hears of the last one at once.
@@ -1080,6 +1120,9 @@ func TestABackupThatIsPutAway(t *testing.T) {
 		expect(t, "the server", p.c.names(), []string{"Plan.old"})
 		expect(t, "the file", p.c.has("open/Plan.old"), "edited")
 		expect(t, "here", p.d.names(t, "open"), []string{"Plan.old"})
+		p.c.with(func() {
+			expect(t, "the versions before that", p.c.files["open/Plan.old"].older, []string{"the old plan"})
+		})
 		finish(t, p.d)
 	})
 }
