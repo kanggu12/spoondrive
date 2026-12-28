@@ -309,44 +309,96 @@ func TestAnArchiveThatArrivesSlowly(t *testing.T) {
 	})
 }
 
-// TestAMoveThatTakesLong: the server takes long to move a large folder. After a minute this computer waits no longer for the answer, and it is done a
-// minute and a half after that.
-func TestAMoveThatTakesLong(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		p := &played{T: t, c: newCabinet()}
-		p.c.folders["open/in"] = true
-		p.c.save("open/in/a.txt", "a")
-		p.start(t.TempDir())
-		p.c.with(func() {
-			p.c.arrives = func(what, _ string) {
-				if what == "move folder" {
-					time.Sleep(time.Minute)
+// TestAnArchiveThatIsNotInTheWay is about new files on their way that are no reason to keep something: SharePoint does not take the one,
+// and the program has never read what it deletes now.
+func TestAnArchiveThatIsNotInTheWay(t *testing.T) {
+	for _, why := range []string{"refused", "not read"} {
+		t.Run(why, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := play(t, t.TempDir())
+				if why == "refused" {
+					f, _ := p.opens(saver, "open/Plan.txt")
+					f.Done()
 				}
-			}
-			p.c.delays = func(string, string) time.Duration { return 90 * time.Second }
+				p.c.with(func() {
+					p.c.arrives = func(what, _ string) {
+						if what == "put" && why == "not read" {
+							time.Sleep(10 * time.Minute)
+						}
+					}
+					p.c.fail = func(what, _ string) error {
+						if what == "put" && why == "refused" {
+							return ErrFull
+						}
+						return nil
+					}
+				})
+				p.writes(saver, "open/archive.zip", "all of them")
+				time.Sleep(2 * time.Minute)
+				if err := asksFor(t, p.d, saver, "open/Plan.txt"); err != nil {
+					t.Error(err)
+				}
+				expect(t, "the archive", p.c.has("open/archive.zip"), "nothing")
+				p.c.with(func() { p.c.fail, p.c.arrives = nil, nil })
+				time.Sleep(time.Hour)
+				finish(t, p.d)
+			})
 		})
-		began := time.Now()
-		err := p.d.Rename(p.by(another), "open/in", "open/out", true)
-		t.Logf("after %v: %v", time.Since(began), err)
-		p.c.with(func() { p.c.arrives, p.c.delays = nil, nil })
-		// SharePoint is still at it. Somebody saves something now.
-		time.Sleep(time.Until(began.Add(140 * time.Second)))
-		t.Logf("after %v the server has %q, and the drive shows %q", time.Since(began), p.c.names(), p.d.names(t, "open"))
-		if err := saves(t, p.d, "open/in/a.txt", "saved before the end", 0, saver); err != nil {
-			t.Logf("saving: %v", err)
-		}
-		p.c.with(func() { p.c.slow = 11 * time.Second })
-		time.Sleep(time.Until(began.Add(160 * time.Second)))
-		t.Logf("after %v the server has %q, and the drive shows %q", time.Since(began), p.c.names(), p.d.names(t, "open"))
-		if err := saves(t, p.d, "open/in/a.txt", "saved after that", 0, saver); err != nil {
-			t.Logf("saving: %v", err)
-		}
-		time.Sleep(time.Hour)
-		if all := p.c.names(); slices.Contains(all, "in/") {
-			t.Errorf("the old folder is there again: %q", all)
-		}
-		finish(t, p.d)
-	})
+	}
+}
+
+// TestAMoveThatTakesLong has the server take long to move something. After a minute this computer waits no longer for the answer, and it
+// is done some time after that. What is saved meanwhile goes where it is then.
+func TestAMoveThatTakesLong(t *testing.T) {
+	for _, one := range []struct {
+		what, from, to, file string
+		after                time.Duration
+	}{
+		{"move folder", "open/in", "open/out", "/a.txt", 270 * time.Second},
+		{"move", "open/in/a.txt", "open/in/b.txt", "", 90 * time.Second},
+	} {
+		t.Run(one.what, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := &played{T: t, c: newCabinet()}
+				p.c.folders["open/in"] = true
+				p.c.save("open/in/a.txt", "a")
+				p.start(t.TempDir())
+				p.c.with(func() {
+					p.c.arrives = func(what, _ string) {
+						if what == one.what {
+							time.Sleep(time.Minute)
+						}
+					}
+					p.c.delays = func(string, string) time.Duration { return one.after }
+				})
+				began := time.Now()
+				cannot(t, "without an answer", p.d.Rename(p.by(another), one.from, one.to, true), ErrBusy)
+				p.c.with(func() { p.c.arrives, p.c.delays = nil, nil })
+				// SharePoint is still at it. Somebody saves something shortly before it is done, and after that.
+				saved := false
+				for _, at := range []time.Duration{-10 * time.Second, 10 * time.Second} {
+					time.Sleep(time.Until(began.Add(time.Minute + one.after + at)))
+					// It may hear that this does not work now. If it does not, that is somewhere at the end.
+					err := saves(t, p.d, one.from+one.file, "saved around the end", 0, saver)
+					saved = saved || err == nil
+				}
+				time.Sleep(time.Hour)
+				if all := p.c.names(); slices.Contains(all, strings.TrimPrefix(one.from, "open/")+"/") {
+					t.Errorf("the old folder is there again: %q", all)
+				}
+				if saved && !p.c.some(func(data string) bool { return data == "saved around the end" }) {
+					t.Errorf("what was saved is not there: %q", p.c.names())
+				}
+				for _, one := range p.heard {
+					if strings.Contains(one.Stays, "did not move") {
+						t.Errorf("somebody heard that it stays: %+v", one)
+					}
+				}
+				expect(t, "how often it was moved", p.c.has(one.to+one.file) != "nothing", true)
+				finish(t, p.d)
+			})
+		})
+	}
 }
 
 // TestDeletedToSaveWithoutATag is a program that writes a new file, deletes the old one and gives the new one its name. The listing comes
@@ -563,6 +615,13 @@ func TestABackupThatStays(t *testing.T) {
 // TestAFolderOverUnsentFiles has somebody delete a folder while something that was saved in it here is not on the server yet, and a
 // program here moves another folder there.
 func TestAFolderOverUnsentFiles(t *testing.T) {
+	for _, isNew := range []bool{false, true} {
+		t.Run(fmt.Sprint("a new folder: ", isNew), func(t *testing.T) { overUnsentFiles(t, isNew) })
+	}
+}
+
+// overUnsentFiles has the folder that is moved there on the server, or only here.
+func overUnsentFiles(t *testing.T, isNew bool) {
 	synctest.Test(t, func(t *testing.T) {
 		c := newCabinet()
 		c.folders["open/in"], c.folders["open/out"] = true, true
@@ -574,7 +633,7 @@ func TestAFolderOverUnsentFiles(t *testing.T) {
 		time.Sleep(20 * time.Second)
 		c.with(func() {
 			c.fail = func(what, p string) error {
-				if what == "put" && strings.HasPrefix(p, "open/out/") {
+				if what == "put" && strings.HasPrefix(p, "open/out/") || p == "open/new" {
 					return ErrLocked
 				}
 				return nil
@@ -585,7 +644,15 @@ func TestAFolderOverUnsentFiles(t *testing.T) {
 		c.with(func() { delete(c.folders, "open/out") })
 		looks(t, d)
 		t.Logf("the folder: %q", d.names(t, "open"))
-		err := d.Rename(t.Context(), "open/in", "open/out", true)
+		from := "open/in"
+		if isNew {
+			from = "open/new"
+			if _, err := d.Mkdir(t.Context(), from); err != nil {
+				t.Fatal(err)
+			}
+			d.make(t, "open/new/a.txt", "a of new")
+		}
+		err := d.Rename(t.Context(), from, "open/out", true)
 		t.Logf("moving: %v; the folder: %q, in it %q", err, d.names(t, "open"), func() []string {
 			if err != nil {
 				return nil
@@ -598,7 +665,7 @@ func TestAFolderOverUnsentFiles(t *testing.T) {
 		if !c.some(func(data string) bool { return data == "only here" }) {
 			t.Error("what was saved here is gone")
 		}
-		if !c.some(func(data string) bool { return data == "a of in, saved here" }) {
+		if !c.some(func(data string) bool { return data == "a of in, saved here" }) || isNew && !c.some(func(data string) bool { return data == "a of new" }) {
 			t.Error("what was in the folder is gone")
 		}
 		finish(t, d)
@@ -668,4 +735,34 @@ func TestAnotherFileOfTheSameSize(t *testing.T) {
 		}
 		finish(t, p.d)
 	})
+}
+
+// TestWhatCameWhileAListingWasOnItsWay puts what went to the server from here into a listing that was asked for before that. What the
+// listing has itself counts if it is newer, or another file.
+func TestWhatCameWhileAListingWasOnItsWay(t *testing.T) {
+	tag := func(id string, turn int) string { return fmt.Sprintf("\"{%s},%d\"", id, turn) }
+	for _, one := range []struct {
+		name       string
+		has, later Entry
+		want       string
+	}{
+		{"not there yet", Entry{Name: "other"}, Entry{Name: "a", ETag: tag("A", 1)}, tag("A", 1)},
+		{"an older one", Entry{Name: "a", ETag: tag("A", 1)}, Entry{Name: "a", ETag: tag("A", 2)}, tag("A", 2)},
+		{"a newer one", Entry{Name: "a", ETag: tag("A", 3)}, Entry{Name: "a", ETag: tag("A", 2)}, tag("A", 3)},
+		{"another file", Entry{Name: "a", ETag: tag("B", 1)}, Entry{Name: "a", ETag: tag("A", 2)}, tag("B", 1)},
+		{"a folder", Entry{Name: "a", Folder: true}, Entry{Name: "a", ETag: tag("A", 2)}, ""},
+		{"no tag", Entry{Name: "a"}, Entry{Name: "a", ETag: tag("A", 2)}, tag("A", 2)},
+	} {
+		f := &folder{entries: []Entry{one.has}, byName: map[string]Entry{one.has.Name: one.has}, later: []Entry{one.later}}
+		f.amend()
+		expect(t, one.name, f.byName["a"].ETag, one.want)
+		n := 0
+		for _, e := range f.entries {
+			if e.Name == "a" {
+				n++
+				expect(t, one.name+", in the list", e.ETag, one.want)
+			}
+		}
+		expect(t, one.name+", how often", n, 1)
+	}
 }
