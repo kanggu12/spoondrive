@@ -153,6 +153,16 @@ func (c *cabinet) trouble(what, p string) error {
 	return nil
 }
 
+// meets lets something happen while a request is at the server, which takes as long as it likes.
+func (c *cabinet) meets(what, p string) {
+	c.mu.Lock()
+	arrives := c.arrives
+	c.mu.Unlock()
+	if arrives != nil {
+		arrives(what, p)
+	}
+}
+
 // with does something to it, or to what its functions use, while nobody else does.
 func (c *cabinet) with(do func()) {
 	c.mu.Lock()
@@ -245,9 +255,7 @@ func (c *cabinet) Put(_ context.Context, p string, content io.ReaderAt, size int
 	if err := c.trouble("put", p); err != nil {
 		return "", err
 	}
-	if c.arrives != nil {
-		c.arrives("put", p)
-	}
+	c.meets("put", p)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	f := c.files[p]

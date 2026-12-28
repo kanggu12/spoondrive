@@ -130,11 +130,12 @@ func (c *cabinet) does(what, p string, folders []string, do func() error) error 
 	if err := c.trouble(what, p); err != nil {
 		return err
 	}
-	if c.arrives != nil {
-		c.arrives(what, p)
-	}
-	if c.delays != nil {
-		if by := c.delays(what, p); by > 0 {
+	c.meets(what, p)
+	c.mu.Lock()
+	delays := c.delays
+	c.mu.Unlock()
+	if delays != nil {
+		if by := delays(what, p); by > 0 {
 			time.AfterFunc(by, func() { c.with(func() { _ = do() }) })
 			return ErrUnsure
 		}
