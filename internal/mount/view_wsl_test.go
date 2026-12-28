@@ -175,25 +175,30 @@ func TestNoHelper(t *testing.T) {
 	if time.Until(l.windows.later) < notNow/2 {
 		t.Errorf("after one that did not start, the next try is in %s", time.Until(l.windows.later))
 	}
-	l.windows.later = time.Time{}
-	l.windows.listed = time.Now()
 	l.mu.Unlock()
-	for until := time.Now().Add(25 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
-		done := false
-		w.set(func() { done = w.closed > 0 })
-		if done {
-			break
+	// Windows can be busy once, and another helper starts soon. When that one does not answer either, there is something wrong.
+	for i, most := range []time.Duration{soon, notNow} {
+		l.mu.Lock()
+		l.windows.later, l.windows.listed = time.Time{}, time.Now()
+		l.mu.Unlock()
+		for until := time.Now().Add(25 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+			done := false
+			w.set(func() { done = w.closed > i })
+			if done {
+				break
+			}
 		}
-	}
-	w.set(func() {
-		if w.starts != 2 || w.closed != 1 {
-			t.Errorf("the helper was started %d times, and has ended %d times", w.starts, w.closed)
+		w.set(func() {
+			if w.starts != i+2 || w.closed != i+1 {
+				t.Errorf("the helper was started %d times, and has ended %d times", w.starts, w.closed)
+			}
+		})
+		time.Sleep(100 * time.Millisecond)
+		l.mu.Lock()
+		if next := time.Until(l.windows.later); next > most || next < most/2 || l.windows.helper != nil {
+			t.Errorf("the next try is in %s, and not in %s", next, most)
 		}
-	})
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if time.Until(l.windows.later) < notNow/2 || l.windows.helper != nil {
-		t.Errorf("the next try is in %s", time.Until(l.windows.later))
+		l.mu.Unlock()
 	}
 }
 

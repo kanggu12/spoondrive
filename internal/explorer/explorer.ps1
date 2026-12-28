@@ -2,8 +2,9 @@
 # there. It reads one line after the other: "windows" asks for the folders that Explorer shows, and "again" and a path names one of them.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-trap { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
 $plain = New-Object Text.UTF8Encoding $false
+$wrong = New-Object IO.StreamWriter([Console]::OpenStandardError(), $plain)
+trap { $wrong.WriteLine($_.Exception.Message); $wrong.Flush(); exit 1 }
 $in = New-Object IO.StreamReader([Console]::OpenStandardInput(), $plain)
 $out = New-Object IO.StreamWriter([Console]::OpenStandardOutput(), $plain)
 $out.AutoFlush = $true

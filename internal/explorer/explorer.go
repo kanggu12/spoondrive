@@ -18,7 +18,17 @@ import (
 )
 
 // starting is how long a busy Windows may take to start the helper, and answering how long that one may take for an answer.
-const starting, answering = 40 * time.Second, 10 * time.Second
+const starting = 40 * time.Second
+
+var answering = 10 * time.Second
+
+// moment is how long the last words of a helper may take that has ended.
+const moment = 200 * time.Millisecond
+
+var (
+	errSilent = errors.New("Windows does not answer")
+	errEnded  = errors.New("the helper on Windows has ended")
+)
 
 //go:embed explorer.ps1
 var script string
@@ -30,6 +40,36 @@ type Explorer struct {
 	lines chan string
 	// mu is held from a question to its answer.
 	mu sync.Mutex
+	// lost is why it is of no use any more. An answer that comes too late would be taken for the one to the next question.
+	lost error
+}
+
+// complaint is what the helper writes when it fails. It can write for as long as it runs, and only the start of that is kept.
+type complaint struct {
+	mu  sync.Mutex
+	all []byte
+}
+
+func (c *complaint) Write(b []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.all = append(c.all, b[:min(len(b), 4096-len(c.all))]...)
+	return len(b), nil
+}
+
+// with adds the first line of it to an error.
+func (c *complaint) with(err error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	line, _, _ := strings.Cut(strings.TrimSpace(strings.ToValidUTF8(string(c.all), "?")), "\n")
+	switch {
+	case line == "":
+		return err
+	case strings.HasPrefix(line, "#<"):
+		// PowerShell itself did not get far enough for words of ours.
+		return fmt.Errorf("%w: PowerShell does not run the helper", err)
+	}
+	return fmt.Errorf("%w: %s", err, strings.TrimSpace(line))
 }
 
 // is starts the helper. Tests have another one.
@@ -47,8 +87,8 @@ func Start() (*Explorer, error) {
 	if err != nil {
 		return nil, err
 	}
-	var said strings.Builder
-	c.Stderr = &said
+	said := new(complaint)
+	c.Stderr = said
 	c.WaitDelay = 2 * time.Second
 	if err := c.Start(); err != nil {
 		return nil, err
@@ -68,8 +108,10 @@ func Start() (*Explorer, error) {
 		err = fmt.Errorf("it said %q", line)
 	}
 	if err != nil {
+		// What it says on its way out can come a moment after its end.
+		time.Sleep(moment)
 		e.Close()
-		return nil, err
+		return nil, said.with(err)
 	}
 	return e, nil
 }
@@ -81,11 +123,11 @@ func (e *Explorer) next(most time.Duration) (string, error) {
 	select {
 	case line, more := <-e.lines:
 		if !more {
-			return "", io.ErrUnexpectedEOF
+			return "", errEnded
 		}
 		return line, nil
 	case <-late.C:
-		return "", errors.New("Windows does not answer")
+		return "", errSilent
 	}
 }
 
@@ -93,10 +135,15 @@ func (e *Explorer) next(most time.Duration) (string, error) {
 func (e *Explorer) ask(line string) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if _, err := io.WriteString(e.in, line+"\n"); err != nil {
-		return "", err
+	if e.lost == nil {
+		_, e.lost = io.WriteString(e.in, line+"\n")
 	}
-	return e.next(answering)
+	if e.lost != nil {
+		return "", e.lost
+	}
+	answer, err := e.next(answering)
+	e.lost = err
+	return answer, err
 }
 
 // Windows returns the folders that Explorer shows and that have no letter, as it writes them.

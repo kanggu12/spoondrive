@@ -16,8 +16,9 @@ import (
 const (
 	// around is how long after Explorer has listed a folder the helper runs at least. To start it takes Windows a second.
 	around = 2 * time.Minute
-	// notNow is how long nobody tries again after the helper did not start.
-	notNow = 10 * time.Minute
+	// soon is how long nobody starts another helper after one that did not answer, and notNow after one that did not start, or when the
+	// one before did not answer either.
+	soon, notNow = 20 * time.Second, 10 * time.Minute
 	// settled is how long after a program here has done something Explorer is told. Most do more than one thing.
 	settled = 300 * time.Millisecond
 )
@@ -31,6 +32,9 @@ type windowsSide struct {
 	listed time.Time
 	never  bool
 	later  time.Time
+	// lost is when a helper did not answer last, and why is what the log says of that or of one that did not start.
+	lost time.Time
+	why  string
 	// starts is whether the helper is on its way. When it is there, root is what Windows calls the folder of the drive.
 	starts bool
 	helper talker
@@ -100,7 +104,12 @@ func (t *tree) inExplorer() map[string][]string {
 		helper.Close()
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		w.helper, w.later = nil, time.Now().Add(notNow)
+		pause := soon
+		if time.Since(w.lost) < notNow {
+			pause = notNow
+		}
+		w.helper, w.lost, w.later = nil, time.Now(), time.Now().Add(pause)
+		t.without(err)
 		return nil
 	}
 	shown := map[string][]string{}
@@ -110,6 +119,14 @@ func (t *tree) inExplorer() map[string][]string {
 		}
 	}
 	return shown
+}
+
+// without has the log say why Explorer hears nothing for now, and the same thing once. mu is held.
+func (t *tree) without(err error) {
+	if w := &t.lookers.windows; w.why != err.Error() {
+		w.why = err.Error()
+		t.trouble("Explorer does not hear of what changes", "", err)
+	}
 }
 
 // startHelper starts the helper, and has the one who goes round ask it.
@@ -123,6 +140,7 @@ func (t *tree) startHelper() {
 	switch {
 	case err != nil:
 		w.later = time.Now().Add(notNow)
+		t.without(err)
 		return
 	case w.never:
 		// The drive has ended in the meantime.
