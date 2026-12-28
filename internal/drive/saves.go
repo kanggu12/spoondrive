@@ -100,9 +100,8 @@ func (o *outbox) waitsFor(ctx context.Context, until time.Time, p string, have E
 	}
 	next.pledged = true
 	d := o.putAside(have.draft, p, have, asks(ctx))
-	// There is no other name under which anybody finds it.
+	// There is no other name under which anybody finds it. Whoever has it open can write to it, and that counts if the file stays.
 	o.take(d)
-	o.bury(d)
 	a := o.aways[p]
 	a.verdict = v
 	go o.judge(context.WithoutCancel(ctx), p, a)
@@ -114,6 +113,11 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 	v := a.verdict
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	defer func() {
+		if !a.d.here {
+			o.bury(a.d)
+		}
+	}()
 	for until := a.at.Add(aside); ; {
 		if o.aways[p] != a {
 			// Its place is taken, and what was there is the version before that.
@@ -162,6 +166,11 @@ func (o *outbox) unhide(p string, a *absent, why error) {
 	delete(o.aways, p)
 	if why == nil {
 		return
+	}
+	if a.verdict != nil && o.at(p) == nil && (a.d.users > 0 || !a.d.rested()) {
+		// A program goes on with it, or has written to it meanwhile. It goes where it went before.
+		a.d.was = nil
+		o.put(a.d)
 	}
 	if v := a.verdict; v != nil && len(v.files) > 0 {
 		number := o.drive.Number(p, v.have)

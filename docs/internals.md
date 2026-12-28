@@ -221,6 +221,9 @@ the file or folder has on SharePoint. The drive looks for that number in both pl
 restart. Meanwhile, what programs save there waits on this computer. The note serves only for looking: no move goes out
 because of it.
 
+**Programs that have it open.** What a program writes to a file that was deleted goes nowhere, as on any disk. If the file
+stays after all, because somebody has it open for example, what was written to it meanwhile counts.
+
 **A save that deletes.** Many programs delete the old file and give its name to a new one, or make a backup first. If the
 new file is there already, the old one waits until the new one has its name, and that is its next version. If the program
 writes the new one after that, within a minute, the drive takes the old file out of the recycle bin again, and saves the

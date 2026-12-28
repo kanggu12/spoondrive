@@ -287,12 +287,12 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 		return f.draft, nil
 	}
 	switch {
-	case o.at(f.here().path) == nil && a == nil:
-		o.put(d)
 	case f.gone.Load() || a != nil:
-		// A program here has put another file in its place, and this one is only there for whoever has it open.
+		// A program here has deleted it or put another file in its place, and this one is only there for whoever has it open.
 		d.to, d.dead = nil, true
 		d.erase()
+	case o.at(f.here().path) == nil:
+		o.put(d)
 	default:
 		// Somebody else changed it after it was opened here, and another program here goes on from that. Nothing will ever come
 		// back to this version, so the number stays.
