@@ -8,6 +8,7 @@
 #
 #   SPOONDRIVE_VERSION=0.6.1            the release, without a v; latest by default
 #   SPOONDRIVE_FOLDER=/srv/spoondrive   the folder on this machine in which SharePoint appears
+#   SPOONDRIVE_OWNER=1000:1000          who may save in it, by number, once a folder is open for that; root by default
 #
 # docs/containers.md has the rest.
 
@@ -24,9 +25,13 @@ services:
     cap_add: [SYS_ADMIN, DAC_OVERRIDE]
     security_opt: ["apparmor=unconfined", "no-new-privileges:true"]
     read_only: true
-    # With these two lines nobody has to type anything: the sign-in is in the file cookie of the folder
-    # sign-in beside this file, and the libraries are those at the end. This makes the file on a
-    # computer with spoondrive and a browser: spoondrive login --print > cookie
+    # Everything is for reading only until this opens a folder:
+    # docker compose exec spoondrive spoondrive write on Finance/Documents/Plans
+    command: [run, --others, --owner, "${SPOONDRIVE_OWNER:-0}"]
+    # With this command in the place of the one above, and the first line below volumes, nobody has to
+    # type anything: the sign-in is in the file cookie of the folder sign-in beside this file, and the
+    # libraries are those at the end. This makes the file on a computer with spoondrive and a browser:
+    # spoondrive login --print > cookie
     # command: [run, --others, --server, contoso.sharepoint.com, --sign-in, /sign-in/cookie, finance/documents]
     # So that the commands say where the libraries are on this machine, and not in the container.
     environment:
@@ -42,5 +47,5 @@ services:
       driver: local
 
 volumes:
-  # The settings, the sign-in and the copies of what was read.
+  # The settings, the sign-in, the copies of what was read, and what was saved until SharePoint has it.
   data:

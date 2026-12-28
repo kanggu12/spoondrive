@@ -49,3 +49,8 @@ that is cut ends with a sum of all of it, so that no two are the same. */}}
 {{- end -}}
 {{- $all | quote -}}
 {{- end -}}
+
+{{/* The number of who may save, or nothing. Helm reads numbers as floating-point ones, and writes large ones as 1e+09. */}}
+{{- define "spoondrive.owner" -}}
+{{- if kindIs "string" .Values.owner }}{{ .Values.owner }}{{ else }}{{ int64 .Values.owner }}{{ end -}}
+{{- end -}}

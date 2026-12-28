@@ -46,6 +46,18 @@ one() {
       refused "cache" $least --set cache=10
       # shellcheck disable=SC2086
       refused "cache" $least --set cache=0G
+      # shellcheck disable=SC2086
+      refused "owner" $least --set owner=minji
+      # shellcheck disable=SC2086
+      refused "write" $least --set write=/
+      # shellcheck disable=SC2086
+      refused "write needs the library" $least --set write=finance/documents/plans
+      # A number is one, however large, and 0 is root and not nothing.
+      for owner in 0 1000650000; do
+        printf "owner: %s\nwrite: finance/documents/plans\nlibraries: [finance/documents]\n" "$owner" >/tmp/owner.yaml
+        # shellcheck disable=SC2086
+        helm template spoondrive "$chart" $least --values /tmp/owner.yaml | grep -q -- "- \"--owner=$owner\"" || { echo "the owner $owner is lost" >&2; exit 1; }
+      done
       # As a part of another chart, with a condition on it.
       # shellcheck disable=SC2086
       helm template spoondrive "$chart" $least --set enabled=true >/dev/null

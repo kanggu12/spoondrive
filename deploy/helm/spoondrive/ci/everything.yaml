@@ -4,6 +4,8 @@ cookie:
 libraries:
   - People & Culture/Documents
   - https://contoso.sharepoint.com/sites/design/Assets
+write: People & Culture/Documents/Plans
+owner: "1000:100"
 claims: [apps, reports]
 cache: 20G
 folder: /mnt/shared

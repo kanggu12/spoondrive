@@ -12,6 +12,8 @@ spec:
   # Kubernetes asks for a number, and nothing is measured by it.
   capacity:
     storage: 1Ti
+  # Kubernetes holds no pod to this for a folder of the node, and does not let a claim change it later. The drive itself says
+  # what can be changed.
   accessModes: [ReadOnlyMany]
   persistentVolumeReclaimPolicy: Retain
   storageClassName: ""

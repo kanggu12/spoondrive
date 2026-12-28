@@ -3,12 +3,13 @@
 - [Docker](#docker)
 - [Compose](#compose)
 - [Signing in without typing](#signing-in-without-typing)
+- [Saving files](#saving-files)
 - [Other containers](#other-containers)
 - [Health and logs](#health-and-logs)
 - [Kubernetes](#kubernetes)
 
 One container runs the drive for a whole machine. The libraries appear in a folder of the host, where every user and
-every other container can read them. In Kubernetes, one pod on each node does the same, and other pods get the libraries
+every other container can read them, and save in the folders that you [open for that](#saving-files). In Kubernetes, one pod on each node does the same, and other pods get the libraries
 as a volume.
 
 <p align="center">
@@ -50,7 +51,7 @@ All other [commands](commands.md) work the same way after `docker exec spoondriv
 | `--device /dev/fuse`, `--cap-add SYS_ADMIN` | to mount the folder |
 | `--cap-add DAC_OVERRIDE` | to use a folder of the host that does not belong to root |
 | `--security-opt apparmor=unconfined` | on Debian and Ubuntu, AppArmor otherwise forbids containers to mount |
-| `-v spoondrive:/data` | keeps the settings, the sign-in and the copies |
+| `-v spoondrive:/data` | keeps the settings, the sign-in, the copies, and what was saved until SharePoint has it |
 | `-v /srv/spoondrive:/mnt:rshared` | the folder of the host. With `rshared`, the host sees what the container mounts |
 | `-e SPOONDRIVE_ON_HOST=…` | so that the commands print the paths of the host. The files are there without it as well |
 
@@ -91,12 +92,13 @@ The last line signs in and lets you choose libraries.
 |:---|:---|
 | `SPOONDRIVE_VERSION` | the release, without a `v`. The default is `latest` |
 | `SPOONDRIVE_FOLDER` | the folder of the host in which `SharePoint` appears. The default is `/srv/spoondrive` |
+| `SPOONDRIVE_OWNER` | who can [save files](#saving-files), as `1000` or `1000:1000`. The default is root |
 
 | Command | What it does |
 |:---|:---|
 | `docker compose pull && docker compose up -d` | update |
 | `docker compose down` | stop the drive and take the libraries off the host. The sign-in stays |
-| `docker compose down --volumes` | the same, and delete the sign-in and the copies |
+| `docker compose down --volumes` | the same, and delete the sign-in, the copies, and all files that are not on SharePoint. [Look for them first](#files-that-are-not-on-sharepoint) |
 
 ## Signing in without typing
 
@@ -119,10 +121,43 @@ spoondrive login --print > cookie
 Without spoondrive on that computer, [one of the scripts](install.md#a-server-without-a-screen) with `--print` writes
 the same file. [`spoondrive run`](commands.md#spoondrive-run) lists all options.
 
-With Compose, remove the `#` from the two lines in `compose.yaml` that are meant for this, enter your server and
-libraries, and put the file at `sign-in/cookie` next to `compose.yaml`.
+With Compose, use the second `command` in `compose.yaml` in place of the first, remove the `#` from the line for
+`/sign-in`, enter your server and libraries, and put the file at `sign-in/cookie` next to `compose.yaml`.
 
 When the sign-in expires, replace the file. The drive uses the new one within seconds.
+
+## Saving files
+
+Everything is for reading only until you [open a folder](commands.md#spoondrive-write):
+
+```sh
+docker exec spoondrive spoondrive write on Finance/Documents/Plans
+```
+
+All users of the host can read the libraries, but only one can save, because everything goes to SharePoint in the name of
+the account that signed in. That is root, unless you name somebody else by number at the start: `id -u` prints yours.
+
+```sh
+docker run -d --name spoondrive … ghcr.io/kanggu12/spoondrive run --others --owner 1000
+```
+
+With Compose, put `SPOONDRIVE_OWNER=1000` into `.env`. If the command names the libraries, it also names the folder:
+
+```sh
+run --others --owner 1000 --server contoso.sharepoint.com --sign-in /etc/spoondrive/cookie \
+  --write Finance/Documents/Plans finance/documents
+```
+
+What was saved waits in the volume `/data` until SharePoint has it, also while the container is replaced by a newer one.
+
+### Files that are not on SharePoint
+
+Before you delete the volume, look for files that are nowhere else. They can be in two places:
+
+| Files | How to get them |
+|:---|:---|
+| that still wait | `docker exec spoondrive spoondrive send` sends them, and names what does not get through |
+| whose folder was closed before they went out | `docker cp spoondrive:/data/spoondrive/unsent .` copies them here. "Could not find the file" means that there are none |
 
 ## Other containers
 
@@ -147,7 +182,8 @@ services:
 
 ## Health and logs
 
-Docker reports the container as healthy when the drive is signed in and all of its libraries are there.
+Docker reports the container as healthy when the drive is signed in, all of its libraries are there, and the folder that
+`--write` names is open.
 
 | Command | What it shows |
 |:---|:---|
@@ -222,6 +258,22 @@ Keep both `readOnly` and `mountPropagation`:
   the drive would not start again until that file is removed.
 
 [The README of the chart](../deploy/helm/spoondrive/README.md) lists every value.
+
+### Pods that save files
+
+Name one folder, and the user that the pods run as:
+
+```yaml
+write: finance/documents/plans
+owner: 1000
+```
+
+In the pod, leave out both `readOnly`, keep `mountPropagation`, and set `securityContext.runAsUser` to the same number.
+Use another user than root: while the drive is down, only root could write into the empty folder on the node.
+
+What a pod saved waits in the folder `state` on its node until SharePoint has it. Every node has a drive of its own, so a
+file that was saved on one node shows up on the others within 30 seconds. If two nodes save the same file at the same
+time, [both versions stay](commands.md#spoondrive-write).
 
 ### When the sign-in expires
 

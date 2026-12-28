@@ -4,6 +4,9 @@
 {{- if not (or .Values.cookie.existingSecret .Values.cookie.value) -}}
 {{- fail "cookie.existingSecret is needed: a Secret with the sign-in. The README of the chart says how to make it" -}}
 {{- end -}}
+{{- if and .Values.write (not .Values.libraries) -}}
+{{- fail "write needs the library of the folder in libraries" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -62,6 +65,12 @@ spec:
             - {{ printf "--server=%s" .Values.server | quote }}
             - --sign-in=/run/secrets/spoondrive/cookie
             - {{ printf "--cache=%s" .Values.cache | quote }}
+            {{- with .Values.write }}
+            - {{ printf "--write=%s" . | quote }}
+            {{- end }}
+            {{- with include "spoondrive.owner" . }}
+            - {{ printf "--owner=%s" . | quote }}
+            {{- end }}
             {{- if not .Values.libraries }}
             - --none
             {{- end }}

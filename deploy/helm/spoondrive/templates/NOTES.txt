@@ -16,6 +16,9 @@ spoondrive {{ .Values.image.tag | default .Chart.AppVersion }} is installed as {
 {{- end }}
 
 2. Pods read them in the folder SharePoint of this volume:
+{{- if .Values.write }}
+   (A pod that saves in {{ .Values.write }} leaves out readOnly{{ with include "spoondrive.owner" . }}, and runs as the user {{ . }}{{ end }}.)
+{{- end }}
 
      volumes:
        - name: sharepoint

@@ -30,6 +30,15 @@
         "pattern": "[^ /]"
       }
     },
+    "write": {
+      "type": "string",
+      "pattern": "^$|[^ /]"
+    },
+    "owner": {
+      "type": ["string", "integer"],
+      "pattern": "^([0-9]+(:[0-9]+)?)?$",
+      "minimum": 0
+    },
     "folder": {
       "type": "string",
       "pattern": "^/[^:]+[^/:]$"

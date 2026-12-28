@@ -20,11 +20,20 @@ libraries: []
 #  - finance/documents
 #  - https://contoso.sharepoint.com/sites/design/Assets
 
+# A folder of these libraries in which pods may save, by its whole path or its address, such as
+# finance/documents/plans. When it is empty, everything is for reading only.
+write: ""
+
+# Who may save there: the user that the pods run as, by its number, such as 1000 or 1000:100. When it
+# is empty, only root may.
+owner: ""
+
 # The folder on every node in which the folder SharePoint appears. Some systems for nodes let nothing
 # be written outside of /var. Each release needs a folder and a state of its own.
 folder: /var/lib/spoondrive/mnt
 
-# The folder on every node for the renewed sign-in and for the copies of what was read.
+# The folder on every node for the renewed sign-in, for the copies of what was read, and for what pods
+# saved until SharePoint has it.
 state: /var/lib/spoondrive/state
 
 # How much of a node's disk the copies may take.
