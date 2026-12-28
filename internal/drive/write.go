@@ -600,9 +600,10 @@ func (f *File) WriteAt(ctx context.Context, buf []byte, off int64) (n int, err e
 	if err != nil {
 		return 0, err
 	}
-	f.changes()
+	who := f.changes()
 	err = d.change(ctx, func() (err error) {
 		n, err = d.data.WriteAt(buf, off)
+		d.has(who, false)
 		d.mu.Lock()
 		d.size = max(d.size, off+int64(n))
 		d.mu.Unlock()
@@ -617,7 +618,7 @@ func (f *File) Truncate(ctx context.Context, size int64) error {
 	if err != nil {
 		return err
 	}
-	f.changes()
+	who := f.changes()
 	return d.change(ctx, func() error {
 		if err := d.data.Truncate(size); err != nil {
 			return err
@@ -628,12 +629,24 @@ func (f *File) Truncate(ctx context.Context, size int64) error {
 			d.broken = nil
 		}
 		d.mu.Unlock()
+		d.has(who, size == 0)
 		return nil
 	})
 }
 
-// changes notes that a program writes through this file, and not only reads.
-func (f *File) changes() {
+// has notes that something of a program is in the file now, and nothing of others if that program has cut it off at the start. Another
+// one can do that between two writes, and so each write says it. io is held, so that this is in the order of what is in the file.
+func (d *draft) has(program int, alone bool) {
+	d.out.mu.Lock()
+	defer d.out.mu.Unlock()
+	if alone {
+		d.empties(program)
+	}
+	d.by(program, true)
+}
+
+// changes notes that a program writes through this file, and not only reads. It returns which one.
+func (f *File) changes() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if d := f.draft; !f.wrote && d != nil {
@@ -646,6 +659,7 @@ func (f *File) changes() {
 		d.out.mu.Unlock()
 	}
 	f.wrote = true
+	return f.who
 }
 
 // Sync is called when a program wants to be sure that a file is saved, whoever wrote it.

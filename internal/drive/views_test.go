@@ -1798,3 +1798,182 @@ func TestABackupThatSomebodyElseSavesAsItMoves(t *testing.T) {
 		})
 	}
 }
+
+// TestATemporaryFileThatWasThere has a program save by way of a temporary file, and another program has left one with that name when it
+// could not save. The two have read different versions of the file, and the new one goes by what its own program has read.
+func TestATemporaryFileThatWasThere(t *testing.T) {
+	for how := range ways {
+		for _, knows := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%d, it has read the last version %v", how, knows), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					const p = "open/Plan.txt"
+					c := newCabinet()
+					d, _ := bench(t, c, t.TempDir())
+					older, newer := 1, 4
+					_ = readBy(t, d, p, older)
+					time.Sleep(time.Minute)
+					c.save(p, "theirs")
+					time.Sleep(time.Hour)
+					_ = readBy(t, d, p, newer)
+					saver, other := older, newer
+					if knows {
+						saver, other = newer, older
+					}
+					// There is no such file, and so the temporary one stays.
+					if err := saves(t, d, "open/Missing.txt", "left", 5, other); !errors.Is(err, ErrNotFound) {
+						t.Fatal(err)
+					}
+					time.Sleep(time.Hour)
+					if err := saves(t, d, p, "mine", how, saver); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(time.Minute)
+					if got, copies := c.has(p), strings.Contains(fmt.Sprint(c.names()), "conflict"); knows && (got != "mine" || copies) || !knows && (got != "theirs" || !copies) {
+						t.Errorf("it has %q, and there is %q", got, c.names())
+					}
+					finish(t, d)
+				})
+			})
+		}
+	}
+}
+
+// TestATemporaryFileOfTwo has a program write over the temporary file of another one from the start, and cut off the rest after that. Until
+// then something of both is in it, and it goes by the older of the versions that they have read.
+func TestATemporaryFileOfTwo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const p, temp = "open/Plan.txt", "open/x.tmp"
+		c := newCabinet()
+		d, _ := bench(t, c, t.TempDir())
+		older, newer := By(t.Context(), 1), By(t.Context(), 4)
+		_ = readBy(t, d, p, 1)
+		time.Sleep(time.Minute)
+		c.save(p, "theirs")
+		time.Sleep(time.Hour)
+		_ = readBy(t, d, p, 4)
+		for _, ctx := range []context.Context{newer, older} {
+			f, err := d.Create(ctx, temp, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.WriteAt(ctx, []byte("mine"), 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(f.Truncate(ctx, 4), f.Flush()); err != nil {
+				t.Fatal(err)
+			}
+			f.Done()
+			time.Sleep(time.Minute)
+		}
+		if err := d.Rename(older, temp, p, true); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		if got := c.has(p); got != "theirs" || len(c.names()) != 2 {
+			t.Errorf("it has %q, and there is %q", got, c.names())
+		}
+		finish(t, d)
+	})
+}
+
+// TestATemporaryFileCutByAnother has a program in the middle of a temporary file when another one cuts that off at the start and leaves
+// it. The first one goes on, and what it saves is still its own.
+func TestATemporaryFileCutByAnother(t *testing.T) {
+	for _, cuts := range []int{0, 1, 3} {
+		t.Run(fmt.Sprint(cuts), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const p, temp = "open/Plan.txt", "open/x.tmp"
+				c := newCabinet()
+				d, _ := bench(t, c, t.TempDir())
+				_ = readBy(t, d, p, 1)
+				time.Sleep(time.Hour)
+				c.save(p, "theirs")
+				time.Sleep(time.Hour)
+				_ = readBy(t, d, p, 2)
+				saver, other := By(t.Context(), 1), By(t.Context(), cuts)
+				f, err := d.Create(saver, temp, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.WriteAt(saver, []byte("part"), 0); err != nil {
+					t.Fatal(err)
+				}
+				g, err := d.Create(other, temp, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := g.Truncate(other, 0); err != nil {
+					t.Fatal(err)
+				}
+				goes, by := f, saver
+				if cuts == 0 {
+					// Nobody knows who that is. It can be the first one, by another way.
+					goes, by = g, other
+				}
+				if _, err := goes.WriteAt(by, []byte("mine"), 0); err != nil {
+					t.Fatal(err)
+				}
+				if err := errors.Join(g.Flush(), f.Flush()); err != nil {
+					t.Fatal(err)
+				}
+				g.Done()
+				f.Done()
+				// Windows does not say who gives a file another name.
+				if err := d.Rename(t.Context(), temp, p, true); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Minute)
+				if got := c.has(p); got != "theirs" || len(c.names()) != 2 {
+					t.Errorf("it has %q, and there is %q", got, c.names())
+				}
+				finish(t, d)
+			})
+		})
+	}
+}
+
+// TestATemporaryFileOverADraft has a program that has read an old version write over the temporary file of another one, which has saved
+// the file itself just now. That may be on no server yet, and so nothing may take its place without a copy.
+func TestATemporaryFileOverADraft(t *testing.T) {
+	for _, sent := range []bool{false, true} {
+		t.Run(fmt.Sprint("on the server ", sent), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const p, temp = "open/Plan.txt", "open/x.tmp"
+				c := newCabinet()
+				d, _ := bench(t, c, t.TempDir())
+				_ = readBy(t, d, p, 1)
+				time.Sleep(time.Hour)
+				c.save(p, "theirs")
+				time.Sleep(time.Hour)
+				_ = readBy(t, d, p, 2)
+				if err := errors.Join(saves(t, d, temp, "what is left", 0, 2), saves(t, d, p, "theirs, and more", 0, 2)); err != nil {
+					t.Fatal(err)
+				}
+				if sent {
+					time.Sleep(time.Minute)
+				}
+				saver := By(t.Context(), 1)
+				f, err := d.Create(saver, temp, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.WriteAt(saver, []byte("mine"), 0); err != nil {
+					t.Fatal(err)
+				}
+				// It cuts off the rest only at the end, and until then something of both is in the file.
+				if err := errors.Join(f.Truncate(saver, 4), f.Flush()); err != nil {
+					t.Fatal(err)
+				}
+				f.Done()
+				if err := d.Rename(saver, temp, p, true); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Minute)
+				if got := c.has(p); got != "theirs, and more" || !c.got("mine") {
+					t.Errorf("it has %q, and there is %q", got, c.names())
+				}
+				finish(t, d)
+			})
+		})
+	}
+}

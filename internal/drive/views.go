@@ -83,15 +83,29 @@ func (f *File) By(program int) *File {
 
 // by notes a program that has read a draft, or written something in it. The lock of the outbox is held.
 func (d *draft) by(program int, wrote bool) {
-	if program == 0 {
+	if has, known := d.programs[program]; program == 0 || known && (has || !wrote) {
 		return
 	}
 	if d.programs == nil {
 		d.programs = map[int]bool{}
 	}
-	d.programs[program] = d.programs[program] || wrote
+	d.programs[program] = wrote
 	if len(d.programs) > mostPrograms {
 		maps.DeleteFunc(d.programs, func(one int, _ bool) bool { return one != program && !d.out.runs(one) })
+	}
+}
+
+// empties notes that a program has cut a draft off at the start. Nothing is left in it of what others wrote. The lock of the outbox is held.
+func (d *draft) empties(program int) {
+	if program == 0 {
+		// Any of them can be the one.
+		return
+	}
+	for other := range d.programs {
+		if other != program {
+			// It has read the draft still.
+			d.programs[other] = false
+		}
 	}
 }
 
@@ -408,29 +422,26 @@ func lastSeen(all []*view) (last *view) {
 
 // own is the version of a file that some programs go by, or nil if they never read any. One that they still have open is what they
 // are working with, even if they read a newer one meanwhile. One that they opened and of which nobody has read anything does not count:
-// it can be the same as the one before, and nobody has looked. mu is held.
-func (o *outbox) own(p string, programs []int) (first *view) {
-	var all []*view
-	for _, v := range o.views[p] {
-		if !v.read {
-			continue
+// it can be the same as the one before, and nobody has looked. If they go by different ones, it is the oldest: the others may not know
+// what that one leaves out. mu is held.
+func (o *outbox) own(p string, programs []int) (oldest *view) {
+	for _, program := range programs {
+		var all []*view
+		var first *view
+		for _, v := range o.views[p] {
+			open, is := v.by[program]
+			if !v.read || !is {
+				continue
+			}
+			if all = append(all, v); open > 0 && (first == nil || v.at.Before(first.at)) {
+				first = v
+			}
 		}
-		goes, open := false, false
-		for _, program := range programs {
-			n, is := v.by[program]
-			goes, open = goes || is, open || n > 0
-		}
-		if goes {
-			all = append(all, v)
-		}
-		if open && (first == nil || v.at.Before(first.at)) {
-			first = v
+		if v := cmp.Or(first, lastSeen(all)); v != nil && (oldest == nil || v.at.Before(oldest.at)) {
+			oldest = v
 		}
 	}
-	if first != nil {
-		return first
-	}
-	return lastSeen(all)
+	return oldest
 }
 
 // seen is the version of a file that some programs go by. If they never read any, it is the one that all others go by, or nil. One of
@@ -548,9 +559,11 @@ func (o *outbox) began(d *draft, p, tag, of string) *view {
 // what they save then goes beside it. to is where that goes, and they may have read it. It is nil if they can go on from there. mu
 // is held.
 func (o *outbox) another(p string, to *target, read map[int]bool, programs []int) *view {
-	if to == nil || slices.ContainsFunc(programs, func(program int) bool { _, has := read[program]; return has }) {
+	if to == nil {
 		return nil
 	}
+	// Those who have read what is here know what is in it. One of the others can have written a part all the same.
+	programs = slices.DeleteFunc(slices.Clone(programs), func(program int) bool { _, has := read[program]; return has })
 	if v := o.own(p, programs); v != nil && !to.began(v) && !(v.past && to.now() == "") {
 		return v
 	}
