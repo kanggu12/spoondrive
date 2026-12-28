@@ -257,6 +257,9 @@ type permit struct {
 // errBusy means that the server did nothing, because it has too much to do.
 var errBusy = errors.New("the server is busy")
 
+// errDoubt comes with it when that is not sure: SharePoint says when to come back, and something on the way there may not.
+var errDoubt = errors.New("nobody knows whether it was done")
+
 // text is the body of a request that is short.
 func text(s string) (io.ReaderAt, int64) { return strings.NewReader(s), int64(len(s)) }
 
@@ -347,7 +350,9 @@ func (c *Server) repeat(ctx context.Context, r request) (*answer, error) {
 			last = err
 			continue
 		case got.status == http.StatusTooManyRequests || got.status == http.StatusServiceUnavailable:
-			last = fmt.Errorf("%w (HTTP %d)", errBusy, got.status)
+			if last = fmt.Errorf("%w (HTTP %d)", errBusy, got.status); got.status == http.StatusServiceUnavailable && got.header.Get("Retry-After") == "" {
+				last = errors.Join(last, errDoubt)
+			}
 			c.beQuiet(got.header.Get("Retry-After"), try)
 			pause = 0
 			continue

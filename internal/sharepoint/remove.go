@@ -137,7 +137,7 @@ func (l *Files) try(ctx context.Context, until time.Time, may *permit, content [
 	switch {
 	case err == nil:
 		return got, nil
-	case went.Load() && !errors.Is(err, errBusy):
+	case went.Load() && (!errors.Is(err, errBusy) || errors.Is(err, errDoubt)):
 		return nil, fmt.Errorf("%w: %v", drive.ErrUnsure, err)
 	case context.Cause(waiting) != nil:
 		return nil, context.Cause(waiting)
@@ -173,11 +173,11 @@ func (l *Files) undone(ctx context.Context, got *answer) error {
 		return drive.ErrLocked
 	case got.status == http.StatusNotFound || refusal(got):
 		return l.server.failure(ctx, got, l.web)
+	case got.status >= http.StatusInternalServerError:
+		// It broke somewhere on the way, or the server took too long, and nobody says whether it was done by then.
+		return fmt.Errorf("%w (HTTP %d): %s", drive.ErrUnsure, got.status, why)
 	case code != "":
 		return fmt.Errorf("%w: %s", drive.ErrRefused, why)
-	case got.status >= http.StatusInternalServerError:
-		// It broke somewhere on the way, and where nobody says.
-		return fmt.Errorf("%w (HTTP %d)", drive.ErrUnsure, got.status)
 	}
 	return fmt.Errorf("%w (HTTP %d)", drive.ErrRefused, got.status)
 }
@@ -213,15 +213,22 @@ func (l *Files) facts(ctx context.Context, p string, folder bool, what string, i
 func (l *Files) closed(ctx context.Context, until time.Time, p string) error {
 	ctx, stop := context.WithDeadlineCause(ctx, until, errLate)
 	defer stop()
-	var by struct{ ID *int }
+	var by struct {
+		ID *int
+		// Nobody is how the server says that there is no such person.
+		Nobody bool `json:"odata.null"`
+	}
 	if err := l.server.get(ctx, l.web, "/_api/web/"+l.thing(p, false, "/LockedByUser")+"&$select=Id", &by); err != nil {
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
 		}
 		return err
 	}
-	if by.ID != nil {
+	switch {
+	case by.ID != nil:
 		return drive.ErrLocked
+	case !by.Nobody:
+		return errors.New("the server does not say whether somebody has it open")
 	}
 	return nil
 }

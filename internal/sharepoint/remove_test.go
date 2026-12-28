@@ -634,6 +634,40 @@ func TestAnAnswerWithoutTheAnswer(t *testing.T) {
 	}
 }
 
+// TestDoneAndThenAnError has the server do what it is asked, and something answer with an error after that: a gateway that gave up
+// waiting, or the server itself that ran out of time at the end.
+func TestDoneAndThenAnError(t *testing.T) {
+	hurry(t, 0)
+	for name, one := range map[string]struct {
+		status int
+		text   string
+	}{
+		"a gateway":   {503, "upstream request timeout"},
+		"out of time": {500, `{"odata.error":{"code":"-2146233083, System.TimeoutException","message":{"lang":"en-US","value":"The operation has timed out."}}}`},
+	} {
+		fake, files := deletable(t)
+		tag := version(t, files, "Open/a.txt")
+		real := files.server.http.Transport
+		files.server.http.Transport = answers(func(r *http.Request) (*http.Response, error) {
+			got, err := real.RoundTrip(r)
+			if err != nil || !strings.Contains(r.URL.Path, "MoveToUsingPath") && !strings.Contains(r.URL.Path, "RecycleWithParameters") {
+				return got, err
+			}
+			got.Body.Close()
+			return &http.Response{StatusCode: one.status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(one.text)), Request: r}, nil
+		})
+		if err := files.MoveFolder(soon(t), "Open/Full", "Open/Other"); !errors.Is(err, drive.ErrUnsure) {
+			t.Errorf("%s: it moved, and this sounds as if it had not: %v", name, err)
+		}
+		if _, err := files.Recycle(soon(t), "Open/a.txt", tag); !errors.Is(err, drive.ErrUnsure) {
+			t.Errorf("%s: it was deleted, and this sounds as if it had not: %v", name, err)
+		}
+		if _, there := fake.Has(docs + "/Open/Other/c.txt"); !there || len(fake.Bin()) != 1 {
+			t.Errorf("%s: it was not done", name)
+		}
+	}
+}
+
 // TestNobodyKnowsWhoHasItOpen has the question for that go wrong. Then nothing is deleted or moved.
 func TestNobodyKnowsWhoHasItOpen(t *testing.T) {
 	hurry(t, 0)
@@ -643,7 +677,7 @@ func TestNobodyKnowsWhoHasItOpen(t *testing.T) {
 	for _, one := range []struct {
 		status int
 		text   string
-	}{{200, "[]"}, {200, ""}, {200, "<html>Sign in</html>"}, {200, `{"Id":"x"}`}, {200, `{"Id":0}`}, {200, `{"Id":11,"Title":"Minji Kim"}`}, {403, "{}"}, {404, "{}"}, {500, "{}"}} {
+	}{{200, "{}"}, {200, "null"}, {200, `{"d":{"Id":11}}`}, {200, `{"odata.null":false}`}, {200, "[]"}, {200, ""}, {200, "<html>Sign in</html>"}, {200, `{"Id":"x"}`}, {200, `{"Id":0}`}, {200, `{"Id":11,"Title":"Minji Kim"}`}, {403, "{}"}, {404, "{}"}, {500, "{}"}} {
 		files.server.http.Transport = answers(func(r *http.Request) (*http.Response, error) {
 			if !strings.HasSuffix(r.URL.Path, "/LockedByUser") {
 				return real.RoundTrip(r)
