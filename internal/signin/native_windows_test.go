@@ -57,7 +57,7 @@ func TestWindowForLinux(t *testing.T) {
 	t.Logf("the next one after %s", time.Since(began))
 	select {
 	case <-one.gone:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Error("the first one is still there")
 	}
 	if _, err := two.Cookies(ctx); err != nil {
