@@ -4,6 +4,40 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [0.7.0] - 2026-12-28
+
+Programs can save files, in the folders that you open for it and in no other. Nothing that was saved gets lost on the way
+to SharePoint.
+
+### Added
+
+- `spoondrive write on FOLDER` lets programs save in a folder: new files, new versions of those that are there, and new
+  folders. `write off` closes it, and `write` lists what is open. Everything else stays for reading only, as before.
+- A saved file is on this disk before the program goes on, and goes out in the background within seconds. It waits there
+  over a crash, a restart, an expired sign-in and days without a network.
+- If somebody else changed a file since you opened it, both versions stay. Yours gets a name with "conflict" in it. The
+  drive looks into the file first, so a lost connection, or SharePoint writing into a document by itself, makes no second
+  file.
+- What is on SharePoint is never renamed or deleted. Programs that save by swapping files, such as Word, get what they
+  need without it, and make one new version.
+- `spoondrive` lists what is not on SharePoint yet, and why. `spoondrive send` sends it now and waits. A notification says
+  when SharePoint does not take a file, or when somebody else changed it too.
+- `off`, `logout`, `reset` and `write off` stop when something would stay behind. With `--now` they go on, and the files
+  are put into a folder of their own on this computer.
+- `spoondrive run --write FOLDER` and `--owner USER` for containers, `SPOONDRIVE_OWNER` for Compose, and `write` and
+  `owner` in the Helm chart.
+- Agents and programs can open and close folders for changes, and send what waits: `open_for_changes`,
+  `close_for_changes` and `send_changes` in MCP, `/api/write` and `/api/send` over HTTP.
+
+### Changed
+
+- `spoondrive run` with names of libraries closes all folders that `--write` does not name.
+
+### Fixed
+
+- On Windows, a file could open in the version from up to ten minutes ago after somebody else had saved it. It is now at
+  most 30 seconds old, as on Linux.
+
 ## [0.6.1] - 2026-12-28
 
 Better answers from `spoondrive read`: long documents are read whole, `--about` keeps to the question, and without a

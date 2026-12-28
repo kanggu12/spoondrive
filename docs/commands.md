@@ -9,6 +9,8 @@
 | [`spoondrive reset`](#spoondrive-reset) | start over, as after the installation |
 | [`spoondrive ls`](#spoondrive-ls) | list the libraries that you can open |
 | [`spoondrive on`, `off`](#spoondrive-on-and-off) | show libraries in your folder, or take them out |
+| [`spoondrive write`](#spoondrive-write) | choose the folders that programs can save in |
+| [`spoondrive send`](#spoondrive-send) | send saved files to SharePoint now |
 | [`spoondrive open`](#spoondrive-open) | open the folder in the file manager |
 | [`spoondrive find`](#spoondrive-find) | find files by name, type, age and size |
 | [`spoondrive search`](#spoondrive-search) | find files by what is in them |
@@ -187,6 +189,13 @@ sign-in.
 If you are signed in to several servers, add an address to sign out of only that one: `spoondrive logout contoso`. The
 libraries of that server are then forgotten, and the browser profile stays because the other servers need it.
 
+After the next sign-in, all folders are for reading only until you [open them](#spoondrive-write) again. If files that you
+saved are not on SharePoint yet, `logout` names them and changes nothing.
+
+| Option | What it does |
+|:---|:---|
+| `--now` | go on even if files are not on SharePoint yet. They [stay on this computer](#files-that-are-not-on-sharepoint-yet) |
+
 ## spoondrive reset
 
 ```
@@ -204,7 +213,7 @@ Next: spoondrive
 ```
 
 Takes spoondrive back to how it was after the installation, also when its settings are damaged. If programs use the
-folder, it names them and changes nothing. Files that are not from spoondrive stay where they are, and so does a folder
+folder, or files that you saved are not on SharePoint yet, it names them and changes nothing. Files that are not from spoondrive stay where they are, and so does a folder
 that you chose with [`spoondrive folder`](#spoondrive-folder).
 
 A drive that was started with [`spoondrive run`](#spoondrive-run), as in a container, stays up with nothing in it, and
@@ -214,7 +223,7 @@ seen.
 | Option | What it does |
 |:---|:---|
 | `--yes` | do not ask, for scripts |
-| `--now` | go on even if programs use the folder. They get an error |
+| `--now` | go on even if programs use the folder, which get an error, or files are not on SharePoint yet, which [stay on this computer](#files-that-are-not-on-sharepoint-yet) |
 
 ## spoondrive ls
 
@@ -247,6 +256,98 @@ Design/Assets is on: ~/SharePoint/Design/Assets
 `on` shows libraries in the folder, and starts the drive if it is down. `off` takes them out. A file that a program has
 open at that moment can still be read to its end. If you give several names and one of them is not found, nothing
 changes.
+
+If files that you saved in a library are not on SharePoint yet, `off` names them and changes nothing.
+
+| Option of `off` | What it does |
+|:---|:---|
+| `--now` | go on all the same. The files [stay on this computer](#files-that-are-not-on-sharepoint-yet) |
+
+## spoondrive write
+
+```
+$ spoondrive write on Finance/Documents/Plans
+Programs can now save in ~/SharePoint/Finance/Documents/Plans
+Everybody who can open this folder on SharePoint sees what is saved there. What
+is there already can be changed, and not renamed or deleted.
+
+$ spoondrive write
+  OPEN FOR CHANGES
+  Finance/Documents/Plans
+
+$ spoondrive write off Finance/Documents/Plans
+Finance/Documents/Plans is for reading only again.
+```
+
+Everything is for reading only until you open a folder with `write on`. Then every program can add files and folders in
+it and in the folders below it, and change the files that are there. All other folders stay for reading only.
+
+A folder is its whole path as [`find`](#spoondrive-find) prints it, the same path on this computer, `.` for the one that
+you are in, or an address copied from the browser, in quotes. Other commands take parts of names, and `write on` does
+not, so that it never opens more than you meant. The whole name of a library opens all of it. An address does not: one
+that names no folder is refused.
+
+`write off` closes a folder, and without a name all of them. A program that still has a file open there can read it, and
+gets "permission denied" when it goes on writing.
+
+| What programs do | What happens |
+|:---|:---|
+| save a new file, or a new folder | it is on SharePoint a few seconds after the program closes it |
+| change a file and save it | the same, and the version before stays in the version history of SharePoint |
+| keep a file open for long | it goes out at the first pause: a minute without a change, or 5 minutes for a new file |
+| rename or delete something that is on SharePoint | the program gets "permission denied". Do that in the browser |
+| make files for themselves, such as `~$Plan.docx` or `x.tmp` | they stay on this computer |
+| make a file whose whole name is 8 digits or letters from A to F, such as `00012345` | Excel does that while it saves, so it goes out after 10 minutes. A date, such as `20261228`, goes out at once |
+
+**Nothing is lost on the way.** A file is on this disk before the program that saves it goes on, and stays there until
+SharePoint has it: over a restart, without a network, and while you are signed out.
+
+**Nobody's work is written over.** If somebody else changed the file since you opened it, their version stays, and yours
+is saved beside it as `Plan (conflict minji-pc 2026-12-28 14.02.31).docx`. If you go on in the same window, that goes into
+your copy too. Compare the two and keep what you need. The drive has to know which version a program has read, and there
+are cases in which it cannot, such as after a restart of the drive: [Conflicts](internals.md#saving) names them. What
+was there before is then in the version history of SharePoint.
+
+A notification tells you when that happens, and when SharePoint does not take a file. Its button opens the folder.
+
+A file can be as large as SharePoint takes them, 250 GB. One of more than 64 MB goes out in parts, and appears for
+others when all of it is there.
+
+### Files that are not on SharePoint yet
+
+[`spoondrive status`](#spoondrive-status) lists them, with the reason if SharePoint did not take one:
+
+```
+  NOT ON SHAREPOINT YET             SIZE  STATE
+  Finance/Documents/Plans/May.docx  84 KB  somebody else has it open
+```
+
+It is tried again by itself, and at once with [`spoondrive send`](#spoondrive-send). `write off`, `off`, `logout` and
+`reset` wait up to 20 seconds for such files and then stop, so that none is forgotten. With `--now` they go on, and move
+the files to `~/spoondrive-unsent`, each under its path in the library. They are not sent from there. If a file cannot be
+moved, for example because the disk is full, it stays in the list, and `spoondrive send` moves it later.
+
+`not all of it could be saved on this computer` means that a program got an error while it wrote the file. SharePoint
+keeps the version before, and the file goes out when you save it once more.
+
+| Option of `write off` | What it does |
+|:---|:---|
+| `--now` | go on even if files are not on SharePoint yet |
+
+## spoondrive send
+
+```
+$ spoondrive send
+SharePoint has everything.
+```
+
+Sends what was saved now, without the few seconds of waiting, and also tries again what did not get through. It ends when
+SharePoint has everything. Otherwise it names what is left, says why, and exits with 1. Use it in a script that has to be
+sure, or before you close your laptop.
+
+| Option | What it does |
+|:---|:---|
+| `--wait SECONDS` | wait at most so long. Without it, 10 minutes |
 
 ## spoondrive open
 
@@ -343,6 +444,7 @@ $ spoondrive status
   Account    minji@contoso.com, contoso.sharepoint.com
   Folder     ~/SharePoint
   Copies     118 MB of 5 GB
+  Write      Finance/Documents/Plans
 
   LIBRARY            STATE        SPEED
   Design/Assets      reading  15.6 MB/s
@@ -361,6 +463,9 @@ $ spoondrive status
 | `waiting` | SharePoint asked for a pause, and all requests wait until it is over |
 | `down` | the drive is down. `spoondrive up` brings the library back |
 
+`Write` names the folders that are [open for changes](#spoondrive-write). If something that you saved there is not on
+SharePoint yet, [a third table](#files-that-are-not-on-sharepoint-yet) lists it.
+
 The second table lists the files that are open or were read in the last minute. PARTS shows a file from its start to its
 end: `█` was read, `▒` was read in part, and `░` was not read. BY names the programs that have it open. In a narrow
 terminal, long names are shortened in the middle, and the less important columns are left out.
@@ -368,7 +473,7 @@ terminal, long names are shortened in the middle, and the less important columns
 | Option | What it does |
 |:---|:---|
 | `--up` | for scripts: exit with 0 if the drive is up and answers, and with 1 if not |
-| `--ready` | for scripts: exit with 0 if the drive is up and signed in, SharePoint answers, and every library that `run` was given is on |
+| `--ready` | for scripts: exit with 0 if the drive is up and signed in, SharePoint answers, every library that `run` was given is on, and its folder for changes is open |
 
 `--up` and `--ready` print nothing when all is well, and the reason when it is not.
 
@@ -378,7 +483,8 @@ terminal, long names are shortened in the middle, and the less important columns
 computer, and again after a crash. If it hangs, it is restarted after a minute; `up` does so at once, also without systemd.
 
 `down` stops the drive, and it no longer starts by itself. If programs are using the folder, `down` names them and
-changes nothing. Most often that is your own terminal, after a `cd` into the folder.
+changes nothing. Most often that is your own terminal, after a `cd` into the folder. Files that you saved are sent first,
+for up to 5 seconds. If something is left, `down` says so, and it goes out when the drive is up again.
 
 | Option of `down` | What it does |
 |:---|:---|
@@ -404,6 +510,8 @@ shows what you chose with `on` and `off`.
 | `--sign-in FILE` | read the sign-in from this file: the output of `spoondrive login --print`, a request copied as cURL, or a Cookie header. If the file gets a new sign-in, the drive uses it within seconds |
 | `--none` | start with no library on |
 | `--cache SIZE` | limit the copies, like `spoondrive cache size` |
+| `--write FOLDER` | let programs save in this folder and in no other, like [`spoondrive write on`](#spoondrive-write). Its library has to be on. The drive opens the folder again after a new sign-in. Once you use `write on` or `write off`, what you chose counts until the next `run`. An address from **Share** works too: nothing is open until the drive has found out where it leads |
+| `--owner UID[:GID]` | who can save, and whom the files belong to, as `1000` or `1000:100`. Without it, that is the user who runs the drive. For a container that runs as root. Linux only |
 | `--others` | let every user of this computer read the folder. Unless you are root, `/etc/fuse.conf` has to contain the line `user_allow_other`. Linux only |
 
 SharePoint extends a sign-in while it is in use. The drive keeps the extended one and goes on with it after a restart.

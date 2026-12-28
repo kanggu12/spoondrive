@@ -131,7 +131,7 @@ go install -ldflags -H=windowsgui github.com/kanggu12/spoondrive/cmd/spoondrivew
 
 On WSL 2, everything runs in Linux except the sign-in window. That is your default browser on Windows, or Edge or Chrome
 if the default one cannot be used. `spoondrive open` shows the folder in Explorer. Other Windows programs find it under
-`\\wsl.localhost\`, below the name of the distribution. Word, Excel and PowerPoint open documents from there as read-only.
+`\\wsl.localhost\`, below the name of the distribution. They can save there too, in the folders that you [open for that](commands.md#spoondrive-write).
 
 For a drive letter, install spoondrive [on Windows](#windows) instead. The two do not disturb each other.
 

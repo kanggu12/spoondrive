@@ -35,8 +35,10 @@ The answer goes to standard output, in one piece and with nothing else. All comm
 | `reset` | `hosts` and `bytes`, the same. It needs `--yes` |
 | `ls` | a list of libraries: `name`, `host`, `web`, `root`, `items`, `changed`, and whether it is `on` |
 | `on`, `off` | the libraries that were turned on or off, with the `folder` of each |
+| `write`, `write on`, `write off` | the folders that are open for changes: `path`, the `folder` on this computer, and how many files in it are `unsent` |
+| `send` | what is `unsent`: [the same list](#the-status) as in the status, and empty if SharePoint has everything. It exits with 1 if not. `moved` is there if files waited in a folder that is closed: their new places in `files`, and in `failed` why some could not be moved |
 | `status`, `up` | [the status](#the-status) |
-| `down` | `running`, which is `false` |
+| `down` | `running`, which is `false`, and how many files are `unsent`, if there are any |
 | `find`, `find --here`, `search` | [the files](#files) |
 | `find --count-by` | the number of `files` and `folders`, their `bytes`, and the `groups`, each with `name`, `files` and `bytes` |
 | `read` | [the text](#files) |
@@ -93,6 +95,16 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
           "programs": ["mpv"],
           "last": "2026-12-27T09:12:41Z"
         }
+      ],
+      "write": ["Design/Assets/Drafts"],
+      "changes": [
+        {
+          "path": "Drafts/poster.psd",
+          "size": 73400320,
+          "state": "sending",
+          "sent": 33554432,
+          "since": "2026-12-27T09:12:30Z"
+        }
       ]
     }
   ],
@@ -113,8 +125,11 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 | `pace` | the `speed` in bytes per second, and how many bytes came from the server and from this disk since the start |
 | `parts` | a 1 or a 0 for each 2 MB of the file, in order: was it read? |
 | `have`, `received` | how many bytes of the file were read, and how many of them came from the server |
+| `write` | the folders of the library that are [open for changes](commands.md#spoondrive-write) |
+| `changes` | what is not on SharePoint yet. `state` is `waiting`, `sending`, or `refused` if SharePoint does not take it. `why` says what went wrong the last time, and `open` is `true` while a program still writes to the file |
+| `stuck` | files of libraries that are off, or were, and that could not be moved to `~/spoondrive-unsent`, in the same form as `changes`. A `path` begins with the name of the library here |
 | `renew` | what happens when a sign-in ends: [`auto`, `ask` or `off`](commands.md#spoondrive-renew) |
-| `missing` | the libraries that `spoondrive run` was started with and that are not on yet |
+| `missing` | the libraries that `spoondrive run` was started with and that are not on yet, and its folder for changes if that is not open |
 
 ### Files
 
@@ -211,18 +226,23 @@ curl.exe --unix-socket $socket http://localhost/api/status
 | `GET /api/search` | `words`, `in`, `types`, `limit`, `offset` | files by what is in them |
 | `GET /api/text` | `path`, `about`, `limit`, `offset` | the text of a document |
 | `POST /api/on` | `names` | show libraries in the folder |
-| `POST /api/off` | `names` | take libraries out |
+| `POST /api/off` | `names`, `now` | take libraries out |
+| `POST /api/write` | `folder` | open a folder [for changes](commands.md#spoondrive-write) |
+| `DELETE /api/write` | `folder`, `now` | close a folder again, or without `folder` all of them |
+| `POST /api/send` | `wait_seconds` | send what was saved now, and answer when it is there. `unsent` lists what is not, and `moved` is there as with [`send`](#json-from-the-commands) |
 | `PUT /api/copies` | `size` | limit the copies, such as `10G` |
 | `DELETE /api/copies` | | delete the copies |
 | `GET /api/log` | `lines` | the last events, 20 unless you say how many |
 | `GET /api/doctor` | | check this computer for problems |
-| `POST /api/reload` | | read the settings again, after something other than spoondrive changed them |
+| `POST /api/reload` | | read the settings again, after something other than spoondrive changed them. If that closed a folder with files that were not on SharePoint, `moved` has their new places in `files`, and in `failed` why some could not be moved |
 | `PUT /api/renew` | `how` | what happens when a sign-in ends while a program reads: `auto`, `ask` or `off` |
-| `DELETE /api/accounts` | `address` | sign out: of one server, or without `address` of all |
+| `DELETE /api/accounts` | `address`, `now` | sign out: of one server, or without `address` of all |
 | `POST /api/stop` | `now` | stop the drive. If programs use the folder, the status is 409 and `programs` names them, unless `now` is `true` |
 
 - **Parameters** go into the query, or for `POST` and `PUT` also into a form. For several `names`, repeat the parameter.
   An unknown one is an error, and so is an empty name or address: nothing changes then.
+- **`now`** goes on even if [files are not on SharePoint yet](commands.md#files-that-are-not-on-sharepoint-yet), or with
+  `stop` if programs use the folder.
 - **Answers** are those of the commands. A note is in the header `Note`.
 - **`GET /api`** lists all requests with their parameters, for a program that finds its way by itself.
 

@@ -64,11 +64,14 @@ something away. Clients use this to decide when to ask you first.
 | `search_text` | reads | finds files by what is in them, and shows the places that have the `words`. `in` and `types` narrow it down, and `limit` and `offset` read on |
 | `read_file` | reads | the text of the document at `path`. With `about`, only the passages that say the most about something. `limit` and `offset` take a long one in parts |
 | `turn_on` | changes | shows libraries in the folder, and starts the drive if it is down. `names` takes [names, parts of names and addresses](commands.md#names-and-addresses) |
-| `turn_off` | changes | takes the libraries in `names` out of the folder |
+| `turn_off` | changes | takes the libraries in `names` out of the folder. If files are [not on SharePoint yet](commands.md#files-that-are-not-on-sharepoint-yet), it names them and changes nothing, unless `now` is true |
+| `open_for_changes` | changes | lets programs save in the `folder`, a whole path or an address, as [`write on`](commands.md#spoondrive-write) does |
+| `close_for_changes` | changes | makes the `folder` read-only again, or without it all of them. `now` as for `turn_off` |
+| `send_changes` | changes | sends what was saved to SharePoint now, waits up to `wait_seconds`, and names what is not there |
 | `open_folder` | changes | opens the file manager on your screen, in the folder or in the library `name` |
 | `sign_in` | changes | opens the browser window and waits for you to [sign in](#signing-in). `address` chooses another SharePoint, `wait_seconds` another wait than 50 |
 | `set_renewal` | changes | chooses what happens when a sign-in ends while a program reads: `how` is `auto`, `ask` or `off`, as for [`spoondrive renew`](commands.md#spoondrive-renew) |
-| `sign_out` | changes | signs out, and deletes the browser profile and the copies. With `address`, of that server only |
+| `sign_out` | changes | signs out, and deletes the browser profile and the copies. With `address`, of that server only. `now` as for `turn_off` |
 | `reset` | changes | starts over, as after the installation: signs out, stops the drive, and deletes the settings, the copies and the log |
 | `start_drive` | changes | starts the drive, also when it hangs |
 | `stop_drive` | changes | stops the drive. If programs use the folder, it names them and changes nothing, unless `now` is true |
@@ -82,7 +85,12 @@ The tools for files answer with 50 of them, or with 30,000 bytes of text, and 8,
 reads on, up to 5,000 files at a time, and 500 with `search_text`. `find_files` and `count_files` wait up to
 `wait_seconds` for the names in a library that are not here yet.
 
-Nothing on SharePoint can be changed, with any of them.
+### Changing files
+
+No tool writes a file. The client does that with its own tools, in the folder that `get_status` names, and only where
+you allowed it: a folder is for reading only until you open it with [`spoondrive write on`](commands.md#spoondrive-write)
+or let the client do so with `open_for_changes`. What it saves there goes to SharePoint a few seconds later, and
+`send_changes` tells it when it has arrived. What is on SharePoint cannot be renamed or deleted, by any client.
 
 ## Signing in
 

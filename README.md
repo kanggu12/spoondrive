@@ -36,7 +36,8 @@ spoondrive puts the document libraries of SharePoint Online into a folder on Lin
 You sign in once, in a window of your own browser, and every program can then read the files that your account can open
 on the web. Only the parts that a program reads are downloaded, so a file of any size opens without fetching all of it.
 
-This version is read-only: nothing on SharePoint can be changed through it.
+Everything is for reading only until you open a folder with `spoondrive write on`. Programs can then save in it, and
+everybody who can open the folder on SharePoint sees the files there a few seconds later.
 
 ## Quick start
 
@@ -79,6 +80,7 @@ spoondrive off finance/doc   # take it out of the folder
 spoondrive find budget 2026  # files by name, in all of it, without opening a folder
 spoondrive search 'travel'   # files by what is in them, also PDFs
 spoondrive read FILE         # the text of a document, without its pictures
+spoondrive write on FOLDER   # let programs save in this folder, and in no other
 spoondrive folder T:         # another letter on Windows, or another folder on Linux
 spoondrive doctor            # find out why something does not work
 spoondrive help              # all commands. man spoondrive has every detail
@@ -98,6 +100,9 @@ spoondrive reset             # start over, as after the installation
   is in them, and `read` prints the text of Office files and PDFs. None of them downloads more than it needs.
 - **Stays below the limits of Microsoft.** It never sends more than 2,400 requests in 5 minutes, whatever your programs
   do. Microsoft takes 3,000 from one person before it slows them down.
+- **Saves where you allow it.** A file that you save is on this disk before the program goes on, and
+  stays there until SharePoint has it, over a crash and without a network. If somebody else changed it meanwhile, both
+  versions stay. What is on SharePoint is never renamed or deleted.
 - **Fetches ahead.** `grep -r`, `find` and `cp -r` open thousands of small files one after another. spoondrive sees the
   order and has the next ones ready.
 - **Renews your sign-in.** When it ends while you work, the browser signs in again without a window. If Microsoft wants
@@ -140,7 +145,7 @@ that only you can read, and `spoondrive logout` deletes it together with the cop
 | Signs in with | a browser window, and no app | an app that the company may have to approve, or a token copied by hand | an app that the company may have to approve |
 | Files show up as | a folder, read on demand | a folder, read on demand | a full copy, kept in sync |
 | Libraries of several sites | in one folder | one at a time, or joined by hand | one configuration for each |
-| Changes files | no | yes | yes |
+| Changes files | in the folders that you open for it, without renaming or deleting | yes | yes |
 | Other storage than Microsoft's | no | yes, dozens | no |
 | License | MIT | MIT | GPL-3.0 |
 

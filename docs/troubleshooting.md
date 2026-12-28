@@ -100,22 +100,43 @@ Programs show an error of the system when they cannot read a file. The line in `
 |:---|:---|
 | Key has expired | the sign-in expired, and [was not renewed](commands.md#spoondrive-renew). Run `spoondrive login`. The folder and the files that you read before stay |
 | The remote system is not available | on the drive of Windows: SharePoint did not answer for two minutes, or the sign-in expired and [was not renewed](commands.md#spoondrive-renew). `spoondrive` shows which |
-| Access is denied | on the drive of Windows: a program tried to change something, or your account may see this file but not open it |
+| Access is denied | on the drive of Windows: a program tried to change something in a folder that is [not open for changes](#saving-files), or to rename or delete something that is on SharePoint, or your account may see this file but not open it |
 | The specified network name is no longer available | on the drive of Windows: somebody saved the file while you were reading it, or another problem on the way. Open it again |
 | The operation could not be completed. A retry should be performed | a program of Windows that uses the folder on WSL gets this when the sign-in expired, when SharePoint did not answer, when the file changed meanwhile, and at any other trouble on the way. Open it again. If that does not help, `spoondrive` shows why |
 | Connection timed out | SharePoint did not answer for two minutes. Check the network and try again |
-| Permission denied | your account may see this file but not open it. On WSL, a program that tried to change something also gets this |
+| Permission denied | the same on Linux |
 | Stale file handle | somebody saved the file while you were reading it. Open it again to get the new version |
-| Read-only file system | a program tried to change something. This version of spoondrive only reads |
 | Transport endpoint is not connected | the drive crashed, and there is no systemd to restart it. Run `spoondrive up` |
 | Input/output error | any other problem. On Linux 6.19 and newer, the others also show up as this one if the file was already open |
 
 - **A program hangs**: the network is down or the sign-in expired, and the program waits for up to two minutes.
   `spoondrive` shows which. If you sign in within that time, the program continues.
-- **Word, Excel or another program opens the document as read-only**: it cannot save into this folder. Save the document somewhere
-  else, and upload it on the web.
+- **Word, Excel or another program opens the document as read-only**: its folder is [not open for changes](#saving-files).
 - **An old version is shown**: a file that you open is at most 30 seconds old, but a program that has it open keeps its
   version. Close the file and open it again.
+
+## Saving files
+
+- **"Permission denied", "Access is denied", or a document that opens as read-only**: everything is for reading only until
+  you open a folder with [`spoondrive write on`](commands.md#spoondrive-write). `spoondrive write` lists those that are
+  open. In an open folder, only renaming and deleting what is on SharePoint is refused. Do that in the browser.
+- **A file does not show up on SharePoint**: `spoondrive` lists what is not there yet, and why. `spoondrive send` tries it
+  again at once.
+- **Thousands of files take long to arrive**: each needs one request, and spoondrive stays below what Microsoft takes from
+  one person. The first 1,200 go out at once, and after that about 14,000 in an hour. You can go on working, and stop
+  the computer: the rest follows when it is on again.
+- **"somebody else has it open"**: SharePoint lets nobody change a file that somebody has open in Word or Excel on the
+  desktop. It goes out when they close it.
+- **"there is no room left for it on SharePoint"**: the site has reached its limit. Delete something there, and run
+  `spoondrive send`.
+- **A second file with "(conflict …)" in its name**: somebody else saved the file after you had opened it. Their version has
+  the old name, and yours has the new one. Compare the two, and delete one in the browser.
+- **A second file with "(recovered …)" in its name**: the computer or the program stopped while the file was being
+  written. This is as far as it got.
+- **"1 file is not on SharePoint yet"**: `off`, `logout`, `reset` and `write off` stop at this, so that nothing is lost.
+  With `--now` they go on, and [the file stays on this computer](commands.md#files-that-are-not-on-sharepoint-yet).
+- **"No space left on device"**: a file is kept on this disk until SharePoint has it, and there is no room for it. Limit
+  the copies with [`spoondrive cache size`](commands.md#spoondrive-cache), or make room.
 
 ## Stopping the drive
 

@@ -3,6 +3,7 @@
 - [The parts](#the-parts)
 - [The sign-in](#the-sign-in)
 - [Reading](#reading)
+- [Saving](#saving)
 - [Speed](#speed)
 - [Versions](#versions)
 - [Copies](#copies)
@@ -16,8 +17,8 @@
 
 | Package | What it does |
 |:---|:---|
-| `internal/sharepoint` | talks to a server: listings, pieces of files, the search for libraries. It can send `GET` and `PROPFIND`, and nothing else |
-| `internal/drive` | keeps listings, pieces in memory and on disk, and versions. It knows nothing about SharePoint or the system |
+| `internal/sharepoint` | talks to a server: listings, pieces of files, the search for libraries, and changes in the folders that are open for them. It has no request that deletes, moves or renames something |
+| `internal/drive` | keeps listings, pieces in memory and on disk, versions, and what was saved and is not on the server yet. It knows nothing about SharePoint or the system |
 | `internal/text` | takes the words out of documents: Office files, PDFs and plain text, and finds the passages about something |
 | `internal/mount` | shows libraries as folders, with FUSE on Linux and WinFsp on Windows |
 | `internal/signin` | opens the browser window and takes the cookies of the sign-in |
@@ -114,6 +115,84 @@ silently drop such files. spoondrive reads the listing as text and keeps them.
 
 Every library has a hidden folder `Forms` with its own pages. The web does not show it, and neither does spoondrive.
 
+## Saving
+
+**Where.** Nothing can be changed until [`spoondrive write on`](commands.md#spoondrive-write) opens a folder. Three
+places check this, each by itself: the mount before it takes anything from a program, the drive before it keeps
+anything, and `internal/sharepoint` before a request goes out. A folder that is closed again is closed in all three
+before the command is done.
+
+**The outbox.** What programs write goes into files in `~/.local/state/spoondrive/outbox`, and programs see it in the
+folder at once. When a program closes a file or calls `fsync`, its contents and a record of where it belongs are on the
+disk before the program goes on. Both are written side by side, and the record gets its name last. So a power cut leaves
+the whole new version or the one before it, and never half of one under the name of the file. After a crash the drive
+continues from the records. A file that no program had closed by then comes back as `Name (recovered …)`.
+
+| When | What goes out |
+|:---|:---|
+| 2 seconds after the last program closed it | the file. Programs save in several steps, and only the last one matters |
+| a minute after the last change, while a program keeps it open | what is there. For a new file it is 5 minutes |
+| 30 seconds after it was made | a new folder, or a file with nothing in it. File managers make them before somebody gives them a name |
+| at once | everything, with `spoondrive send`, and when the drive stops |
+
+Three files go out at the same time. A file goes after the folder that it is in. One of up to 64 MB takes one `PUT`, and
+a larger one goes in parts of 16 MB. The parts appear on SharePoint as one file when the last one is there. After a
+broken connection or a restart, the rest follows. If a folder was deleted on SharePoint while a file waited to go into
+it, the folder is made again.
+
+**Conflicts.** Each request says which version it takes the place of: `If-Match` with an ETag, or `If-None-Match: *` for
+a file that must not be there yet. SharePoint refuses it with 412 if something else is there, and changes nothing. The
+drive then sends the file under another name, `Name (conflict COMPUTER TIME)`, beside the other one.
+
+The version is the one that the program has read, and not the newest that the drive knows of. An editor can show a file
+for hours, and then save by writing a new file and renaming it. If somebody else saved in between, going by the newest
+version would write over that. So the drive remembers which program has read which version, for 12 hours after the file
+was closed. It does so in all folders, also in those that somebody opens for changes only later. A file manager or a
+virus scanner that looks at the newer one changes nothing for the editor. What the editor saves after a conflict goes
+into the copy that it got, until it reads the file again. If somebody opens that copy and works on it meanwhile, the
+editor gets another one.
+
+Among the programs of this computer, the last one that saves wins, as on any disk: all who have read a version go on
+from the one that takes its place here. If two of them have read different versions of somebody elsewhere, they are kept
+apart, and the one with the older version saves to a file of its own.
+
+This has limits. A restart of the drive ends it, because it is not on the disk. Some programs cannot be told apart:
+those of the host when the drive is in a container, and those of Windows that open files of WSL. For them the version
+counts that any of them has read last. And of the files in one library that nobody has open, the drive remembers the
+last 50,000. SharePoint has the versions before in its version history in any case.
+
+Parts of a large file cannot say which version they are for. The drive looks at the version before the first part, and
+again right before the last one, which has only 64 KB so that it is there at once. That leaves a gap of less than a
+second.
+
+Two things look like the change of somebody else and are none, so the drive looks into the file before it says so:
+
+- **The answer to a request got lost.** The drive remembers a checksum of each version that went out without an answer. If
+  the server has one of them, the next version takes its place.
+- **SharePoint gives a file a new ETag by itself.** It does this some time after it got a picture or a document, when it
+  notes what is in it. It also writes properties into documents of Office, which changes their size. The drive compares
+  all bytes of a file. Of a document it leaves out only what SharePoint writes: the properties of the library, and who
+  saved it when. Text, links, queries and the title all count. Custom properties do not, because SharePoint keeps the
+  columns of the library there. If those are all that somebody else changed, no second file is made.
+
+**What fails** is tried again after 5 seconds, then less and less often, up to once a minute, and every 10 minutes if
+SharePoint refused it. A file that somebody has open there is tried every 30 seconds. If the answers of SharePoint about
+a file contradict each other ten times in a row, that counts as refused, so the drive never asks without a pause.
+
+**Programs save in many ways.** Many write a new file and rename it over the old one. The drive turns this into a new
+version of the old file, so that its history, its links and its permissions stay. If a program moves the old file out of
+the way first, it moves only on this computer, and comes back after a minute if nothing takes its place. Files that
+programs make for themselves, such as `~$Plan.docx`, `.Plan.txt.swp`, `#Plan.txt#` or `x.tmp`, never go out.
+
+**A write that fails**, on a full disk for example, leaves a hole in the file. The program gets the error, and once more
+when it closes the file. The drive does not send such a file: SharePoint keeps the last version that was whole. The
+status names the file and the reason, and it goes out when it is saved once more.
+
+**A folder that is closed** while something in it has not gone out would leave files that nobody finds. So the commands
+stop there, and with `--now` the files move to `~/spoondrive-unsent`. The same happens when somebody else signs in: what
+the first person saved never goes out in the name of the second. A file that cannot be moved stays in the outbox and in the
+status. The drive tries again when it starts, and with `spoondrive send`.
+
 ## Speed
 
 Measured on the fake SharePoint, which delays each answer by the time at the top of the column. How long the real one
@@ -174,12 +253,13 @@ The drive reports a problem to programs with the error number that fits best:
 | SharePoint did not answer | `ETIMEDOUT` |
 | the account has no access | `EACCES` |
 | the file changed while it was read | `ESTALE` |
-| a program tried to write | `EROFS`, and on WSL `EACCES` |
+| a program tried to change something in a folder that is for reading only, or to rename or delete what is on SharePoint | `EACCES` |
+| the name is not possible on SharePoint | `EINVAL`, or `ENAMETOOLONG` |
+| the disk with the outbox is full | `ENOSPC` |
 | anything else | `EIO` |
 
-On Linux, the folder is mounted read-only and the kernel refuses every change. On WSL, programs of Windows open files in
-it too. Word, Excel and PowerPoint first ask for the right to write. If the disk is read-only they give up, and if access
-is denied they open the file for reading. So there the drive itself refuses, with `EACCES`.
+Folders that are for reading only refuse with `EACCES` and not with `EROFS`, because Word, Excel and PowerPoint first ask
+for the right to write. If the disk is read-only they give up, and if access is denied they open the file for reading.
 
 Windows also has no words for most errors of Linux, and tells people that a device is not functioning. To its programs
 the drive therefore reports every error of the table except a refusal as `EAGAIN`, which Windows shows as "The operation
@@ -245,7 +325,7 @@ fail if the broken mount were the volume itself.
 | Path | What is in it |
 |:---|:---|
 | `~/SharePoint` | the folder |
-| `~/.config/spoondrive/config.json` | the settings: the folder, the limit of the copies, the accounts, and which libraries are on |
+| `~/.config/spoondrive/config.json` | the settings: the folder, the limit of the copies, the accounts, which libraries are on, and which folders are open for changes |
 | `~/.config/systemd/user/spoondrive.service` | the unit for systemd, while the drive is up |
 | `~/.local/state/spoondrive/sessions.json` | the cookies |
 | `~/.local/state/spoondrive/browser` | the browser profile. On WSL it is `%LOCALAPPDATA%\spoondrive\browser` on Windows, and for the Chromium snap of Ubuntu `~/snap/chromium/common/spoondrive` |
@@ -258,6 +338,8 @@ fail if the broken mount were the volume itself.
 | `%LOCALAPPDATA%\spoondrive\icon.png` | on WSL: the picture of the notifications |
 | `$XDG_RUNTIME_DIR/spoondrive/` | the socket of the service. If there is no such folder, the socket is next to the log |
 | `~/.cache/spoondrive/copies` | the copies |
+| `~/.local/state/spoondrive/outbox` | what was saved and is not on SharePoint yet, for each library |
+| `~/spoondrive-unsent` | files that could not be sent before their folder was closed. In the image, `/data/spoondrive/unsent` |
 
 On Windows, all of it is in `%LOCALAPPDATA%\spoondrive`, which only you and the administrators can read. The browser profile
 is `profile` there, so that a spoondrive on WSL, which has `browser`, can sign in at the same time.
@@ -280,7 +362,12 @@ service as on Linux, with the same pieces, copies and sign-in, and has no limit 
 - **Names work in any case**, as everywhere on Windows, and show up as SharePoint writes them.
 - **A program that waits holds up no other.** Up to 128 questions of Windows are answered at the same time, so that folders
   still open while many reads wait for SharePoint.
-- **Changes are refused**, also deleting and renaming, with "Access is denied".
+- **Changes are refused** outside of the folders that are open for them, with "Access is denied". Inside of them, programs
+  save as on Linux, and deleting and renaming what is on SharePoint is refused in the same way.
+- **The free space** of the drive is that of this computer while a folder is open for changes, because what is saved waits
+  here first. Otherwise it is a large number that means nothing.
+- **Marks on files stay behind.** SharePoint has no place for the attributes of Windows, for its permissions, and for the
+  note that a file came from the Internet. Programs may set them, and nothing comes of it.
 
 Measured on a Windows Server 2025 of GitHub, with a fake SharePoint on the same computer: the letter appears after 12 ms,
 1 MB at the end of a file of 5 GB takes 8 ms, reading in a row reaches about 1,000 MB/s, and a folder with 5,000 files
