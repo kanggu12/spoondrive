@@ -288,6 +288,99 @@ func goneTwice(t *testing.T, after time.Duration) {
 	}
 }
 
+// TestPicture has a program that shows a folder and lists it again when it hears of news, as Explorer does.
+func TestPicture(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		w.put("a/one", 1)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		var mu sync.Mutex
+		began := time.Now()
+		var told []string
+		x := d.Picture("a", time.Second, func(n News) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			told = append(told, fmt.Sprintf("%d gone, %d came, %d changed, all %v after %s", len(n.Gone), len(n.Came), len(n.Changed), n.All, time.Since(began)))
+			return true
+		})
+		heard := func(want ...string) {
+			t.Helper()
+			synctest.Wait()
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(told, want) {
+				t.Errorf("it was told %q, and not %q", told, want)
+			}
+			told = nil
+		}
+		inView := false
+		gave := func() bool {
+			all, _ := d.List(t.Context(), "a")
+			mu.Lock()
+			defer mu.Unlock()
+			began = time.Now()
+			return x.Gave(all, inView)
+		}
+		if !gave() {
+			t.Error("nobody has told it to look")
+		}
+		x.Look()
+		time.Sleep(time.Minute)
+		heard()
+
+		// The news come while the program could still get the old listing, and once more meanwhile.
+		w.put("a/two", 1)
+		w.put("a/one", 2)
+		gave()
+		d.renew(t.Context(), "a")
+		x.Look()
+		time.Sleep(100 * time.Millisecond)
+		x.Look()
+		heard()
+		time.Sleep(time.Second)
+		heard("0 gone, 1 came, 1 changed, all false after 1s")
+		if gave() {
+			t.Error("it has listed the folder because it was told to")
+		}
+		time.Sleep(time.Minute)
+		if x.Look(); !gave() {
+			t.Error("a person has it listed again after a minute")
+		}
+		time.Sleep(time.Minute)
+		heard()
+
+		// Another window of the same program gets the new listing, and this one has to hear of it all the same.
+		w.put("a/two", 5)
+		d.renew(t.Context(), "a")
+		inView = true
+		gave()
+		x.Look()
+		time.Sleep(time.Minute)
+		heard("0 gone, 0 came, 1 changed, all false after 1s")
+
+		x.Gone(func(was []Entry) {
+			if len(was) != 2 {
+				t.Errorf("%d things went with the folder", len(was))
+			}
+		})
+		// It was a mistake, and all of it is there.
+		began = time.Now()
+		x.Look()
+		time.Sleep(time.Minute)
+		heard("0 gone, 2 came, 0 changed, all false after 0s")
+
+		// Windows answered a program out of what another one had asked for, and nobody here knows with what.
+		x = d.Picture("a", time.Second, x.tell)
+		began = time.Now()
+		x.Look()
+		time.Sleep(time.Minute)
+		heard("0 gone, 0 came, 0 changed, all true after 1s")
+		x.Look()
+		time.Sleep(time.Minute)
+		heard()
+	})
+}
+
 // TestWatchOld opens a folder that was listed some minutes ago. The old listing comes at once, and the news of the new one after it,
 // with no question more than without anybody who looks.
 func TestWatchOld(t *testing.T) {
