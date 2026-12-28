@@ -69,7 +69,7 @@ func (s *story) looksIn() {
 	}
 	for _, p := range []string{"open", "open/in", "open/out", "open/on"} {
 		w := &window{names: map[string]bool{}}
-		x := s.d.Picture(p, 1100*time.Millisecond, func(n News) bool {
+		x := s.d.Picture(p, 1100*time.Millisecond, func(n News) Heard {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			for _, e := range n.Gone {
@@ -79,7 +79,7 @@ func (s *story) looksIn() {
 				w.names[e.Name] = true
 			}
 			// What a program saw when it deleted something is what it has read itself, and not what is in a window.
-			return false
+			return Heard{}
 		})
 		w.picture = x
 		s.windows[p] = w

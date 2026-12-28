@@ -292,6 +292,10 @@ func (d *Drive) look() error {
 		}
 		l.mu.Unlock()
 		if gone {
+			if p != "" {
+				// The listing of the folder above can be from before that, and then this one would look as if it was there.
+				_, _ = d.renew(parent(p))
+			}
 			d.tell(p, true)
 		}
 	}

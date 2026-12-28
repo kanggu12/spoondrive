@@ -98,7 +98,7 @@ func (t *tree) listed(n *node, p string, all []drive.Entry, windows bool) {
 		}
 		l.forget()
 		one = &looked{node: n, library: n.library, path: p}
-		one.picture = n.library.Drive.Picture(p, 0, func(news drive.News) bool { return t.say(one, news) })
+		one.picture = n.library.Drive.Picture(p, 0, func(news drive.News) drive.Heard { return t.say(one, news) })
 		l.all[ino] = one
 	}
 	one.listed = time.Now()
@@ -173,22 +173,23 @@ func (n *node) did(name string) {
 // goRound finds out who listens, for as long as somebody does or may begin to.
 func (t *tree) goRound() {
 	l := &t.lookers
-	pause := soonest
+	pause, least := soonest, time.Duration(0)
 	for {
 		wait := time.NewTimer(pause)
 		select {
 		case <-wait.C:
 		case <-l.wake:
-			// Another folder. A program needs a moment until it listens.
+			// Another folder. A program needs a moment until it listens, and one that goes through all folders does this all the time.
 			wait.Stop()
-			time.Sleep(min(pause, soonest))
+			time.Sleep(max(min(pause, soonest), least))
 		}
 		youngest, took, more := t.look()
 		if !more {
 			return
 		}
 		// Soon at first, and then less and less often.
-		pause = max(min(max(youngest, soonest), latest), share*took)
+		least = share * took
+		pause = max(min(max(youngest, soonest), latest), least)
 	}
 }
 
@@ -290,7 +291,7 @@ func (t *tree) others(root *fs.Inode, before map[string][]string) {
 		say := func(what deed, names, but []string) {
 			for _, name := range names {
 				if !slices.Contains(but, name) && !t.ending.Load() {
-					_ = t.herald.tell(errand{order{Deed: what, Folder: true, In: at, Name: name}, in, drive.Entry{Name: name, Folder: true}})
+					t.insist(errand{order{Deed: what, Folder: true, In: at, Name: name}, in, drive.Entry{Name: name, Folder: true}})
 				}
 			}
 		}
@@ -323,26 +324,39 @@ func (t *tree) heard(one *looked, left bool) {
 		// Whoever listens to it hears that it is gone, and so do those that show the folder above.
 		_, e := one.node.now()
 		e.Name, e.Folder = name, true
-		_ = t.herald.tell(errand{order{Deed: gone, Folder: true, In: t.herald.at(one.library, up.where("")), Name: name}, above, e})
+		// It is told once only, and a program can keep the folder above for some seconds.
+		go t.insist(errand{order{Deed: gone, Folder: true, In: t.herald.at(one.library, up.where("")), Name: name}, above, e})
 	})
 }
 
-// say has the herald do what is new in a folder. It returns whether a person sees that.
-func (t *tree) say(one *looked, n drive.News) bool {
+// insist has the herald do one thing that nobody comes back to, and has it try again for a while when that does not work.
+func (t *tree) insist(e errand) {
+	for pause := time.Second; !t.ending.Load() && t.herald.tell(e) != nil && pause < 20*time.Second; pause *= 2 {
+		for until := time.Now().Add(pause); time.Now().Before(until) && !t.ending.Load(); {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+}
+
+// say has the herald do what is new in a folder.
+func (t *tree) say(one *looked, n drive.News) drive.Heard {
 	in := t.herald.at(one.library, one.node.where(""))
-	told, failed := 0, false
+	told, lost, missed := 0, false, map[string]bool{}
 	say := func(what deed, all []drive.Entry) {
 		for _, e := range all {
-			if t.ending.Load() || failed {
-				return
-			}
 			if e.Draft() && what == touched {
 				// Somebody writes to it at this moment, and the kernel tells of that.
 				continue
 			}
+			if lost = lost || t.ending.Load(); lost {
+				missed[e.Name] = true
+				continue
+			}
 			err := t.herald.tell(errand{order{Deed: what, Folder: e.Folder, In: in, Name: e.Name}, one.node.EmbeddedInode(), e})
-			// One name can be another already. Without a herald there is no use in going on.
-			failed = failed || !isNumber(err)
+			if err != nil {
+				// One name can be another already. Without a herald there is no use in going on.
+				missed[e.Name], lost = true, !isNumber(err)
+			}
 			if told++; told%many == 0 {
 				time.Sleep(breath)
 			}
@@ -353,9 +367,28 @@ func (t *tree) say(one *looked, n drive.News) bool {
 	say(changed, n.Changed)
 	say(touched, n.Ours)
 	t.tellExplorer(one)
-	t.lookers.mu.Lock()
-	defer t.lookers.mu.Unlock()
-	return one.person && !failed
+	return drive.Heard{Seen: t.seen(one), Missed: missed}
+}
+
+// seen says whether a person has a folder in view at this moment. They can have closed the window since the last look, or right before the
+// news came, and what counts as seen can be deleted.
+func (t *tree) seen(one *looked) bool {
+	l := &t.lookers
+	l.mu.Lock()
+	person, helper, windows := one.person, l.windows.helper, one.windows
+	l.mu.Unlock()
+	if !person {
+		return false
+	}
+	if listeners(t.herald.folder)[one.node.StableAttr().Ino] {
+		return true
+	}
+	if helper == nil || len(windows) == 0 {
+		return false
+	}
+	// What fails here is found out by the next look too.
+	now, _ := helper.Windows()
+	return slices.ContainsFunc(now, func(w string) bool { return slices.Contains(windows, w) })
 }
 
 // listeners returns the numbers of the folders of a drive that programs listen to, and for each whether a person sees that program. The

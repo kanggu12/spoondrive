@@ -32,9 +32,11 @@ type windowsSide struct {
 	listed time.Time
 	never  bool
 	later  time.Time
-	// lost is when a helper did not answer last, and why is what the log says of that or of one that did not start.
-	lost time.Time
-	why  string
+	// lost is when a helper did not answer last, and losses how often that was so in a row. why is what the log says of that or of one that
+	// did not start.
+	lost   time.Time
+	losses int
+	why    string
 	// starts is whether the helper is on its way. When it is there, root is what Windows calls the folder of the drive.
 	starts bool
 	helper talker
@@ -104,9 +106,13 @@ func (t *tree) inExplorer() map[string][]string {
 		helper.Close()
 		l.mu.Lock()
 		defer l.mu.Unlock()
+		if time.Since(w.lost) > 2*notNow {
+			w.losses = 0
+		}
+		// One that hangs with Explorer stays there for as long as that one does. So there are fewer and fewer of them.
 		pause := soon
-		if time.Since(w.lost) < notNow {
-			pause = notNow
+		if w.losses++; w.losses > 1 {
+			pause = notNow << min(w.losses-2, 7)
 		}
 		w.helper, w.lost, w.later = nil, time.Now(), time.Now().Add(pause)
 		t.without(err)

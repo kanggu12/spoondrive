@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -297,11 +298,11 @@ func TestPicture(t *testing.T) {
 		var mu sync.Mutex
 		began := time.Now()
 		var told []string
-		x := d.Picture("a", time.Second, func(n News) bool {
+		x := d.Picture("a", time.Second, func(n News) Heard {
 			mu.Lock()
 			defer mu.Unlock()
 			told = append(told, fmt.Sprintf("%d gone, %d came, %d changed, all %v after %s", len(n.Gone), len(n.Came), len(n.Changed), n.All, time.Since(began)))
-			return true
+			return Heard{Seen: true}
 		})
 		heard := func(want ...string) {
 			t.Helper()
@@ -504,7 +505,7 @@ func TestNobodyHasSeenTheNewVersion(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				tell := func(News) bool { return how == "told" }
+				tell := func(News) Heard { return Heard{Seen: how == "told"} }
 				x := d.Picture("open", time.Second, tell)
 				x.Gave(all, false)
 				var w *Watched
@@ -825,5 +826,65 @@ func TestAwake(t *testing.T) {
 		if got := w.counts(); got != [4]int{} {
 			t.Errorf("nobody looks, and it asked %v", got)
 		}
+	})
+}
+
+// TestPictureThatMissesSome has some of the news not arrive. They come again until they do, and only what has arrived counts as seen.
+func TestPictureThatMissesSome(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, d, _ := inOffice(t)
+		defer finish(t, d)
+		d.Brake = &counter{}
+		d.AllowDeleting([]string{"open"})
+		for _, name := range []string{"gone", "told", "missed"} {
+			c.save("open/"+name, "one")
+		}
+		var mu sync.Mutex
+		var told []string
+		misses := map[string]bool{"gone": true, "missed": true, "new": true}
+		x := d.Picture("open", 0, func(n News) Heard {
+			mu.Lock()
+			defer mu.Unlock()
+			for _, e := range slices.Concat(n.Gone, n.Came, n.Changed) {
+				told = append(told, e.Name)
+			}
+			return Heard{Seen: true, Missed: maps.Clone(misses)}
+		})
+		hears := func(want ...string) {
+			t.Helper()
+			x.Look()
+			synctest.Wait()
+			mu.Lock()
+			defer mu.Unlock()
+			if slices.Sort(told); !slices.Equal(told, want) {
+				t.Errorf("it was told %q, and not %q", told, want)
+			}
+			told = nil
+		}
+		all, _ := d.List(t.Context(), "open")
+		x.Gave(all, false)
+		hears()
+		c.remove("open/gone")
+		c.save("open/told", "another")
+		c.save("open/missed", "another")
+		c.save("open/new", "one")
+		time.Sleep(time.Minute)
+		_, _ = d.renew("open")
+		hears("gone", "missed", "new", "told")
+		hears("gone", "missed", "new")
+		// What a person has seen only now is not what they delete.
+		time.Sleep(justNow + time.Second)
+		if err := d.Remove(t.Context(), "open/told", nil); err != nil {
+			t.Errorf("a version that a person has heard of: %v", err)
+		}
+		if err := d.Remove(t.Context(), "open/missed", nil); err == nil {
+			t.Error("a version that nobody has heard of was deleted")
+		}
+		x.Did("told")
+		mu.Lock()
+		clear(misses)
+		mu.Unlock()
+		hears("gone", "missed", "new")
+		hears()
 	})
 }

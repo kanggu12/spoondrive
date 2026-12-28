@@ -2,6 +2,7 @@ package drive
 
 import (
 	"path"
+	"slices"
 	"sync"
 	"time"
 )
@@ -18,13 +19,21 @@ type News struct {
 	All bool
 }
 
+// Heard is what came of some news.
+type Heard struct {
+	// Seen is whether a person sees them then.
+	Seen bool
+	// Missed are the names of those that could not be told. They are told later.
+	Missed map[string]bool
+}
+
 // Picture is what a program shows of a folder. It stays like that until the program hears what is another now.
 type Picture struct {
 	drive *Drive
 	p     string
 	// settles is how long the program could still be given the listing before when it asks again.
 	settles time.Duration
-	tell    func(News) (seen bool)
+	tell    func(News) Heard
 	// turn is held while something is told, so that nothing newer is told before it. It is taken before mu.
 	turn sync.Mutex
 	// mu guards what is below.
@@ -33,6 +42,8 @@ type Picture struct {
 	entries []Entry
 	at      time.Time
 	known   bool
+	// gave counts how often that was so.
+	gave int
 	// did is what the program knows beside that: what it was told of single names in another way. Nothing is there under a name with nil.
 	did map[string]*Entry
 	// told is when there were news last, and due is whether somebody is about to look for some.
@@ -40,9 +51,8 @@ type Picture struct {
 	due  bool
 }
 
-// Picture returns one of a folder. The program gets a listing by itself, and tell passes on what is another after that. It returns whether
-// a person sees it then.
-func (d *Drive) Picture(p string, settles time.Duration, tell func(News) (seen bool)) *Picture {
+// Picture returns one of a folder. The program gets a listing by itself, and tell passes on what is another after that.
+func (d *Drive) Picture(p string, settles time.Duration, tell func(News) Heard) *Picture {
 	return &Picture{drive: d, p: p, settles: settles, tell: tell, at: time.Now()}
 }
 
@@ -54,6 +64,7 @@ func (x *Picture) Gave(all []Entry, inView bool) bool {
 	defer x.mu.Unlock()
 	if x.at = time.Now(); !inView || !x.known {
 		x.entries, x.known, x.did = all, true, nil
+		x.gave++
 	}
 	return time.Since(x.told) >= echo
 }
@@ -140,8 +151,8 @@ func (x *Picture) compare() {
 		return
 	}
 	n := News{All: !x.known}
+	was, gave := x.has(), x.gave
 	if x.known {
-		was := x.has()
 		n.Gone, n.Came, n.Changed = Difference(was, now)
 		n.Changed, n.Ours = split(was, n.Changed)
 	}
@@ -151,8 +162,37 @@ func (x *Picture) compare() {
 		x.told = time.Now()
 	}
 	x.mu.Unlock()
-	if some && x.tell(n) {
-		x.drive.saw(x.p, now)
+	if !some {
+		return
+	}
+	heard := x.tell(n)
+	if len(heard.Missed) > 0 {
+		x.missed(was, heard.Missed, gave)
+	}
+	if heard.Seen {
+		x.drive.saw(x.p, slices.DeleteFunc(slices.Clone(now), func(e Entry) bool { return heard.Missed[e.Name] }))
+	}
+}
+
+// missed notes what the program still has as it was before some news, so that the next look finds the same news again. gave is how many
+// listings it had got by then: one that came since has all of it.
+func (x *Picture) missed(was []Entry, names map[string]bool, gave int) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.gave != gave {
+		return
+	}
+	before := map[string]*Entry{}
+	for _, e := range was {
+		before[e.Name] = &e
+	}
+	if x.did == nil {
+		x.did = map[string]*Entry{}
+	}
+	for name := range names {
+		if _, did := x.did[name]; !did {
+			x.did[name] = before[name]
+		}
 	}
 }
 

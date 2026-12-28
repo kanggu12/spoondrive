@@ -220,9 +220,9 @@ func (l *letters) picture(one *view) *drive.Picture {
 	}
 	v.forget()
 	explorer := one.explorer
-	x := lib.Drive.Picture(p, answersItself, func(n drive.News) bool {
+	x := lib.Drive.Picture(p, answersItself, func(n drive.News) drive.Heard {
 		l.say(lib, p, n)
-		return explorer
+		return drive.Heard{Seen: explorer}
 	})
 	v.given[at] = x
 	return x
