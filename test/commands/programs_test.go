@@ -110,9 +110,14 @@ func TestAnswersForPrograms(t *testing.T) {
 	if _, err := os.ReadFile(p.home + "/Elsewhere/Finance/Documents/Notes.txt"); err != nil {
 		t.Error(err)
 	}
-	p.json(0, &one, "cache")
-	if one["bytes"].(float64) == 0 {
-		t.Errorf("%v", one)
+	// What was read goes to the disk after the program has got it.
+	for late := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if p.json(0, &one, "cache"); one["bytes"].(float64) > 0 {
+			break
+		}
+		if time.Now().After(late) {
+			t.Fatalf("%v", one)
+		}
 	}
 	p.json(0, &one, "cache", "size", "1G")
 	if one["limit"] != float64(1<<30) {
