@@ -104,7 +104,8 @@ const (
 	// mostAgain is how often a file follows at once after something was in its way. More than a few times mean that the answers of
 	// the server do not fit together, and all of the file goes there each time.
 	mostAgain = 10
-	// longOccupied is after how many tries somebody hears that a file is still open elsewhere. Mostly it is closed before that.
+	// longOccupied is after how many tries somebody hears that a file is still open elsewhere, when nobody knows with whom. Mostly it is
+	// closed before that.
 	longOccupied = 20
 )
 
@@ -405,6 +406,8 @@ type outbox struct {
 	sync func(f *os.File) error
 
 	mu sync.Mutex
+	// said is what a person has heard of files that somebody else has open.
+	said map[string]told
 	// open are the folders in which something may be changed, and deleting those in which that is also deleting and moving.
 	open, deleting []string
 	// in finds the drafts by their folder and their name.
@@ -480,6 +483,8 @@ type Trouble struct {
 	Off, Braked bool
 	// Hole is whether only a part of the file is here. It goes out when somebody saves it once more, and not by itself.
 	Hole bool
+	// By is who has the file open on SharePoint, when somebody here begins to work on it too. Nothing has gone wrong then.
+	By string
 }
 
 // trouble hands on what a person should know about.

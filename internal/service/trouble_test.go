@@ -3,7 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"path"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -83,7 +86,7 @@ func TestPlacesThatShowUpTwice(t *testing.T) {
 func TestOneNotificationForMuchTrouble(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		out := &strings.Builder{}
-		s := &service{log: &Log{Out: out}, troubles: &troubles{wake: make(chan struct{}, 1)}}
+		s := &service{log: &Log{Out: out}, troubles: newTroubles()}
 		var shown []string
 		began := time.Now()
 		var answer atomic.Pointer[string]
@@ -143,6 +146,46 @@ func TestOneNotificationForMuchTrouble(t *testing.T) {
 			t.Errorf("%s", out)
 		}
 	})
+}
+
+// TestNeitherWaitsForTheOther has somebody open a document that is open elsewhere, and something go wrong right before or after that.
+func TestNeitherWaitsForTheOther(t *testing.T) {
+	open, wrong := drive.Trouble{Path: "Report.docx", By: "Sora Lee"}, drive.Trouble{Path: "Plan.docx", Kept: "Plan (2).docx"}
+	for _, both := range [][]drive.Trouble{{open, wrong}, {wrong, open}} {
+		synctest.Test(t, func(t *testing.T) {
+			s := &service{log: &Log{Out: &strings.Builder{}}, troubles: newTroubles()}
+			var mu sync.Mutex
+			var shown []string
+			began := time.Now()
+			show := func(ctx context.Context, all []drive.Trouble) error {
+				mu.Lock()
+				for _, one := range all {
+					shown = append(shown, time.Since(began).String()+" "+path.Base(one.Path))
+				}
+				mu.Unlock()
+				// Nobody touches it.
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			ctx, stop := context.WithCancel(t.Context())
+			ended := make(chan struct{})
+			go func() { defer close(ended); s.warn(ctx, show) }()
+			s.troubles.add(nil, "Finance/Documents", both[0])
+			time.Sleep(10 * time.Second)
+			s.troubles.add(nil, "Finance/Documents", both[1])
+			time.Sleep(time.Minute)
+			another := open
+			another.Path = "Numbers.xlsx"
+			s.troubles.add(nil, "Finance/Documents", another)
+			time.Sleep(time.Hour)
+			stop()
+			<-ended
+			want := []string{"3s " + both[0].Path, "13s " + both[1].Path, "1m13s Numbers.xlsx"}
+			if !slices.Equal(shown, want) {
+				t.Errorf("%q, want %q", shown, want)
+			}
+		})
+	}
 }
 
 // TestWithin has several libraries put something on the disk at the end, and the disk of one hangs.

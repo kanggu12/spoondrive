@@ -71,6 +71,30 @@ func quiet(t *testing.T, fake *fakepoint.Server, deleted, moved, restored int) {
 	}
 }
 
+func TestHolder(t *testing.T) {
+	fake, files := deletable(t)
+	ctx := soon(t)
+	is := func(want drive.Holder) {
+		t.Helper()
+		if by, err := files.Holder(ctx, "Open/a.txt"); err != nil || by != want {
+			t.Errorf("%+v, %v, want %+v", by, err, want)
+		}
+	}
+	is(drive.Holder{})
+	fake.Open(docs+"/Open/a.txt", true)
+	is(drive.Holder{Name: "Sora Lee"})
+	fake.Holder("이소라\x1b[31m\n", false)
+	is(drive.Holder{Name: "이소라[31m"})
+	fake.Holder(strings.Repeat("가", 200), false)
+	is(drive.Holder{Name: strings.Repeat("가", 60)})
+	fake.Holder("", true)
+	is(drive.Holder{Name: fakepoint.Person, Me: true})
+	if by, err := files.Holder(ctx, "Open/none.txt"); err == nil || by != (drive.Holder{}) {
+		t.Errorf("%+v, %v", by, err)
+	}
+	quiet(t, fake, 0, 0, 0)
+}
+
 func TestRecycle(t *testing.T) {
 	fake, files := deletable(t)
 	ctx := soon(t)

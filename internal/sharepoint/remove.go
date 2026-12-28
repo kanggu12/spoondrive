@@ -208,6 +208,26 @@ func (l *Files) facts(ctx context.Context, p string, folder bool, what string, i
 	return l.server.get(ctx, l.web, "/_api/web/"+l.thing(p, folder, "")+"&$select=Exists,"+what, into)
 }
 
+// Holder says who has a file open.
+func (l *Files) Holder(ctx context.Context, p string) (drive.Holder, error) {
+	var by, me struct {
+		ID    int
+		Title string
+	}
+	if err := l.server.get(ctx, l.web, "/_api/web/"+l.thing(p, false, "/LockedByUser")+"&$select=Id,Title", &by); err != nil || by.ID == 0 {
+		return drive.Holder{}, err
+	}
+	// Whoever is signed in has another number in each site.
+	if err := l.server.get(ctx, l.web, "/_api/web/currentuser?$select=Id", &me); err != nil {
+		return drive.Holder{}, err
+	}
+	name := []rune(plain(by.Title))
+	return drive.Holder{Name: string(name[:min(len(name), longestPerson)]), Me: by.ID == me.ID}, nil
+}
+
+// longestPerson is how much of the name of a person is shown.
+const longestPerson = 60
+
 // closed returns ErrLocked if somebody has a file open. The server itself looks at that only for other people, and what one has
 // open in Word is not to go away either. It waits until until for the answer, and without one nothing happens.
 func (l *Files) closed(ctx context.Context, until time.Time, p string) error {

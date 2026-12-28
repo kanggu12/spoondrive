@@ -219,7 +219,7 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 	// A browser that is signing in ends in order, and a notification does not stay behind.
 	defer s.settled()
 	if o.Warn != nil {
-		s.troubles = &troubles{wake: make(chan struct{}, 1)}
+		s.troubles = newTroubles()
 		warned := make(chan struct{})
 		go func() { defer close(warned); s.warn(ctx, o.Warn) }()
 		defer func() { <-warned }()

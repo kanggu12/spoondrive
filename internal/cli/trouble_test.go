@@ -53,6 +53,10 @@ func TestWhatANotificationSays(t *testing.T) {
 			"Files there can be saved, and not deleted, moved or renamed. To turn that on: spoondrive write on --delete \"Finance/Documents/My plans\""},
 		{[]drive.Trouble{{Path: "Finance/Documents/Plans", Braked: true}}, "100 files were deleted in 10 minutes",
 			"Deleting is off now. The recycle bin of SharePoint has them. To go on: spoondrive write on --delete Finance/Documents/Plans"},
+		{[]drive.Trouble{{Path: "a/Plan.docx", By: "Sora Lee"}}, "Sora Lee has Plan.docx open",
+			"What you save waits on this computer until they close it. If both of you change it, both versions are kept."},
+		{[]drive.Trouble{{Path: "a/Plan.docx", By: "Sora Lee"}, {Path: "a/x.xlsx", By: "이소라"}}, "2 of your files are open elsewhere too",
+			"Plan.docx and x.xlsx. What you save waits on this computer until they are closed there."},
 	} {
 		if n := worry(c.all); n.Title != c.title || n.Text != c.text || n.Button == "" || n.Tag == "" || n.Command == "" {
 			t.Errorf("%+v\nwant %s\n     %s", n, c.title, c.text)
@@ -64,7 +68,7 @@ func TestWhatANotificationSays(t *testing.T) {
 func TestNoticesBesideEachOther(t *testing.T) {
 	seen := map[string]int{}
 	for i, one := range []drive.Trouble{
-		{Why: "x"}, {Braked: true}, {Off: true}, {Stays: "x"}, {Stays: "x", Unsure: true}, {Stays: "x", Move: true}, {Stays: "x", Move: true, Open: true},
+		{Why: "x"}, {Braked: true}, {Off: true}, {Stays: "x"}, {Stays: "x", Unsure: true}, {Stays: "x", Move: true}, {Stays: "x", Move: true, Open: true}, {By: "Sora Lee"},
 	} {
 		one.Path = "a/x.txt"
 		tag := worry([]drive.Trouble{one}).Tag

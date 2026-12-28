@@ -58,6 +58,21 @@ func (s *Server) Lock(p string, locked bool) {
 	s.locked[p] = locked
 }
 
+// Holder says who it is that has files open: the person who is signed in, somewhere else, or somebody with this name.
+func (s *Server) Holder(name string, me bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.holder = (holder{11, name}); me {
+		s.holder = holder{7, s.name}
+	}
+}
+
+// holder is a person as the REST interface has it.
+type holder struct {
+	id   int
+	name string
+}
+
 // Open has somebody open a file, or close it. One can see that, and the server lets go of the file all the same: the real one does
 // when it is the same person.
 func (s *Server) Open(p string, open bool) {

@@ -21,6 +21,15 @@ type troubles struct {
 	mu   sync.Mutex
 	all  []trouble
 	wake chan struct{}
+	// open are the documents that somebody opens here and others have open, and opens wakes who tells of them.
+	open  []trouble
+	opens chan struct{}
+	// said is why the last notification was not shown, as the log has it.
+	said string
+}
+
+func newTroubles() *troubles {
+	return &troubles{wake: make(chan struct{}, 1), opens: make(chan struct{}, 1)}
 }
 
 // trouble is one of them, with the library that it is in.
@@ -32,27 +41,73 @@ type trouble struct {
 
 // add notes trouble in a library. The engine calls it with a lock, so it does not wait for anything.
 func (t *troubles) add(in *drive.Drive, library string, one drive.Trouble) {
+	all, wake := &t.all, t.wake
+	if one.By != "" {
+		all, wake = &t.open, t.opens
+	}
 	t.mu.Lock()
-	t.all = append(t.all, trouble{one, in, library})
+	*all = append(*all, trouble{one, in, library})
 	t.mu.Unlock()
 	select {
-	case t.wake <- struct{}{}:
+	case wake <- struct{}{}:
 	default:
 	}
 }
 
-// take returns what there is, and forgets it.
-func (t *troubles) take() []trouble {
+// take returns what there is of one kind, and forgets it.
+func (t *troubles) take(of *[]trouble) []trouble {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	all := t.all
-	t.all = nil
+	all := *of
+	*of = nil
 	return all
+}
+
+// unshown writes into the log why nobody was told, and that once. The trouble itself is there already.
+func (s *service) unshown(err error) {
+	s.troubles.mu.Lock()
+	defer s.troubles.mu.Unlock()
+	if err == nil || errors.Is(err, notice.ErrNowhere) || err.Error() == s.troubles.said {
+		return
+	}
+	s.troubles.said = err.Error()
+	s.log.Say("No notification about files: %v", err)
+}
+
+// inUse shows until ctx ends who has the documents open that somebody opens here. That is of use at once or not at all. So it does not
+// wait for other trouble, and that does not wait for this. The engine tells of each document only now and then.
+func (s *service) inUse(ctx context.Context, show func(context.Context, []drive.Trouble) error) {
+	var shown sync.WaitGroup
+	defer shown.Wait()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.troubles.opens:
+		}
+		// Somebody can open some of them together.
+		if !linger(ctx, together) {
+			return
+		}
+		all := s.still(s.troubles.take(&s.troubles.open))
+		if len(all) == 0 {
+			continue
+		}
+		shown.Go(func() {
+			c, stop := context.WithTimeout(ctx, apart)
+			defer stop()
+			if err := show(c, all); c.Err() == nil {
+				s.unshown(err)
+			}
+		})
+	}
 }
 
 // warn shows the troubles until ctx ends, and at most one notification in the time that is called apart.
 func (s *service) warn(ctx context.Context, show func(context.Context, []drive.Trouble) error) {
-	said := ""
+	var open sync.WaitGroup
+	open.Go(func() { s.inUse(ctx, show) })
+	defer open.Wait()
 	for {
 		select {
 		case <-ctx.Done():
@@ -62,7 +117,7 @@ func (s *service) warn(ctx context.Context, show func(context.Context, []drive.T
 		if !linger(ctx, together) {
 			return
 		}
-		all := s.still(s.troubles.take())
+		all := s.still(s.troubles.take(&s.troubles.all))
 		if len(all) == 0 {
 			continue
 		}
@@ -78,11 +133,9 @@ func (s *service) warn(ctx context.Context, show func(context.Context, []drive.T
 		shown.Wait()
 		late := c.Err() != nil
 		stop()
-		// The log has the trouble itself already, and says once why nobody was told.
 		for _, err := range errs {
-			if err != nil && !late && !errors.Is(err, notice.ErrNowhere) && err.Error() != said {
-				said = err.Error()
-				s.log.Say("No notification about files that are not on SharePoint: %v", err)
+			if !late {
+				s.unshown(err)
 			}
 		}
 		if !linger(ctx, time.Until(next)) {
@@ -102,7 +155,7 @@ func (s *service) still(all []trouble) (now []drive.Trouble) {
 			continue
 		}
 		// Two versions stay two, however long ago that was, and what was not deleted is there.
-		if t.Kept != "" || t.Stays != "" || t.Off || t.Braked || slices.ContainsFunc(t.in.Changes(), func(c drive.Change) bool { return c.Path == t.Path && c.Why != "" }) {
+		if t.Kept != "" || t.By != "" || t.Stays != "" || t.Off || t.Braked || slices.ContainsFunc(t.in.Changes(), func(c drive.Change) bool { return c.Path == t.Path && c.Why != "" }) {
 			t.Path = path.Join(t.library, t.Path)
 			now = append(now, t.Trouble)
 		}

@@ -374,7 +374,7 @@ func (s *Server) about(w http.ResponseWriter, is []string, answer func(any)) {
 	switch {
 	case is[3] == "LockedByUser" && there && f != nil && !s.shut(p):
 		if s.locked[p] || s.open[p] {
-			answer(map[string]any{"Id": 11})
+			answer(map[string]any{"Id": s.holder.id, "Title": s.holder.name})
 		} else {
 			answer(map[string]any{"odata.null": true})
 		}

@@ -36,6 +36,9 @@ func worry(all []drive.Trouble) notice.Notice {
 	if all[0].Braked || all[0].Off || all[0].Stays != "" {
 		return stays(n, all)
 	}
+	if all[0].By != "" {
+		return held(n, all)
+	}
 	// The same file can have been in trouble twice while nobody was told.
 	var paths, names, kept []string
 	conflicts, hole := 0, false
@@ -73,6 +76,23 @@ func worry(all []drive.Trouble) notice.Notice {
 		n.Title = fmt.Sprintf("%d files need a look", len(names))
 		n.Text = fmt.Sprintf("SharePoint did not take %d, and somebody else changed %d too: %s.", len(names)-conflicts, conflicts, which)
 	}
+	return n
+}
+
+// held says who else works on the documents that somebody has just opened here.
+func held(n notice.Notice, all []drive.Trouble) notice.Notice {
+	n.Tag = "open"
+	names := make([]string, len(all))
+	for i, t := range all {
+		names[i] = path.Base(t.Path)
+	}
+	if len(all) == 1 {
+		n.Title = all[0].By + " has " + names[0] + " open"
+		n.Text = "What you save waits on this computer until they close it. If both of you change it, both versions are kept."
+		return n
+	}
+	n.Title = fmt.Sprintf("%d of your files are open elsewhere too", len(all))
+	n.Text = listed(names) + ". What you save waits on this computer until they are closed there."
 	return n
 }
 

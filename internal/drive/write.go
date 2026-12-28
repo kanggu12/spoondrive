@@ -895,6 +895,10 @@ func (d *Drive) Create(ctx context.Context, p string, only bool) (*File, error) 
 			return nil, err
 		}
 		if f, err := o.create(p, asks(ctx), moves); f != nil || err != nil {
+			if err == nil && besides(path.Base(p)) {
+				// The program does not wait for it.
+				go o.beside(p)
+			}
 			return f, err
 		}
 		// Somebody was faster.

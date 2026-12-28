@@ -192,6 +192,12 @@ func (o *outbox) send(j job) {
 		o.drive.patch(j.path, e, true)
 		o.drive.sent(e, j.to.contents())
 	}
+	if errors.Is(err, ErrLocked) {
+		o.mu.Lock()
+		was, tries := d.why, d.fails
+		o.mu.Unlock()
+		err = o.whose(j.path, was, tries)
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	j.to.busy, d.going = false, false
@@ -232,7 +238,7 @@ func (o *outbox) send(j job) {
 		d.fails++
 		switch {
 		case errors.Is(err, ErrLocked):
-			if wait = occupied; d.fails == longOccupied {
+			if wait = occupied; o.overdue(j.path, err, d.fails) {
 				o.trouble(Trouble{Path: j.path, Why: err.Error()})
 			}
 		case refused(err):

@@ -95,6 +95,8 @@ type Server struct {
 	// made are the folders that were made as such, locked and open the files that somebody has open, and uploads what has not come
 	// whole. token is the number of the one that the REST interface takes, and touched is what was changed over the network.
 	made, locked, open map[string]bool
+	// holder is who has the files open that are.
+	holder holder
 	// hidden is what this person does not see, bin what is in the recycle bin, and thrown how much ever went there. strange are the
 	// requests that nothing here may send.
 	hidden  map[string]bool
@@ -121,7 +123,7 @@ func New() *Server {
 	return &Server{files: map[string]*File{}, sites: map[string]string{}, libs: map[string]string{},
 		closed: map[string]bool{}, valid: map[string]bool{}, counts: map[string]int{}, name: Person, email: Email,
 		ids: map[string]int{}, changed: map[string]time.Time{}, deleted: map[string]time.Time{},
-		made: map[string]bool{}, locked: map[string]bool{}, open: map[string]bool{}, hidden: map[string]bool{}, uploads: map[string]*upload{}}
+		made: map[string]bool{}, locked: map[string]bool{}, open: map[string]bool{}, hidden: map[string]bool{}, uploads: map[string]*upload{}, holder: holder{11, "Sora Lee"}}
 }
 
 // Sample puts something on the server to look at.
@@ -496,7 +498,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, p string) {
 	}
 	switch q {
 	case "web/currentuser":
-		answer(map[string]any{"Title": s.name, "Email": s.email, "LoginName": "i:0#.f|membership|" + s.email})
+		answer(map[string]any{"Id": 7, "Title": s.name, "Email": s.email, "LoginName": "i:0#.f|membership|" + s.email})
 	case "web":
 		answer(map[string]any{"Title": s.sites[web]})
 	case "web/lists":
