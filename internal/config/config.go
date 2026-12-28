@@ -65,7 +65,7 @@ type Config struct {
 	// Braked is when so much was deleted that it was stopped. Nothing can be deleted then until a person opens a folder for it again.
 	Braked time.Time `json:"braked,omitzero"`
 	// SaveOnly is whether a person took deleting away from a folder. A drive that was started with --delete leaves it like that then,
-	// also after a restart, until a person opens a folder for it again.
+	// also after a restart, until a person opens the folder that the drive was started with for it again.
 	SaveOnly bool `json:"save_only,omitempty"`
 	// ByHand is whether somebody chose them after the drive was started with a folder of its own. It does not open that one again then.
 	ByHand bool `json:"by_hand,omitempty"`
@@ -126,12 +126,19 @@ func (c *Config) Allow(l Library, folder string) {
 // AllowDeleting opens a folder of a library for changes, and for deleting, moving and renaming. After the brake it is open there and
 // nowhere else: a person names each folder again.
 func (c *Config) AllowDeleting(l Library, folder string) {
-	if !c.Braked.IsZero() {
+	braked := !c.Braked.IsZero()
+	if braked {
 		c.Delete, c.Braked = nil, time.Time{}
 	}
 	c.Allow(l, folder)
 	set(&c.Delete, l, with(c.Deletes(l), folder))
-	c.SaveOnly = false
+	switch own := c.Own; {
+	case own != nil && own.Library == l.ID() && (own.Path == folder || drive.Inside([]string{folder}, own.Path)):
+		c.SaveOnly = false
+	case braked:
+		// It is off in the folder that the drive was started with, and this says nothing about that one.
+		c.SaveOnly = true
+	}
 }
 
 // AboveError means that a folder cannot be for saving only, because it is in one that is open for deleting too.

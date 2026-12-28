@@ -312,6 +312,46 @@ func TestNeverDelete(t *testing.T) {
 	p.stop(r, said, ends)
 }
 
+// TestTakenAwayFromItsOwnFolder has a drive that is started with a folder for deleting. A person or the brake takes that away, and a person
+// turns it on somewhere else. After a restart it is still off in the first one.
+func TestTakenAwayFromItsOwnFolder(t *testing.T) {
+	const its, others = "Finance/Documents/Plans", "Finance/Documents/Drafts"
+	for name, brake := range map[string]bool{"by a person": false, "by the brake": true} {
+		t.Run(name, func(t *testing.T) {
+			p := newPerson(t)
+			p.fake.Folder(plans)
+			p.fake.Folder("/sites/finance/Shared Documents/Drafts")
+			file := p.secret()
+			start := func() (stop func()) {
+				r, said, ends := p.begin(file, "--write", its, "--delete", "finance/doc")
+				p.soon("its folder is open", func() bool { return strings.Contains(p.open(), its) })
+				return func() { p.stop(r, said, ends) }
+			}
+			stop := start()
+			p.is("at first", its+" delete")
+			if brake {
+				stop()
+				p.settings(func(all map[string]any) { all["braked"] = "2026-12-28T09:00:00Z" })
+				stop = start()
+			} else {
+				p.want(0, "Deleting is off now", "write", "on", its)
+			}
+			p.is("taken away", its+" save")
+			p.want(0, "", "write", "on", "--delete", others)
+			p.is("on somewhere else", others+" delete|"+its+" save")
+			stop()
+			stop = start()
+			p.is("after a restart", its+" save")
+			// Who turns it on there means it.
+			p.want(0, "", "write", "on", "--delete", its)
+			stop()
+			stop = start()
+			p.is("a person gave it back", its+" delete")
+			stop()
+		})
+	}
+}
+
 // TestToolsLeaveDeletingAlone opens folders as programs do. Only a person turns deleting on, or a program that says so.
 func TestToolsLeaveDeletingAlone(t *testing.T) {
 	p := newPerson(t)
