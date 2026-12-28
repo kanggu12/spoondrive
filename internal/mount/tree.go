@@ -230,7 +230,7 @@ func (n *node) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 	if err != nil {
 		return nil, n.failed(ctx, p, err)
 	}
-	n.tree.listed(n, p, entries)
+	n.tree.listed(n, p, entries, n.tree.windows && ofExplorer(ctx))
 	all := make([]fuse.DirEntry, 0, len(entries))
 	for _, e := range entries {
 		at := n.stable(e, path.Join(p, e.Name))

@@ -69,6 +69,7 @@ func New(folder string, who Who, trouble Trouble) (*Mount, error) {
 	folder = real(folder)
 	m := &Mount{folder: folder, tree: &tree{trouble: trouble, started: time.Now(), windows: windows, who: who}}
 	m.tree.herald.folder = folder
+	m.tree.lookers.windows.never = !windows
 	second, none := known, time.Duration(0)
 	o := &fs.Options{
 		EntryTimeout: &second,

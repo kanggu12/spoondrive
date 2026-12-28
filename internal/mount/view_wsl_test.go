@@ -1,0 +1,195 @@
+//go:build !windows
+
+package mount
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/fakepoint"
+)
+
+// desktop stands for the helper on Windows. shows are the folders that Explorer has open.
+type desktop struct {
+	mu      sync.Mutex
+	shows   []string
+	again   []string
+	starts  int
+	closed  int
+	breaks  bool
+	without bool
+}
+
+const inWindows = `\\wsl.localhost\Ubuntu\home\minji\SharePoint`
+
+func (w *desktop) Windows() ([]string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.breaks {
+		return nil, errors.New("Windows does not answer")
+	}
+	return slices.Clone(w.shows), nil
+}
+
+func (w *desktop) Again(at string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.again = append(w.again, at)
+	return nil
+}
+
+func (w *desktop) Close() { w.mu.Lock(); defer w.mu.Unlock(); w.closed++ }
+
+func (w *desktop) set(change func()) { w.mu.Lock(); defer w.mu.Unlock(); change() }
+
+// until waits for all of these to be read again.
+func (w *desktop) until(t *testing.T, most time.Duration, want ...string) {
+	t.Helper()
+	began := time.Now()
+	for {
+		w.mu.Lock()
+		got := slices.Clone(w.again)
+		w.mu.Unlock()
+		if !slices.ContainsFunc(want, func(one string) bool { return !slices.Contains(got, one) }) {
+			t.Logf("after %s", time.Since(began).Round(100*time.Millisecond))
+			return
+		}
+		if time.Since(began) > most {
+			t.Errorf("after %s Explorer has read %q again, and not all of %q", most, got, want)
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// onWSL has the next drive believe that it is on WSL, with this helper.
+func onWSL(t *testing.T, w *desktop) {
+	t.Helper()
+	was, wasOn := helperOf, windows
+	helperOf = func(string) (talker, string, error) {
+		// As slow as Windows is.
+		time.Sleep(time.Second)
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.starts++
+		if w.without {
+			return nil, "", errors.New("there is no Windows")
+		}
+		return w, inWindows, nil
+	}
+	windows = true
+	t.Cleanup(func() {
+		// The drive is gone, and a helper that was on its way has come.
+		time.Sleep(1100 * time.Millisecond)
+		helperOf, windows = was, wasOn
+	})
+}
+
+// TestInExplorer has a folder open in Explorer, which gets to it through the program init of WSL and does not listen to it on Linux.
+func TestInExplorer(t *testing.T) {
+	there := inWindows + `\Finance\Documents\Quarter 3`
+	other := strings.Replace(there, "wsl.localhost", "wsl$", 1)
+	w := &desktop{shows: []string{`\\server\share`, inWindows, there, other}}
+	onWSL(t, w)
+	folder, m, fake, all := setup(t)
+	lib := all[slices.IndexFunc(all, func(l Library) bool { return l.Name == "Finance/Documents" })]
+	if err := lib.Drive.Allow([]string{"Quarter 3"}, t.TempDir(), teller(t)); err != nil {
+		t.Fatal(err)
+	}
+	at := filepath.Join(folder, "Finance", "Documents", "Quarter 3")
+	put := func(name, data string) {
+		fake.Put(docs+"/Quarter 3/"+name, fakepoint.File{Data: []byte(data), Modified: time.Now()})
+	}
+	put("There.txt", "one")
+	// A program of Linux that lists it starts nothing on Windows.
+	names(t, at)
+	time.Sleep(3 * time.Second)
+	w.set(func() {
+		if w.starts != 0 {
+			t.Error("there is a helper on Windows, and no program of Windows has asked for anything")
+		}
+	})
+	windowOn(t, at, "init").ends()
+	listensNow(t, m, "Quarter 3", true)
+	is := func(want bool, name string, size int64) {
+		t.Helper()
+		if got, err := os.Stat(filepath.Join(at, name)); (err == nil) != want || want && got.Size() != size {
+			t.Errorf("what Explorer reads of %s then is the old state: %v %v", name, got, err)
+		}
+	}
+	// Explorer asks for a name before it is there, and the kernel remembers that for a while.
+	is(false, "From somebody.txt", 0)
+	is(true, "There.txt", 3)
+	put("From somebody.txt", "one")
+	put("There.txt", "two and more")
+	w.until(t, 30*time.Second, there, other)
+	is(true, "From somebody.txt", 3)
+	is(true, "There.txt", 12)
+	w.set(func() { w.again = nil })
+	fake.Remove(docs + "/Quarter 3/From somebody.txt")
+	w.until(t, 30*time.Second, there, other)
+	is(false, "From somebody.txt", 0)
+	// What a program of Linux does Windows does not hear either.
+	w.set(func() { w.again = nil })
+	if err := os.WriteFile(filepath.Join(at, "Mine.txt"), []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w.until(t, 5*time.Second, there, other)
+	w.set(func() {
+		if slices.Contains(w.again, inWindows) || len(w.again) > 4 {
+			t.Errorf("for one file it has read %q again", w.again)
+		}
+		if w.starts != 1 || w.closed != 0 {
+			t.Errorf("there were %d helpers, and %d have ended", w.starts, w.closed)
+		}
+		w.shows = nil
+	})
+	listensNow(t, m, "Quarter 3", false)
+}
+
+// TestNoHelper has a Windows that does not start the helper, and one that stops to answer. Nobody tries again at once.
+func TestNoHelper(t *testing.T) {
+	w := &desktop{without: true}
+	onWSL(t, w)
+	folder, m, fake, _ := setup(t)
+	at := filepath.Join(folder, "Finance", "Documents", "Quarter 3")
+	window := windowOn(t, at, "init")
+	listensNow(t, m, "Quarter 3", true)
+	fake.Put(docs+"/Quarter 3/New.txt", fakepoint.File{Data: []byte("x"), Modified: time.Now()})
+	// Those of Linux hear all of it.
+	window.until(t, 30*time.Second, "came New.txt 1")
+	w.set(func() {
+		if w.starts != 1 {
+			t.Errorf("the helper was started %d times", w.starts)
+		}
+		w.without, w.breaks = false, true
+	})
+	l := &m.tree.lookers
+	l.mu.Lock()
+	l.windows.later = time.Time{}
+	l.windows.listed = time.Now()
+	l.mu.Unlock()
+	for until := time.Now().Add(25 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+		done := false
+		w.set(func() { done = w.closed > 0 })
+		if done {
+			break
+		}
+	}
+	w.set(func() {
+		if w.starts != 2 || w.closed != 1 {
+			t.Errorf("the helper was started %d times, and has ended %d times", w.starts, w.closed)
+		}
+	})
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if time.Until(l.windows.later) < notNow/2 || l.windows.helper != nil {
+		t.Errorf("the next try is in %s", time.Until(l.windows.later))
+	}
+}

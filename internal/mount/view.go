@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -54,6 +55,8 @@ type lookers struct {
 	// goes is whether somebody goes round, and wake calls that one early.
 	goes bool
 	wake chan struct{}
+	// windows is what there is of Windows, on WSL.
+	windows windowsSide
 }
 
 // looked is a folder that a program has listed.
@@ -68,13 +71,20 @@ type looked struct {
 	watched *drive.Watched
 	// person is whether one of these is a program in which a person sees the folder.
 	person bool
+	// windows is what Explorer says for it in the windows that show it.
+	windows []string
+	// mine is whether a program here did something in it that Explorer was not told of yet.
+	mine bool
 }
 
-// listed notes what a program gets of a folder.
-func (t *tree) listed(n *node, p string, all []drive.Entry) {
+// listed notes what a program gets of a folder. windows is whether that is one of Windows.
+func (t *tree) listed(n *node, p string, all []drive.Entry, windows bool) {
 	l := &t.lookers
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if windows {
+		l.windows.listed = time.Now()
+	}
 	ino := n.StableAttr().Ino
 	one := l.all[ino]
 	if one != nil && (one.path != p || one.node != n) {
@@ -139,6 +149,11 @@ func (l *lookers) leaveAll() {
 	for ino := range l.all {
 		l.leave(ino)
 	}
+	l.windows.never = true
+	if l.windows.helper != nil {
+		l.windows.helper.Close()
+		l.windows.helper = nil
+	}
 }
 
 // did notes that a program on this computer has done something with a name in a folder. The kernel tells everybody of that by itself.
@@ -146,6 +161,9 @@ func (n *node) did(name string) {
 	l := &n.tree.lookers
 	l.mu.Lock()
 	one := l.all[n.StableAttr().Ino]
+	if one != nil && one.node == n {
+		n.tree.mine(one)
+	}
 	l.mu.Unlock()
 	if one != nil && one.node == n {
 		one.picture.Did(name)
@@ -165,21 +183,23 @@ func (t *tree) goRound() {
 			wait.Stop()
 			time.Sleep(min(pause, soonest))
 		}
-		began := time.Now()
-		youngest, more := t.look()
+		youngest, took, more := t.look()
 		if !more {
 			return
 		}
 		// Soon at first, and then less and less often.
-		pause = max(min(max(youngest, soonest), latest), share*time.Since(began))
+		pause = max(min(max(youngest, soonest), latest), share*took)
 	}
 }
 
-// look finds out once who listens. It returns how long ago the last folder was listed that nobody listens to yet, and whether there is
-// any use in another look.
-func (t *tree) look() (youngest time.Duration, more bool) {
+// look finds out once who listens. It returns how long ago the last folder was listed that nobody listens to yet, how long it took this
+// computer to find out, and whether there is any use in another look.
+func (t *tree) look() (youngest, took time.Duration, more bool) {
 	l := &t.lookers
+	began := time.Now()
 	listen := listeners(t.herald.folder)
+	took = time.Since(began)
+	explorer := t.inExplorer()
 	type start struct {
 		one *looked
 		ino uint64
@@ -189,7 +209,9 @@ func (t *tree) look() (youngest time.Duration, more bool) {
 	youngest = latest
 	for ino, one := range l.all {
 		people, is := listen[ino]
-		one.person = people
+		one.windows = explorer[path.Join(one.library.Name, one.path)]
+		is = is || len(one.windows) > 0
+		one.person = people || len(one.windows) > 0
 		ago := time.Since(one.listed)
 		switch {
 		case t.ending.Load() || !t.has(one.library):
@@ -206,7 +228,8 @@ func (t *tree) look() (youngest time.Duration, more bool) {
 			youngest = min(youngest, ago)
 		}
 	}
-	more = len(l.all) > 0
+	// The helper on Windows ends in a later round.
+	more = len(l.all) > 0 || l.windows.helper != nil || l.windows.starts
 	l.goes = more
 	l.mu.Unlock()
 	for _, s := range starts {
@@ -224,7 +247,7 @@ func (t *tree) look() (youngest time.Duration, more bool) {
 		// The new listing may have come before anybody listened.
 		s.one.picture.Look()
 	}
-	return youngest, more
+	return youngest, took, more
 }
 
 // has says whether a library is in the folder.
@@ -329,6 +352,7 @@ func (t *tree) say(one *looked, n drive.News) bool {
 	say(came, n.Came)
 	say(changed, n.Changed)
 	say(touched, n.Ours)
+	t.tellExplorer(one)
 	t.lookers.mu.Lock()
 	defer t.lookers.mu.Unlock()
 	return one.person && !failed
