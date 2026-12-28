@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // ErrNoWinFsp means that the driver is missing that shows folders as drives.
@@ -151,7 +153,7 @@ func New(folder string, who Who, trouble Trouble) (*Mount, error) {
 	}
 	m := &Mount{letter: letter, tree: &tree{trouble: trouble, started: time.Now()}, over: make(chan struct{})}
 	ctx, end := context.WithCancel(context.Background())
-	l := &letters{tree: m.tree, ctx: ctx, end: end, open: map[uint64]*reading{}, up: make(chan struct{})}
+	l := &letters{tree: m.tree, ctx: ctx, end: end, open: map[uint64]*handle{}, up: make(chan struct{})}
 	m.letters, m.host = l, fuse.NewFileSystemHost(l)
 	// A listing brings the sizes and the times with it, and Windows need not ask for each file.
 	m.host.SetCapReaddirPlus(true)
@@ -276,6 +278,8 @@ func (m *Mount) Close(now bool) error {
 		return errors.New("the letter was not given back")
 	}
 	<-m.over
+	// Windows does not close what programs still have open when it is taken away from them.
+	m.letters.leave()
 	return nil
 }
 
@@ -315,20 +319,30 @@ type letters struct {
 	// mu guards the two below.
 	mu   sync.Mutex
 	last uint64
-	open map[uint64]*reading
+	open map[uint64]*handle
 }
 
-// reading is an open file.
-type reading struct {
+// handle is an open file.
+type handle struct {
 	program string
 	pid     int
-	library string
-	path    string
-	entry   drive.Entry
-	number  uint64
-	file    *drive.File
-	seen    drive.Seen
-	closed  func()
+	library Library
+	// path is where the file was when it was opened, and entry what it was.
+	path   string
+	entry  drive.Entry
+	number uint64
+	file   *drive.File
+	seen   drive.Seen
+	closed func()
+}
+
+// now returns what is known of the file at this moment. Whoever has it open may write to it, and Windows puts what a program adds
+// at the end of it where this says that the end is.
+func (h *handle) now() drive.Entry {
+	if e, changed := h.file.Now(); changed {
+		return e
+	}
+	return h.library.Drive.Now(h.path, h.entry)
 }
 
 func (l *letters) Init()    { close(l.up) }
@@ -340,12 +354,23 @@ func (l *letters) busy() bool {
 	return len(l.open) > 0
 }
 
+// leave closes all files that are still open.
+func (l *letters) leave() {
+	l.mu.Lock()
+	all := slices.Collect(maps.Values(l.open))
+	clear(l.open)
+	l.mu.Unlock()
+	for _, h := range all {
+		h.leave()
+	}
+}
+
 // users returns the programs that have a file open, each once.
 func (l *letters) users() (all []string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, r := range l.open {
-		who := fmt.Sprintf("%s (%d)", cmp.Or(r.program, "a program"), r.pid)
+	for _, h := range l.open {
+		who := fmt.Sprintf("%s (%d)", cmp.Or(h.program, "a program"), h.pid)
 		if !slices.Contains(all, who) {
 			all = append(all, who)
 		}
@@ -416,6 +441,7 @@ func (l *letters) entry(lib Library, p string) (drive.Entry, string, int) {
 	if p == "" {
 		return drive.Entry{Folder: true, Modified: l.tree.started}, "", 0
 	}
+	p = lib.Drive.Spelled(l.ctx, p)
 	e, err := lib.Drive.Lookup(l.ctx, p)
 	if errors.Is(err, drive.ErrNotFound) {
 		// Nearly all programs write a name as a listing had it. This is for the others.
@@ -437,25 +463,29 @@ func (l *letters) Getpath(p string, fh uint64) (int, string) {
 	case ours:
 		return 0, "/" + rest
 	}
-	if r := l.reading(fh); r != nil {
-		rest = r.path
+	if h := l.handle(fh); h != nil {
+		rest = h.path
 	} else if _, rest, no = l.entry(lib, rest); no != 0 {
 		return no, p
 	}
 	return 0, strings.TrimRight("/"+lib.Name+"/"+rest, "/")
 }
 
-// Access is asked before something is deleted, and refuses that.
-func (l *letters) Access(_ string, want uint32) int {
-	if want&(fuse.DELETE_OK|fuse.W_OK) != 0 {
-		return -fuse.EACCES
+// Access is asked before something is deleted. Windows tells the program what it hears here, and not what comes of it after that.
+func (l *letters) Access(p string, want uint32) int {
+	if want&fuse.DELETE_OK == 0 {
+		return 0
 	}
-	return 0
+	lib, rest, no := l.mine(p)
+	if no != 0 {
+		return no
+	}
+	return l.failed(lib, rest, lib.Drive.MayRemove(l.ctx, rest))
 }
 
 func (l *letters) Getattr(p string, s *fuse.Stat_t, fh uint64) int {
-	if r := l.reading(fh); r != nil {
-		l.fill(s, r.entry, r.number)
+	if h := l.handle(fh); h != nil {
+		l.fill(s, h.now(), h.number)
 		return 0
 	}
 	lib, rest, ours, no := l.find(p)
@@ -467,6 +497,10 @@ func (l *letters) Getattr(p string, s *fuse.Stat_t, fh uint64) int {
 		return 0
 	}
 	e, rest, no := l.entry(lib, rest)
+	if no == 0 && !e.Folder && !lib.Drive.Current(l.ctx, rest, e) {
+		// Somebody saved it since its folder was listed. Windows asks here before it opens a file, and keeps to this size.
+		e, rest, no = l.entry(lib, rest)
+	}
 	if no == 0 {
 		l.fill(s, e, number(lib, rest, e))
 	}
@@ -543,83 +577,237 @@ func (l *letters) Readdir(p string, put func(string, *fuse.Stat_t, int64) bool, 
 func (l *letters) Statfs(_ string, s *fuse.Statfs_t) int {
 	s.Bsize, s.Frsize, s.Namemax = 4096, 4096, 255
 	s.Blocks = (25 << 40) / 4096
+	if free, may := l.tree.room(); may {
+		// What programs save is on the disk of this computer first, and Explorer looks whether there is room for it.
+		s.Blocks = uint64(free) / 4096
+	}
 	s.Bfree, s.Bavail = s.Blocks, s.Blocks
 	return 0
 }
 
 func (l *letters) Open(p string, how int) (int, uint64) {
-	if how&fuse.O_ACCMODE != fuse.O_RDONLY || how&fuse.O_TRUNC != 0 {
-		return -fuse.EACCES, ^uint64(0)
-	}
 	lib, rest, ours, no := l.find(p)
 	if ours {
 		no = -fuse.EISDIR
 	}
 	if no != 0 {
-		return no, ^uint64(0)
+		return no, none
 	}
 	e, rest, no := l.entry(lib, rest)
 	if no != 0 {
-		return no, ^uint64(0)
+		return no, none
 	}
-	r := &reading{library: lib.Name, path: rest, entry: e, number: number(lib, rest, e)}
-	if _, _, pid := fuse.Getcontext(); pid > 0 {
-		r.program, r.pid = programOf(uint32(pid)), pid
+	if how&fuse.O_ACCMODE != fuse.O_RDONLY && !lib.Drive.May(rest) {
+		// Programs then open the file for reading, where a disk that is read-only makes Word give up.
+		return -fuse.EACCES, none
 	}
-	r.file = lib.Drive.OpenAt(rest, e, &r.seen)
-	r.closed = lib.Drive.Opened(rest, e.Size, r.program)
+	h := &handle{path: rest, entry: e}
+	return 0, l.opened(lib, h, lib.Drive.OpenAt(rest, e, &h.seen))
+}
+
+// none is the number of no open file.
+const none = ^uint64(0)
+
+// process returns the number of the process that asks for something, or 0. Windows says it when a file is opened, and when one takes the
+// place of another.
+func process() int {
+	_, _, pid := fuse.Getcontext()
+	return max(pid, 0)
+}
+
+// opened gives an open file its number.
+func (l *letters) opened(lib Library, h *handle, f *drive.File) uint64 {
+	if h.pid = process(); h.pid != 0 {
+		h.program = programOf(uint32(h.pid))
+	}
+	h.library, h.number, h.file = lib, number(lib, h.path, h.entry), f.By(h.pid).Shared()
+	h.closed = lib.Drive.Opened(h.path, h.entry.Size, h.program)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.last++
-	l.open[l.last] = r
-	return 0, l.last
+	l.open[l.last] = h
+	return l.last
 }
 
-func (l *letters) reading(fh uint64) *reading {
+func (l *letters) handle(fh uint64) *handle {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.open[fh]
 }
 
 func (l *letters) Read(_ string, buf []byte, off int64, fh uint64) int {
-	r := l.reading(fh)
-	if r == nil {
+	h := l.handle(fh)
+	if h == nil {
 		return -fuse.EBADF
 	}
-	n, err := r.file.ReadAt(l.ctx, buf, off)
+	n, err := h.file.ReadAt(l.ctx, buf, off)
 	// A part before a failure is one too, because the program would take it for the end of the file.
 	if err != nil && n < len(buf) && !atEnd(err) {
-		return l.failed(Library{Name: r.library}, r.path, err)
+		return l.failed(h.library, h.path, err)
 	}
 	return n
 }
 
 func (l *letters) Release(_ string, fh uint64) int {
 	l.mu.Lock()
-	r := l.open[fh]
+	h := l.open[fh]
 	delete(l.open, fh)
 	l.mu.Unlock()
-	if r != nil {
-		r.closed()
-		r.file.Done()
+	if h != nil {
+		h.leave()
 	}
 	return 0
 }
 
-// What would change something is refused as a file that may not be changed. Programs then open it for reading, where a
-// disk that is read-only makes Word give up.
+func (h *handle) leave() {
+	h.closed()
+	h.file.Done()
+}
 
-func (l *letters) Mknod(string, uint32, uint64) int         { return -fuse.EACCES }
-func (l *letters) Mkdir(string, uint32) int                 { return -fuse.EACCES }
-func (l *letters) Unlink(string) int                        { return -fuse.EACCES }
-func (l *letters) Rmdir(string) int                         { return -fuse.EACCES }
-func (l *letters) Rename(string, string) int                { return -fuse.EACCES }
-func (l *letters) Chmod(string, uint32) int                 { return -fuse.EACCES }
-func (l *letters) Chown(string, uint32, uint32) int         { return -fuse.EACCES }
-func (l *letters) Utimens(string, []fuse.Timespec) int      { return -fuse.EACCES }
-func (l *letters) Create(string, int, uint32) (int, uint64) { return -fuse.EACCES, ^uint64(0) }
-func (l *letters) Truncate(string, int64, uint64) int       { return -fuse.EACCES }
-func (l *letters) Write(string, []byte, int64, uint64) int  { return -fuse.EACCES }
+// mine finds what a program is about to change, and refuses where the library is for reading only. What is not there yet
+// comes back as the program writes it, in a folder as that is written there.
+func (l *letters) mine(p string) (lib Library, rest string, no int) {
+	lib, rest, ours, no := l.find(p)
+	if no != 0 {
+		// Beside the sites and libraries nothing can be made.
+		return lib, rest, -fuse.EACCES
+	}
+	if !ours {
+		rest = lib.Drive.Spelled(l.ctx, rest)
+	}
+	if ours || !lib.Drive.May(rest) {
+		no = -fuse.EACCES
+	}
+	return lib, rest, no
+}
+
+// Create is asked only for a name that was not there a moment ago.
+func (l *letters) Create(p string, _ int, _ uint32) (int, uint64) {
+	lib, rest, no := l.mine(p)
+	if no != 0 {
+		return no, none
+	}
+	f, err := lib.Drive.Create(drive.By(l.ctx, process()), rest, true)
+	if err != nil {
+		return l.failed(lib, rest, err), none
+	}
+	return 0, l.opened(lib, &handle{path: rest, entry: lib.Drive.Now(rest, f.Entry())}, f)
+}
+
+func (l *letters) Mkdir(p string, _ uint32) int {
+	lib, rest, no := l.mine(p)
+	if no != 0 {
+		return no
+	}
+	_, err := lib.Drive.Mkdir(l.ctx, rest)
+	return l.failed(lib, rest, err)
+}
+
+func (l *letters) Unlink(p string) int {
+	lib, rest, no := l.mine(p)
+	if no != 0 {
+		return no
+	}
+	return l.failed(lib, rest, lib.Drive.Remove(l.ctx, rest))
+}
+
+func (l *letters) Rmdir(p string) int { return l.Unlink(p) }
+
+func (l *letters) Rename(from, to string) int {
+	lib, old, no := l.mine(from)
+	if no != 0 {
+		return no
+	}
+	into, fresh, no := l.mine(to)
+	switch {
+	case into.Drive != nil && into.Drive != lib.Drive:
+		// A program goes on with a copy after this answer, and deletes the one here then. If it may not do that, it gets no copy.
+		if err := lib.Drive.MayRemove(l.ctx, old); err != nil {
+			return l.failed(lib, old, err)
+		}
+		return -fuse.EXDEV
+	case no != 0:
+		return no
+	case fresh == old:
+		// Only the case of its letters changes.
+		fresh = path.Join(path.Dir(old), path.Base(to))
+	}
+	return l.failed(lib, old, lib.Drive.Rename(drive.By(l.ctx, process()), old, fresh, true))
+}
+
+func (l *letters) Write(_ string, buf []byte, off int64, fh uint64) int {
+	h := l.handle(fh)
+	if h == nil {
+		return -fuse.EBADF
+	}
+	n, err := h.file.WriteAt(l.ctx, buf, off)
+	if err != nil {
+		return l.failed(h.library, h.path, err)
+	}
+	return n
+}
+
+func (l *letters) Truncate(_ string, size int64, fh uint64) int {
+	h := l.handle(fh)
+	if h == nil {
+		return -fuse.EBADF
+	}
+	return l.failed(h.library, h.path, h.file.Truncate(l.ctx, size))
+}
+
+// Flush is called when a program closes a file, and Fsync when it wants to be sure of it.
+func (l *letters) Flush(_ string, fh uint64) int {
+	h := l.handle(fh)
+	if h == nil {
+		return 0
+	}
+	return l.failed(h.library, h.path, h.file.Flush())
+}
+
+func (l *letters) Fsync(_ string, _ bool, fh uint64) int {
+	h := l.handle(fh)
+	if h == nil {
+		return 0
+	}
+	// Whoever asks need not be who wrote it.
+	return l.failed(h.library, h.path, h.file.Sync())
+}
+
+// marked finds what a program is about to give another time or an attribute. Programs that copy a whole folder do that to the one
+// that is open for changes too, and say that all of it failed when they cannot.
+func (l *letters) marked(p string) (lib Library, rest string, no int) {
+	lib, rest, no = l.mine(p)
+	if no != 0 && lib.Drive != nil && lib.Drive.Holds(rest) {
+		no = 0
+	}
+	return lib, rest, no
+}
+
+// Utimens is how a program that copies a file gives it the time of the old one.
+func (l *letters) Utimens(p string, at []fuse.Timespec) int {
+	lib, rest, no := l.marked(p)
+	if no != 0 {
+		return no
+	}
+	e, rest, no := l.entry(lib, rest)
+	if no == 0 && len(at) == 2 {
+		lib.Drive.SetTime(rest, e, at[1].Time())
+	}
+	return no
+}
+
+// SharePoint has no owners, no modes and no attributes such as hidden, and programs that copy a file would stop at an error.
+
+func (l *letters) Chmod(p string, _ uint32) int             { return l.passed(p) }
+func (l *letters) Chown(p string, _, _ uint32) int          { return l.passed(p) }
+func (l *letters) Chflags(p string, _ uint32) int           { return l.passed(p) }
+func (l *letters) Setcrtime(p string, _ fuse.Timespec) int  { return l.passed(p) }
+func (l *letters) Setchgtime(p string, _ fuse.Timespec) int { return l.passed(p) }
+
+func (l *letters) passed(p string) int {
+	_, _, no := l.marked(p)
+	return no
+}
 
 // failed tells about an error, and turns it into the one that programs know.
 func (l *letters) failed(lib Library, p string, err error) int {
@@ -632,6 +820,20 @@ func (l *letters) failed(lib Library, p string, err error) int {
 	switch {
 	case errors.Is(err, context.Canceled):
 		return -fuse.EINTR
+	case errors.Is(err, drive.ErrClosed):
+		return -fuse.EACCES
+	case errors.Is(err, drive.ErrExists):
+		return -fuse.EEXIST
+	case errors.Is(err, drive.ErrNotEmpty):
+		return -fuse.ENOTEMPTY
+	case errors.Is(err, drive.ErrStays):
+		number = -fuse.EACCES
+	case errors.Is(err, drive.ErrName):
+		number = -fuse.EINVAL
+	case errors.Is(err, drive.ErrLong):
+		number = -fuse.ENAMETOOLONG
+	case system.Full(err):
+		number = -fuse.ENOSPC
 	case errors.Is(err, drive.ErrNotFound), errors.Is(err, drive.ErrNotFolder):
 		return -fuse.ENOENT
 	case errors.Is(err, drive.ErrDenied):
