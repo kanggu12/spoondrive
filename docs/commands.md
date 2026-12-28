@@ -328,7 +328,7 @@ folder and in the folders below it. `write on` without it takes that away again:
 
 After 100 files and folders in 10 minutes, in all libraries together, deleting stops: that is mostly a slip, such as `rm`
 in the wrong folder. The recycle bin of SharePoint has them. It stays off, also after a restart, until you type
-`write on --delete` with a folder again. Then it is on in that folder only.
+`write on --delete` with a folder again. Then it is on in that folder only. Requests that SharePoint refused do not count.
 
 `write off` closes a folder, and without a name all of them. A program that still has a file open there can read it, and
 gets "permission denied" when it goes on writing.
@@ -370,14 +370,19 @@ In a folder that you opened with `--delete`, this happens on SharePoint before t
 - **A folder goes when it is empty.** `rm -r` and Explorer delete what is in it one by one, and each file is a request. A
   folder with many files is faster to delete in the browser, and is one thing in the recycle bin then.
 - **Nothing is deleted or moved later.** Without a network or a sign-in the program gets an error, and everything stays as
-  it is.
+  it is. Only a file that gets the name of a backup beside it, such as `Plan.bak` or `Plan.docx.old`, has its new name on
+  SharePoint up to a minute later: many programs save like that, and a new `Plan.docx` in that minute is its next version.
+  If SharePoint cannot do it then, the file has its old name again, and a notification says so.
 - **Moving keeps the history.** A file that gets another name or another folder in the same library stays the same file,
   with its versions, links and permissions. Between two libraries, programs copy it and delete the old one.
 - **Moving writes over nothing.** If a file on SharePoint has the new name, delete that one first.
 - **A program that saves by deleting the old file** makes a new version of it all the same, and the history goes on.
 
-The folder that you opened cannot be deleted or renamed itself. If something was not deleted or moved, a notification
-says why.
+The folder that you opened cannot be deleted or renamed itself, and neither can what is on the drive a second time, because
+a folder of a library is on beside the library.
+
+A program hears when something cannot be deleted or moved, and `spoondrive log` has the reason. When the program has
+finished by then, as it can on Windows, a notification tells you.
 
 ### Files that are not on SharePoint yet
 

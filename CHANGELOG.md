@@ -17,14 +17,14 @@ Programs can delete, move and rename, in the folders where you turn that on.
 - A file or folder that is moved or renamed keeps its history, its links and its permissions.
 - After 100 files and folders in 10 minutes, in all libraries together, deleting turns itself off, until you turn it on
   again.
-- A notification says when something was not deleted or moved, and why.
+- A notification says when something was not deleted or moved after all, and the program does not hear of it any more.
 - `spoondrive run --delete` for containers, and `run --never-delete`, with which nobody can turn deleting on. The Helm
   chart always sets that. `delete` in the JSON of `write` and of the status, and in `/api/write`.
 
 ### Changed
 
-- Programs that save by deleting the old file, or by renaming it to `Plan.bak` first, make a new version of it. Before,
-  they got "permission denied".
+- In a folder where deleting is on, programs that save by deleting the old file, or by renaming it to `Plan.bak` first,
+  make a new version of it. Elsewhere they still get "permission denied".
 
 ## [0.7.1] - 2026-12-28
 

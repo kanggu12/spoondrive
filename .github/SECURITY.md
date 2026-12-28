@@ -17,7 +17,8 @@ spoondrive has the sign-in of its user. Report any of these:
 
 - anything that lets another user or program of the computer read the cookies, the copies or the folder;
 - a cookie that goes to a server other than the one it is for, or unencrypted;
-- a request that changes something on SharePoint;
+- a request that changes something on SharePoint outside of the folders that are open for that, or deletes or moves
+  something where only saving is on;
 - a file name, site name or address that makes it run a command, write outside its own folders, or send orders to the
   terminal;
 - anything that makes it delete a file that it did not make.
