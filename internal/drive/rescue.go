@@ -94,17 +94,21 @@ func (d *Drive) Rescue(to string) (saved []string, err error) {
 	}
 	o.mu.Lock()
 	var out []*draft
+	// written are files that have the name of a backup, and that somebody has written to after they got it.
+	written := map[*draft]bool{}
 	for _, all := range o.in {
 		for _, d := range all {
 			if !Inside(o.open, d.path) {
 				out = append(out, d)
+				_, a := o.backupOf(d)
+				written[d] = a != nil && !d.asThere()
 			}
 		}
 	}
 	o.mu.Unlock()
 	var errs []error
 	for _, d := range out {
-		at, err := d.rescue(to)
+		at, err := d.rescue(to, written[d])
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -126,6 +130,10 @@ func (d *Drive) Rescue(to string) (saved []string, err error) {
 			o.began(d, d.path, d.to.now(), d.to.contents())
 		}
 		if ours {
+			if p, a := o.backupOf(d); a != nil {
+				// The server has it under its own name still.
+				o.unhide(p, a, nil)
+			}
 			o.drop(d)
 		}
 		o.mu.Unlock()
@@ -140,10 +148,10 @@ func (d *Drive) Rescue(to string) (saved []string, err error) {
 	return saved, errors.Join(errs...)
 }
 
-// rescue keeps a copy of a draft, if there is anything in it that is only here.
-func (d *draft) rescue(to string) (at string, err error) {
+// rescue keeps a copy of a draft, if there is anything in it that is only here. written says that there is, although it goes nowhere.
+func (d *draft) rescue(to string, written bool) (at string, err error) {
 	d.out.mu.Lock()
-	p, stays := d.path, d.to == nil && !theirs(d.path, d.origin)
+	p, stays := d.path, d.to == nil && !written && !theirs(d.path, d.origin)
 	d.out.mu.Unlock()
 	// Nobody writes to it any more, since its folder is closed.
 	d.io.RLock()

@@ -615,27 +615,31 @@ func (o *outbox) backs(ctx context.Context, p string, a *absent) {
 		_ = o.pause(ctx, a.at.Add(aside), o.moved, nil)
 	}
 	d, stays := a.d, o.aways[p] == a
+	if stays && d.dead {
+		// It was deleted, and the file with it, or its folder was closed. Then the file is there still.
+		o.unhide(p, a, nil)
+		o.mu.Unlock()
+		return
+	}
+	to := d.path
 	o.mu.Unlock()
 	if stays {
-		if d.dead {
-			// It was deleted, and the file with it.
-			return
-		}
-		err := o.transfer(ctx, time.Now().Add(awaited), p, d.path, have, a)
+		err := o.transfer(ctx, time.Now().Add(awaited), p, to, have, a)
 		if err == nil {
 			return
 		}
 		o.mu.Lock()
+		// Otherwise a new version has taken its place meanwhile, and waits until this one is here.
 		if o.aways[p] == a {
 			o.unhide(p, a, err)
-		}
-		d.was = nil
-		if d.asThere() {
-			if d.here {
-				o.drop(d)
+			d.was = nil
+			if d.asThere() {
+				if d.here {
+					o.drop(d)
+				}
+				o.mu.Unlock()
+				return
 			}
-			o.mu.Unlock()
-			return
 		}
 		o.mu.Unlock()
 	}

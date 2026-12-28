@@ -2,6 +2,7 @@ package drive
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1096,6 +1097,16 @@ func (d *Drive) rename(ctx context.Context, from, to string, replace bool) error
 		o.drop(one)
 		o.mu.Unlock()
 		return d.rename(ctx, at, to, replace)
+	}
+	if at, a := o.backupOf(o.at(to)); a != nil {
+		// A program saves the file under the name that it has got now, and so that was no backup. The server gives it that name first.
+		a.at = time.Time{}
+		o.stir()
+		for until := time.Now().Add(awaited); err == nil && o.aways[at] == a; {
+			err = o.pause(ctx, until, o.moved, errMoving)
+		}
+		o.mu.Unlock()
+		return cmp.Or(err, errAgain)
 	}
 	// away is whether this puts a file out of the way for a new one. What has that name already must be only here. The file itself can
 	// be only here too. Somebody else may have made one with its name meanwhile, and the new one does not go by that.
