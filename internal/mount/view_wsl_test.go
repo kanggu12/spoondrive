@@ -179,7 +179,7 @@ func TestNoHelper(t *testing.T) {
 	// Windows can be busy once, and another helper starts soon. When that one does not answer either, there is something wrong.
 	for i, most := range []time.Duration{soon, notNow} {
 		l.mu.Lock()
-		l.windows.later, l.windows.listed = time.Time{}, time.Now()
+		l.windows.later, l.windows.listed = time.Now(), time.Now()
 		l.mu.Unlock()
 		for until := time.Now().Add(25 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
 			done := false

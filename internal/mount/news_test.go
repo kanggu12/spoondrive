@@ -160,3 +160,26 @@ func TestOneKindBecomesAnother(t *testing.T) {
 	fake.Remove(docs + "/Quarter 3")
 	w.hears(t, 80*time.Second, "itself gone")
 }
+
+// TestConflictInView has a program here save a file that somebody else has changed since it was opened. The drive puts the two beside each
+// other, and no program did that, so the window has to be told.
+func TestConflictInView(t *testing.T) {
+	at, m, fake, _, _ := deletable(t)
+	f, err := os.OpenFile(filepath.Join(at, "Dear.txt"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Read(make([]byte, 10)); err != nil {
+		t.Fatal(err)
+	}
+	w := windowOn(t, at, "nautilus")
+	listensNow(t, m, "Quarter 3", true)
+	fake.Put(docs+"/Quarter 3/Dear.txt", fakepoint.File{Data: []byte("theirs"), Modified: time.Now()})
+	if _, err := f.WriteAt([]byte("mine"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w.hears(t, 45*time.Second, "came Dear (conflict")
+}

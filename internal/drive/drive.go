@@ -43,6 +43,16 @@ type Entry struct {
 // Draft says whether there is something here that a program wrote, in the place of what the server has.
 func (e Entry) Draft() bool { return e.draft != nil }
 
+// InHand says whether a program has it open now that something was written to here.
+func (e Entry) InHand() bool {
+	if e.draft == nil {
+		return false
+	}
+	e.draft.out.mu.Lock()
+	defer e.draft.out.mu.Unlock()
+	return e.draft.users > 0
+}
+
 // Version is what the server said about a file when it sent a part of it.
 type Version struct {
 	ETag string

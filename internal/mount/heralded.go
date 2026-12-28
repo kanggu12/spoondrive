@@ -81,8 +81,8 @@ func (n *node) heraldMakes(ctx context.Context, e *errand, name string, folder b
 	if !e.about(n.EmbeddedInode(), name, came) || !there || now.Folder != folder {
 		return nil, no
 	}
-	if now.Draft() {
-		// A program is writing to it, and the kernel takes the size from this answer. That one can be larger by then. It is told later.
+	if now.InHand() {
+		// A program may write to it, and the kernel takes the size from this answer. That one can be larger by then. It is told later.
 		return nil, syscall.EBUSY
 	}
 	return n.child(ctx, p, now, out), 0

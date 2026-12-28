@@ -367,7 +367,9 @@ func (t *tree) say(one *looked, n drive.News) drive.Heard {
 	say(changed, n.Changed)
 	say(touched, n.Ours)
 	t.tellExplorer(one)
-	return drive.Heard{Seen: t.seen(one), Missed: missed}
+	// Of what programs here have written there is nothing that anybody has to see first, and it can be a lot.
+	theirs := len(n.Gone)+len(n.Came)+len(n.Changed) > 0
+	return drive.Heard{Seen: theirs && t.seen(one), Missed: missed}
 }
 
 // seen says whether a person has a folder in view at this moment. They can have closed the window since the last look, or right before the
