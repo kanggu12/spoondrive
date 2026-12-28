@@ -40,6 +40,8 @@ type Status struct {
 	Renew string `json:"renew"`
 	// Foreground is whether it runs under whatever started it, as in a container.
 	Foreground bool `json:"foreground,omitempty"`
+	// NeverDelete is whether it was started so that nobody can turn deleting on.
+	NeverDelete bool `json:"never_delete,omitempty"`
 	// Missing are the names that the service was started with and that are not on yet.
 	Missing []string `json:"missing,omitempty"`
 	// Stuck are files that could not be taken out of libraries when these were turned off, with paths as in Unsent.
@@ -86,15 +88,21 @@ type Library struct {
 	// Write are the folders that are open for changes, as paths that begin with the name of the library. One that is the
 	// library itself stands for all of it.
 	Write []string `json:"write"`
+	// Delete are those in which programs can also delete, move and rename, in the same way. One can be a part of a folder that is
+	// open for saving only.
+	Delete []string `json:"delete"`
 	// Changes is what SharePoint does not have yet.
 	Changes []drive.Change `json:"changes"`
 }
 
 // NewLibrary is one of the settings, before anything is known of what goes on in it.
 func NewLibrary(c config.Config, l config.Library, folder, state string) Library {
-	one := Library{Name: l.Name, Folder: filepath.Join(folder, l.Name), Host: l.Host, State: state, Files: []drive.Reading{}, Write: []string{}, Changes: []drive.Change{}}
+	one := Library{Name: l.Name, Folder: filepath.Join(folder, l.Name), Host: l.Host, State: state, Files: []drive.Reading{}, Write: []string{}, Delete: []string{}, Changes: []drive.Change{}}
 	for _, p := range c.Open(l) {
 		one.Write = append(one.Write, path.Join(l.Name, p))
+	}
+	for _, p := range c.Deletes(l) {
+		one.Delete = append(one.Delete, path.Join(l.Name, p))
 	}
 	return one
 }

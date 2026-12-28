@@ -72,7 +72,8 @@ type flag struct {
 	name string
 	// value is the name of what follows, or "" when nothing does.
 	value string
-	what  string
+	// what says what it does. An option without that is for programs of this repository, and no list has it.
+	what string
 }
 
 // app is what a command works with.
@@ -143,8 +144,8 @@ func init() {
 		{"Libraries", "off", "NAME...", "remove libraries from your folder",
 			"Nothing on SharePoint changes. Files that are open can be read to their end.", []flag{notSent, asJSON}, (*app).off},
 		{"Libraries", "write", "[on FOLDER | off [FOLDER]]", "choose the folders that programs can save in",
-			"Everything is for reading only until you open a folder. Then every program can add files and folders in it and change files, and everybody who can open the folder on SharePoint sees them there a few seconds later. What is on SharePoint already cannot be renamed or deleted from here.\n\nFOLDER is a path as find prints it, one on this computer, or an address copied from the browser. The name of a library opens all of it. off without a folder closes all of them.\n\n  spoondrive write on Finance/Documents/Plans\n  spoondrive write off Finance/Documents/Plans\n\nWhen somebody else changed a file at the same time, both versions stay: yours gets a name with (conflict) in it. A file is on this disk before the program that saves it goes on, and stays there until SharePoint has it.",
-			[]flag{notSent, asJSON}, (*app).write},
+			"Everything is for reading only until you open a folder. Then every program can add files and folders in it and change files, and everybody who can open the folder on SharePoint sees them there a few seconds later. With --delete, programs can also rename, move and delete what is in it. What they delete goes to the recycle bin of SharePoint. write on without --delete takes that away again.\n\nFOLDER is a path as find prints it, one on this computer, or an address copied from the browser. The name of a library opens all of it. off without a folder closes all of them.\n\n  spoondrive write on Finance/Documents/Plans\n  spoondrive write on --delete Finance/Documents/Plans\n  spoondrive write off Finance/Documents/Plans\n\nWhen somebody else changed a file at the same time, both versions stay: yours gets a name with (conflict) in it. A file is on this disk before the program that saves it goes on, and stays there until SharePoint has it.",
+			[]flag{{"delete", "", "with on: let programs also rename, move and delete there"}, {asIs, "", ""}, notSent, asJSON}, (*app).write},
 		{"Libraries", "send", "", "send saved files to SharePoint now",
 			"They go by themselves a few seconds after a program closes them. This also tries those again that did not get through, waits until SharePoint has them, and names those that it does not take.",
 			[]flag{{"wait", "SECONDS", "wait so long, and not 10 minutes"}, asJSON}, (*app).send},
@@ -170,10 +171,11 @@ func init() {
 		{"Drive", "down", "", "stop the drive", "Libraries that are on come back at the next start, and what is not on SharePoint yet is sent then.",
 			[]flag{{"now", "", "stop even while programs use the folder"}, asJSON}, (*app).down},
 		{"Drive", "run", "[NAME...]", "run the drive in this terminal until Ctrl-C",
-			"For a container, or a system without systemd. The other commands work beside it.\n\nWith names, these libraries are on and no others. Without any, what was on before stays on. With --server and a file, it signs in by itself, and again whenever the file changes. With --write, programs can save in this folder and in no other. With names and without --write, everything is for reading only again.",
+			"For a container, or a system without systemd. The other commands work beside it.\n\nWith names, these libraries are on and no others. Without any, what was on before stays on. With --server and a file, it signs in by itself, and again whenever the file changes. With --write, programs can save in this folder and in no other. With --delete too, they can also rename, move and delete there, until somebody takes that away with write on or write off. With names and without --write, everything is for reading only again.",
 			[]flag{{"server", "ADDRESS", "the server that the file is for"}, {"sign-in", "FILE", "a file with a sign-in, such as login --print writes"},
 				{"cache", "SIZE", "how much the copies may take, as with cache size"}, {"none", "", "begin with no library on"}, {"others", "", "let everybody on this computer read the folder"},
-				{"write", "FOLDER", "let programs save in this folder, as with write on"}, {"owner", "UID[:GID]", "who can save, and whom the files belong to, when that is not who runs this"}}, (*app).foreground},
+				{"write", "FOLDER", "let programs save in this folder, as with write on"},
+				{"delete", "", "let them rename, move and delete in it too"}, {"never-delete", "", "refuse that to everybody as long as this drive runs"}, {"owner", "UID[:GID]", "who can save, and whom the files belong to, when that is not who runs this"}}, (*app).foreground},
 		{"Drive", "folder", "[PATH]", "show or change where the libraries appear", "", forPrograms, (*app).folder},
 		{"Drive", "cache", "[clear | size SIZE]", "show, limit or delete the copies on this disk",
 			"What was read once opens again without SharePoint. When the limit is reached, copies that were read only once are deleted first.\n\n  spoondrive cache size 10G\n  spoondrive cache clear", forPrograms, (*app).cache},
@@ -467,10 +469,10 @@ func (a *app) help(words []string) error {
 		if len(c.flags) > 0 {
 			a.say("")
 			wide := 14
-			for _, f := range c.flags {
+			for _, f := range c.shown() {
 				wide = max(wide, len(dashed(f)))
 			}
-			for _, f := range c.flags {
+			for _, f := range c.shown() {
 				flag := a.paint(copper, strings.TrimSuffix(dashed(f), " "+f.value))
 				if f.value != "" {
 					flag += " " + a.paint(dim, f.value)
@@ -540,9 +542,14 @@ type option struct {
 	What string `json:"what"`
 }
 
+// shown are the options that people read about.
+func (c *command) shown() []flag {
+	return slices.DeleteFunc(slices.Clone(c.flags), func(f flag) bool { return f.what == "" })
+}
+
 func (c *command) explained() explained {
 	e := explained{Name: c.name, Args: c.args, What: c.what, More: c.more}
-	for _, f := range c.flags {
+	for _, f := range c.shown() {
 		e.Options = append(e.Options, option{dashed(f), f.what})
 	}
 	return e

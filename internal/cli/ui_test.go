@@ -234,7 +234,7 @@ func TestEveryCommandIsExplained(t *testing.T) {
 		if err := a.help(words); err != nil {
 			t.Fatal(err)
 		}
-		for _, f := range c.flags {
+		for _, f := range c.shown() {
 			if !strings.Contains(out.String(), "  "+dashed(f)+"  ") {
 				t.Errorf("help %s: %s runs into what it does", c.name, dashed(f))
 			}

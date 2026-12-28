@@ -18,7 +18,7 @@ func TestTheGuideHasEveryCommand(t *testing.T) {
 	guide := string(data)
 	known := map[string]bool{}
 	for _, c := range commands {
-		for _, f := range c.flags {
+		for _, f := range c.shown() {
 			known[dashed(f)] = true
 		}
 		if c.group == "" {
@@ -28,7 +28,7 @@ func TestTheGuideHasEveryCommand(t *testing.T) {
 		if !strings.Contains(guide, "`spoondrive "+c.name) && !strings.Contains(guide, "`, `"+c.name+"`") {
 			t.Errorf("there is no word about spoondrive %s", c.name)
 		}
-		for _, f := range c.flags {
+		for _, f := range c.shown() {
 			if !strings.Contains(guide, "`"+dashed(f)) {
 				t.Errorf("there is no word about spoondrive %s %s", c.name, dashed(f))
 			}

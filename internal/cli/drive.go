@@ -188,7 +188,11 @@ func (a *app) tell(st service.Status) (next string) {
 			a.line(name, plain, fmt.Sprintf("and %d more", len(open)-i))
 			break
 		}
-		a.line(name, plain, one.Path)
+		can := ""
+		if one.Delete {
+			can = a.paint(dim, "  also rename, move and delete")
+		}
+		a.line(name, plain, one.Path+can)
 	}
 	if st.Older() {
 		runs := st.Version

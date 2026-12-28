@@ -55,8 +55,11 @@ type service struct {
 	missing  func() []string
 	routes   func(*http.ServeMux)
 	settings func(*config.Config) error
-	ask      time.Duration
-	again    *Again
+	// neverDelete takes all folders for deleting out of the settings that are read.
+	neverDelete bool
+
+	ask   time.Duration
+	again *Again
 	// ctx ends with the service.
 	ctx context.Context
 	// stop ends the service, and stopping is set when a command wants that.
@@ -102,6 +105,8 @@ type Options struct {
 	// Settings changes the settings before anything starts, once it is sure that no other service runs,
 	// and again when somebody starts over while it runs.
 	Settings func(*config.Config) error
+	// NeverDelete means that no folder is open for deleting, whatever the settings say.
+	NeverDelete bool
 	// Ask is how often a server is asked whether the sign-in still holds, or 0 for not at all. A
 	// person finds out by reading, and what looks after a container cannot.
 	Ask time.Duration
@@ -195,7 +200,7 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 		copies = nil
 	}
 	ctx, stop := context.WithCancel(ctx)
-	s := &service{places: p, log: log, missing: o.Missing, routes: o.Routes, settings: o.Settings, ask: o.Ask, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, memory: drive.NewMemory(memory), stop: stop,
+	s := &service{places: p, log: log, missing: o.Missing, routes: o.Routes, settings: o.Settings, neverDelete: o.NeverDelete, ask: o.Ask, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, memory: drive.NewMemory(memory), stop: stop,
 		servers: map[string]*sharepoint.Server{}, drives: map[string]*drive.Drive{}, gone: map[string]config.Library{}, states: map[string]string{}, probed: map[string]time.Time{},
 		again: o.Again, agains: map[string]*again{}, ctx: ctx}
 	defer func() {
@@ -312,11 +317,16 @@ func (s *service) trouble(library, file string, err error) {
 func (s *service) reload() (Moved, error) {
 	s.applying.Lock()
 	defer s.applying.Unlock()
+	s.mu.Lock()
+	was := s.config
+	s.mu.Unlock()
 	c, err := config.Load(s.places)
 	if _, gone := os.Stat(s.places.Config); err == nil && s.settings != nil && errors.Is(gone, os.ErrNotExist) {
 		c, err = config.Change(s.places, func(c *config.Config) error {
 			// It is mounted there, whatever is usual.
 			c.Folder = s.folder.Folder()
+			// An agent can start over too, and only a person lets programs delete again.
+			c.Braked, c.SaveOnly = was.Braked, was.SaveOnly
 			return s.settings(c)
 		})
 	}
@@ -328,6 +338,9 @@ func (s *service) reload() (Moved, error) {
 
 // apply makes the folder what the settings say. It returns what was in folders that are closed now.
 func (s *service) apply(c config.Config) (moved Moved) {
+	if s.neverDelete {
+		c.Delete = nil
+	}
 	s.mu.Lock()
 	before := s.config
 	was := before.On
@@ -373,8 +386,8 @@ func (s *service) apply(c config.Config) (moved Moved) {
 		if s.up && !slices.Contains(was, l) {
 			s.log.Say("%s: on", l.Name)
 		}
-		if s.up && !slices.Equal(before.Open(l), c.Open(l)) {
-			s.log.Say("%s: %s", l.Name, openFor(c.Open(l)))
+		if s.up && !(slices.Equal(before.Open(l), c.Open(l)) && slices.Equal(before.Deletes(l), c.Deletes(l))) {
+			s.log.Say("%s: %s", l.Name, openFor(c.Open(l), c.Deletes(l)))
 		}
 	}
 	for _, l := range was {
@@ -407,14 +420,22 @@ func (s *service) apply(c config.Config) (moved Moved) {
 }
 
 // openFor says for the log what can be changed in a library.
-func openFor(folders []string) string {
+func openFor(folders, deletes []string) string {
+	in := func(folders []string) string {
+		if slices.Contains(folders, "") {
+			return ""
+		}
+		return " in " + strings.Join(folders, ", ")
+	}
 	switch {
 	case len(folders) == 0:
 		return "for reading only"
-	case slices.Contains(folders, ""):
-		return "open for changes"
+	case len(deletes) == 0:
+		return "open for changes" + in(folders)
+	case slices.Equal(folders, deletes):
+		return "open for changes and for deleting" + in(folders)
 	}
-	return "open for changes in " + strings.Join(folders, ", ")
+	return "open for changes" + in(folders) + ", and for deleting" + in(deletes)
 }
 
 // open opens folders of a library for changes, and closes all others. It returns what is left to do after that, without the lock:
@@ -550,6 +571,7 @@ func (s *service) status() Status {
 	st := Status{Version: version.Version, Commit: version.Commit, Running: true, Since: seconds(s.since), Folder: folder,
 		Socket: s.places.Socket, Renew: s.config.Again(),
 		Copies: Copies{Folder: s.places.Copies, Bytes: has, Limit: limit}, Accounts: []Account{}, Libraries: []Library{}}
+	st.NeverDelete = s.neverDelete
 	if s.missing != nil {
 		st.Foreground, st.Missing = true, s.missing()
 	}

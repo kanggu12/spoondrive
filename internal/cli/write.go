@@ -23,16 +23,20 @@ type writable struct {
 	// Path begins with the name of the library, and Folder is where it is on this computer.
 	Path   string `json:"path"`
 	Folder string `json:"folder"`
+	// Delete is whether programs can also delete, move and rename in it.
+	Delete bool `json:"delete"`
 	// Unsent is how much in it is not on SharePoint yet.
 	Unsent int `json:"unsent"`
 }
 
-// writables are the folders that are open for changes.
+// writables are the folders that are open for changes. A part of one that is open for deleting too is there by itself.
 func writables(st service.Status) []writable {
 	all := []writable{}
 	for _, l := range st.Libraries {
-		for _, p := range l.Write {
-			one := writable{Path: p, Folder: filepath.Join(st.Folder, filepath.FromSlash(p))}
+		folders := slices.Concat(l.Write, l.Delete)
+		slices.Sort(folders)
+		for _, p := range slices.Compact(folders) {
+			one := writable{Path: p, Folder: filepath.Join(st.Folder, filepath.FromSlash(p)), Delete: slices.Contains(l.Delete, p)}
 			for _, c := range l.Changes {
 				if strings.HasPrefix(path.Join(l.Name, c.Path), p+"/") {
 					one.Unsent++
@@ -46,6 +50,9 @@ func writables(st service.Status) []writable {
 
 // write shows the folders that are open for changes, or opens or closes one.
 func (a *app) write(words []string) error {
+	if a.has("delete") && (len(words) == 0 || words[0] != "on") {
+		return &problem{code: misused, text: "--delete goes with write on", try: "spoondrive help write"}
+	}
 	if len(words) == 0 {
 		st, err := a.standing()
 		if err != nil {
@@ -66,9 +73,13 @@ func (a *app) write(words []string) error {
 			if one.Unsent > 0 {
 				left = cell{count(one.Unsent), yellow}
 			}
-			rows = append(rows, []cell{{one.Path, plain}, left})
+			can := "save"
+			if one.Delete {
+				can = "save, rename, move, delete"
+			}
+			rows = append(rows, []cell{{one.Path, plain}, {can, plain}, left})
 		}
-		a.table([]column{{title: "OPEN FOR CHANGES", shrink: true}, {title: "TO SEND", right: true}}, rows)
+		a.table([]column{{title: "FOLDER", shrink: true}, {title: "PROGRAMS CAN"}, {title: "TO SEND", right: true}}, rows)
 		return nil
 	}
 	// Without quotes, a name with spaces comes as several words.
@@ -90,6 +101,10 @@ func (a *app) write(words []string) error {
 	return a.writeOff(folder)
 }
 
+// asIs is an option of write on that no list has: it opens a folder and leaves alone what can be deleted where. The tools for agents
+// use it, because only a person turns deleting on, and other programs that say nothing about it.
+const asIs = "as-is"
+
 func (a *app) writeOn(folder string) error {
 	st, err := a.client.Status()
 	if err == nil && st.Older() {
@@ -102,24 +117,46 @@ func (a *app) writeOn(folder string) error {
 		if c, err := config.Load(a.places); err == nil && len(c.Accounts) == 0 {
 			return &problem{code: needLogin, text: "nobody is signed in", try: "spoondrive login"}
 		}
-		if _, err := a.start(); err != nil {
+		if st, err = a.start(); err != nil {
 			return err
 		}
+	}
+	if a.has("delete") && st.NeverDelete {
+		return &problem{code: failed, text: "deleting is off for good here: the drive was started with --never-delete"}
 	}
 	at, err := a.oneFolder(folder)
 	if err != nil {
 		return err
 	}
+	var its config.Library
+	var lowered []string
 	c, err := config.Change(a.places, func(c *config.Config) error {
 		l, p, found := inLibrary(c.On, at)
 		if !found {
 			// Somebody turned it off a moment ago.
 			return wrong("spoondrive on "+quoted(folder), "that library is not on")
 		}
-		was := c.Open(l)
-		if c.Allow(l, p); !slices.Equal(was, c.Open(l)) {
-			c.ByHand = true
+		its = l
+		saves, deletes := c.Open(l), c.Deletes(l)
+		switch {
+		case a.has("delete"):
+			c.AllowDeleting(l, p)
+		case a.has(asIs):
+			c.Allow(l, p)
+		default:
+			var err error
+			lowered, err = c.OnlySave(l, p)
+			if above := (*config.AboveError)(nil); errors.As(err, &above) {
+				// It would look safe there, and everything could be deleted all the same.
+				in := path.Join(l.Name, above.Folder)
+				return wrong("spoondrive write on "+quoted(in), "%s is in %s, where programs can delete too", at, in)
+			}
+			if err != nil {
+				return err
+			}
 		}
+		// The drive does not go back to its own folder then.
+		c.ByHand = c.ByHand || !slices.Equal(saves, c.Open(l)) || !slices.Equal(deletes, c.Deletes(l))
 		return nil
 	})
 	if err != nil {
@@ -129,9 +166,25 @@ func (a *app) writeOn(folder string) error {
 		return err
 	}
 	a.answer = writables(st)
-	a.say("Programs can now save in %s", a.paint(bold, a.places.Short(filepath.Join(c.Folder, filepath.FromSlash(at)))))
+	here := a.paint(bold, a.places.Short(filepath.Join(c.Folder, filepath.FromSlash(at))))
+	if a.has("delete") {
+		a.say("Programs can now save, rename, move and delete in %s", here)
+		a.say("%s", a.paint(dim, a.fit("What they delete goes to the recycle bin of SharePoint and stays there for 93 days:", 0, 0)))
+		// It is as long as it is, so that it can be opened from here.
+		a.say("%s", recycleBin(its))
+		return nil
+	}
+	a.say("Programs can now save in %s", here)
+	for _, f := range lowered {
+		a.say("Deleting is off now in %s", a.paint(bold, path.Join(its.Name, f)))
+	}
 	a.say("%s", a.paint(dim, a.fit("Everybody who can open this folder on SharePoint sees what is saved there. What is there already can be changed, and not renamed or deleted.", 0, 0)))
 	return nil
+}
+
+// recycleBin is the address of the page with what was deleted in the site of a library.
+func recycleBin(l config.Library) string {
+	return l.Host + (&url.URL{Path: path.Join("/", l.Web, "_layouts/15/RecycleBin.aspx")}).EscapedPath()
 }
 
 // oneFolder finds the folder that somebody means, and returns its path as SharePoint has it.
@@ -230,12 +283,16 @@ func inLibrary(on []config.Library, at string) (l config.Library, rest string, f
 	return l, rest, found
 }
 
-// openFolders are the folders that are open for changes, with their libraries, by their paths.
+// openFolders are the folders that are open for changes, with their libraries, by their paths. Parts of them that are open for deleting
+// too are among them.
 func openFolders(c config.Config) (all []config.Known, of map[string]config.Library, in map[string]string) {
 	of, in = map[string]config.Library{}, map[string]string{}
 	for _, l := range c.On {
-		for _, p := range c.Open(l) {
+		for _, p := range slices.Concat(c.Open(l), c.Deletes(l)) {
 			at := path.Join(l.Name, p)
+			if _, twice := of[at]; twice {
+				continue
+			}
 			all, of[at], in[at] = append(all, config.Known{Library: config.Library{Name: at, Host: l.Host, Root: path.Join(l.Root, p)}}), l, p
 		}
 	}
@@ -268,6 +325,22 @@ func (a *app) writeOff(folder string) error {
 		if len(found) == 0 {
 			return wrong("spoondrive write", "no folder that is open for changes is called %q", folder)
 		}
+		// Where a name means a folder and a part of it, it means the folder.
+		inside := func(k config.Known) (above string) {
+			for _, other := range open {
+				if strings.HasPrefix(k.Name, other.Name+"/") {
+					above = other.Name
+				}
+			}
+			return above
+		}
+		if len(found) > 1 {
+			found = slices.DeleteFunc(found, func(k config.Known) bool { return inside(k) != "" })
+		}
+		if above := inside(found[0]); len(found) == 1 && above != "" {
+			// Without its own entry it is still open.
+			return wrong("spoondrive write on "+quoted(found[0].Name), "%s is open because %s is", found[0].Name, above)
+		}
 		if len(found) > 1 {
 			p := &problem{code: failed, text: fmt.Sprintf("%d folders match %q", len(found), folder), try: "spoondrive write off " + quoted(found[0].Name)}
 			for _, k := range found {
@@ -295,7 +368,7 @@ func (a *app) writeOff(folder string) error {
 	}
 	if err := a.close(c, func(c *config.Config) error {
 		for _, k := range open {
-			c.Refuse(of[k.Name], in[k.Name])
+			c.Close(of[k.Name], in[k.Name])
 		}
 		c.ByHand = true
 		return nil

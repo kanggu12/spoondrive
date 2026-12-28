@@ -293,9 +293,15 @@ Programs can now save in ~/SharePoint/Finance/Documents/Plans
 Everybody who can open this folder on SharePoint sees what is saved there. What
 is there already can be changed, and not renamed or deleted.
 
+$ spoondrive write on --delete Finance/Documents/Plans/Drafts
+Programs can now save, rename, move and delete in ~/SharePoint/Finance/Documents/Plans/Drafts
+What they delete goes to the recycle bin of SharePoint and stays there for 93 days:
+https://contoso.sharepoint.com/sites/finance/_layouts/15/RecycleBin.aspx
+
 $ spoondrive write
-  OPEN FOR CHANGES
-  Finance/Documents/Plans
+  FOLDER                          PROGRAMS CAN
+  Finance/Documents/Plans         save
+  Finance/Documents/Plans/Drafts  save, rename, move, delete
 
 $ spoondrive write off Finance/Documents/Plans
 Finance/Documents/Plans is for reading only again.
@@ -308,6 +314,17 @@ A folder is its whole path as [`find`](#spoondrive-find) prints it, the same pat
 you are in, or an address copied from the browser, in quotes. Other commands take parts of names, and `write on` does
 not, so that it never opens more than you meant. The whole name of a library opens all of it. An address does not: one
 that names no folder is refused.
+
+`write on` alone lets programs save. With `--delete` they can also rename, move and delete what is on SharePoint, in this
+folder and in the folders below it. `write on` without it takes that away again:
+
+| You type | While this is open | What you get |
+|:---|:---|:---|
+| `write on --delete Plans/Drafts` | `Plans` for saving | deleting in `Plans/Drafts` only |
+| `write on Plans` | `Plans/Drafts` for deleting too | saving in all of `Plans`, and no deleting |
+| `write on Plans/Drafts` | `Plans` for deleting too | nothing changes, and it says why: `Drafts` is a part of `Plans` |
+| `write off Plans/Drafts` | `Plans` for saving, `Plans/Drafts` for deleting too | nothing changes, and it says why. `write on Plans/Drafts` ends the deleting |
+| `write off Plans` | the same | both are closed |
 
 `write off` closes a folder, and without a name all of them. A program that still has a file open there can read it, and
 gets "permission denied" when it goes on writing.
@@ -352,9 +369,10 @@ moved, for example because the disk is full, it stays in the list, and `spoondri
 `not all of it could be saved on this computer` means that a program got an error while it wrote the file. SharePoint
 keeps the version before, and the file goes out when you save it once more.
 
-| Option of `write off` | What it does |
+| Option | What it does |
 |:---|:---|
-| `--now` | go on even if files are not on SharePoint yet |
+| `--delete` | with `write on`: let programs also rename, move and delete there |
+| `--now` | with `write off`: go on even if files are not on SharePoint yet |
 
 ## spoondrive send
 
@@ -533,6 +551,8 @@ shows what you chose with `on` and `off`.
 | `--none` | start with no library on |
 | `--cache SIZE` | limit the copies, like `spoondrive cache size` |
 | `--write FOLDER` | let programs save in this folder and in no other, like [`spoondrive write on`](#spoondrive-write). Its library has to be on. The drive opens the folder again after a new sign-in, unless you closed it with `write off`. What else you open with `write on` counts until the next `run` or a new sign-in. An address from **Share** works too: nothing is open until the drive has found out where it leads |
+| `--delete` | with `--write`: let programs also rename, move and delete there, like `spoondrive write on --delete`. If you take that away with `write on` or `write off`, it stays away after a restart too, until you type `write on --delete` |
+| `--never-delete` | nobody can turn deleting on while this drive runs, not with `write on --delete` either |
 | `--owner UID[:GID]` | who can save, and whom the files belong to, as `1000` or `1000:100`. Without it, that is the user who runs the drive. For a container that runs as root. Linux only |
 | `--others` | let every user of this computer read the folder. Unless you are root, `/etc/fuse.conf` has to contain the line `user_allow_other`. Linux only |
 

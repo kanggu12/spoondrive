@@ -106,7 +106,7 @@ func (a *app) complete(words []string) error {
 // candidates are what can follow a command.
 func (a *app) candidates(c *command, before []string, last string) (all []string) {
 	if strings.HasPrefix(last, "-") {
-		for _, f := range c.flags {
+		for _, f := range c.shown() {
 			if name, _, _ := strings.Cut(dashed(f), " "); strings.HasPrefix(name, last) {
 				all = append(all, name)
 			}
@@ -267,7 +267,7 @@ func (a *app) man([]string) error {
 				}
 			}
 		}
-		for _, f := range c.flags {
+		for _, f := range c.shown() {
 			// It is the same everywhere, and stands under OPTIONS.
 			if f.name != "json" {
 				w(".RS\n.TP\n%s\n%s\n.RE", strings.TrimSpace(`\fB`+text(strings.TrimSuffix(dashed(f), " "+f.value))+`\fR `+args(f.value)), prose(f.what))

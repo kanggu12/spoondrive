@@ -45,10 +45,16 @@ const (
 // foreground keeps the drive up until it is told to stop, and sees to what it was started with. It
 // is what a container runs, and all other commands work beside it.
 func (a *app) foreground(words []string) error {
-	k := &keeper{names: words, file: a.flags["sign-in"], write: a.flags["write"]}
+	k := &keeper{names: words, file: a.flags["sign-in"], write: a.flags["write"], deletes: a.has("delete")}
 	who := mount.Who{Others: a.has("others")}
 	if a.has("write") && strings.Trim(k.write, " /") == "" {
 		return &problem{code: misused, text: "--write is empty", try: "spoondrive help run"}
+	}
+	if k.deletes && k.write == "" {
+		return &problem{code: misused, text: "--delete needs --write with the folder", try: "spoondrive help run"}
+	}
+	if k.deletes && a.has("never-delete") {
+		return &problem{code: misused, text: "--delete and --never-delete do not go together", try: "spoondrive help run"}
 	}
 	if a.has("owner") {
 		var err error
@@ -107,8 +113,11 @@ func (a *app) foreground(words []string) error {
 			for _, l := range c.On {
 				c.Refuse(l, slices.DeleteFunc(slices.Clone(c.Open(l)), func(p string) bool { return same || mayOpen(write, l, p) })...)
 			}
-			// It says nothing about deleting, and what stays open until its folder has been found is for saving only.
+			// What stays open until its folder has been found is for saving only.
 			c.ByHand, c.Own, c.Delete = false, nil, nil
+		}
+		if a.has("never-delete") {
+			c.Delete = nil
 		}
 		return nil
 	}
@@ -146,7 +155,7 @@ func (a *app) foreground(words []string) error {
 
 	var done sync.WaitGroup
 	done.Go(k.keep)
-	err := service.Run(ctx, a.places, service.Options{Log: k.log, Routes: a.routes, Who: who, Missing: k.stillMissing, Settings: settings, Ask: ask})
+	err := service.Run(ctx, a.places, service.Options{Log: k.log, Routes: a.routes, Who: who, Missing: k.stillMissing, Settings: settings, NeverDelete: a.has("never-delete"), Ask: ask})
 	stop()
 	done.Wait()
 	if errors.Is(err, service.ErrRunning) {
@@ -275,6 +284,8 @@ type keeper struct {
 	names []string
 	// write is the folder that shall be open for changes, or "" when that is left to the commands.
 	write string
+	// deletes is whether programs can also delete, move and rename in it.
+	deletes bool
 
 	signIn, libraries, opening attempt
 
@@ -499,6 +510,8 @@ func (k *keeper) open() {
 		return
 	}
 	at, err := k.oneFolder(k.write)
+	// not is why it is not open for deleting, although the command line says so. Only a person gives that back.
+	not := ""
 	var l config.Library
 	var p string
 	if err == nil {
@@ -514,7 +527,18 @@ func (k *keeper) open() {
 				return nil
 			}
 			c.CloseAll()
-			c.Allow(l, p)
+			switch {
+			case !k.deletes:
+				c.Allow(l, p)
+			case !c.Braked.IsZero():
+				c.Allow(l, p)
+				not = "too much was deleted at once"
+			case c.SaveOnly:
+				c.Allow(l, p)
+				not = "somebody took that away"
+			default:
+				c.AllowDeleting(l, p)
+			}
 			if sharepoint.SharedLink(sharepoint.Full(k.write)) != nil {
 				c.Link = k.write
 			}
@@ -534,6 +558,9 @@ func (k *keeper) open() {
 		return
 	}
 	k.opening = attempt{}
+	if not != "" {
+		k.log.Say("Nothing can be deleted in %s: %s. To go on: spoondrive write on --delete %s", at, not, quoted(at))
+	}
 	k.mu.Lock()
 	k.in, k.at, k.closed = l, p, false
 	k.mu.Unlock()

@@ -35,7 +35,7 @@ The answer goes to standard output, in one piece and with nothing else. All comm
 | `reset` | `hosts` and `bytes`, the same. It needs `--yes` |
 | `ls` | a list of libraries: `name`, `host`, `web`, `root`, `items`, `changed`, and whether it is `on` |
 | `on`, `off` | the libraries that were turned on or off, with the `folder` of each |
-| `write`, `write on`, `write off` | the folders that are open for changes: `path`, the `folder` on this computer, and how many files in it are `unsent` |
+| `write`, `write on`, `write off` | the folders that are open for changes: `path`, the `folder` on this computer, and whether programs can also rename, move and `delete` there, and how many files in it are `unsent` |
 | `send` | what is `unsent`: [the same list](#the-status) as in the status, and empty if SharePoint has everything. It exits with 1 if not. `moved` is there if files waited in a folder that is closed: their new places in `files`, and in `failed` why some could not be moved |
 | `status`, `up` | [the status](#the-status) |
 | `down` | `running`, which is `false`, and how many files are `unsent`, if there are any |
@@ -97,6 +97,7 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
         }
       ],
       "write": ["Design/Assets/Drafts"],
+      "delete": [],
       "changes": [
         {
           "path": "Drafts/poster.psd",
@@ -126,9 +127,11 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 | `parts` | a 1 or a 0 for each 2 MB of the file, in order: was it read? |
 | `have`, `received` | how many bytes of the file were read, and how many of them came from the server |
 | `write` | the folders of the library that are [open for changes](commands.md#spoondrive-write) |
+| `delete` | those folders, or parts of them, in which programs can also rename, move and delete |
 | `changes` | what is not on SharePoint yet. `state` is `waiting`, `sending`, or `refused` if SharePoint does not take it. `why` says what went wrong the last time, and `open` is `true` while a program still writes to the file |
 | `stuck` | files of libraries that are off, or were, and that could not be moved to `~/spoondrive-unsent`, in the same form as `changes`. A `path` begins with the name of the library here |
 | `renew` | what happens when a sign-in ends: [`auto`, `ask` or `off`](commands.md#spoondrive-renew) |
+| `never_delete` | `true` if the drive was started with `--never-delete`. Otherwise it is not there |
 | `missing` | the libraries that `spoondrive run` was started with and that are not on yet, and its folder for changes if that is not open |
 
 ### Files

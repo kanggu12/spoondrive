@@ -183,33 +183,27 @@ func TestRunSaysNothingAboutDeleting(t *testing.T) {
 	p := newPerson(t)
 	p.fake.Folder(plans)
 	const its = "Finance/Documents/Plans"
-	r, said, ends := p.begin(p.secret(), "--write", its, "finance/doc")
+	file := p.secret()
+	r, said, ends := p.begin(file, "--write", its, "finance/doc")
 	p.soon("its folder is open", func() bool { return p.open() == its })
 	p.stop(r, said, ends)
-
-	settings := p.home + "/.config/spoondrive/config.json"
-	read := func() (all map[string]any) {
-		data, err := os.ReadFile(settings)
-		if err = errors.Join(err, json.Unmarshal(data, &all)); err != nil {
-			t.Fatal(err)
-		}
-		return all
-	}
-	all := read()
-	if all["delete"] = all["write"]; all["write"] == nil {
+	if all := p.settings(func(all map[string]any) { all["delete"] = all["write"] }); all["write"] == nil {
 		t.Fatalf("nothing is open: %v", all)
 	}
-	data, err := json.Marshal(all)
-	if err = errors.Join(err, os.WriteFile(settings, data, 0o600)); err != nil {
-		t.Fatal(err)
-	}
-	p.fake.Hide(plans, true)
-	r, said, ends = p.begin(p.secret(), "--write", its, "finance/doc")
+	// Without a sign-in nothing can be looked up that is not on this disk.
+	p.want(0, "", "cache", "clear")
+	p.fake.SignOut()
+	r, said, ends = p.begin(file, "--write", its, "finance/doc")
 	// The start takes this away, and it comes back when the folder has been found.
-	p.soon("it has started", func() bool { return read()["own"] == nil })
-	if all := read(); all["own"] != nil || all["write"] == nil || all["delete"] != nil {
-		t.Errorf("open are %v, for deleting %v, and its own is %v: %s", all["write"], all["delete"], all["own"], said)
+	p.soon("it has started", func() bool { return p.settings(nil)["own"] == nil })
+	p.soon("it is up", func() bool { _, code := p.run("status", "--up"); return code == 0 })
+	p.is("before it is found", its+" save")
+	if all := p.settings(nil); all["own"] != nil || all["delete"] != nil {
+		t.Errorf("for deleting %v, and its own is %v: %s", all["delete"], all["own"], said)
 	}
+	p.secret()
+	p.soon("it is found", func() bool { return p.settings(nil)["own"] != nil })
+	p.is("after it is found", its+" save")
 	p.stop(r, said, ends)
 }
 

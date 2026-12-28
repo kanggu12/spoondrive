@@ -76,7 +76,7 @@ func TestTheManualHasEveryCommand(t *testing.T) {
 		if !strings.Contains(out.String(), "\n.TP\n"+`\fB`+c.name+`\fR`) {
 			t.Errorf("%s is missing", c.name)
 		}
-		for _, f := range c.flags {
+		for _, f := range c.shown() {
 			if name := strings.ReplaceAll(dashed(flag{name: f.name}), "-", `\-`); !strings.Contains(out.String(), name) {
 				t.Errorf("%s of %s is missing", name, c.name)
 			}
