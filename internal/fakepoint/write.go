@@ -27,6 +27,16 @@ type upload struct {
 // aStep is a request of the REST interface for one piece of a file.
 var aStep = regexp.MustCompile(`^web/GetFileByServerRelativePath\(decodedurl='(.*)'\)/(StartUpload|ContinueUpload|FinishUpload)\(uploadId=guid'([0-9a-f-]{36})'(?:,fileOffset=(\d+))?\)$`)
 
+// inline puts paths that stand behind the question mark of an address to where they belong.
+func inline(r *http.Request, q string) string {
+	before, after, is := strings.Cut(q, "(decodedurl=@f)")
+	if !is {
+		return q
+	}
+	after = strings.Replace(after, "(DecodedUrl=@t", "(DecodedUrl="+r.URL.Query().Get("@t"), 1)
+	return before + "(decodedurl=" + r.URL.Query().Get("@f") + ")" + after
+}
+
 // Folder makes a folder with nothing in it.
 func (s *Server) Folder(p string) {
 	s.mu.Lock()
@@ -46,6 +56,14 @@ func (s *Server) Lock(p string, locked bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.locked[p] = locked
+}
+
+// Open has somebody open a file, or close it. One can see that, and the server lets go of the file all the same: the real one does
+// when it is the same person.
+func (s *Server) Open(p string, open bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.open[p] = open
 }
 
 // EndTokens makes that no token for the REST interface works any more.
@@ -294,8 +312,7 @@ func (s *Server) step(r *http.Request, q string, data []byte, f Faults) (int, an
 		return http.StatusOK, map[string]any{"FormDigestTimeoutSeconds": 1800, "FormDigestValue": token}
 	}
 	good := r.Header.Get("X-RequestDigest") == token
-	// The path of the file can stand behind the question mark.
-	q = strings.Replace(q, "(decodedurl=@f)", "(decodedurl="+r.URL.Query().Get("@f")+")", 1)
+	q = inline(r, q)
 	is := aStep.FindStringSubmatch(q)
 	switch {
 	case is == nil:

@@ -203,10 +203,18 @@ func give[V any](all, back map[string]V, from, to string) {
 
 // carry gives a file or a folder another place, with all that is known of it. The lock is held.
 func (s *Server) carry(from, to string) {
+	if f := s.files[from]; f != nil && path.Dir(from) != path.Dir(to) {
+		// A file gets another version and time in another folder, and what is in a folder keeps them. Nobody knows this of a new
+		// name in the same folder. Somebody may be reading the one before.
+		next := *f
+		next.version, next.Modified = f.version+1, time.Now().UTC().Truncate(time.Second)
+		s.files[from] = &next
+	}
 	give(s.files, take(s.files, from), from, to)
 	give(s.ids, take(s.ids, from), from, to)
 	give(s.made, take(s.made, from), from, to)
 	give(s.locked, take(s.locked, from), from, to)
+	give(s.open, take(s.open, from), from, to)
 	give(s.hidden, take(s.hidden, from), from, to)
 	s.stay(from)
 	s.changed[s.library(to)] = time.Now()
@@ -287,6 +295,7 @@ func (s *Server) bury(p string) string {
 	}
 	b.files, b.ids, b.made, b.hidden = take(s.files, p), take(s.ids, p), take(s.made, p), take(s.hidden, p)
 	take(s.locked, p)
+	take(s.open, p)
 	s.stay(p)
 	s.bin = append(s.bin, b)
 	s.deleted[s.library(p)] = time.Now()
@@ -315,6 +324,11 @@ func (s *Server) restore(id string) string {
 	for n := 1; s.actual(to) != ""; n++ {
 		// Something else has the name now.
 		to = strings.TrimSuffix(b.Path, end) + strconv.Itoa(n) + end
+	}
+	if f := b.files[b.Path]; f != nil {
+		back := *f
+		back.version++
+		b.files[b.Path] = &back
 	}
 	give(s.files, b.files, b.Path, to)
 	give(s.ids, b.ids, b.Path, to)
@@ -358,7 +372,13 @@ func (s *Server) about(w http.ResponseWriter, is []string, answer func(any)) {
 	f := s.files[p]
 	there := p != "" && !s.unseen(p) && (f != nil) == (is[1] == "File")
 	switch {
-	case is[3] != "":
+	case is[3] == "LockedByUser" && there && f != nil && !s.shut(p):
+		if s.locked[p] || s.open[p] {
+			answer(map[string]any{"Id": 11})
+		} else {
+			answer(map[string]any{"odata.null": true})
+		}
+	case is[3] != "" && is[3] != "LockedByUser":
 		w.WriteHeader(http.StatusNotFound)
 	case s.shut(p):
 		w.WriteHeader(http.StatusForbidden)
@@ -367,7 +387,7 @@ func (s *Server) about(w http.ResponseWriter, is []string, answer func(any)) {
 		answer(map[string]any{"Exists": false})
 	case !there:
 		w.WriteHeader(http.StatusNotFound)
-		answer(refusal("-2147024894, System.IO.FileNotFoundException", "File Not Found."))
+		answer(refusal("-2130575338, Microsoft.SharePoint.SPException", "File Not Found."))
 	case f == nil:
 		answer(map[string]any{"Exists": true, "Name": path.Base(p), "UniqueId": s.number(p), "ItemCount": s.inside(p, true)})
 	default:
@@ -426,7 +446,7 @@ func (s *Server) call(r *http.Request, q string, data []byte, f Faults, good boo
 	case s.shut(p):
 		return http.StatusForbidden, refusal("-2147024891, System.UnauthorizedAccessException", "Access is denied.")
 	case p == "" || s.unseen(p) || s.library(p) == p || folder == (s.files[p] != nil):
-		return http.StatusNotFound, refusal("-2147024894, System.IO.FileNotFoundException", "File Not Found.")
+		return http.StatusNotFound, refusal("-2130575338, Microsoft.SharePoint.SPException", "File Not Found.")
 	}
 	for at, locked := range s.locked {
 		if locked && (at == p || strings.HasPrefix(at, p+"/")) {
@@ -441,7 +461,7 @@ func (s *Server) call(r *http.Request, q string, data []byte, f Faults, good boo
 		}
 		switch s.inTheWay(p, to) {
 		case http.StatusNotFound:
-			return http.StatusNotFound, refusal("-2147024893, System.IO.DirectoryNotFoundException", "Could not find a part of the path.")
+			return http.StatusInternalServerError, refusal("-2130247142, Microsoft.SharePoint.SPException", "The folder does not exist.")
 		case http.StatusBadRequest:
 			return http.StatusBadRequest, refusal("-2130575257, Microsoft.SharePoint.SPException", "A file or folder with this name already exists.")
 		}
@@ -455,9 +475,9 @@ func (s *Server) call(r *http.Request, q string, data []byte, f Faults, good boo
 	}
 	switch {
 	case !folder && how.Parameters.ETagMatch != s.files[p].etag():
-		return http.StatusPreconditionFailed, refusal("-2130575305, Microsoft.SharePoint.SPException", "The file has been modified.")
+		return http.StatusConflict, refusal("-2130246326, Microsoft.SharePoint.SPException", "The file has been modified.")
 	case folder && s.inside(p, !f.Blind) > 0:
-		return http.StatusBadRequest, refusal("-2147024751, Microsoft.SharePoint.SPException", "The folder is not empty.")
+		return http.StatusInternalServerError, refusal("-2130575223, Microsoft.SharePoint.SPException", "The folder is not empty.")
 	}
 	s.touched = append(s.touched, p)
 	return http.StatusOK, map[string]any{"value": s.bury(p)}

@@ -179,13 +179,15 @@ func TestTheBin(t *testing.T) {
 		t.Error("the folder went with its last file")
 	}
 	status, body = c.recycle("Work/Plan.txt", was.ETag)
-	c.is("once more", status, body, http.StatusNotFound, "-2147024894")
+	c.is("once more", status, body, http.StatusNotFound, "-2130575338")
 
 	restore := web + "/_api/web/RecycleBin('" + got.Value + "')/restore()"
 	status, body = c.send("POST", restore, "")
 	c.is("restore", status, body, http.StatusOK, "")
 	data, _ := c.fake.Has(plan)
-	if back := c.info("File", "Work/Plan.txt"); c.fake.ID(plan) != id || back != was || string(data) != "second" {
+	next := was
+	next.ETag = strings.Replace(was.ETag, ",2", ",3", 1)
+	if back := c.info("File", "Work/Plan.txt"); c.fake.ID(plan) != id || back != next || string(data) != "second" {
 		t.Errorf("back came %+v with %q, and it was %+v", back, data, was)
 	}
 	if v := c.fake.Versions(plan); len(v) != 1 || string(v[0]) != "first" {
@@ -198,7 +200,7 @@ func TestTheBin(t *testing.T) {
 	c.is("restore it again", status, body, http.StatusNotFound, "-2147024893")
 
 	// Somebody else has the name meanwhile, and then the folder is gone too.
-	c.recycle("Work/Plan.txt", was.ETag)
+	c.recycle("Work/Plan.txt", next.ETag)
 	c.fake.Put(plan, File{Data: []byte("of somebody else")})
 	if !c.fake.Restore(c.fake.Bin()[0].ID) || c.fake.Restore("no such number") {
 		t.Error("restoring works for what is in the bin, and for nothing else")
@@ -233,7 +235,7 @@ func TestOnlyTheVersionThatIsMeant(t *testing.T) {
 		"the number of a file alone": now[:strings.IndexByte(now, ',')] + `"`,
 	} {
 		status, body := c.recycle("Work/Plan.txt", tag)
-		c.is(what, status, body, http.StatusPreconditionFailed, "-2130575305")
+		c.is(what, status, body, http.StatusConflict, "-2130246326")
 	}
 	c.same("a wrong version", before)
 	if n := len(c.fake.Strange()); n != 0 {
@@ -247,7 +249,7 @@ func TestOnlyTheVersionThatIsMeant(t *testing.T) {
 		t.Errorf("a new tag made %+v out of %+v", is, was)
 	}
 	status, body := c.recycle("Work/Plan.txt", was.ETag)
-	c.is("the tag before", status, body, http.StatusPreconditionFailed, "-2130575305")
+	c.is("the tag before", status, body, http.StatusConflict, "-2130246326")
 
 	// Nothing may ask for these.
 	before = c.all()
@@ -301,10 +303,10 @@ func TestOnlyAnEmptyFolder(t *testing.T) {
 	}
 	before := c.all()
 	status, body := c.recycleFolder("Work")
-	c.is("a folder with a file", status, body, http.StatusBadRequest, "-2147024751")
+	c.is("a folder with a file", status, body, http.StatusInternalServerError, "-2130575223")
 	c.same("a folder that is not empty", before)
 	status, body = c.recycleFolder("Nowhere")
-	c.is("no folder", status, body, http.StatusNotFound, "-2147024894")
+	c.is("no folder", status, body, http.StatusNotFound, "-2130575338")
 
 	// This person sees nothing in it.
 	hidden := docs + "/Work/Empty/Salaries.txt"
@@ -323,7 +325,7 @@ func TestOnlyAnEmptyFolder(t *testing.T) {
 		t.Errorf("%d items in a folder with a hidden file", n)
 	}
 	status, body = c.recycleFolder("Work/Empty")
-	c.is("a folder with a hidden file", status, body, http.StatusBadRequest, "-2147024751")
+	c.is("a folder with a hidden file", status, body, http.StatusInternalServerError, "-2130575223")
 	if _, there := c.fake.Has(hidden); !there {
 		t.Fatal("the hidden file is gone")
 	}
@@ -362,14 +364,16 @@ func TestMovesKeepWhatAFileIs(t *testing.T) {
 	}
 	c.moveFolder("archive", "Archive")
 	status, body := c.moveFile("Work/Nothing.txt", "x.txt")
-	c.is("a file that is not there", status, body, http.StatusNotFound, "-2147024894")
+	c.is("a file that is not there", status, body, http.StatusNotFound, "-2130575338")
 	status, body = c.moveFile("Work/Plan.txt", "Nowhere/Plan.txt")
-	c.is("into a folder that is not there", status, body, http.StatusNotFound, "-2147024893")
+	c.is("into a folder that is not there", status, body, http.StatusInternalServerError, "-2130247142")
 	if status, _ := c.moveFolder("Work", "Work/Deep/Work"); status < 400 {
 		t.Errorf("a folder into itself: %d", status)
 	}
 	c.same("a move that cannot be", before)
 
+	// Another folder makes another version of it, and that is not in its history.
+	was.ETag = strings.Replace(was.ETag, ",2", ",3", 1)
 	for _, to := range []string{"Archive/May.txt", "Archive/MAY.txt"} {
 		from := "Work/Plan.txt"
 		if to == "Archive/MAY.txt" {
@@ -378,7 +382,7 @@ func TestMovesKeepWhatAFileIs(t *testing.T) {
 		status, body := c.moveFile(from, to)
 		c.is(from+" to "+to, status, body, http.StatusOK, "")
 		is, want := c.info("File", to), was
-		want.Name = to[strings.IndexByte(to, '/')+1:]
+		want.Name, want.TimeLastModified = to[strings.IndexByte(to, '/')+1:], is.TimeLastModified
 		if is != want || c.fake.ID(docs+"/"+to) != id || c.fake.ID(docs+"/"+from) != "" || len(c.fake.Versions(docs+"/"+to)) != 1 {
 			t.Errorf("%s to %s made %+v out of %+v", from, to, is, was)
 		}
@@ -449,6 +453,7 @@ func TestLateAndUnheard(t *testing.T) {
 
 	// The same for one that is done, and of which nobody hears.
 	c.fake.Restore(c.fake.Bin()[0].ID)
+	tag = c.info("File", "Work/Plan.txt").ETag
 	c.fake.Break(Faults{Lost: 1})
 	if status, _ := c.recycle("Work/Plan.txt", tag); status != 0 || len(c.fake.Bin()) != 1 {
 		t.Errorf("%d, and in the bin: %+v", status, c.fake.Bin())

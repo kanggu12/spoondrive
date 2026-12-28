@@ -82,6 +82,15 @@ func TestRecycle(t *testing.T) {
 		t.Errorf("somebody has it open: %v", err)
 	}
 	fake.Lock(docs+"/Open/a.txt", false)
+	// The server deletes this one all the same, and so nobody may ask it to.
+	fake.Open(docs+"/Open/a.txt", true)
+	if _, err := files.Recycle(ctx, "Open/a.txt", now); !errors.Is(err, drive.ErrLocked) {
+		t.Errorf("the same person has it open: %v", err)
+	}
+	if err := files.MoveFile(ctx, "Open/a.txt", "Open/new.txt"); !errors.Is(err, drive.ErrLocked) {
+		t.Errorf("the same person has it open: %v", err)
+	}
+	fake.Open(docs+"/Open/a.txt", false)
 	bin, err := files.Recycle(ctx, "Open/a.txt", now)
 	if in := fake.Bin(); err != nil || len(in) != 1 || in[0].ID != bin || in[0].Path != docs+"/Open/a.txt" {
 		t.Errorf("%q, %v, and in the bin is %+v", bin, err, in)
@@ -89,7 +98,7 @@ func TestRecycle(t *testing.T) {
 	if _, err := files.Recycle(ctx, "Open/a.txt", now); !errors.Is(err, drive.ErrNotFound) {
 		t.Errorf("it is gone: %v", err)
 	}
-	quiet(t, fake, 4, 0, 0)
+	quiet(t, fake, 2, 0, 0)
 	// Without a version it would be whatever is there.
 	for _, etag := range []string{"", "*", `""`, `"*"`, "W/" + now, strings.Trim(now, `"`), now + ",*", `*, ` + now} {
 		if _, err := files.Recycle(ctx, "Open/b.txt", etag); !errors.Is(err, drive.ErrConflict) {
@@ -181,7 +190,7 @@ func TestRecycleFolder(t *testing.T) {
 	if _, err := files.Recycle(ctx, "Open/Full", version(t, files, "Open/a.txt")); !errors.Is(err, drive.ErrNotFound) {
 		t.Errorf("a folder: %v", err)
 	}
-	quiet(t, fake, 6, 0, 0)
+	quiet(t, fake, 5, 0, 0)
 }
 
 func TestMoves(t *testing.T) {
@@ -205,7 +214,7 @@ func TestMoves(t *testing.T) {
 		{"over one with other letters", "Open/a.txt", "Open/B.TXT", drive.ErrExists},
 		{"into a folder that is not there", "Open/a.txt", "Open/Nowhere/a.txt", drive.ErrNotFound},
 		{"to where nothing can be saved", "Open/a.txt", "Closed/new.txt", drive.ErrClosed},
-		{"out of its folder", "Open/a.txt", "Open/../Closed/new.txt", drive.ErrName},
+		{"out of its folder", "Open/a.txt", "Open/../Closed/new.txt", drive.ErrClosed},
 		{"to a name that nobody can have", "Open/a.txt", "Open/what?.txt", drive.ErrName},
 		{"one that is not there", "Open/nothing.txt", "Open/new.txt", drive.ErrNotFound},
 		{"to another name", "Open/a.txt", "Open/new.txt", nil},
@@ -240,7 +249,7 @@ func TestMoves(t *testing.T) {
 	if got, _ := fake.Has(docs + "/Open/Empty/Moved/c.txt"); string(got) != "Open/Full/c.txt" {
 		t.Errorf("%q", got)
 	}
-	quiet(t, fake, 0, 10, 0)
+	quiet(t, fake, 0, 9, 0)
 }
 
 func TestRestoreOnlyWhatWentFromHere(t *testing.T) {
@@ -288,19 +297,26 @@ func TestDeedsDoNotMix(t *testing.T) {
 	files.AllowDeleting([]string{""})
 	ctx := soon(t)
 	rest := files.web + "/_api/web/"
-	file, folder := files.thing("Open/a.txt", false), files.thing("Open/Empty", true)
+	short, long := escape(docs+"/Open/a.txt"), "GetFileByServerRelativePath(decodedurl=@f)"
+	file := "GetFileByServerRelativePath(decodedurl='" + strings.ReplaceAll(short, "/", "%2F") + "')"
+	q := "?@f=" + files.quoted("Open/a.txt")
+	of := func(folder bool, call string, to ...string) string {
+		return rest + files.thing("Open/a.txt", folder, call, to...)
+	}
 	all := map[deed][][2]string{
 		saves: {{http.MethodPut, escape(docs + "/Open/a.txt")}, {"MKCOL", escape(docs + "/Open/New")}, {http.MethodPost, files.web + "/_api/contextinfo"},
-			{http.MethodPost, rest + file + "/StartUpload(uploadId=guid'1')"}, {http.MethodPost, rest + file + "/FinishUpload(uploadId=guid'1',fileOffset=1)?$select=ETag"}},
-		deletes:  {{http.MethodPost, rest + file + "/RecycleWithParameters"}, {http.MethodPost, rest + folder + "/RecycleWithParameters"}},
-		moves:    {{http.MethodPost, rest + file + "/MoveToUsingPath(DecodedUrl='x',moveOperations=0)"}, {http.MethodPost, rest + folder + "/MoveToUsingPath(DecodedUrl='x')"}},
+			{http.MethodPost, rest + file + "/StartUpload(uploadId=guid'1')"}, {http.MethodPost, rest + file + "/FinishUpload(uploadId=guid'1',fileOffset=1)?$select=ETag"},
+			{http.MethodPost, rest + long + "/ContinueUpload(uploadId=guid'1',fileOffset=1)" + q + "&$select=ETag"}},
+		deletes:  {{http.MethodPost, of(false, "/RecycleWithParameters")}, {http.MethodPost, of(true, "/RecycleWithParameters")}},
+		moves:    {{http.MethodPost, of(false, "/MoveToUsingPath(DecodedUrl=@t,moveOperations=0)", "x")}, {http.MethodPost, of(true, "/MoveToUsingPath(DecodedUrl=@t)", "x")}},
 		restores: {{http.MethodPost, rest + "RecycleBin('" + strings.Repeat("0", 8) + "-0000-0000-0000-" + strings.Repeat("0", 12) + "')/restore()"}},
 		// These are for nobody.
-		0: {{http.MethodDelete, escape(docs + "/Open/a.txt")}, {"MOVE", escape(docs + "/Open/a.txt")}, {"COPY", escape(docs + "/Open/a.txt")}, {"PROPPATCH", escape(docs + "/Open/a.txt")},
-			{http.MethodPost, rest + file}, {http.MethodPost, rest + file + "/recycle()"}, {http.MethodPost, rest + file + "/deleteObject"}, {http.MethodPost, rest + file + "/DeleteWithParameters"},
-			{http.MethodPost, rest + file + "/RecycleWithParameters()"}, {http.MethodPost, rest + file + "/MoveToUsingPath(DecodedUrl='x',moveOperations=1)"},
-			{http.MethodPost, rest + file + "/MoveToUsingPath(DecodedUrl='x')"}, {http.MethodPost, rest + "RecycleBin/deleteAll()"}, {http.MethodPost, rest + "RecycleBin('1')/deleteObject()"},
-			{http.MethodPost, rest + "lists"}, {http.MethodPost, escape(docs + "/Open/a.txt")}},
+		0: {{http.MethodDelete, short}, {"MOVE", short}, {"COPY", short}, {"PROPPATCH", short}, {http.MethodPost, short}, {http.MethodPost, rest + "lists"},
+			{http.MethodPost, of(false, "")}, {http.MethodPost, of(false, "/recycle()")}, {http.MethodPost, of(false, "/deleteObject")}, {http.MethodPost, of(false, "/DeleteWithParameters")},
+			{http.MethodPost, of(false, "/RecycleWithParameters()")}, {http.MethodPost, of(false, "/RecycleWithParameters", "x")}, {http.MethodPost, of(false, "/RecycleWithParameters") + "&@f='x'"},
+			{http.MethodPost, of(false, "/MoveToUsingPath(DecodedUrl=@t,moveOperations=1)", "x")}, {http.MethodPost, of(false, "/MoveToUsingPath(DecodedUrl=@t)", "x")},
+			{http.MethodPost, of(false, "/MoveToUsingPath(DecodedUrl=@t,moveOperations=0)")}, {http.MethodPost, of(false, "/MoveToUsingPath(DecodedUrl=@t,moveOperations=0)", "x", "y")},
+			{http.MethodPost, rest + "RecycleBin/deleteAll()"}, {http.MethodPost, rest + "RecycleBin('1')/deleteObject()"}},
 	}
 	for made, of := range all {
 		for _, r := range of {
@@ -376,6 +392,7 @@ func TestOnlyOnce(t *testing.T) {
 			}
 			sent := &counting{RoundTripper: files.server.http.Transport}
 			files.server.http.Transport = sent
+			one.with.Changing = true
 			fake.Break(one.with)
 			err := f(ctx, files, tag)
 			if err == nil || errors.Is(err, drive.ErrUnsure) != one.unsure {
@@ -401,12 +418,15 @@ func TestOnlyOnce(t *testing.T) {
 // counting counts what goes out that changes something.
 type counting struct {
 	http.RoundTripper
-	n int
+	n    int
+	then func()
 }
 
 func (c *counting) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Method != http.MethodGet && r.Method != "PROPFIND" {
-		c.n++
+		if c.n++; c.then != nil {
+			c.then()
+		}
 	}
 	return c.RoundTripper.RoundTrip(r)
 }
@@ -485,7 +505,7 @@ func TestItGoesToItsEnd(t *testing.T) {
 	}
 	fake.Break(fakepoint.Faults{Slow: 300 * time.Millisecond})
 	ctx, stop := context.WithCancel(soon(t))
-	time.AfterFunc(100*time.Millisecond, stop)
+	files.server.http.Transport = &counting{RoundTripper: files.server.http.Transport, then: func() { time.AfterFunc(100*time.Millisecond, stop) }}
 	if bin, err := files.Recycle(ctx, "Open/a.txt", tag); err != nil || bin == "" {
 		t.Errorf("%q, %v", bin, err)
 	}
@@ -524,14 +544,14 @@ func TestDeletingWithoutASignIn(t *testing.T) {
 	}
 }
 
-// says answers every question with the same text, but for the one about a token.
+// says answers every question with the same text, but for those about a token and about who has a file open.
 type says struct {
 	http.RoundTripper
 	text string
 }
 
 func (s says) RoundTrip(r *http.Request) (*http.Response, error) {
-	if strings.HasSuffix(r.URL.Path, "/contextinfo") {
+	if strings.HasSuffix(r.URL.Path, "/contextinfo") || strings.HasSuffix(r.URL.Path, "/LockedByUser") {
 		return s.RoundTripper.RoundTrip(r)
 	}
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(s.text)), Request: r}, nil
@@ -556,6 +576,64 @@ func TestAnAnswerWithoutTheAnswer(t *testing.T) {
 			t.Errorf("%q: %q, %v", text, bin, err)
 		}
 	}
+}
+
+// TestNobodyKnowsWhoHasItOpen has the question for that go wrong. Then nothing is deleted or moved.
+func TestNobodyKnowsWhoHasItOpen(t *testing.T) {
+	hurry(t, 0)
+	fake, files := deletable(t)
+	tag := version(t, files, "Open/a.txt")
+	real := files.server.http.Transport
+	for _, one := range []struct {
+		status int
+		text   string
+	}{{200, "[]"}, {200, ""}, {200, "<html>Sign in</html>"}, {200, `{"Id":"x"}`}, {200, `{"Id":0}`}, {200, `{"Id":11,"Title":"Minji Kim"}`}, {403, "{}"}, {404, "{}"}, {500, "{}"}} {
+		files.server.http.Transport = answers(func(r *http.Request) (*http.Response, error) {
+			if !strings.HasSuffix(r.URL.Path, "/LockedByUser") {
+				return real.RoundTrip(r)
+			}
+			return &http.Response{StatusCode: one.status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(one.text)), Request: r}, nil
+		})
+		if bin, err := files.Recycle(soon(t), "Open/a.txt", tag); err == nil {
+			t.Errorf("%d %q: it is in the bin as %q", one.status, one.text, bin)
+		}
+		if err := files.MoveFile(soon(t), "Open/a.txt", "Open/new.txt"); err == nil {
+			t.Errorf("%d %q: it moved", one.status, one.text)
+		}
+	}
+	quiet(t, fake, 0, 0, 0)
+}
+
+type answers func(*http.Request) (*http.Response, error)
+
+func (f answers) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestDeepFolders has paths that do not fit into an address, and least of all two of them.
+func TestDeepFolders(t *testing.T) {
+	fake, files := deletable(t)
+	ctx := soon(t)
+	deep := "Open/" + strings.Repeat("deep ", 20) + "down/" + strings.Repeat("회의록 ", 30) + "#1"
+	fake.Folder(docs + "/" + deep)
+	fake.Folder(docs + "/" + deep + "/Sub")
+	from, to := deep+"/"+strings.Repeat("a", 80)+".txt", deep+"/Sub/"+strings.Repeat("b", 80)+".txt"
+	fake.Put(docs+"/"+from, fakepoint.File{Data: []byte("deep")})
+	if err := files.MoveFile(ctx, from, to); err != nil {
+		t.Error(err)
+	}
+	bin, err := files.Recycle(ctx, to, version(t, files, to))
+	if err != nil || bin == "" {
+		t.Error(bin, err)
+	}
+	if err := files.MoveFolder(ctx, deep+"/Sub", deep+"/Another"); err != nil {
+		t.Error(err)
+	}
+	if n, err := files.ItemCount(ctx, deep+"/Another"); n != 0 || err != nil {
+		t.Error(n, err)
+	}
+	if _, err := files.RecycleFolder(ctx, deep+"/Another"); err != nil {
+		t.Error(err)
+	}
+	quiet(t, fake, 2, 2, 0)
 }
 
 func TestOddNames(t *testing.T) {

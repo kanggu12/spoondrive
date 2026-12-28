@@ -49,22 +49,25 @@ func (l *Files) Allow(folders []string) {
 	l.open = slices.Clone(folders)
 }
 
+// allowed says whether something may be done with a path in the library now, and with others that something goes to.
+func (l *Files) allowed(does deed, p string, to ...string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, at := range append([]string{p}, to...) {
+		if !drive.Inside(l.open, at) {
+			return fmt.Errorf("%w: %s", drive.ErrClosed, at)
+		}
+	}
+	if does != saves && !drive.Inside(l.deleting, p) {
+		return fmt.Errorf("%w: %s", drive.ErrStays, p)
+	}
+	return nil
+}
+
 // permit makes the permit for one request about a path in the library, and about others that something goes to. This is the only place
 // that does.
 func (l *Files) permit(does deed, method, target, p string, to ...string) (*permit, error) {
-	open := func() error {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		for _, at := range append([]string{p}, to...) {
-			if !drive.Inside(l.open, at) {
-				return fmt.Errorf("%w: %s", drive.ErrClosed, at)
-			}
-		}
-		if does != saves && !drive.Inside(l.deleting, p) {
-			return fmt.Errorf("%w: %s", drive.ErrStays, p)
-		}
-		return nil
-	}
+	open := func() error { return l.allowed(does, p, to...) }
 	if err := open(); err != nil {
 		return nil, err
 	}

@@ -42,6 +42,8 @@ type Faults struct {
 	RetryAfter string
 	// Fail answers this many requests with the status With.
 	Fail, With int
+	// Changing leaves out of Busy and Fail what only asks something.
+	Changing bool
 	// Mute takes this many requests and never answers them.
 	Mute int
 	// Crawl is how long each part of 256 KB of a file takes.
@@ -90,9 +92,9 @@ type Server struct {
 	last int
 	// changed and deleted are when something was put into a library last, and when something left it.
 	changed, deleted map[string]time.Time
-	// made are the folders that were made as such, locked the files that somebody has open, and uploads what has not come
+	// made are the folders that were made as such, locked and open the files that somebody has open, and uploads what has not come
 	// whole. token is the number of the one that the REST interface takes, and touched is what was changed over the network.
-	made, locked map[string]bool
+	made, locked, open map[string]bool
 	// hidden is what this person does not see, bin what is in the recycle bin, and thrown how much ever went there. strange are the
 	// requests that nothing here may send.
 	hidden  map[string]bool
@@ -119,7 +121,7 @@ func New() *Server {
 	return &Server{files: map[string]*File{}, sites: map[string]string{}, libs: map[string]string{},
 		closed: map[string]bool{}, valid: map[string]bool{}, counts: map[string]int{}, name: Person, email: Email,
 		ids: map[string]int{}, changed: map[string]time.Time{}, deleted: map[string]time.Time{},
-		made: map[string]bool{}, locked: map[string]bool{}, hidden: map[string]bool{}, uploads: map[string]*upload{}}
+		made: map[string]bool{}, locked: map[string]bool{}, open: map[string]bool{}, hidden: map[string]bool{}, uploads: map[string]*upload{}}
 }
 
 // Sample puts something on the server to look at.
@@ -320,11 +322,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f := s.faults
 	s.busy++
 	s.most = max(s.most, s.busy)
-	busy := s.faults.Busy > 0
+	counts := !s.faults.Changing || r.Method != http.MethodGet && r.Method != "PROPFIND"
+	busy := s.faults.Busy > 0 && counts
 	if busy {
 		s.faults.Busy--
 	}
-	mute, fail := s.faults.Mute > 0, s.faults.Fail > 0
+	mute, fail := s.faults.Mute > 0, s.faults.Fail > 0 && counts
 	if mute {
 		s.faults.Mute--
 	} else if fail {
@@ -487,7 +490,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, p string) {
 		s.census(w, r, what, answer)
 		return
 	}
-	if is := aThing.FindStringSubmatch(q); is != nil {
+	if is := aThing.FindStringSubmatch(inline(r, q)); is != nil {
 		s.about(w, is, answer)
 		return
 	}

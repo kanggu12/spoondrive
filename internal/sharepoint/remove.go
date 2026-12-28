@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -28,17 +29,18 @@ const (
 	restores
 )
 
-// The addresses of the REST interface that change something. A path in them has neither quotes nor brackets, because quoted
-// writes them in another way, so nobody can bring one of these about with the name of a file.
+// The addresses of the REST interface that change something. A path in them has neither quotes nor brackets, and behind the
+// question mark no & either, because they are written in another way there. So nobody can bring one of these about with the name
+// of a file.
 var deeds = []struct {
 	at   *regexp.Regexp
 	does deed
 }{
 	{regexp.MustCompile(`^contextinfo$`), saves},
-	{regexp.MustCompile(`^web/GetFileByServerRelativePath\(decodedurl='[^'()]*'\)/(Start|Continue|Finish)Upload\(`), saves},
-	{regexp.MustCompile(`^web/Get(File|Folder)ByServerRelativePath\(decodedurl='[^'()]*'\)/RecycleWithParameters$`), deletes},
-	{regexp.MustCompile(`^web/GetFileByServerRelativePath\(decodedurl='[^'()]*'\)/MoveToUsingPath\(DecodedUrl='[^'()]*',moveOperations=0\)$`), moves},
-	{regexp.MustCompile(`^web/GetFolderByServerRelativePath\(decodedurl='[^'()]*'\)/MoveToUsingPath\(DecodedUrl='[^'()]*'\)$`), moves},
+	{regexp.MustCompile(`^web/GetFileByServerRelativePath\(decodedurl=('[^'()]*'|@f)\)/(Start|Continue|Finish)Upload\(`), saves},
+	{regexp.MustCompile(`^web/Get(File|Folder)ByServerRelativePath\(decodedurl=@f\)/RecycleWithParameters\?@f='[^'()&]*'$`), deletes},
+	{regexp.MustCompile(`^web/GetFileByServerRelativePath\(decodedurl=@f\)/MoveToUsingPath\(DecodedUrl=@t,moveOperations=0\)\?@f='[^'()&]*'&@t='[^'()&]*'$`), moves},
+	{regexp.MustCompile(`^web/GetFolderByServerRelativePath\(decodedurl=@f\)/MoveToUsingPath\(DecodedUrl=@t\)\?@f='[^'()&]*'&@t='[^'()&]*'$`), moves},
 	{regexp.MustCompile(`^web/RecycleBin\('[0-9a-f-]{36}'\)/restore\(\)$`), restores},
 }
 
@@ -72,10 +74,10 @@ func (l *Files) AllowDeleting(folders []string) {
 	l.deleting = slices.Clone(folders)
 }
 
-// act sends a request that deletes, moves or restores. It goes out once at most. If it went out and no answer says what became of
+// act sends a request that deletes, moves or restores, before until is over. It goes out once at most. If it went out and no answer says what became of
 // it, the error is ErrUnsure, and for every other error nothing has happened. Somebody who gives up before it goes out keeps it
 // from doing so, and after that it goes to its end. p and to are the paths that it is about.
-func (l *Files) act(ctx context.Context, does deed, call string, body any, p string, to ...string) (*answer, error) {
+func (l *Files) act(ctx context.Context, until time.Time, does deed, call string, body any, p string, to ...string) (*answer, error) {
 	content, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -89,7 +91,7 @@ func (l *Files) act(ctx context.Context, does deed, call string, body any, p str
 		return nil, err
 	}
 	for again := false; ; again = true {
-		got, err := l.try(ctx, may, content, p, again)
+		got, err := l.try(ctx, until, may, content, p, again)
 		if err != nil {
 			return nil, err
 		}
@@ -102,13 +104,13 @@ func (l *Files) act(ctx context.Context, does deed, call string, body any, p str
 }
 
 // try is one try of act. anew asks for another token first.
-func (l *Files) try(ctx context.Context, may *permit, content []byte, p string, anew bool) (*answer, error) {
+func (l *Files) try(ctx context.Context, until time.Time, may *permit, content []byte, p string, anew bool) (*answer, error) {
 	// Until it goes out, two things can end the waiting.
 	waiting, end := context.WithCancelCause(context.WithoutCancel(ctx))
 	defer end(nil)
 	wanted := context.AfterFunc(ctx, func() { end(ctx.Err()) })
 	defer wanted()
-	late := time.AfterFunc(mayWait, func() { end(errLate) })
+	late := time.AfterFunc(time.Until(until), func() { end(errLate) })
 	defer late.Stop()
 	// went is whether the server can have heard of it.
 	var went atomic.Bool
@@ -152,15 +154,15 @@ func endedToken(got *answer) bool {
 func (l *Files) undone(ctx context.Context, got *answer) error {
 	code, why := said(got)
 	switch code {
-	case "-2130575305":
+	case "-2130246326", "-2130575305":
 		return drive.ErrConflict
 	case "-2147018894", "-2147018887":
 		return drive.ErrLocked
-	case "-2147024751":
+	case "-2130575223", "-2147024751":
 		return drive.ErrNotEmpty
 	case "-2130575257", "-2147024713":
 		return drive.ErrExists
-	case "-2147024894", "-2147024893":
+	case "-2130575338", "-2130247142", "-2147024894", "-2147024893":
 		return drive.ErrNotFound
 	}
 	switch {
@@ -179,20 +181,48 @@ func (l *Files) undone(ctx context.Context, got *answer) error {
 	return fmt.Errorf("%w (HTTP %d)", drive.ErrRefused, got.status)
 }
 
-// thing is the address of a file or a folder in the REST interface.
-func (l *Files) thing(p string, folder bool) string {
+// thing is an address of the REST interface that asks something of a file or a folder. Where that goes is to, if it goes. The
+// paths stand behind the question mark: the server refuses an address with more than 400 characters before it, and two paths
+// are soon as long as that.
+func (l *Files) thing(p string, folder bool, call string, to ...string) string {
 	kind := "File"
 	if folder {
 		kind = "Folder"
 	}
-	return "Get" + kind + "ByServerRelativePath(decodedurl=" + quoted(path.Join(l.root, p)) + ")"
+	at := "Get" + kind + "ByServerRelativePath(decodedurl=@f)" + call + "?@f=" + l.quoted(p)
+	for _, p := range to {
+		at += "&@t=" + l.quoted(p)
+	}
+	return at
 }
 
-// facts asks the REST interface for some of what it knows of a file or a folder.
+// quoted is the path of something in the library as it stands behind a question mark.
+func (l *Files) quoted(p string) string {
+	return "'" + strings.ReplaceAll(url.QueryEscape(strings.ReplaceAll(path.Join(l.root, p), "'", "''")), "+", "%20") + "'"
+}
+
+// facts asks the REST interface for some of what it knows of a file or a folder. It does not wait for a sign-in, because what
+// deletes and moves does not either.
 func (l *Files) facts(ctx context.Context, p string, folder bool, what string, into any) error {
-	return l.signed(ctx, func() error {
-		return l.server.get(ctx, l.web, "/_api/web/"+l.thing(p, folder)+"?$select=Exists,"+what, into)
-	})
+	return l.server.get(ctx, l.web, "/_api/web/"+l.thing(p, folder, "")+"&$select=Exists,"+what, into)
+}
+
+// closed returns ErrLocked if somebody has a file open. The server itself looks at that only for other people, and what one has
+// open in Word is not to go away either. It waits until until for the answer, and without one nothing happens.
+func (l *Files) closed(ctx context.Context, until time.Time, p string) error {
+	ctx, stop := context.WithDeadlineCause(ctx, until, errLate)
+	defer stop()
+	var by struct{ ID *int }
+	if err := l.server.get(ctx, l.web, "/_api/web/"+l.thing(p, false, "/LockedByUser")+"&$select=Id", &by); err != nil {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		return err
+	}
+	if by.ID != nil {
+		return drive.ErrLocked
+	}
+	return nil
 }
 
 // ID returns the number of a file or a folder, which it keeps wherever it goes, and its name as the server has it.
@@ -244,8 +274,8 @@ type conditions struct {
 	BypassSharedLock bool
 }
 
-// Recycle puts a file into the recycle bin, if it is still in that version, and returns its number there. With another version
-// there the error is ErrConflict.
+// Recycle puts a file into the recycle bin, if it is still in that version and nobody has it open, and returns its number there.
+// With another version there the error is ErrConflict.
 func (l *Files) Recycle(ctx context.Context, p, etag string) (bin string, err error) {
 	if !aVersion.MatchString(etag) {
 		// The server would take that for no condition at all.
@@ -260,7 +290,16 @@ func (l *Files) RecycleFolder(ctx context.Context, p string) (bin string, err er
 }
 
 func (l *Files) recycle(ctx context.Context, p string, folder bool, only conditions) (string, error) {
-	got, err := l.act(ctx, deletes, l.thing(p, folder)+"/RecycleWithParameters", map[string]any{"parameters": only}, p)
+	until := time.Now().Add(mayWait)
+	if err := l.allowed(deletes, p); err != nil {
+		return "", err
+	}
+	if !folder {
+		if err := l.closed(ctx, until, p); err != nil {
+			return "", err
+		}
+	}
+	got, err := l.act(ctx, until, deletes, l.thing(p, folder, "/RecycleWithParameters"), map[string]any{"parameters": only}, p)
 	if err != nil {
 		return "", err
 	}
@@ -292,7 +331,7 @@ func (l *Files) Restore(ctx context.Context, bin string) error {
 	if !ours {
 		return fmt.Errorf("%w: it was not deleted from here", drive.ErrClosed)
 	}
-	got, err := l.act(ctx, restores, "RecycleBin('"+bin+"')/restore()", nil, p)
+	got, err := l.act(ctx, time.Now().Add(mayWait), restores, "RecycleBin('"+bin+"')/restore()", nil, p)
 	if err != nil {
 		return err
 	}
@@ -305,21 +344,31 @@ func (l *Files) Restore(ctx context.Context, bin string) error {
 	return nil
 }
 
-// MoveFile gives a file another name or another folder in the library, if nothing has that name.
+// MoveFile gives a file another name or another folder in the library, if nothing has that name and nobody has the file open. In
+// another folder it gets another version and time, and stays the same file with the same contents.
 func (l *Files) MoveFile(ctx context.Context, from, to string) error {
-	return l.move(ctx, from, to, l.thing(from, false)+"/MoveToUsingPath(DecodedUrl="+quoted(path.Join(l.root, to))+",moveOperations=0)")
+	return l.move(ctx, from, to, false, "/MoveToUsingPath(DecodedUrl=@t,moveOperations=0)")
 }
 
-// MoveFolder does the same with a folder and all that is in it.
+// MoveFolder does the same with a folder and all that is in it. What is in it keeps its version and time.
 func (l *Files) MoveFolder(ctx context.Context, from, to string) error {
-	return l.move(ctx, from, to, l.thing(from, true)+"/MoveToUsingPath(DecodedUrl="+quoted(path.Join(l.root, to))+")")
+	return l.move(ctx, from, to, true, "/MoveToUsingPath(DecodedUrl=@t)")
 }
 
-func (l *Files) move(ctx context.Context, from, to, call string) error {
+func (l *Files) move(ctx context.Context, from, to string, folder bool, call string) error {
+	until := time.Now().Add(mayWait)
+	if err := l.allowed(moves, from, to); err != nil {
+		return err
+	}
 	if err := l.Fits(to); err != nil {
 		return err
 	}
-	got, err := l.act(ctx, moves, call, nil, from, to)
+	if !folder {
+		if err := l.closed(ctx, until, from); err != nil {
+			return err
+		}
+	}
+	got, err := l.act(ctx, until, moves, l.thing(from, folder, call, to), nil, from, to)
 	if err != nil {
 		return err
 	}
