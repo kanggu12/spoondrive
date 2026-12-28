@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/notice"
 )
@@ -30,6 +31,51 @@ func TestTroubleThatIsOver(t *testing.T) {
 	}
 	if want := "Finance/Documents/a.txt Finance/Documents/Plan.txt"; strings.Join(got, " ") != want {
 		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+// TestEachNotificationSaysOneThing has several kinds of trouble at once.
+func TestEachNotificationSaysOneThing(t *testing.T) {
+	s := new(service)
+	off, braked := trouble{drive.Trouble{Path: "Plans", Off: true}, waiting{}, "Finance/Documents"}, trouble{drive.Trouble{Path: "Finance/Documents/Plans", Braked: true}, nil, ""}
+	all := []trouble{off, {drive.Trouble{Path: "a.txt", Stays: "in use"}, waiting{}, "Finance/Documents"}, braked,
+		{drive.Trouble{Path: "b.txt", Stays: "it is there already", Move: true}, waiting{}, "Finance/Documents"}, {drive.Trouble{Path: "c.txt", Kept: "c (conflict).txt"}, waiting{}, "Finance/Documents"}}
+	said := func() (got []string) {
+		for _, some := range apiece(s.still(all)) {
+			got = append(got, some[0].Path)
+		}
+		return got
+	}
+	if got, want := strings.Join(said(), " "), "Finance/Documents/Plans Finance/Documents/Plans Finance/Documents/b.txt Finance/Documents/a.txt Finance/Documents/c.txt"; got != want {
+		t.Errorf("%s\nwant %s", got, want)
+	}
+	// Once the brake has stopped all of it, that is what to hear, and not each folder in which it is off now.
+	s.config.Braked = time.Now()
+	if got := said(); len(got) != 4 {
+		t.Errorf("with the brake on: %q", got)
+	}
+}
+
+// TestPlacesThatShowUpTwice has a library on, and a folder of it as another one.
+func TestPlacesThatShowUpTwice(t *testing.T) {
+	s := new(service)
+	whole := config.Library{Name: "Finance/Documents", Host: "contoso.sharepoint.com", Root: "/sites/finance/Shared Documents"}
+	part := config.Library{Name: "Plans/Documents", Host: "contoso.sharepoint.com", Root: "/sites/finance/Shared Documents/Plans/2027"}
+	other := config.Library{Name: "Design/Documents", Host: "contoso.sharepoint.com", Root: "/sites/design/Shared Documents"}
+	if at := s.elsewhere(whole, "Plans"); at != "" {
+		t.Errorf("before anything is on: %q", at)
+	}
+	s.shelves.Store(&[]shelf{{whole, nil}, {part, nil}, {other, nil}})
+	for _, one := range []struct {
+		in       config.Library
+		p, where string
+	}{
+		{whole, "Plans", "Plans/Documents"}, {whole, "plans/2027", "Plans/Documents"}, {whole, "Plans/2027/May.docx", "Plans/Documents/may.docx"}, {whole, "Plans/2028", ""},
+		{whole, "Plan", ""}, {part, "May.docx", "Finance/Documents/plans/2027/may.docx"}, {other, "Plans", ""},
+	} {
+		if at := s.elsewhere(one.in, one.p); at != one.where {
+			t.Errorf("%s in %s: %q, want %q", one.p, one.in.Name, at, one.where)
+		}
 	}
 }
 

@@ -28,6 +28,10 @@ func newWriter(t *testing.T, there ...string) *person {
 	p := newPerson(t)
 	p.fake.Folder(plans)
 	for _, name := range there {
+		if folder, is := strings.CutSuffix(name, "/"); is {
+			p.fake.Folder(plans + "/" + folder)
+			continue
+		}
 		p.fake.Put(plans+"/"+name, fakepoint.File{Data: []byte("theirs\n")})
 	}
 	p.signIn()

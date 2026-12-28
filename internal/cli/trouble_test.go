@@ -37,6 +37,18 @@ func TestWhatANotificationSays(t *testing.T) {
 		// Two folders have one of that name each.
 		{[]drive.Trouble{both("a/x.txt"), full("b/x.txt")}, "2 files need a look",
 			"SharePoint did not take 1, and somebody else changed 1 too: x.txt and x.txt."},
+		{[]drive.Trouble{{Path: "Finance/Documents/Plan.docx", Stays: "it is in use: somebody else has just saved it"}}, "Plan.docx was not deleted",
+			"It is in use: somebody else has just saved it. It is still there."},
+		{[]drive.Trouble{{Path: "a/x.txt", Stays: "x"}, {Path: "a/y.txt", Stays: "y"}}, "2 files were not deleted", "x.txt and y.txt. They are still there. The log says why: spoondrive log"},
+		{[]drive.Trouble{{Path: "a/x.txt", Stays: "it is there already", Move: true}}, "x.txt was not moved", "It is there already. It has its old name again."},
+		{[]drive.Trouble{{Path: "a/x.txt", Stays: "x", Move: true}, {Path: "a/y.txt", Stays: "y", Move: true}, {Path: "a/z.txt", Stays: "y", Move: true}}, "3 files were not moved",
+			"x.txt, y.txt and 1 more. They have their old names again. The log says why: spoondrive log"},
+		{[]drive.Trouble{{Path: "a/May", Stays: "SharePoint has not said yet whether it was moved to b/May", Move: true, Open: true}}, "Nobody knows yet where May is",
+			"SharePoint has not said yet whether it was moved to b/May."},
+		{[]drive.Trouble{{Path: "Finance/Documents/My plans", Off: true}}, "Deleting is not on in My plans",
+			"Files there can be saved, and not deleted, moved or renamed. To turn that on: spoondrive write on --delete \"Finance/Documents/My plans\""},
+		{[]drive.Trouble{{Path: "Finance/Documents/Plans", Braked: true}}, "100 files were deleted in 10 minutes",
+			"Deleting is off now. The recycle bin of SharePoint has them. To go on: spoondrive write on --delete Finance/Documents/Plans"},
 	} {
 		if n := worry(c.all); n.Title != c.title || n.Text != c.text || n.Button == "" || n.Tag == "" || n.Command == "" {
 			t.Errorf("%+v\nwant %s\n     %s", n, c.title, c.text)

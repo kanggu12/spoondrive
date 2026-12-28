@@ -68,13 +68,22 @@ func (s *service) warn(ctx context.Context, show func(context.Context, []drive.T
 		}
 		next := time.Now().Add(apart)
 		c, stop := context.WithDeadline(ctx, next)
-		err := show(c, all)
+		// Each says one thing, and none waits until somebody has looked at another.
+		kinds := apiece(all)
+		errs := make([]error, len(kinds))
+		var shown sync.WaitGroup
+		for i, some := range kinds {
+			shown.Go(func() { errs[i] = show(c, some) })
+		}
+		shown.Wait()
 		late := c.Err() != nil
 		stop()
 		// The log has the trouble itself already, and says once why nobody was told.
-		if err != nil && !late && !errors.Is(err, notice.ErrNowhere) && err.Error() != said {
-			said = err.Error()
-			s.log.Say("No notification about files that are not on SharePoint: %v", err)
+		for _, err := range errs {
+			if err != nil && !late && !errors.Is(err, notice.ErrNowhere) && err.Error() != said {
+				said = err.Error()
+				s.log.Say("No notification about files that are not on SharePoint: %v", err)
+			}
 		}
 		if !linger(ctx, time.Until(next)) {
 			return
@@ -84,14 +93,45 @@ func (s *service) warn(ctx context.Context, show func(context.Context, []drive.T
 
 // still leaves out what SharePoint has taken since. A person who hears of it would look for a fault that is gone.
 func (s *service) still(all []trouble) (now []drive.Trouble) {
+	s.mu.Lock()
+	braked := !s.config.Braked.IsZero()
+	s.mu.Unlock()
 	for _, t := range all {
-		// Two versions stay two, however long ago that was.
-		if t.Kept != "" || slices.ContainsFunc(t.in.Changes(), func(c drive.Change) bool { return c.Path == t.Path && c.Why != "" }) {
+		if t.Off && braked {
+			// Somebody hears why all of it is off.
+			continue
+		}
+		// Two versions stay two, however long ago that was, and what was not deleted is there.
+		if t.Kept != "" || t.Stays != "" || t.Off || t.Braked || slices.ContainsFunc(t.in.Changes(), func(c drive.Change) bool { return c.Path == t.Path && c.Why != "" }) {
 			t.Path = path.Join(t.library, t.Path)
 			now = append(now, t.Trouble)
 		}
 	}
 	return now
+}
+
+// apiece sorts troubles into those that one notification is about.
+func apiece(all []drive.Trouble) (kinds [][]drive.Trouble) {
+	of := func(t drive.Trouble) int {
+		switch {
+		case t.Braked:
+			return 0
+		case t.Off:
+			return 1
+		case t.Stays != "" && t.Open:
+			return 2
+		case t.Stays != "" && t.Move:
+			return 3
+		case t.Stays != "":
+			return 4
+		}
+		return 5
+	}
+	some := make([][]drive.Trouble, 6)
+	for _, t := range all {
+		some[of(t)] = append(some[of(t)], t)
+	}
+	return slices.DeleteFunc(some, func(one []drive.Trouble) bool { return len(one) == 0 })
 }
 
 // linger waits, and says whether that was to the end.

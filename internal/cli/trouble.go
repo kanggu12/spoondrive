@@ -33,6 +33,9 @@ func (a *app) warn(ctx context.Context, all []drive.Trouble) error {
 // worry puts trouble with saving into the words of a notification.
 func worry(all []drive.Trouble) notice.Notice {
 	n := notice.Notice{Button: "Open folder", Tag: "saving", Command: "spoondrive"}
+	if all[0].Braked || all[0].Off || all[0].Stays != "" {
+		return stays(n, all)
+	}
 	// The same file can have been in trouble twice while nobody was told.
 	var paths, names, kept []string
 	conflicts, hole := 0, false
@@ -46,13 +49,7 @@ func worry(all []drive.Trouble) notice.Notice {
 			}
 		}
 	}
-	which := names[0]
-	switch more := len(names) - 2; {
-	case more == 0:
-		which += " and " + names[1]
-	case more > 0:
-		which += fmt.Sprintf(", %s and %d more", names[1], more)
-	}
+	which := listed(names)
 	switch {
 	case len(names) == 1 && conflicts == 1:
 		n.Title = "Somebody else changed " + names[0] + " too"
@@ -75,6 +72,57 @@ func worry(all []drive.Trouble) notice.Notice {
 	default:
 		n.Title = fmt.Sprintf("%d files need a look", len(names))
 		n.Text = fmt.Sprintf("SharePoint did not take %d, and somebody else changed %d too: %s.", len(names)-conflicts, conflicts, which)
+	}
+	return n
+}
+
+// listed names the first two of some files.
+func listed(names []string) string {
+	switch more := len(names) - 2; {
+	case more == 0:
+		return names[0] + " and " + names[1]
+	case more > 0:
+		return fmt.Sprintf("%s, %s and %d more", names[0], names[1], more)
+	}
+	return names[0]
+}
+
+// stays does the same for what was not deleted or moved. All of them are of one kind.
+func stays(n notice.Notice, all []drive.Trouble) notice.Notice {
+	first := all[0]
+	n.Tag = "deleting"
+	var names []string
+	for _, t := range all {
+		if name := path.Base(t.Path); !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	switch {
+	case first.Braked:
+		n.Tag = "brake"
+		n.Title = fmt.Sprintf("%d files were deleted in %d minutes", service.MostDeleted, int(service.DeletedIn.Minutes()))
+		n.Text = "Deleting is off now. The recycle bin of SharePoint has them. To go on: spoondrive write on --delete " + quoted(first.Path)
+	case first.Off:
+		n.Title = "Deleting is not on in " + names[0]
+		n.Text = "Files there can be saved, and not deleted, moved or renamed. To turn that on: spoondrive write on --delete " + quoted(first.Path)
+	case len(names) > 1 && first.Open:
+		n.Title = fmt.Sprintf("SharePoint has not said yet where %d folders and files are", len(names))
+		n.Text = listed(names) + ". What was saved in them waits on this computer."
+	case len(names) > 1 && first.Move:
+		n.Title = fmt.Sprintf("%d files were not moved", len(names))
+		n.Text = listed(names) + ". They have their old names again. The log says why: spoondrive log"
+	case len(names) > 1:
+		n.Title = fmt.Sprintf("%d files were not deleted", len(names))
+		n.Text = listed(names) + ". They are still there. The log says why: spoondrive log"
+	case first.Open:
+		n.Title = "Nobody knows yet where " + names[0] + " is"
+		n.Text = upper(first.Stays) + "."
+	case first.Move:
+		n.Title = names[0] + " was not moved"
+		n.Text = upper(first.Stays) + ". It has its old name again."
+	default:
+		n.Title = names[0] + " was not deleted"
+		n.Text = upper(first.Stays) + ". It is still there."
 	}
 	return n
 }

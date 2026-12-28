@@ -19,7 +19,7 @@ if [ -z "${IMAGE-}" ]; then
   # Built once, and found again after that.
   docker build -q -t "$image" - >/dev/null <<EOF
 FROM golang:$version-bookworm
-RUN apt-get update -qq && apt-get install -y -qq fuse3 man-db file >/dev/null && rm -rf /var/lib/apt/lists/*
+RUN apt-get update -qq && apt-get install -y -qq fuse3 man-db file rsync zip unzip >/dev/null && rm -rf /var/lib/apt/lists/*
 RUN useradd -m -u 1000 minji && mkdir -p /home/minji/go/pkg/mod /home/minji/.cache && chown -R minji /home/minji
 EOF
 fi
