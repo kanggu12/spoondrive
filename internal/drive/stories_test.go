@@ -80,12 +80,17 @@ type story struct {
 	texts map[string]string
 	// others are the numbers of what others have put into the bin.
 	others map[string]bool
-	n      int
+	// more is whether files get the names of backups too, and the folder is closed for a while. What was not sent then goes to kept.
+	more bool
+	kept string
+	n    int
 }
 
 func newStory(t *testing.T, seed int) *story {
 	s := &story{T: t, seed: seed, r: rand.New(rand.NewPCG(uint64(seed), 51)), dice: rand.New(rand.NewPCG(uint64(seed), 52)), c: newCabinet(), dir: t.TempDir(),
 		writers: map[int]*writer{}, lines: map[string][]string{}, seen: map[string]bool{}, texts: map[string]string{}, others: map[string]bool{}, read: map[string]string{}, known: map[string]bool{}, was: map[string]map[string]bool{}, here: map[string]string{}}
+	// The seeds that have found something before stay the stories that they were.
+	s.more, s.kept = seed%3 == 1, t.TempDir()
 	c := s.c
 	c.slow = time.Duration(s.r.IntN(6000)) * time.Millisecond
 	c.folders["open/in"], c.folders["open/out"] = true, true
@@ -387,7 +392,14 @@ func (s *story) deletes(p string, who int) error {
 		time.Sleep(time.Duration(s.r.IntN(5000)) * time.Millisecond)
 	}
 	s.shows(p, e)
-	isNew, ctx := s.onlyHere(e), s.Context()
+	isNew, ctx, beside := s.onlyHere(e), s.Context(), ""
+	if isNew && strings.Contains(p, "(conflict") {
+		// It has got this name because somebody else had saved the file too, and what is in it is nowhere else.
+		e.draft.io.RLock()
+		data, _ := os.ReadFile(e.draft.out.file(e.draft.id))
+		e.draft.io.RUnlock()
+		beside = "\n" + string(data)
+	}
 	if who != 0 {
 		ctx = By(ctx, who)
 	}
@@ -396,6 +408,9 @@ func (s *story) deletes(p string, who int) error {
 	if err == nil {
 		s.knows(strings.Join(slices.Collect(maps.Keys(s.was[p])), ""))
 		delete(s.lines, p)
+		for at, lines := range s.lines {
+			s.lines[at] = slices.DeleteFunc(lines, func(line string) bool { return strings.Contains(beside, "\n"+line) })
+		}
 		if isNew {
 			s.unread(p)
 		}
@@ -501,6 +516,12 @@ func (s *story) moves(from, to string, who int) error {
 	if err != nil {
 		return err
 	}
+	for key, text := range s.read {
+		// Who has read a file there, and another one before under the name that it has now, may write over it with that.
+		if by, p := key[:1], key[1:]; e.Folder && below(from, p) && s.read[by+to+p[len(from):]] != "" {
+			s.knows(text)
+		}
+	}
 	for p, text := range maps.Clone(s.here) {
 		if below(from, p) {
 			delete(s.here, p)
@@ -559,6 +580,19 @@ func (s *story) run() {
 		time.Sleep([]time.Duration{100 * time.Millisecond, 2 * time.Second, 40 * time.Second, 15 * time.Minute}[s.r.IntN(4)])
 		who, p := 1+s.r.IntN(4), somewhere(s.r)
 		w := s.writers[who]
+		if s.more {
+			old := strings.TrimSuffix(p, ".txt") + ".old"
+			switch s.r.IntN(16) {
+			case 0, 1:
+				_ = s.moves(p, old, []int{0, who}[s.r.IntN(2)])
+				continue
+			case 2:
+				s.closes()
+				continue
+			case 3, 4, 5:
+				p = old
+			}
+		}
 		switch what := s.r.IntN(20); {
 		case what < 3 || what < 9 && w == nil:
 			if s.reads(who, p) == nil && s.r.IntN(2) == 0 {
@@ -593,6 +627,23 @@ func (s *story) run() {
 	s.ends()
 }
 
+// closes has somebody close the folder and open it again some time later.
+func (s *story) closes() {
+	tell := func(format string, args ...any) { s.note("  log: "+format, args...) }
+	if err := s.d.Allow(nil, s.dir, tell); err != nil {
+		s.fail("closing: %v", err)
+	}
+	s.d.AllowDeleting(nil)
+	at, err := s.d.Rescue(s.kept)
+	s.note("the folder is closed, and %d files are kept: %v", len(at), err)
+	time.Sleep([]time.Duration{time.Second, time.Minute, time.Hour}[s.r.IntN(3)])
+	if err := s.d.Allow([]string{"open"}, s.dir, tell); err != nil {
+		s.fail("opening: %v", err)
+	}
+	s.d.AllowDeleting([]string{"open"})
+	s.note("the folder is open again")
+}
+
 // again ends the drive in the middle of what it does, and starts another one with what is on the disk at that moment.
 func (s *story) again() {
 	for _, who := range slices.Sorted(maps.Keys(s.writers)) {
@@ -610,9 +661,13 @@ func (s *story) again() {
 	o := s.d.out.Load()
 	for {
 		o.mu.Lock()
-		busy, moved := o.busy, o.moved
+		busy, moved := o.busy > 0, o.moved
+		for _, a := range o.aways {
+			// What a program has deleted may be on its way too, and goes no further than that.
+			busy = busy || a.verdict != nil
+		}
 		o.mu.Unlock()
-		if busy == 0 {
+		if !busy {
 			break
 		}
 		<-moved
@@ -645,16 +700,23 @@ func (s *story) ends() {
 	time.Sleep(time.Hour)
 	// Something can wait for a folder that nobody finds any more. It is on this computer then.
 	waits := ""
-	if len(s.d.Changes()) > 0 {
-		_ = filepath.WalkDir(s.dir, func(at string, e os.DirEntry, _ error) error {
+	in := func(dir string) {
+		_ = filepath.WalkDir(dir, func(at string, e os.DirEntry, _ error) error {
 			if e != nil && !e.IsDir() {
 				data, _ := os.ReadFile(at)
 				waits += "\n" + string(data)
 			}
 			return nil
 		})
+	}
+	in(s.kept)
+	if len(s.d.Changes()) > 0 {
+		in(s.dir)
 		// Of some, only a part is here, because the server did not answer while a program wrote. That program has heard it.
-		if len(s.d.out.Load().voyages) == 0 && slices.ContainsFunc(s.d.Changes(), func(one Change) bool { return !strings.HasPrefix(one.Why, "not all of it could be saved") }) {
+		if len(s.d.out.Load().voyages) == 0 && slices.ContainsFunc(s.d.Changes(), func(one Change) bool {
+			// Or it has put the last version away, and its folder was gone when it wanted to write the new one.
+			return !strings.HasPrefix(one.Why, "not all of it could be saved") && !(one.Why == errOwn.Error() && !s.c.folders[parent(one.Path)])
+		}) {
 			s.fail("%+v did not go out", s.d.Changes())
 		}
 	}
@@ -716,4 +778,6 @@ func (s *story) ends() {
 		}
 	}
 	finish(s.T, s.d)
+	// A drive that ended while nobody knew what became of a backup would have gone on asking for that long.
+	time.Sleep(entombed)
 }
