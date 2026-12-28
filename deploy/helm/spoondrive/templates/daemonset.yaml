@@ -7,6 +7,9 @@
 {{- if and .Values.write (not .Values.libraries) -}}
 {{- fail "write needs the library of the folder in libraries" -}}
 {{- end -}}
+{{- if .Values.delete -}}
+{{- fail "delete cannot be turned on here: the folder is on the node, and what cleans up a node or a pod would delete the files on SharePoint too" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -62,6 +65,9 @@ spec:
           args:
             - run
             - --others
+            # Nobody turns it on with kubectl exec either. The folder is on the node, and what cleans up a node or a pod
+            # would delete the files on SharePoint too.
+            - --never-delete
             - {{ printf "--server=%s" .Values.server | quote }}
             - --sign-in=/run/secrets/spoondrive/cookie
             - {{ printf "--cache=%s" .Values.cache | quote }}

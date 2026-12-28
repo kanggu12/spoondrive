@@ -34,6 +34,9 @@
       "type": "string",
       "pattern": "^$|[^ /]"
     },
+    "delete": {
+      "type": "boolean"
+    },
     "owner": {
       "type": ["string", "integer"],
       "pattern": "^([0-9]+(:[0-9]+)?)?$",

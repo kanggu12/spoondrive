@@ -27,12 +27,15 @@ services:
     read_only: true
     # Everything is for reading only until this opens a folder:
     # docker compose exec spoondrive spoondrive write on Finance/Documents/Plans
+    # With --delete after "on", programs can also rename, move and delete there.
     command: [run, --others, --owner, "${SPOONDRIVE_OWNER:-0}"]
     # With this command in the place of the one above, and the first line below volumes, nobody has to
     # type anything: the sign-in is in the file cookie of the folder sign-in beside this file, and the
     # libraries are those at the end. This makes the file on a computer with spoondrive and a browser:
     # spoondrive login --print > cookie
     # command: [run, --others, --server, contoso.sharepoint.com, --sign-in, /sign-in/cookie, finance/documents]
+    # This one opens a folder too. Without --delete, programs can only save in it:
+    # command: [run, --others, --owner, "${SPOONDRIVE_OWNER:-0}", --server, contoso.sharepoint.com, --sign-in, /sign-in/cookie, --write, finance/documents/plans, --delete, finance/documents]
     # So that the commands say where the libraries are on this machine, and not in the container.
     environment:
       SPOONDRIVE_ON_HOST: ${SPOONDRIVE_FOLDER:-/srv/spoondrive}/SharePoint

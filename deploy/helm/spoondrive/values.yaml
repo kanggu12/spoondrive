@@ -21,7 +21,9 @@ libraries: []
 #  - https://contoso.sharepoint.com/sites/design/Assets
 
 # A folder of these libraries in which pods may save, by its whole path or its address, such as
-# finance/documents/plans. When it is empty, everything is for reading only.
+# finance/documents/plans. When it is empty, everything is for reading only. Pods cannot delete, move or
+# rename what is on SharePoint: the folder is on the node, and what cleans up a node or a pod would
+# delete the files on SharePoint too.
 write: ""
 
 # Who may save there: the user that the pods run as, by its number, such as 1000 or 1000:100. When it

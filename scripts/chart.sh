@@ -52,6 +52,10 @@ one() {
       refused "write" $least --set write=/
       # shellcheck disable=SC2086
       refused "write needs the library" $least --set write=finance/documents/plans
+      # shellcheck disable=SC2086
+      refused "delete cannot be turned on here" $least --set delete=true
+      # shellcheck disable=SC2086
+      helm template spoondrive "$chart" $least --set delete=false | grep -q -- "- --never-delete" || { echo "a pod could delete" >&2; exit 1; }
       # A number is one, however large, and 0 is root and not nothing.
       for owner in 0 1000650000; do
         printf "owner: %s\nwrite: finance/documents/plans\nlibraries: [finance/documents]\n" "$owner" >/tmp/owner.yaml

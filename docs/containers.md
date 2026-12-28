@@ -148,6 +148,10 @@ run --others --owner 1000 --server contoso.sharepoint.com --sign-in /etc/spoondr
   --write Finance/Documents/Plans finance/documents
 ```
 
+Add `--delete` if programs should also [rename, move and delete](commands.md#spoondrive-write) in that folder. Whatever
+cleans up on the host then deletes the files on SharePoint too, so leave its folder out there. With `--never-delete`
+nobody can turn deleting on, not with `docker exec` either.
+
 What was saved waits in the volume `/data` until SharePoint has it, also while the container is replaced by a newer one.
 
 ### Files that are not on SharePoint
@@ -270,6 +274,10 @@ owner: 1000
 
 In the pod, leave out both `readOnly`, keep `mountPropagation`, and set `securityContext.runAsUser` to the same number.
 Use another user than root: while the drive is down, only root could write into the empty folder on the node.
+
+Pods can save and change files, and not rename, move or delete what is on SharePoint. The folder is on the node, and
+whatever cleans up a node or a pod would delete the files on SharePoint too. The chart starts the drive with
+`--never-delete`, so nobody can turn deleting on with `kubectl exec` either.
 
 What a pod saved waits in the folder `state` on its node until SharePoint has it. Every node has a drive of its own, so a
 file that was saved on one node shows up on the others within 30 seconds. If two nodes save the same file at the same
