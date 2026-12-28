@@ -311,6 +311,15 @@ func (d *Drive) MayRemove(ctx context.Context, p string) (Entry, error) {
 	return d.remove(ctx, p, nil, false)
 }
 
+// MayLeave says whether something may go to another library. A program makes a copy there and deletes this one after that, a folder with
+// one thing in it after the other.
+func (d *Drive) MayLeave(ctx context.Context, p string) error {
+	if _, err := d.MayRemove(ctx, p); !errors.Is(err, ErrNotEmpty) {
+		return err
+	}
+	return nil
+}
+
 func (d *Drive) remove(ctx context.Context, p string, shown *Entry, really bool) (have Entry, err error) {
 	o := d.out.Load()
 	if o == nil {

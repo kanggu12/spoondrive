@@ -764,7 +764,7 @@ func (l *letters) Rename(from, to string) int {
 	switch {
 	case into.Drive != nil && into.Drive != lib.Drive:
 		// A program goes on with a copy after this answer, and deletes the one here then. If it may not do that, it gets no copy.
-		if _, err := lib.Drive.MayRemove(l.ctx, old); err != nil {
+		if err := lib.Drive.MayLeave(l.ctx, old); err != nil {
 			return l.failed(lib, old, inUse(err))
 		}
 		return -fuse.EXDEV

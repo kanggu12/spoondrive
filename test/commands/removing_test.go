@@ -289,7 +289,9 @@ func TestMovingToAnotherLibrary(t *testing.T) {
 	p := newPerson(t)
 	p.fake.Folder(plans)
 	p.fake.Folder(assets)
-	for _, name := range []string{"/a.txt", "/b.txt"} {
+	p.fake.Folder(plans + "/old")
+	p.fake.Folder(plans + "/old/empty")
+	for _, name := range []string{"/a.txt", "/b.txt", "/old/deep/one.txt"} {
 		p.fake.Put(plans+name, fakepoint.File{Data: []byte("theirs\n")})
 	}
 	p.signIn()
@@ -300,7 +302,13 @@ func TestMovingToAnotherLibrary(t *testing.T) {
 	if data, there := p.fake.Has(assets + "/a.txt"); !there || string(data) != "theirs\n" {
 		t.Errorf("it was deleted, and the copy is not there yet: %q, %v", data, there)
 	}
-	p.left("moved", "b.txt")
+	p.left("moved", "b.txt", "old/deep/one.txt", "old/empty/")
+	// A folder goes with all that is in it, one thing after the other.
+	p.does("mv old ../../../Design/Assets/in/")
+	if data, there := p.fake.Has(assets + "/old/deep/one.txt"); !there || string(data) != "theirs\n" {
+		t.Errorf("the folder was deleted, and the copy is not there yet: %q, %v", data, there)
+	}
+	p.left("the folder has moved", "b.txt")
 	// The copy cannot get there, and so the file stays.
 	p.fake.Close(assets, true)
 	if out, err := p.sh("mv b.txt ../../../Design/Assets/in/"); err == nil {

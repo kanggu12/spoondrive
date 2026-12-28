@@ -123,7 +123,7 @@ func (n *node) Rename(ctx context.Context, name string, into fs.InodeEmbedder, n
 	defer stop()
 	if to.library.Drive != n.library.Drive {
 		// A program goes on with a copy after this answer, and deletes the one here then. If it may not do that, it gets no copy.
-		if _, err := n.library.Drive.MayRemove(wait, from); err != nil {
+		if err := n.library.Drive.MayLeave(wait, from); err != nil {
 			return n.failed(ctx, from, inUse(err))
 		}
 		return syscall.EXDEV
