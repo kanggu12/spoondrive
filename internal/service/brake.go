@@ -17,8 +17,8 @@ import (
 // So many files and folders can be deleted in that time, in all libraries together. More is mostly a slip: rm in the wrong folder, a
 // program that cleans up, or one that makes two folders the same. Nobody can set it, because whoever would raise it has no need of it.
 const (
-	mostDeleted = 100
-	deletedIn   = 10 * time.Minute
+	MostDeleted = 100
+	DeletedIn   = 10 * time.Minute
 )
 
 // brake counts what is deleted, and stops all of it when that is too much.
@@ -48,7 +48,7 @@ func (b *brake) take() error {
 	if !b.held {
 		now := b.now()
 		b.at = b.lately(now)
-		if len(b.at) < mostDeleted {
+		if len(b.at) < MostDeleted {
 			defer b.mu.Unlock()
 			at := append(slices.Clone(b.at), now)
 			// What cannot be counted is not deleted.
@@ -71,6 +71,25 @@ func (b *brake) take() error {
 	return drive.ErrBraked
 }
 
+// give takes one back that is there again, out of the recycle bin.
+func (b *brake) give() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if at := b.lately(b.now()); !b.held && len(at) > 0 {
+		at = at[:len(at)-1]
+		// If this fails, one counts that need not.
+		if b.write(at) == nil {
+			b.at = at
+		}
+	}
+}
+
+// brakes is the brake as a drive has it.
+type brakes struct{ *brake }
+
+func (b brakes) Take() error { return b.take() }
+func (b brakes) Give()       { b.give() }
+
 // release lets go after a person turned deleting on again, and counts from 0.
 func (b *brake) release() {
 	b.mu.Lock()
@@ -90,7 +109,7 @@ func (b *brake) lately(now time.Time) (at []time.Time) {
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			// Nobody knows how many there were.
-			b.at = slices.Repeat([]time.Time{now}, mostDeleted)
+			b.at = slices.Repeat([]time.Time{now}, MostDeleted)
 		}
 	}
 	for _, t := range b.at {
@@ -98,7 +117,7 @@ func (b *brake) lately(now time.Time) (at []time.Time) {
 		if t.After(now) {
 			t = now
 		}
-		if now.Sub(t) < deletedIn {
+		if now.Sub(t) < DeletedIn {
 			at = append(at, t)
 		}
 	}
@@ -137,7 +156,10 @@ func (s *service) braked() error {
 	s.config.Braked = now
 	s.mu.Unlock()
 	s.log.Say("%d files were deleted in %d minutes, so deleting is off now. The recycle bin of SharePoint has them. To go on: spoondrive write on --delete %s",
-		mostDeleted, int(deletedIn.Minutes()), folder)
+		MostDeleted, int(DeletedIn.Minutes()), folder)
+	if s.troubles != nil {
+		s.troubles.add(nil, "", drive.Trouble{Path: folder, Braked: true})
+	}
 	// Whoever asked is in the middle of deleting, and the drive waits for that before it closes a folder.
 	go func() {
 		if s.ctx.Err() == nil {

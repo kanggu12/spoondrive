@@ -58,7 +58,9 @@ var (
 	errNewer   = fmt.Errorf("%w: somebody else has just saved it", ErrBusy)
 	errUnsent  = fmt.Errorf("%w: what was saved here is not on SharePoint yet", ErrBusy)
 	errWriting = fmt.Errorf("%w: a program is writing to it", ErrBusy)
-	errMoving  = fmt.Errorf("%w: it is being moved or deleted", ErrBusy)
+	// errOff is said of a folder in which files can be saved only.
+	errOff    = fmt.Errorf("%w: deleting is not on for this folder", ErrStays)
+	errMoving = fmt.Errorf("%w: it is being moved or deleted", ErrBusy)
 )
 
 const (
@@ -89,8 +91,11 @@ func (d *Drive) AllowDeleting(folders []string) {
 
 // mayTake says whether something on the server may be deleted or moved away, and why not. mu is held.
 func (o *outbox) mayTake(p string) error {
-	if o.remover == nil || !Inside(o.deleting, p) || o.may(p) != nil {
-		return ErrStays
+	if err := o.may(p); err != nil {
+		return err
+	}
+	if o.remover == nil || !Inside(o.deleting, p) {
+		return errOff
 	}
 	for _, f := range slices.Concat(o.open, o.deleting) {
 		if below(p, f) {
@@ -314,8 +319,35 @@ func (d *Drive) remove(ctx context.Context, p string, shown *Entry, really bool)
 	until := time.Now().Add(awaited)
 	for {
 		if have, err = o.remove(ctx, until, p, shown, really); !errors.Is(err, errAgain) {
+			o.off(p, err)
 			return have, err
 		}
+	}
+}
+
+// off has a person hear that nothing can be deleted in a folder, when a program just tried. Once an hour is enough.
+func (o *outbox) off(p string, err error) {
+	if !errors.Is(err, errOff) {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, f := range o.open {
+		if Inside([]string{f}, p) {
+			if at, told := o.offs[f]; !told || time.Since(at) > time.Hour {
+				o.offs[f] = time.Now()
+				o.trouble(Trouble{Path: f, Off: true})
+			}
+			return
+		}
+	}
+}
+
+// Refused has a person hear that something was not deleted, on a system where the program does not.
+func (d *Drive) Refused(p string, err error) {
+	// Of these two, a person hears in other words.
+	if o := d.out.Load(); o != nil && !errors.Is(err, errOff) && !errors.Is(err, ErrBraked) {
+		o.trouble(Trouble{Path: p, Stays: err.Error()})
 	}
 }
 

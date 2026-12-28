@@ -87,10 +87,27 @@ func (n *node) remove(ctx context.Context, name string) syscall.Errno {
 	}
 	wait, stop := n.tree.patient(ctx)
 	defer stop()
-	if err := n.library.Drive.Remove(wait, p); err != nil {
-		return n.failed(ctx, p, err)
+	// What the program looked at a moment ago. Somebody may have saved a newer version since then.
+	var shown *drive.Entry
+	if known := n.GetChild(name); known != nil {
+		if c, ok := known.Operations().(*node); ok {
+			_, e := c.now()
+			shown = &e
+		}
+	}
+	if err := n.library.Drive.Remove(named(ctx, wait), p, shown); err != nil {
+		return n.failed(ctx, p, inUse(err))
 	}
 	return 0
+}
+
+// named says who asks for a change that the log tells of.
+func named(asks, ctx context.Context) context.Context {
+	ctx = drive.By(ctx, processOf(asks))
+	if c, ok := fuse.FromContext(asks); ok && c.Pid != 0 {
+		ctx = drive.Called(ctx, programOf(int(c.Pid)))
+	}
+	return ctx
 }
 
 // keepOther is what renameat2(2) has as RENAME_NOREPLACE.
@@ -106,8 +123,8 @@ func (n *node) Rename(ctx context.Context, name string, into fs.InodeEmbedder, n
 	defer stop()
 	if to.library.Drive != n.library.Drive {
 		// A program goes on with a copy after this answer, and deletes the one here then. If it may not do that, it gets no copy.
-		if err := n.library.Drive.MayRemove(wait, from); err != nil {
-			return n.failed(ctx, from, err)
+		if _, err := n.library.Drive.MayRemove(wait, from); err != nil {
+			return n.failed(ctx, from, inUse(err))
 		}
 		return syscall.EXDEV
 	}
@@ -119,8 +136,8 @@ func (n *node) Rename(ctx context.Context, name string, into fs.InodeEmbedder, n
 		// To swap two files in one step takes a server that does that.
 		return syscall.EINVAL
 	}
-	if err := n.library.Drive.Rename(drive.By(wait, processOf(ctx)), from, p, how&keepOther == 0); err != nil {
-		return n.failed(ctx, from, err)
+	if err := n.library.Drive.Rename(named(ctx, wait), from, p, how&keepOther == 0); err != nil {
+		return n.failed(ctx, from, inUse(err))
 	}
 	if moved := n.GetChild(name); moved != nil {
 		renamed(moved, from, p)

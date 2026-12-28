@@ -424,6 +424,8 @@ type outbox struct {
 	tombs map[string]tomb
 	// fromUs has what went to the server from here, so that nobody takes it for what somebody else saved.
 	fromUs map[string]ours
+	// offs is when a person heard last that nothing can be deleted in a folder.
+	offs map[string]time.Time
 	// voyages are the moves whose end is not known yet.
 	voyages map[*voyage]bool
 	// thrown has what programs have just deleted.
@@ -463,8 +465,13 @@ type Trouble struct {
 	// Kept is the name of what was saved here, after somebody else changed the file too. It is empty for a file that is
 	// still waiting, and Why then says what for.
 	Kept, Why string
-	// Stays is why a file was not deleted or moved after all, when a program has heard that it was.
-	Stays string
+	// Stays is why a file was not deleted after all, when a program has heard that it was. With Move, the same for one that was moved,
+	// and with Open too, nobody knows yet where it is.
+	Stays      string
+	Move, Open bool
+	// Off is set when a program wanted to delete or move something in the folder Path, which is open for saving only, and Braked when
+	// so much was deleted that all of it was stopped.
+	Off, Braked bool
 	// Hole is whether only a part of the file is here. It goes out when somebody saves it once more, and not by itself.
 	Hole bool
 }
@@ -489,7 +496,7 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 	if begins {
 		// Also when nothing is open. An editor can have a file on the screen before somebody opens its folder, and saves it after that.
 		o = &outbox{drive: d, remote: remote, dir: dir, tell: tell, sync: (*os.File).Sync, runs: system.Runs, in: map[string]map[string]*draft{}, numbers: map[uint64]*draft{},
-			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]*starting{}, tombs: map[string]tomb{}, fromUs: map[string]ours{}, thrown: map[string]thrown{}, voyages: map[*voyage]bool{}, wake: make(chan struct{}, 1), moved: make(chan struct{})}
+			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]*starting{}, tombs: map[string]tomb{}, fromUs: map[string]ours{}, thrown: map[string]thrown{}, voyages: map[*voyage]bool{}, offs: map[string]time.Time{}, wake: make(chan struct{}, 1), moved: make(chan struct{})}
 		o.remover, _ = remote.(Remover)
 		if err := o.load(); err != nil {
 			return err

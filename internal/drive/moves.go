@@ -528,7 +528,7 @@ func (o *outbox) findOut(v *voyage) {
 			if lost {
 				why = "it was moved to " + v.To + ", and is not there any more. What was saved in it since then waits on this computer"
 			}
-			o.trouble(Trouble{Path: v.From, Stays: why})
+			o.trouble(Trouble{Path: v.From, Stays: why, Move: true, Open: true})
 		}
 		o.mu.Lock()
 		for next := time.Now().Add(wait); len(o.open) > 0 && time.Now().Before(next); {
@@ -652,7 +652,7 @@ func (o *outbox) backs(ctx context.Context, p string, a *absent) {
 		switch {
 		case over:
 		case err != nil:
-			o.trouble(Trouble{Path: d.path, Stays: err.Error()})
+			o.trouble(Trouble{Path: d.path, Stays: err.Error(), Move: true})
 			o.drop(d)
 		default:
 			d.savedAt("")

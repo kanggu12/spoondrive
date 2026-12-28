@@ -162,7 +162,7 @@ func (o *outbox) unhide(p string, a *absent, why error) {
 		}
 	}
 	o.tell("%s is there again: %v", p, why)
-	o.trouble(Trouble{Path: p, Stays: why.Error()})
+	o.trouble(Trouble{Path: p, Stays: why.Error(), Move: a.backup})
 }
 
 // untaken returns what a program gave another name to instead, when it could not give it the name of a file that waits for that.

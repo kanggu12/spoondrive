@@ -1016,6 +1016,7 @@ func (d *Drive) Rename(ctx context.Context, from, to string, replace bool) error
 			continue
 		}
 		if o := d.out.Load(); err != nil && o != nil {
+			o.off(from, err)
 			o.untaken(from, to, err)
 		}
 		return err

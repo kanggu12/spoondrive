@@ -316,10 +316,11 @@ type letters struct {
 	end context.CancelFunc
 	up  chan struct{}
 
-	// mu guards the two below.
-	mu   sync.Mutex
-	last uint64
-	open map[uint64]*handle
+	// mu guards what is below.
+	mu    sync.Mutex
+	last  uint64
+	open  map[uint64]*handle
+	asked map[string]asked
 }
 
 // handle is an open file.
@@ -480,7 +481,43 @@ func (l *letters) Access(p string, want uint32) int {
 	if no != 0 {
 		return no
 	}
-	return l.failed(lib, rest, lib.Drive.MayRemove(l.ctx, rest))
+	e, err := lib.Drive.MayRemove(l.ctx, rest)
+	if err == nil {
+		l.asks(lib, rest, e)
+	}
+	return l.failed(lib, rest, inUse(err))
+}
+
+// asked is what Windows has asked about before it deletes something, and when.
+type asked struct {
+	drive.Entry
+	at time.Time
+}
+
+// asks keeps what a program sees while Windows asks whether it may delete that. It deletes the file when the program closes it, which
+// can be much later, and by then the name may be that of another version.
+func (l *letters) asks(lib Library, p string, e drive.Entry) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.asked == nil {
+		l.asked = map[string]asked{}
+	}
+	now := time.Now()
+	maps.DeleteFunc(l.asked, func(_ string, a asked) bool { return now.Sub(a.at) > time.Hour })
+	l.asked[lib.Name+"/"+strings.ToLower(p)] = asked{e, now}
+}
+
+// answered returns that, and forgets it.
+func (l *letters) answered(lib Library, p string) *drive.Entry {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	at := lib.Name + "/" + strings.ToLower(p)
+	a, there := l.asked[at]
+	delete(l.asked, at)
+	if !there {
+		return nil
+	}
+	return &a.Entry
 }
 
 func (l *letters) Getattr(p string, s *fuse.Stat_t, fh uint64) int {
@@ -708,7 +745,12 @@ func (l *letters) Unlink(p string) int {
 	if no != 0 {
 		return no
 	}
-	return l.failed(lib, rest, lib.Drive.Remove(l.ctx, rest))
+	err := lib.Drive.Remove(l.ctx, rest, l.answered(lib, rest))
+	if err != nil && !errors.Is(err, drive.ErrNotFound) {
+		// The program has its answer already, and it was that this can be done.
+		lib.Drive.Refused(rest, err)
+	}
+	return l.failed(lib, rest, inUse(err))
 }
 
 func (l *letters) Rmdir(p string) int { return l.Unlink(p) }
@@ -722,8 +764,8 @@ func (l *letters) Rename(from, to string) int {
 	switch {
 	case into.Drive != nil && into.Drive != lib.Drive:
 		// A program goes on with a copy after this answer, and deletes the one here then. If it may not do that, it gets no copy.
-		if err := lib.Drive.MayRemove(l.ctx, old); err != nil {
-			return l.failed(lib, old, err)
+		if _, err := lib.Drive.MayRemove(l.ctx, old); err != nil {
+			return l.failed(lib, old, inUse(err))
 		}
 		return -fuse.EXDEV
 	case no != 0:
@@ -732,7 +774,7 @@ func (l *letters) Rename(from, to string) int {
 		// Only the case of its letters changes.
 		fresh = path.Join(path.Dir(old), path.Base(to))
 	}
-	return l.failed(lib, old, lib.Drive.Rename(drive.By(l.ctx, process()), old, fresh, true))
+	return l.failed(lib, old, inUse(lib.Drive.Rename(drive.By(l.ctx, process()), old, fresh, true)))
 }
 
 func (l *letters) Write(_ string, buf []byte, off int64, fh uint64) int {
@@ -826,7 +868,10 @@ func (l *letters) failed(lib Library, p string, err error) int {
 		return -fuse.EEXIST
 	case errors.Is(err, drive.ErrNotEmpty):
 		return -fuse.ENOTEMPTY
-	case errors.Is(err, drive.ErrStays):
+	case errors.Is(err, drive.ErrBusy):
+		// "The requested resource is in use."
+		number = -fuse.EBUSY
+	case errors.Is(err, drive.ErrStays), errors.Is(err, drive.ErrBraked):
 		number = -fuse.EACCES
 	case errors.Is(err, drive.ErrName):
 		number = -fuse.EINVAL

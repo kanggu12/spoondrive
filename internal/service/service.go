@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"runtime/debug"
@@ -80,6 +81,8 @@ type service struct {
 	left map[string]sharepoint.Allowance
 	// drives has those that were on since the start. The ones that are off are closed.
 	drives map[string]*drive.Drive
+	// shelves are the libraries that are on, for the drives, which ask about each other.
+	shelves atomic.Pointer[[]shelf]
 	// gone are the libraries of drives that are not in the folder any more. Something can still wait in them.
 	gone map[string]config.Library
 	// states are those that the log has already told about.
@@ -366,6 +369,7 @@ func (s *service) apply(c config.Config) (moved Moved) {
 		s.copies.Limit(c.Copies)
 	}
 	var all []mount.Library
+	var on []shelf
 	keep := map[string]bool{}
 	for _, l := range c.On {
 		id := l.ID()
@@ -382,9 +386,12 @@ func (s *service) apply(c config.Config) (moved Moved) {
 			if s.troubles != nil {
 				d.Trouble = func(t drive.Trouble) { s.troubles.add(d, l.Name, t) }
 			}
+			d.Brake, d.Others = brakes{s.brake}, s.others
+			d.Elsewhere = func(p string) string { return s.elsewhere(l, p) }
 			s.drives[id] = d
 		}
-		after = append(after, s.open(l, s.drives[id], c.Open(l)))
+		after = append(after, s.open(l, s.drives[id], c.Open(l), c.Deletes(l)))
+		on = append(on, shelf{l, s.drives[id]})
 		all = append(all, mount.Library{Name: l.Name, Drive: s.drives[id]})
 		// At the start all of them are new, and one line for the drive is enough.
 		if s.up && !slices.Contains(was, l) {
@@ -408,7 +415,7 @@ func (s *service) apply(c config.Config) (moved Moved) {
 			continue
 		}
 		// Each time, because it may not have worked before: a disk can be full.
-		after = append(after, s.open(l, s.drives[id], nil))
+		after = append(after, s.open(l, s.drives[id], nil, nil))
 	}
 	for id, d := range s.drives {
 		if !keep[id] {
@@ -417,6 +424,7 @@ func (s *service) apply(c config.Config) (moved Moved) {
 			d.Close()
 		}
 	}
+	s.shelves.Store(&on)
 	s.folder.Set(all)
 	s.signedOut()
 	s.up = true
@@ -442,14 +450,55 @@ func openFor(folders, deletes []string) string {
 	return "open for changes" + in(folders) + ", and for deleting" + in(deletes)
 }
 
-// open opens folders of a library for changes, and closes all others. It returns what is left to do after that, without the lock:
+// shelf is a library that is on.
+type shelf struct {
+	config.Library
+	drive *drive.Drive
+}
+
+// others are the drives of all libraries that are on.
+func (s *service) others() (all []*drive.Drive) {
+	if on := s.shelves.Load(); on != nil {
+		for _, one := range *on {
+			all = append(all, one.drive)
+		}
+	}
+	return all
+}
+
+// elsewhere returns where a place in a library also shows up, because another one that is on is a folder of the same library, or
+// has it in it. Who deletes there would delete it in both. Drives ask with a lock of their own, and so this takes none.
+func (s *service) elsewhere(l config.Library, p string) string {
+	on := s.shelves.Load()
+	if on == nil {
+		return ""
+	}
+	at := strings.ToLower(path.Join(l.Root, p))
+	for _, one := range *on {
+		if one.ID() == l.ID() || !strings.EqualFold(one.Host, l.Host) {
+			continue
+		}
+		root := strings.ToLower(one.Root)
+		switch {
+		case at == root || strings.HasPrefix(root, at+"/"):
+			return one.Name
+		case strings.HasPrefix(at, root+"/"):
+			// The letters may have other lengths in lower case, and the path is only for people to read.
+			return path.Join(one.Name, strings.TrimPrefix(at, root+"/"))
+		}
+	}
+	return ""
+}
+
+// open opens folders of a library for changes, some of them for deleting too, and closes all others. It returns what is left to do after that, without the lock:
 // what waits in those that are closed now goes to a place where people find it. mu is held.
-func (s *service) open(l config.Library, d *drive.Drive, folders []string) (after func() ([]string, error)) {
+func (s *service) open(l config.Library, d *drive.Drive, folders, deletes []string) (after func() ([]string, error)) {
 	tell := func(format string, args ...any) { s.log.Say(l.Name+": "+format, args...) }
 	if err := d.Allow(folders, s.places.Outbox(l.ID()), func(format string, args ...any) { tell("%s", fmt.Sprintf(format, args...)) }); err != nil {
 		tell("nothing can be changed: %v", err)
 		return func() ([]string, error) { return nil, nil }
 	}
+	d.AllowDeleting(deletes)
 	return func() ([]string, error) {
 		saved, err := d.Rescue(filepath.Join(s.places.Unsent(), filepath.FromSlash(l.Name)))
 		for _, at := range saved {

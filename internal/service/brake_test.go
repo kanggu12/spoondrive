@@ -239,3 +239,18 @@ func TestBrakedIsInTheSettings(t *testing.T) {
 		t.Error("a person turned it on, and nothing is deleted")
 	}
 }
+
+// TestBroughtBack deletes files that come back out of the recycle bin right after, as when a program does that to save them.
+func TestBroughtBack(t *testing.T) {
+	b := newBrake(filepath.Join(t.TempDir(), "deleted.json"), time.Now, func() error { t.Error("it stops"); return nil })
+	for range 3 * MostDeleted {
+		if err := b.take(); err != nil {
+			t.Fatal(err)
+		}
+		b.give()
+	}
+	b.give()
+	if err := b.take(); err != nil || len(b.at) != 1 {
+		t.Errorf("%d count, %v", len(b.at), err)
+	}
+}
