@@ -1127,7 +1127,12 @@ func (d *Drive) rename(ctx context.Context, from, to string, replace bool) error
 		for until := time.Now().Add(awaited); err == nil && o.aways[at] == a; {
 			err = o.pause(ctx, until, o.moved, errMoving)
 		}
+		stays := err == nil && makesRoom && one.dead
 		o.mu.Unlock()
+		if stays {
+			// The server did not do that, and the file has its own name again. It goes out of the way from there.
+			return d.rename(ctx, at, to, replace)
+		}
 		return cmp.Or(err, errAgain)
 	}
 	// away is whether this puts a file out of the way for a new one. What has that name already must be only here. The file itself can
