@@ -338,7 +338,7 @@ gets "permission denied" when it goes on writing.
 | save a new file, or a new folder | it is on SharePoint a few seconds after the program closes it |
 | change a file and save it | the same, and the version before stays in the version history of SharePoint |
 | keep a file open for long | it goes out at the first pause: a minute without a change, or 5 minutes for a new file |
-| rename or delete something that is on SharePoint | the program gets "permission denied". Do that in the browser |
+| rename, move or delete something that is on SharePoint | with `--delete`, [it happens there too](#deleting-moving-and-renaming). Otherwise the program gets "permission denied" |
 | make files for themselves, such as `~$Plan.docx` or `x.tmp` | they stay on this computer |
 | make a file whose whole name is 8 digits or letters from A to F, such as `00012345` | Excel does that while it saves, so it goes out after 10 minutes. A date, such as `20261228`, goes out at once |
 
@@ -355,6 +355,29 @@ A notification tells you when that happens, and when SharePoint does not take a 
 
 A file can be as large as SharePoint takes them, 250 GB. One of more than 64 MB goes out in parts, and appears for
 others when all of it is there.
+
+### Deleting, moving and renaming
+
+In a folder that you opened with `--delete`, this happens on SharePoint before the program goes on:
+
+- **What is deleted goes to the recycle bin of the site**, and stays there for 93 days. `write on --delete` prints its
+  address. Put things back there, in the browser.
+- **Only what you saw goes.** If somebody saved the file a moment ago, it stays, and the program hears that it is busy.
+  So does a file that somebody has open, you included.
+- **What you saved goes to SharePoint first**, so that the file in the recycle bin has all of it. If a program moves a
+  file to another library, or packs it into a ZIP file, the new one has to be on SharePoint before the old one is
+  deleted.
+- **A folder goes when it is empty.** `rm -r` and Explorer delete what is in it one by one, and each file is a request. A
+  folder with many files is faster to delete in the browser, and is one thing in the recycle bin then.
+- **Nothing is deleted or moved later.** Without a network or a sign-in the program gets an error, and everything stays as
+  it is.
+- **Moving keeps the history.** A file that gets another name or another folder in the same library stays the same file,
+  with its versions, links and permissions. Between two libraries, programs copy it and delete the old one.
+- **Moving writes over nothing.** If a file on SharePoint has the new name, delete that one first.
+- **A program that saves by deleting the old file** makes a new version of it all the same, and the history goes on.
+
+The folder that you opened cannot be deleted or renamed itself. If something was not deleted or moved, a notification
+says why.
 
 ### Files that are not on SharePoint yet
 

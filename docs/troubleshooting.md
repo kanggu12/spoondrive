@@ -100,11 +100,12 @@ Programs show an error of the system when they cannot read a file. The line in `
 |:---|:---|
 | Key has expired | the sign-in expired, and [was not renewed](commands.md#spoondrive-renew). Run `spoondrive login`. The folder and the files that you read before stay |
 | The remote system is not available | on the drive of Windows: SharePoint did not answer for two minutes, or the sign-in expired and [was not renewed](commands.md#spoondrive-renew). `spoondrive` shows which |
-| Access is denied | on the drive of Windows: a program tried to change something in a folder that is [not open for changes](#saving-files), or to rename or delete something that is on SharePoint, or your account may see this file but not open it |
+| Access is denied | on the drive of Windows: a program tried to change something in a folder that is [not open for changes](#saving-files), or to rename or delete something where [that is not on](commands.md#deleting-moving-and-renaming), or your account may see this file but not open it |
 | The specified network name is no longer available | on the drive of Windows: somebody saved the file while you were reading it, or another problem on the way. Open it again |
 | The operation could not be completed. A retry should be performed | a program of Windows that uses the folder on WSL gets this when the sign-in expired, when SharePoint did not answer, when the file changed meanwhile, and at any other trouble on the way. Open it again. If that does not help, `spoondrive` shows why |
 | Connection timed out | SharePoint did not answer for two minutes. Check the network and try again |
 | Permission denied | the same on Linux |
+| Device or resource busy | a program tried to delete or move a file that somebody has open or has just saved, or that could not be sent to SharePoint first. `spoondrive log` says which |
 | Stale file handle | somebody saved the file while you were reading it. Open it again to get the new version |
 | Transport endpoint is not connected | the drive crashed, and there is no systemd to restart it. Run `spoondrive up` |
 | Input/output error | any other problem. On Linux 6.19 and newer, the others also show up as this one if the file was already open |
@@ -119,7 +120,13 @@ Programs show an error of the system when they cannot read a file. The line in `
 
 - **"Permission denied", "Access is denied", or a document that opens as read-only**: everything is for reading only until
   you open a folder with [`spoondrive write on`](commands.md#spoondrive-write). `spoondrive write` lists those that are
-  open. In an open folder, only renaming and deleting what is on SharePoint is refused. Do that in the browser.
+  open.
+- **Files can be saved, and not renamed, moved or deleted**: that is a permission of its own.
+  [`spoondrive write on --delete`](commands.md#deleting-moving-and-renaming) turns it on for a folder.
+- **"100 files were deleted in 10 minutes"**: that is where deleting stops, in all libraries. The recycle bin of the site has
+  them. `spoondrive write on --delete` with the folder turns it on again.
+- **A file is back after you deleted it in Explorer**: SharePoint refused, for example because somebody has it open. The
+  notification and `spoondrive log` say why.
 - **A file does not show up on SharePoint**: `spoondrive` lists what is not there yet, and why. `spoondrive send` tries it
   again at once.
 - **Thousands of files take long to arrive**: each needs one request, and spoondrive stays below what Microsoft takes from

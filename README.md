@@ -102,7 +102,9 @@ spoondrive reset             # start over, as after the installation
   do. Microsoft takes 3,000 from one person before it slows them down.
 - **Saves where you allow it.** A file that you save is on this disk before the program goes on, and
   stays there until SharePoint has it, over a crash and without a network. If somebody else changed it meanwhile, both
-  versions stay. What is on SharePoint is never renamed or deleted.
+  versions stay.
+- **Deletes and moves only where you allow that too.** What is deleted goes to the recycle bin of SharePoint, and only in
+  the version that you saw. After 100 files in 10 minutes it stops, and you decide how to go on.
 - **Fetches ahead.** `grep -r`, `find` and `cp -r` open thousands of small files one after another. spoondrive sees the
   order and has the next ones ready.
 - **Renews your sign-in.** When it ends while you work, the browser signs in again without a window. If Microsoft wants
@@ -145,7 +147,7 @@ that only you can read, and `spoondrive logout` deletes it together with the cop
 | Signs in with | a browser window, and no app | an app that the company may have to approve, or a token copied by hand | an app that the company may have to approve |
 | Files show up as | a folder, read on demand | a folder, read on demand | a full copy, kept in sync |
 | Libraries of several sites | in one folder | one at a time, or joined by hand | one configuration for each |
-| Changes files | in the folders that you open for it, without renaming or deleting | yes | yes |
+| Changes files | in the folders that you open for it | yes | yes |
 | Other storage than Microsoft's | no | yes, dozens | no |
 | License | MIT | MIT | GPL-3.0 |
 

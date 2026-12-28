@@ -4,6 +4,7 @@
 - [The sign-in](#the-sign-in)
 - [Reading](#reading)
 - [Saving](#saving)
+- [Deleting and moving](#deleting-and-moving)
 - [Speed](#speed)
 - [Versions](#versions)
 - [Copies](#copies)
@@ -193,6 +194,42 @@ stop there, and with `--now` the files move to `~/spoondrive-unsent`. The same h
 the first person saved never goes out in the name of the second. A file that cannot be moved stays in the outbox and in the
 status. The drive tries again when it starts, and with `spoondrive send`.
 
+## Deleting and moving
+
+**Where.** Only in folders that were opened with `write on --delete`. The same three places check that. For each request
+that changes something there is a permit, which names what it does: one for saving does not let a request out that deletes.
+Requests that are not among those that spoondrive knows do not go out at all.
+
+**Why something is deleted.** For one reason: a program asked for that file or that folder. Nothing is concluded from a
+listing, a restart, a sign-in or a change of the settings, and the drive never makes two folders the same.
+
+**What is deleted.** One file, or one folder with nothing in it. For a file, the request has the ETag of the version that
+the drive showed when the program asked, and SharePoint refuses it if there is another one by then. For a folder,
+SharePoint has to say that it is empty, also of what the account does not see. Everything goes into the recycle bin.
+
+**What comes before.** What was saved in the file goes to SharePoint first. So do new files of the same name, and new
+files that the same program closed within the last minute, in all libraries: it may have made them out of the one that it
+deletes. If one of them does not arrive within 20 seconds, nothing is deleted.
+
+**No answer.** Such a request goes out once. If no answer comes back, the drive looks whether the file is still there, and
+says that it was deleted only if it is not. For a move, a note is on the disk before the request, with the number that
+the file or folder has on SharePoint. The drive looks for that number in both places until it knows, also after a
+restart. Meanwhile, what programs save there waits on this computer. The note serves only for looking: no move goes out
+because of it.
+
+**A save that deletes.** Many programs delete the old file and give its name to a new one, or make a backup first. If the
+new file is there already, the old one waits until the new one has its name, and that is its next version. If the program
+writes the new one after that, within a minute, the drive takes the old file out of the recycle bin again, and saves the
+new version to it. Nothing else is ever restored.
+
+**What a program has read** stays known when its file moves, so that a conflict is found under the new name too. A program
+that knows only the old name keeps that as well: if another file is there by the time it saves, both stay.
+
+**The brake.** After 100 files and folders in 10 minutes, in all libraries together, deleting is turned off in the
+settings, and only `write on --delete` turns it on again. The times are on the disk, so a restart does not start the count
+anew. If they cannot be written, nothing is deleted. A move into a folder without `--delete` counts too, because nobody
+can take it back from there.
+
 ## Speed
 
 Measured on the fake SharePoint, which delays each answer by the time at the top of the column. How long the real one
@@ -253,7 +290,8 @@ The drive reports a problem to programs with the error number that fits best:
 | SharePoint did not answer | `ETIMEDOUT` |
 | the account has no access | `EACCES` |
 | the file changed while it was read | `ESTALE` |
-| a program tried to change something in a folder that is for reading only, or to rename or delete what is on SharePoint | `EACCES` |
+| a program tried to change something in a folder that is for reading only, or to rename or delete what is on SharePoint where that is not on | `EACCES` |
+| a program tried to delete or move a file that somebody has open or has just saved | `EBUSY` |
 | the name is not possible on SharePoint | `EINVAL`, or `ENAMETOOLONG` |
 | the disk with the outbox is full | `ENOSPC` |
 | anything else | `EIO` |
@@ -363,7 +401,8 @@ service as on Linux, with the same pieces, copies and sign-in, and has no limit 
 - **A program that waits holds up no other.** Up to 128 questions of Windows are answered at the same time, so that folders
   still open while many reads wait for SharePoint.
 - **Changes are refused** outside of the folders that are open for them, with "Access is denied". Inside of them, programs
-  save as on Linux, and deleting and renaming what is on SharePoint is refused in the same way.
+  save, delete and move as on Linux. Windows asks first whether a file may be deleted, and tells the program that answer
+  only. If SharePoint refuses it after that, the file shows up again, and a notification says why.
 - **The free space** of the drive is that of this computer while a folder is open for changes, because what is saved waits
   here first. Otherwise it is a large number that means nothing.
 - **Marks on files stay behind.** SharePoint has no place for the attributes of Windows, for its permissions, and for the

@@ -4,6 +4,28 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [Unreleased]
+
+Programs can delete, move and rename, in the folders where you turn that on.
+
+### Added
+
+- `spoondrive write on --delete FOLDER` lets programs also delete, move and rename what is on SharePoint, in this folder
+  and below it. Folders that are open already stay as they are: programs can save there and nothing more.
+- What is deleted goes to the recycle bin of SharePoint, for 93 days, and only in the version that you saw. A file that
+  somebody has open or has just saved stays. A folder goes only when it is empty.
+- A file or folder that is moved or renamed keeps its history, its links and its permissions.
+- After 100 files and folders in 10 minutes, in all libraries together, deleting turns itself off, until you turn it on
+  again.
+- A notification says when something was not deleted or moved, and why.
+- `spoondrive run --delete` for containers, and `run --never-delete`, with which nobody can turn deleting on. The Helm
+  chart always sets that. `delete` in the JSON of `write` and of the status, and in `/api/write`.
+
+### Changed
+
+- Programs that save by deleting the old file, or by renaming it to `Plan.bak` first, make a new version of it. Before,
+  they got "permission denied".
+
 ## [0.7.1] - 2026-12-28
 
 Large files arrive in deep folders too.
