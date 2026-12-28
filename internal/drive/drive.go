@@ -101,6 +101,17 @@ type Drive struct {
 	coming map[string]*folder
 	// forgotten are listings that count no more. The next one is held against them, to find what is new in it.
 	forgotten map[string]*folder
+	// unread are the news of folders without a listing here, by the paths of the files.
+	unread map[string]unread
+	// absent are the folders of which the server has said once that they are not there.
+	absent map[string]bool
+	// keeping guards noted, which is what the disk has of all that is unread, and unkept, which are the listings that the disk did not
+	// have at the last look. It is taken before mu.
+	keeping sync.Mutex
+	noted   map[string]unread
+	unkept  map[string]*folder
+	// rests is whether that is under way.
+	rests atomic.Bool
 	// walk follows programs that go through many files. Its lock is taken before mu.
 	walk walk
 	// index names everything there is, or is nil where the remote cannot say that.
@@ -167,15 +178,22 @@ func (f *folder) age() time.Duration {
 // New makes a drive that keeps what was read last in memory. The copies keep the rest on the disk; nil
 // keeps none. id tells this library from the others in the same memory and copies.
 func New(r Remote, memory *Memory, copies *Copies, id string) *Drive {
-	a := newActivity()
+	a, news := newActivity(), unreadBefore(copies, id)
 	b := newBlocks(r, memory, copies, id, a)
-	return &Drive{remote: r, blocks: b, Activity: a, folders: map[string]*folder{}, coming: map[string]*folder{}, forgotten: map[string]*folder{}, index: newIndexer(r, copies, id, b.closed.Load)}
+	return &Drive{unread: news, noted: maps.Clone(news), absent: map[string]bool{}, remote: r, blocks: b, Activity: a, folders: map[string]*folder{}, coming: map[string]*folder{}, forgotten: map[string]*folder{}, index: newIndexer(r, copies, id, b.closed.Load)}
 }
 
 // Rest lets go of what was fetched ahead for a program that is gone. It is called now and then.
 func (d *Drive) Rest() {
 	d.index.rest()
 	d.out.Load().rest()
+	if d.rests.CompareAndSwap(false, true) {
+		// The disk can be slow, and whoever calls this has more to do.
+		go func() {
+			defer d.rests.Store(false)
+			d.keep(false)
+		}()
+	}
 	d.walk.mu.Lock()
 	defer d.walk.mu.Unlock()
 	// What was fetched ahead for a program that went on elsewhere. The walk would hold on to it.
@@ -195,8 +213,9 @@ func (d *Drive) Close() {
 	d.index.forget()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	clear(d.folders)
+	d.left(d.unread)
 	clear(d.forgotten)
+	clear(d.folders)
 	// A listing on its way was asked for by somebody who may have signed out by now.
 	clear(d.coming)
 }
@@ -467,6 +486,7 @@ func (d *Drive) remembered(p string) *folder {
 	d.mu.Lock()
 	if d.folders[p] == nil && old != nil && !d.blocks.closed.Load() {
 		d.makeRoom()
+		d.recalls(p, old)
 		d.folders[p] = old
 	}
 	return d.folders[p]
@@ -547,14 +567,18 @@ func (d *Drive) fetch(p string, f *folder) {
 			have.missed, have.why = time.Now(), err
 		}
 	case err == nil:
+		d.recalls(p, f)
 		f.compare(d.last(p))
 		delete(d.forgotten, p)
-		if have := d.folders[p]; have != nil && f.at.Sub(have.kept) < recent/2 && d.blocks.copies.Has(d.listing(p)) && slices.EqualFunc(have.entries, f.entries, same) {
+		delete(d.absent, p)
+		have := d.folders[p]
+		if have != nil && f.at.Sub(have.kept) < recent/2 && d.blocks.copies.Has(d.listing(p)) && slices.EqualFunc(have.entries, f.entries, same) {
 			// What is on the disk says the same.
 			f.kept = have.kept
 		}
-		if indexed || known {
-			// The index is on the disk, and has this in it.
+		if (indexed || known) && (have == nil || slices.EqualFunc(have.entries, f.entries, same)) {
+			// The index is on the disk, and has this in it. Where the disk has an older listing too, that has to go: after a restart it
+			// would look as if nobody had seen what is new in this one.
 			f.kept = at
 		}
 		if known {
@@ -563,11 +587,25 @@ func (d *Drive) fetch(p string, f *folder) {
 		d.makeRoom()
 		d.folders[p] = f
 	case errors.Is(err, ErrNotFound) || errors.Is(err, ErrDenied):
-		// The folder is gone, and what was known about it with it.
-		delete(d.folders, p)
-		delete(d.forgotten, p)
+		// Once can be a mistake of the server. The next listing is held against the one before all the same.
+		if have := d.folders[p]; have != nil {
+			d.aside(p, have)
+			delete(d.folders, p)
+		}
+		if errors.Is(err, ErrNotFound) {
+			if d.absent[p] {
+				// The folder is gone, and what was known about it with it.
+				delete(d.forgotten, p)
+				d.drops(p)
+			}
+			if len(d.absent) >= manyFolders {
+				clear(d.absent)
+			}
+			d.absent[p] = true
+		}
 		gone = true
 	}
+	unseen := len(f.news) > 0
 	d.mu.Unlock()
 	close(f.done)
 	// After the answer is out: a slow disk then costs nobody any time.
@@ -577,7 +615,10 @@ func (d *Drive) fetch(p string, f *folder) {
 		d.index.doubt(parent(p))
 		d.blocks.copies.Drop(d.listing(p))
 	} else if err == nil && f.kept.IsZero() {
-		d.copy(p, f)
+		// What nobody has seen goes first. With the new listing alone on the disk, all in it would look seen after a restart.
+		if !unseen || d.keepUnread() {
+			d.copy(p, f)
+		}
 	}
 	if err == nil {
 		// Somebody may have the one before on the screen.
@@ -615,14 +656,14 @@ func (d *Drive) sentAs(e Entry) string {
 	return d.blocks.id + "\x00" + guid(e.ETag) + "\x00sent"
 }
 
-// copy puts a listing on the disk.
-func (d *Drive) copy(p string, f *folder) {
+// copy puts a listing on the disk, and says whether the disk has taken it.
+func (d *Drive) copy(p string, f *folder) bool {
 	if d.blocks.copies == nil {
-		return
+		return false
 	}
 	all, err := json.Marshal(f.entries)
 	if err != nil {
-		return
+		return false
 	}
 	d.mu.Lock()
 	at := f.at
@@ -633,11 +674,12 @@ func (d *Drive) copy(p string, f *folder) {
 		return d.folders[p] == f
 	}
 	if !d.blocks.copies.Replace(d.listing(p), at.Format(time.RFC3339Nano), all, current) {
-		return
+		return false
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	f.kept = at
+	return true
 }
 
 // copied returns a listing from the disk, or nil.
@@ -691,6 +733,7 @@ func (d *Drive) makeRoom() {
 			return
 		}
 		entries -= len(d.folders[p].entries)
+		d.folders[p].leaves(p, d.unread)
 		delete(d.folders, p)
 	}
 }
@@ -700,16 +743,24 @@ func (d *Drive) forget(p string) {
 	p = parent(p)
 	d.mu.Lock()
 	if have := d.folders[p]; have != nil {
-		if len(d.forgotten) >= manyFolders/10 {
-			// Nobody has looked at most of these since.
-			clear(d.forgotten)
-		}
-		d.forgotten[p] = have
+		d.aside(p, have)
 		delete(d.folders, p)
 	}
 	d.mu.Unlock()
 	d.index.doubt(p)
 	d.blocks.copies.Drop(d.listing(p))
+}
+
+// aside keeps a listing that counts no more, so that the next one is held against it. mu is held.
+func (d *Drive) aside(p string, f *folder) {
+	if len(d.forgotten) >= manyFolders/10 {
+		// Nobody has looked at most of these since.
+		for at, f := range d.forgotten {
+			f.leaves(at, d.unread)
+		}
+		clear(d.forgotten)
+	}
+	d.forgotten[p] = f
 }
 
 // amend puts what came into the folder from here after a listing was asked for into it, unless it has something newer there already.
@@ -764,8 +815,13 @@ func (d *Drive) moved(from, to string, now Entry, sure bool) {
 	if f := d.last(parent(from)); f != nil {
 		n, noted = f.news[path.Base(from)]
 	}
-	inside := map[string]*folder{}
+	inside, apart := map[string]*folder{}, map[string]unread{}
 	if now.Folder {
+		for at, u := range d.unread {
+			if below(from, at) {
+				apart[to+at[len(from):]] = u
+			}
+		}
 		for _, all := range []map[string]*folder{d.forgotten, d.folders} {
 			for at, f := range all {
 				if below(from, at) && slices.ContainsFunc(slices.Collect(maps.Values(f.news)), news.counts) {
@@ -781,6 +837,7 @@ func (d *Drive) moved(from, to string, now Entry, sure bool) {
 		d.mu.Lock()
 		// The next listing is held against them.
 		maps.Copy(d.forgotten, inside)
+		maps.Copy(d.unread, apart)
 		d.mu.Unlock()
 	}
 	d.patch(to, now, sure)
@@ -825,6 +882,9 @@ func (f *folder) compare(before *folder) {
 			f.note(e.Name, news{})
 		}
 	}
+	if len(f.news) > len(f.byName)+manyGone {
+		maps.DeleteFunc(f.news, func(name string, _ news) bool { _, there := f.byName[name]; return !there })
+	}
 }
 
 // note adds something to the news.
@@ -852,6 +912,7 @@ func (d *Drive) unlist(p string, isFolder bool) {
 	d.index.doubt(above)
 	d.mu.Lock()
 	delete(d.coming, above)
+	d.drops(p)
 	if have := d.folders[above]; have != nil {
 		next := &folder{done: have.done, at: have.at, asked: have.asked, began: have.began, missed: have.missed, why: have.why, byName: maps.Clone(have.byName), news: maps.Clone(have.news)}
 		next.entries = slices.DeleteFunc(slices.Clone(have.entries), func(o Entry) bool { return o.Name == path.Base(p) })

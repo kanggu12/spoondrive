@@ -144,3 +144,25 @@ func TestOneNotificationForMuchTrouble(t *testing.T) {
 		}
 	})
 }
+
+// TestWithin has several libraries put something on the disk at the end, and the disk of one hangs.
+func TestWithin(t *testing.T) {
+	for _, hangs := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			var done atomic.Int32
+			stuck := make(chan struct{})
+			slow := func() { time.Sleep(time.Second); done.Add(1) }
+			all := []func(){slow, slow, slow}
+			want := time.Second
+			if hangs {
+				all, want = append(all, func() { <-stuck }), mostKeeping
+			}
+			began := time.Now()
+			within(mostKeeping, all)
+			if took := time.Since(began); took != want || done.Load() != 3 {
+				t.Errorf("it took %s and not %s, and %d of 3 are done", took, want, done.Load())
+			}
+			close(stuck)
+		})
+	}
+}

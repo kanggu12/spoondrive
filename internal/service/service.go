@@ -289,6 +289,7 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 			if !s.stopping.Load() {
 				s.last()
 			}
+			s.remember()
 			log.Say("Down")
 			return nil
 		case <-gone:
@@ -298,6 +299,7 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 				continue
 			}
 			// Somebody took it off with another tool. The service has nothing left to do.
+			s.remember()
 			log.Say("Down: the folder was taken off the system")
 			return nil
 		case <-watch.C:
@@ -536,6 +538,9 @@ func (s *service) send(ctx context.Context) []drive.Change {
 // atTheEnd is how long the service goes on sending when it is told to end. The rest stays on the disk for the next time.
 const atTheEnd = 5 * time.Second
 
+// mostKeeping is how long it waits for the disk after that.
+const mostKeeping = 3 * time.Second
+
 // last sends what can go before the end, and says for the log what stays.
 func (s *service) last() (left int) {
 	ctx, cancel := context.WithTimeout(context.Background(), atTheEnd)
@@ -544,6 +549,34 @@ func (s *service) last() (left int) {
 		s.log.Say("%d not on SharePoint yet. This goes on when the drive is up again", left)
 	}
 	return left
+}
+
+// remember has each library put on the disk what the next start has to know. A disk that hangs does not keep the service from its end.
+func (s *service) remember() {
+	s.mu.Lock()
+	var all []func()
+	for _, d := range s.drives {
+		all = append(all, d.Keep)
+	}
+	s.mu.Unlock()
+	within(mostKeeping, all)
+}
+
+// within does several things at the same time and returns when all are done, or when that takes too long.
+func within(most time.Duration, all []func()) {
+	var wait sync.WaitGroup
+	for _, do := range all {
+		wait.Go(do)
+	}
+	done := make(chan struct{})
+	go func() {
+		wait.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(most):
+	}
 }
 
 // server returns the way to a server. All libraries on it share one. mu is held.
