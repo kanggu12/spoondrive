@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/kanggu12/spoondrive/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/kanggu12/spoondrive/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/kanggu12/spoondrive/releases"><img alt="Release v0.6.1" src="docs/assets/badges/release.svg"></a>
+  <a href="https://github.com/kanggu12/spoondrive/releases"><img alt="Release v0.7.0" src="docs/assets/badges/release.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="docs/assets/badges/license.svg"></a>
   <a href="https://github.com/kanggu12/spoondrive/pkgs/container/spoondrive"><img alt="Container image for x64 and arm64" src="docs/assets/badges/image.svg"></a>
   <a href="docs/containers.md#kubernetes"><img alt="Helm chart" src="docs/assets/badges/chart.svg"></a>
@@ -44,13 +44,13 @@ everybody who can open the folder on SharePoint sees the files there a few secon
 Windows 10 or 11, in an ordinary PowerShell window (not as an administrator):
 
 ```powershell
-irm https://github.com/kanggu12/spoondrive/releases/download/v0.6.1/spoondrive-0.6.1-windows-installer.ps1 | iex
+irm https://github.com/kanggu12/spoondrive/releases/download/v0.7.0/spoondrive-0.7.0-windows-installer.ps1 | iex
 ```
 
 Linux on x64 or arm64, or WSL 2:
 
 ```sh
-curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.6.1/spoondrive-0.6.1-linux-installer.sh | sh
+curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.7.0/spoondrive-0.7.0-linux-installer.sh | sh
 ```
 
 Both install the program and take you through the rest: you sign in, in a window of your browser, and choose the
@@ -60,7 +60,7 @@ Windows asks once whether WinFsp may be installed, the driver that gives the dri
 Docker Compose, for everybody on a server:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.6.1/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.7.0/compose.yaml
 docker compose up -d
 docker compose exec spoondrive spoondrive   # sign in, and choose what is in /srv/spoondrive/SharePoint
 ```
