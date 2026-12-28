@@ -489,6 +489,10 @@ func (o *outbox) relocate(v *voyage, now Entry, sure bool) (drafts []*draft) {
 			}
 		}
 	}
+	if v.backup != nil {
+		// Whoever has read it under its new name goes by the version that was here, also when the server has another one there now.
+		v.backup.d.known()
+	}
 	if sure && !v.Folder {
 		if i := slices.IndexFunc(o.views[v.To], func(one *view) bool { return one.ETag == v.Tag }); i >= 0 {
 			o.turns(v.To, i, now, o.views[v.To][i].of)

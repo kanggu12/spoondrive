@@ -1746,3 +1746,55 @@ func TestTwoOldVersionsWithoutTags(t *testing.T) {
 		})
 	}
 }
+
+// A person gives a file the name of a backup, another program reads it there, and somebody else saves it in the moment in which the
+// server gives it that name. What the program saves later is not the next version of that.
+func TestABackupThatSomebodyElseSavesAsItMoves(t *testing.T) {
+	for way := range 2 * ways {
+		how, other := way/2, way%2 == 1
+		t.Run(fmt.Sprintf("%d, somebody else %v", how, other), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const from, to = "open/Plan.txt", "open/Plan.old"
+				c := newCabinet()
+				d := New(stiller{still{c}}, NewMemory(1<<20), nil, "x")
+				d.Brake = &counter{most: 100}
+				c.with(func() { c.open, c.deleting = []string{"open"}, []string{"open"} })
+				if err := d.Allow([]string{"open"}, t.TempDir(), t.Logf); err != nil {
+					t.Fatal(err)
+				}
+				d.AllowDeleting([]string{"open"})
+				d.names(t, "open")
+				c.with(func() {
+					c.arrives = func(what, _ string) {
+						c.with(func() {
+							if what == "move" && other && c.files[from] != nil {
+								c.store(from, []byte("the plan of somebody else"))
+							}
+						})
+					}
+				})
+				if err := d.Rename(By(t.Context(), 1), from, to, true); err != nil {
+					t.Fatal(err)
+				}
+				expect(t, "what 4 has on the screen", readBy(t, d, to, 4), "the old plan")
+				// Until it is there, and then until nobody has it in his hands any more.
+				time.Sleep(30 * time.Minute)
+				if err := saves(t, d, to, "the old plan, and more", how, 4); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Hour)
+				all := c.names()
+				if !other {
+					expect(t, "the files", all, []string{"Plan.old"})
+					expect(t, "the backup", c.has(to), "the old plan, and more")
+				} else {
+					expect(t, "what somebody else has saved", c.has(to), "the plan of somebody else")
+					if len(all) != 2 || !c.some(func(data string) bool { return data == "the old plan, and more" }) {
+						t.Errorf("there is %q", all)
+					}
+				}
+				finish(t, d)
+			})
+		})
+	}
+}
