@@ -49,20 +49,26 @@ func (l *Files) Allow(folders []string) {
 	l.open = slices.Clone(folders)
 }
 
-// permit makes the permit for one request about a path in the library. This is the only place that does.
-func (l *Files) permit(method, target, p string) (*permit, error) {
+// permit makes the permit for one request about a path in the library, and about others that something goes to. This is the only place
+// that does.
+func (l *Files) permit(does deed, method, target, p string, to ...string) (*permit, error) {
 	open := func() error {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		if !drive.Inside(l.open, p) {
-			return fmt.Errorf("%w: %s", drive.ErrClosed, p)
+		for _, at := range append([]string{p}, to...) {
+			if !drive.Inside(l.open, at) {
+				return fmt.Errorf("%w: %s", drive.ErrClosed, at)
+			}
+		}
+		if does != saves && !drive.Inside(l.deleting, p) {
+			return fmt.Errorf("%w: %s", drive.ErrStays, p)
 		}
 		return nil
 	}
 	if err := open(); err != nil {
 		return nil, err
 	}
-	return &permit{method, target, open}, nil
+	return &permit{does, method, target, open}, nil
 }
 
 // Fits says whether SharePoint takes a path, and why not.
@@ -96,7 +102,7 @@ func (l *Files) Fits(p string) error {
 // change sends something that changes the library, at the address of a path in it.
 func (l *Files) change(ctx context.Context, method, p string, header map[string]string, body io.ReaderAt, size int64) (*answer, error) {
 	target := escape(path.Join(l.root, p))
-	may, err := l.permit(method, target, p)
+	may, err := l.permit(saves, method, target, p)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +328,7 @@ func (l *Files) piece(ctx context.Context, file, step string, part *drive.Part, 
 		if err != nil {
 			return nil, err
 		}
-		may, err := l.permit(http.MethodPost, at, file)
+		may, err := l.permit(saves, http.MethodPost, at, file)
 		if err != nil {
 			return nil, err
 		}
@@ -331,8 +337,7 @@ func (l *Files) piece(ctx context.Context, file, step string, part *drive.Part, 
 		if err != nil {
 			return nil, err
 		}
-		if code, _ := said(got); got.status == http.StatusForbidden && (code == "-2130575251" || code == "-2130575252") && !again {
-			// The token has ended, and not the sign-in.
+		if endedToken(got) && !again {
 			continue
 		}
 		return got, nil
@@ -357,14 +362,18 @@ func (l *Files) call(file, what, query string) string {
 // token returns what the REST interface wants to see with everything that changes something, so that no page in the browser
 // can send that in somebody's name.
 func (l *Files) token(ctx context.Context, file string, anew bool) (string, error) {
-	// A lock of its own: reads take the other one, and must not wait for this request.
-	l.tokens.Lock()
-	defer l.tokens.Unlock()
+	// One at a time asks for it. A lock of its own: reads take the other one, and must not wait for this request.
+	select {
+	case l.tokens <- struct{}{}:
+		defer func() { <-l.tokens }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 	if !anew && l.digest != "" && time.Since(l.digestAt) < tokenFor {
 		return l.digest, nil
 	}
 	at := l.web + "/_api/contextinfo"
-	may, err := l.permit(http.MethodPost, at, file)
+	may, err := l.permit(saves, http.MethodPost, at, file)
 	if err != nil {
 		return "", err
 	}

@@ -17,7 +17,7 @@
 
 | Package | What it does |
 |:---|:---|
-| `internal/sharepoint` | talks to a server: listings, pieces of files, the search for libraries, and changes in the folders that are open for them. It has no request that deletes, moves or renames something |
+| `internal/sharepoint` | talks to a server: listings, pieces of files, the search for libraries, and changes in the folders that are open for them. What deletes, moves and restores is in `remove.go`: five requests, each with a condition that the server checks, and each sent once |
 | `internal/drive` | keeps listings, pieces in memory and on disk, versions, and what was saved and is not on the server yet. It knows nothing about SharePoint or the system |
 | `internal/text` | takes the words out of documents: Office files, PDFs and plain text, and finds the passages about something |
 | `internal/mount` | shows libraries as folders, with FUSE on Linux and WinFsp on Windows |

@@ -36,6 +36,9 @@ var (
 	ErrNotEmpty = errors.New("the folder is not empty")
 	ErrName     = errors.New("SharePoint does not take this name")
 	ErrLong     = errors.New("the name is too long for SharePoint")
+	// ErrUnsure means that a request to delete or move something went out, and nobody knows what became of it. All other errors
+	// say that nothing happened.
+	ErrUnsure = errors.New("the server did not say whether it was done")
 	// ErrBraked means that so much was deleted that nothing is until a person turns it on again.
 	ErrBraked = errors.New("too many files were deleted")
 	// ErrStays is about what the server has already.

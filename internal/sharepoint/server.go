@@ -247,8 +247,9 @@ type request struct {
 	first func() error
 }
 
-// permit is good for one method on one address, for as long as open says nothing against it.
+// permit is good for one method on one address that does what it was made for, for as long as open says nothing against it.
 type permit struct {
+	does           deed
 	method, target string
 	open           func() error
 }
@@ -262,8 +263,12 @@ func text(s string) (io.ReaderAt, int64) { return strings.NewReader(s), int64(le
 // ask sends one request and repeats it while that can help.
 func (c *Server) ask(ctx context.Context, r request) (*answer, error) {
 	// The promise to change nothing but what somebody opened for it is kept here, where every request passes.
-	if r.method != http.MethodGet && r.method != "PROPFIND" && (r.may == nil || r.may.method != r.method || r.may.target != r.target) {
-		return nil, fmt.Errorf("%s is not a reading request", r.method)
+	if r.method != http.MethodGet && r.method != "PROPFIND" {
+		// What it does is read from the request itself. One that is not on the list goes nowhere, whatever permit comes with it.
+		does := deedOf(r.method, r.target)
+		if does == 0 || r.may == nil || r.may.does != does || r.may.method != r.method || r.may.target != r.target {
+			return nil, fmt.Errorf("%s is not a reading request", r.method)
+		}
 	}
 	// First the narrower door, so that nobody holds a place in the wide one while waiting here.
 	doors := []chan struct{}{c.slots}
@@ -719,10 +724,12 @@ type Files struct {
 	// stuck are the files with a read that failed and is tried again, and why.
 	mu    sync.Mutex
 	stuck map[string]*stuck
-	// open are the folders in which something may be changed. mu guards it too.
-	open []string
-	// digest is the token of the REST interface, and digestAt is when it was made. tokens guards both.
-	tokens   sync.Mutex
+	// open are the folders in which something may be changed, and deleting those in which something may be deleted and moved too.
+	// thrown are the numbers in the recycle bin of what went there from here, with the paths. mu guards them too.
+	open, deleting []string
+	thrown         map[string]string
+	// digest is the token of the REST interface, and digestAt is when it was made. Whoever has put something into tokens has both.
+	tokens   chan struct{}
 	digest   string
 	digestAt time.Time
 }
@@ -749,7 +756,7 @@ func (l *Files) Trouble(file string) error {
 
 // Files returns a library for reading. web is the path of the site that it is in.
 func (c *Server) Files(root, web string) *Files {
-	return &Files{server: c, root: root, web: escape(strings.TrimRight(web, "/")), stuck: map[string]*stuck{}}
+	return &Files{server: c, root: root, web: escape(strings.TrimRight(web, "/")), stuck: map[string]*stuck{}, tokens: make(chan struct{}, 1)}
 }
 
 var (

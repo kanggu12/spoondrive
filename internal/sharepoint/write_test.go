@@ -62,7 +62,7 @@ func TestNothingOutsideTheOpenFolderIsChanged(t *testing.T) {
 		}
 	}
 	// A permit is good for what it was made for, and for nothing else.
-	may, err := files.permit(http.MethodPut, escape(docs+"/Quarter 4/x.txt"), "Quarter 4/x.txt")
+	may, err := files.permit(saves, http.MethodPut, escape(docs+"/Quarter 4/x.txt"), "Quarter 4/x.txt")
 	if err != nil {
 		t.Fatal(err)
 	}

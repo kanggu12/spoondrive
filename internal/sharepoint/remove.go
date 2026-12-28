@@ -1,0 +1,330 @@
+package sharepoint
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptrace"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/drive"
+)
+
+// deed is what a request does to the library.
+type deed int
+
+const (
+	// saves is all that writes files and makes folders. It takes nothing away but the version before, which the server keeps.
+	saves deed = iota + 1
+	deletes
+	moves
+	restores
+)
+
+// The addresses of the REST interface that change something. A path in them has neither quotes nor brackets, because quoted
+// writes them in another way, so nobody can bring one of these about with the name of a file.
+var deeds = []struct {
+	at   *regexp.Regexp
+	does deed
+}{
+	{regexp.MustCompile(`^contextinfo$`), saves},
+	{regexp.MustCompile(`^web/GetFileByServerRelativePath\(decodedurl='[^'()]*'\)/(Start|Continue|Finish)Upload\(`), saves},
+	{regexp.MustCompile(`^web/Get(File|Folder)ByServerRelativePath\(decodedurl='[^'()]*'\)/RecycleWithParameters$`), deletes},
+	{regexp.MustCompile(`^web/GetFileByServerRelativePath\(decodedurl='[^'()]*'\)/MoveToUsingPath\(DecodedUrl='[^'()]*',moveOperations=0\)$`), moves},
+	{regexp.MustCompile(`^web/GetFolderByServerRelativePath\(decodedurl='[^'()]*'\)/MoveToUsingPath\(DecodedUrl='[^'()]*'\)$`), moves},
+	{regexp.MustCompile(`^web/RecycleBin\('[0-9a-f-]{36}'\)/restore\(\)$`), restores},
+}
+
+// deedOf says what a request does by looking at it, or 0 for one that has no business here.
+func deedOf(method, target string) deed {
+	switch method {
+	case http.MethodPut, "MKCOL":
+		return saves
+	case http.MethodPost:
+		_, at, _ := strings.Cut(target, "/_api/")
+		for _, one := range deeds {
+			if one.at.MatchString(at) {
+				return one.does
+			}
+		}
+	}
+	return 0
+}
+
+// mayWait is how long something that deletes or moves waits until it can go out. A program is waiting for it, and later it may
+// not be meant any more.
+var mayWait = 20 * time.Second
+
+var errLate = fmt.Errorf("%w in time for it to go out", drive.ErrOffline)
+
+// AllowDeleting says in which folders something may be deleted, moved and renamed: in what is below them, and not the folders
+// themselves. It counts only where something may be changed too.
+func (l *Files) AllowDeleting(folders []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.deleting = slices.Clone(folders)
+}
+
+// act sends a request that deletes, moves or restores. It goes out once at most. If it went out and no answer says what became of
+// it, the error is ErrUnsure, and for every other error nothing has happened. Somebody who gives up before it goes out keeps it
+// from doing so, and after that it goes to its end. p and to are the paths that it is about.
+func (l *Files) act(ctx context.Context, does deed, call string, body any, p string, to ...string) (*answer, error) {
+	content, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	if body == nil {
+		content = nil
+	}
+	target := l.web + "/_api/web/" + call
+	may, err := l.permit(does, http.MethodPost, target, p, to...)
+	if err != nil {
+		return nil, err
+	}
+	for again := false; ; again = true {
+		got, err := l.try(ctx, may, content, p, again)
+		if err != nil {
+			return nil, err
+		}
+		if endedToken(got) && !again {
+			// The server has looked at the token first and done nothing.
+			continue
+		}
+		return got, nil
+	}
+}
+
+// try is one try of act. anew asks for another token first.
+func (l *Files) try(ctx context.Context, may *permit, content []byte, p string, anew bool) (*answer, error) {
+	// Until it goes out, two things can end the waiting.
+	waiting, end := context.WithCancelCause(context.WithoutCancel(ctx))
+	defer end(nil)
+	wanted := context.AfterFunc(ctx, func() { end(ctx.Err()) })
+	defer wanted()
+	late := time.AfterFunc(mayWait, func() { end(errLate) })
+	defer late.Stop()
+	// went is whether the server can have heard of it.
+	var went atomic.Bool
+	out := httptrace.WithClientTrace(waiting, &httptrace.ClientTrace{WroteHeaders: func() { went.Store(true) }})
+
+	token, err := l.token(waiting, p, anew)
+	var got *answer
+	if err == nil {
+		body, size := text(string(content))
+		got, err = l.server.ask(out, request{method: may.method, target: may.target, may: may, body: body, size: size,
+			header: map[string]string{"Accept": asJSON, "Content-Type": asJSON, "X-RequestDigest": token},
+			first: func() error {
+				// All waiting is over, and from here on nothing ends it but the server.
+				if !wanted() {
+					return ctx.Err()
+				}
+				if !late.Stop() {
+					return errLate
+				}
+				return nil
+			}})
+	}
+	switch {
+	case err == nil:
+		return got, nil
+	case went.Load() && !errors.Is(err, errBusy):
+		return nil, fmt.Errorf("%w: %v", drive.ErrUnsure, err)
+	case context.Cause(waiting) != nil:
+		return nil, context.Cause(waiting)
+	}
+	return nil, err
+}
+
+// endedToken says whether a request was refused because of its token. That says nothing about the sign-in.
+func endedToken(got *answer) bool {
+	code, _ := said(got)
+	return got.status == http.StatusForbidden && (code == "-2130575251" || code == "-2130575252")
+}
+
+// undone makes an error out of an answer that is not the wanted one.
+func (l *Files) undone(ctx context.Context, got *answer) error {
+	code, why := said(got)
+	switch code {
+	case "-2130575305":
+		return drive.ErrConflict
+	case "-2147018894", "-2147018887":
+		return drive.ErrLocked
+	case "-2147024751":
+		return drive.ErrNotEmpty
+	case "-2130575257", "-2147024713":
+		return drive.ErrExists
+	case "-2147024894", "-2147024893":
+		return drive.ErrNotFound
+	}
+	switch {
+	case got.status == http.StatusPreconditionFailed:
+		return drive.ErrConflict
+	case got.status == http.StatusLocked:
+		return drive.ErrLocked
+	case got.status == http.StatusNotFound || refusal(got):
+		return l.server.failure(ctx, got, l.web)
+	case code != "":
+		return fmt.Errorf("%w: %s", drive.ErrRefused, why)
+	case got.status >= http.StatusInternalServerError:
+		// It broke somewhere on the way, and where nobody says.
+		return fmt.Errorf("%w (HTTP %d)", drive.ErrUnsure, got.status)
+	}
+	return fmt.Errorf("%w (HTTP %d)", drive.ErrRefused, got.status)
+}
+
+// thing is the address of a file or a folder in the REST interface.
+func (l *Files) thing(p string, folder bool) string {
+	kind := "File"
+	if folder {
+		kind = "Folder"
+	}
+	return "Get" + kind + "ByServerRelativePath(decodedurl=" + quoted(path.Join(l.root, p)) + ")"
+}
+
+// facts asks the REST interface for some of what it knows of a file or a folder.
+func (l *Files) facts(ctx context.Context, p string, folder bool, what string, into any) error {
+	return l.signed(ctx, func() error {
+		return l.server.get(ctx, l.web, "/_api/web/"+l.thing(p, folder)+"?$select=Exists,"+what, into)
+	})
+}
+
+// ID returns the number of a file or a folder, which it keeps wherever it goes, and its name as the server has it.
+func (l *Files) ID(ctx context.Context, p string, folder bool) (id, name string, err error) {
+	var is struct {
+		Exists         bool
+		Name, UniqueId string
+	}
+	if err := l.facts(ctx, p, folder, "Name,UniqueId", &is); err != nil {
+		return "", "", err
+	}
+	if !is.Exists {
+		return "", "", drive.ErrNotFound
+	}
+	if is.UniqueId == "" {
+		return "", "", errors.New("the server gave no number")
+	}
+	return strings.ToLower(is.UniqueId), is.Name, nil
+}
+
+// ItemCount returns how much is in a folder, also what this person does not see.
+func (l *Files) ItemCount(ctx context.Context, p string) (int, error) {
+	var is struct {
+		Exists    bool
+		ItemCount *int
+	}
+	if err := l.facts(ctx, p, true, "ItemCount", &is); err != nil {
+		return 0, err
+	}
+	if !is.Exists {
+		return 0, drive.ErrNotFound
+	}
+	if is.ItemCount == nil {
+		// Nothing is no number, and least of all 0.
+		return 0, errors.New("the server does not say how much is in the folder")
+	}
+	return *is.ItemCount, nil
+}
+
+// aVersion is an ETag that names one version of one file.
+var aVersion = regexp.MustCompile(`^"\{[0-9A-Fa-f-]{36}\},[0-9]+"$`)
+
+// conditions are what the server is to look at in the same step in which it deletes. What is left out it does not look at, so
+// nothing is.
+type conditions struct {
+	ETagMatch     string `json:",omitempty"`
+	DeleteIfEmpty bool   `json:",omitempty"`
+	// BypassSharedLock would delete what somebody has open. It is always false, and it is said.
+	BypassSharedLock bool
+}
+
+// Recycle puts a file into the recycle bin, if it is still in that version, and returns its number there. With another version
+// there the error is ErrConflict.
+func (l *Files) Recycle(ctx context.Context, p, etag string) (bin string, err error) {
+	if !aVersion.MatchString(etag) {
+		// The server would take that for no condition at all.
+		return "", fmt.Errorf("%w: nobody knows the version of the file that is meant", drive.ErrConflict)
+	}
+	return l.recycle(ctx, p, false, conditions{ETagMatch: etag})
+}
+
+// RecycleFolder puts a folder into the recycle bin, if nothing is in it.
+func (l *Files) RecycleFolder(ctx context.Context, p string) (bin string, err error) {
+	return l.recycle(ctx, p, true, conditions{DeleteIfEmpty: true})
+}
+
+func (l *Files) recycle(ctx context.Context, p string, folder bool, only conditions) (string, error) {
+	got, err := l.act(ctx, deletes, l.thing(p, folder)+"/RecycleWithParameters", map[string]any{"parameters": only}, p)
+	if err != nil {
+		return "", err
+	}
+	if got.status != http.StatusOK {
+		return "", l.undone(ctx, got)
+	}
+	var is struct{ Value string }
+	if json.Unmarshal(got.body, &is) != nil || !aNumber.MatchString(strings.ToLower(is.Value)) {
+		// It is in there all the same, and only a person finds it.
+		return "", nil
+	}
+	bin := strings.ToLower(is.Value)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.thrown == nil {
+		l.thrown = map[string]string{}
+	}
+	l.thrown[bin] = p
+	return bin, nil
+}
+
+var aNumber = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+// Restore takes something out of the recycle bin again that went there from here.
+func (l *Files) Restore(ctx context.Context, bin string) error {
+	l.mu.Lock()
+	p, ours := l.thrown[bin]
+	l.mu.Unlock()
+	if !ours {
+		return fmt.Errorf("%w: it was not deleted from here", drive.ErrClosed)
+	}
+	got, err := l.act(ctx, restores, "RecycleBin('"+bin+"')/restore()", nil, p)
+	if err != nil {
+		return err
+	}
+	if got.status != http.StatusOK {
+		return l.undone(ctx, got)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.thrown, bin)
+	return nil
+}
+
+// MoveFile gives a file another name or another folder in the library, if nothing has that name.
+func (l *Files) MoveFile(ctx context.Context, from, to string) error {
+	return l.move(ctx, from, to, l.thing(from, false)+"/MoveToUsingPath(DecodedUrl="+quoted(path.Join(l.root, to))+",moveOperations=0)")
+}
+
+// MoveFolder does the same with a folder and all that is in it.
+func (l *Files) MoveFolder(ctx context.Context, from, to string) error {
+	return l.move(ctx, from, to, l.thing(from, true)+"/MoveToUsingPath(DecodedUrl="+quoted(path.Join(l.root, to))+")")
+}
+
+func (l *Files) move(ctx context.Context, from, to, call string) error {
+	if err := l.Fits(to); err != nil {
+		return err
+	}
+	got, err := l.act(ctx, moves, call, nil, from, to)
+	if err != nil {
+		return err
+	}
+	if got.status != http.StatusOK {
+		return l.undone(ctx, got)
+	}
+	return nil
+}
