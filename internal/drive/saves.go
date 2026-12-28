@@ -169,10 +169,7 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 func (o *outbox) unhide(p string, a *absent, why error) {
 	delete(o.aways, p)
 	defer o.stir()
-	if why == nil {
-		return
-	}
-	if a.verdict != nil && o.at(p) == nil && (a.d.users > 0 || !a.d.rested()) {
+	if why != nil && a.verdict != nil && o.at(p) == nil && (a.d.users > 0 || !a.d.rested()) {
 		// A program goes on with it, or has written to it meanwhile. It goes where it went before.
 		a.d.was = nil
 		o.put(a.d)
@@ -186,6 +183,9 @@ func (o *outbox) unhide(p string, a *absent, why error) {
 			f.gone.Store(false)
 			o.files[number][f] = true
 		}
+	}
+	if why == nil {
+		return
 	}
 	o.tell("%s is there again: %v", p, why)
 	o.trouble(Trouble{Path: p, Stays: why.Error(), Move: a.backup})
