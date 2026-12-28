@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/hanwen/go-fuse/v2/fuse"
 
 	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // known is how long the kernel uses a name and its size again before it asks. The drive answers
@@ -81,19 +83,22 @@ func (s *shelf) Getattr(_ context.Context, _ fs.FileHandle, out *fuse.AttrOut) s
 	return 0
 }
 
-func (s *shelf) fill(a *fuse.Attr) {
-	a.Mode = syscall.S_IFDIR | 0o755
-	a.Nlink = 1
-	a.SetTimes(&s.tree.started, &s.tree.started, &s.tree.started)
-}
+func (s *shelf) fill(a *fuse.Attr) { s.tree.fill(a, drive.Entry{Folder: true}) }
 
 func (s *shelf) Access(_ context.Context, want uint32) syscall.Errno { return may(want, true) }
 
-func (s *shelf) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno { return size(out) }
+func (s *shelf) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno {
+	return size(out, s.tree.room)
+}
 
-// size answers how large the drive is. SharePoint does not say, and df leaves out what has none.
-func size(out *fuse.StatfsOut) syscall.Errno {
+// size answers how large the drive is. SharePoint does not say, and df leaves out what has none. File managers look whether
+// there is room before they copy something here, and all that is written is on the disk of this computer first.
+func size(out *fuse.StatfsOut, room func() (int64, bool)) syscall.Errno {
 	*out = fuse.StatfsOut{Bsize: 4096, Frsize: 4096, NameLen: 255}
+	if free, may := room(); may {
+		out.Bfree = uint64(free) / 4096
+		out.Blocks, out.Bavail = out.Bfree, out.Bfree
+	}
 	return 0
 }
 
@@ -105,14 +110,37 @@ type node struct {
 	fixed
 	tree    *tree
 	library Library
-	path    string
 
 	// seen goes with the parts that the kernel keeps of this file. Both leave together with the node.
 	seen drive.Seen
 
-	// mu guards entry, which only a folder ever changes.
-	mu    sync.Mutex
+	// mu guards the rest.
+	mu sync.Mutex
+	// path is where it is in the library. It changes when a program gives it, or a folder above it, another name.
+	path  string
 	entry drive.Entry
+	// writers are the open files that a program may write to.
+	writers map[*handle]bool
+}
+
+// now returns where a node is, and what is known of it at this moment.
+func (n *node) now() (string, drive.Entry) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for h := range n.writers {
+		// What these write to can have got another name, and something else can have this one.
+		if e, changed := h.file.Now(); changed {
+			return n.path, e
+		}
+	}
+	return n.path, n.library.Drive.Now(n.path, n.entry)
+}
+
+// where returns the path of something in a folder.
+func (n *node) where(name string) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return path.Join(n.path, name)
 }
 
 var (
@@ -126,63 +154,87 @@ var (
 
 // stable is what the number of an entry is made of.
 func (n *node) stable(e drive.Entry, p string) fs.StableAttr {
-	if e.Folder {
-		return fs.StableAttr{Mode: syscall.S_IFDIR, Ino: n.library.Drive.Number(p, e)}
+	at := fs.StableAttr{Mode: syscall.S_IFREG, Ino: n.library.Drive.Number(p, e)}
+	if !e.Folder {
+		return at
 	}
-	return fs.StableAttr{Mode: syscall.S_IFREG, Ino: n.library.Drive.Number(p, e)}
+	at.Mode = syscall.S_IFDIR
+	if known := n.GetChild(path.Base(p)); known != nil && known.StableAttr().Mode == at.Mode {
+		// A folder that was made here gets another number when the server has it, and programs in it must not notice.
+		at.Ino = known.StableAttr().Ino
+	}
+	return at
+}
+
+// made counts the nodes. The library that keeps them takes two with the same number for one, but a file that got another name
+// here has the number still that it had under the first one, where it can come to light again.
+var made atomic.Uint64
+
+// child returns the node for something in this folder: the one that the system has already, or a new one.
+func (n *node) child(ctx context.Context, p string, e drive.Entry, out *fuse.EntryOut) *fs.Inode {
+	n.tree.fill(&out.Attr, e)
+	at := n.stable(e, p)
+	if known := n.GetChild(path.Base(p)); known != nil && known.StableAttr().Ino == at.Ino {
+		if c, ok := known.Operations().(*node); ok {
+			// A folder that somebody has open has to hear of its new time.
+			c.mu.Lock()
+			c.path, c.entry = p, e
+			c.mu.Unlock()
+			return known
+		}
+	}
+	at.Gen = made.Add(1)
+	return n.NewInode(ctx, &node{tree: n.tree, library: n.library, path: p, entry: e}, at)
 }
 
 func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
-	p := path.Join(n.path, name)
+	p := n.where(name)
 	wait, stop := n.tree.patient(ctx)
 	defer stop()
 	e, err := n.library.Drive.Lookup(wait, p)
 	if err != nil {
 		return nil, n.failed(ctx, p, err)
 	}
-	n.tree.fill(&out.Attr, e)
-	at := n.stable(e, p)
-	// A folder that somebody has open is known already, and has to hear of its new time.
-	if known := n.GetChild(name); known != nil && known.StableAttr().Ino == at.Ino {
-		if c, ok := known.Operations().(*node); ok {
-			c.mu.Lock()
-			c.entry = e
-			c.mu.Unlock()
-			return known, 0
-		}
-	}
-	return n.NewInode(ctx, &node{tree: n.tree, library: n.library, path: p, entry: e}, at), 0
+	return n.child(ctx, p, e, out), 0
 }
 
 func (n *node) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 	ctx, stop := n.tree.patient(ctx)
 	defer stop()
-	entries, err := n.library.Drive.List(ctx, n.path)
+	p := n.where("")
+	entries, err := n.library.Drive.List(ctx, p)
 	if err != nil {
-		return nil, n.failed(ctx, n.path, err)
+		return nil, n.failed(ctx, p, err)
 	}
 	all := make([]fuse.DirEntry, 0, len(entries))
 	for _, e := range entries {
-		at := n.stable(e, path.Join(n.path, e.Name))
+		at := n.stable(e, path.Join(p, e.Name))
 		all = append(all, fuse.DirEntry{Name: e.Name, Mode: at.Mode, Ino: at.Ino})
 	}
 	return fs.NewListDirStream(all), 0
 }
 
-func (n *node) Getattr(_ context.Context, _ fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.tree.fill(&out.Attr, n.entry)
+func (n *node) Getattr(_ context.Context, f fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
+	_, e := n.now()
+	if h, ok := f.(*handle); ok {
+		// A program that adds something to the end of its file goes by this size.
+		if now, changed := h.file.Now(); changed {
+			e = now
+		}
+	}
+	n.tree.fill(&out.Attr, e)
 	return 0
 }
 
 func (t *tree) fill(a *fuse.Attr, e drive.Entry) {
-	// Nothing can be written here all the same, since the whole folder is there for reading only.
-	// Copies take these over, and one that its owner could not change or delete would be a nuisance.
+	// Whether a program may write is said when it tries. Copies take these over, and one that its owner could not change or
+	// delete would be a nuisance.
 	a.Mode = syscall.S_IFREG | 0o644
 	if e.Folder {
 		a.Mode = syscall.S_IFDIR | 0o755
 	}
+	// The library that talks to the kernel fills this in for most answers, and not for a new file.
+	a.Owner = fuse.Owner{Uid: t.who.Owner.UID, Gid: t.who.Owner.GID}
 	// 0 is what a deleted file has. For folders, 1 says that nobody counted what is in them.
 	a.Nlink = 1
 	a.Size = uint64(e.Size)
@@ -196,36 +248,107 @@ func (t *tree) fill(a *fuse.Attr, e drive.Entry) {
 	a.SetTimes(&at, &at, &at)
 }
 
-func (n *node) Access(_ context.Context, want uint32) syscall.Errno {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return may(want, n.entry.Folder)
+func (n *node) Access(ctx context.Context, want uint32) syscall.Errno {
+	p, e := n.now()
+	if e.Folder && n.library.Drive.Holds(p) || n.library.Drive.May(p) {
+		if n.tree.owner(ctx) {
+			want &^= 2
+		}
+	}
+	return may(want, e.Folder)
 }
 
-func (n *node) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno { return size(out) }
+func (n *node) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno {
+	return size(out, n.library.Drive.Room)
+}
 
 func (n *node) Open(ctx context.Context, how uint32) (fs.FileHandle, uint32, syscall.Errno) {
-	if how&syscall.O_ACCMODE != syscall.O_RDONLY || how&syscall.O_TRUNC != 0 {
+	p, e := n.now()
+	writes := how&syscall.O_ACCMODE != syscall.O_RDONLY || how&syscall.O_TRUNC != 0
+	if writes && !n.may(ctx, p) {
 		return nil, 0, no
 	}
-	n.mu.Lock()
-	e := n.entry
-	n.mu.Unlock()
 	wait, stop := n.tree.patient(ctx)
 	defer stop()
-	if !n.library.Drive.Current(wait, n.path, e) {
+	if !n.library.Drive.Current(wait, p, e) {
 		// The kernel takes this from an open, and from nothing else, as the request to look the name
 		// up again. The program gets the new version, or hears that the file is gone.
 		return nil, 0, syscall.ESTALE
 	}
+	h := n.opened(ctx, n.library.Drive.OpenAt(p, e, &n.seen), writes)
+	if how&syscall.O_TRUNC != 0 {
+		if err := h.file.Truncate(wait, 0); err != nil {
+			h.Release(ctx)
+			return nil, 0, n.failed(ctx, p, err)
+		}
+	}
+	if how&syscall.O_ACCMODE != syscall.O_WRONLY && how&syscall.O_TRUNC == 0 && h.file.Begins(how&syscall.O_ACCMODE == syscall.O_RDONLY) {
+		return h, 0, 0
+	}
+	// The number of this file stands for one version of it, and what is written goes through the kernel. So what that kept is
+	// still right.
+	return h, fuse.FOPEN_KEEP_CACHE, 0
+}
+
+// opened makes the handle of an open file.
+func (n *node) opened(ctx context.Context, f *drive.File, writes bool) *handle {
 	program := ""
 	if c, ok := fuse.FromContext(ctx); ok {
 		program = programOf(int(c.Pid))
 	}
-	h := &handle{node: n, file: n.library.Drive.OpenAt(n.path, e, &n.seen)}
-	h.closed = n.library.Drive.Opened(n.path, e.Size, program)
-	// The number of this file stands for one version of it, so what the kernel kept is still right.
-	return h, fuse.FOPEN_KEEP_CACHE, 0
+	h := &handle{node: n, file: f.By(processOf(ctx)).Shared()}
+	h.closed = n.library.Drive.Opened(n.where(""), f.Entry().Size, program)
+	if writes {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if n.writers == nil {
+			n.writers = map[*handle]bool{}
+		}
+		n.writers[h] = true
+	}
+	return h
+}
+
+// processOf returns the number of the process that asks for something, or 0 when it cannot be seen from here, as from a container. The
+// kernel says which thread it is, and many programs read with one and save with another.
+func processOf(ctx context.Context) int {
+	c, ok := fuse.FromContext(ctx)
+	if !ok || c.Pid == 0 {
+		return 0
+	}
+	thread, now := int(c.Pid), time.Now()
+	threads.Lock()
+	of, known := threads.of[thread]
+	threads.Unlock()
+	if known && now.Sub(of.at) < time.Second {
+		return of.process
+	}
+	about, err := os.ReadFile("/proc/" + strconv.Itoa(thread) + "/status")
+	if err != nil {
+		return 0
+	}
+	_, rest, _ := strings.Cut(string(about), "\nTgid:")
+	number, _, _ := strings.Cut(rest, "\n")
+	process, _ := strconv.Atoi(strings.TrimSpace(number))
+	threads.Lock()
+	defer threads.Unlock()
+	if threads.of == nil || len(threads.of) > 1000 {
+		threads.of = map[int]asker{}
+	}
+	threads.of[thread] = asker{process, now}
+	return process
+}
+
+// threads are those that asked for something in the last second. A program can open thousands of files in that time, and the system
+// takes longer to say this than to open one. No number comes up again so soon.
+var threads struct {
+	sync.Mutex
+	of map[int]asker
+}
+
+type asker struct {
+	process int
+	at      time.Time
 }
 
 // programOf returns the name of a program, or "" when it is gone or not ours to look at.
@@ -256,12 +379,15 @@ func (h *handle) Read(ctx context.Context, buf []byte, off int64) (fuse.ReadResu
 	// The end of the file is no failure. A part before one is, because the program would take it
 	// for the end.
 	if err != nil && n < len(buf) && !atEnd(err) {
-		return nil, h.node.failed(ctx, h.node.path, err)
+		return nil, h.node.failed(ctx, h.node.where(""), err)
 	}
 	return fuse.ReadResultData(buf[:n]), 0
 }
 
 func (h *handle) Release(context.Context) syscall.Errno {
+	h.node.mu.Lock()
+	delete(h.node.writers, h)
+	h.node.mu.Unlock()
 	h.closed()
 	h.file.Done()
 	return 0
@@ -317,8 +443,11 @@ func (n *node) failed(ctx context.Context, p string, err error) syscall.Errno {
 	if n.tree.windows && ofExplorer(ctx) {
 		number = forWindows(number)
 	}
-	// A name that is not there is asked for all the time, and an interrupted read is a wish.
-	if number != syscall.ENOENT && number != syscall.EINTR {
+	switch {
+	// A name that is not there is asked for all the time, one that is there is no fault of anybody, and an interrupted read is
+	// a wish.
+	case number == syscall.ENOENT, number == syscall.EINTR, errors.Is(err, drive.ErrClosed), errors.Is(err, drive.ErrExists), errors.Is(err, drive.ErrNotEmpty):
+	default:
 		n.tree.trouble(n.library.Name, p, err)
 	}
 	return number
@@ -330,12 +459,25 @@ func errno(err error) syscall.Errno {
 		return syscall.EINTR
 	case errors.Is(err, drive.ErrNotFound):
 		return syscall.ENOENT
-	case errors.Is(err, drive.ErrDenied):
+	case errors.Is(err, drive.ErrDenied), errors.Is(err, drive.ErrClosed), errors.Is(err, drive.ErrStays):
 		return syscall.EACCES
 	case errors.Is(err, drive.ErrChanged):
 		return syscall.ESTALE
 	case errors.Is(err, drive.ErrNotFile):
 		return syscall.EISDIR
+	case errors.Is(err, drive.ErrNotFolder):
+		return syscall.ENOTDIR
+	case errors.Is(err, drive.ErrExists):
+		return syscall.EEXIST
+	case errors.Is(err, drive.ErrNotEmpty):
+		return syscall.ENOTEMPTY
+	case errors.Is(err, drive.ErrName):
+		return syscall.EINVAL
+	case errors.Is(err, drive.ErrLong):
+		return syscall.ENAMETOOLONG
+	// The disk of this computer, on which everything is that was not sent yet.
+	case system.Full(err):
+		return syscall.ENOSPC
 	// These two are what a person can do something about, and programs show their text: "Key has
 	// expired" and "Connection timed out" say more than "Input/output error". Linux 6.19 and later
 	// keep them for folders and for opening a file, and say the last for reading in one.

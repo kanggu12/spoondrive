@@ -1,4 +1,5 @@
-// Package mount shows libraries as folders of the system. It can only read.
+// Package mount shows libraries as folders of the system. What a program writes goes to the drive of the library, which says
+// where that may be.
 package mount
 
 import (
@@ -31,7 +32,19 @@ type Library struct {
 	Drive *drive.Drive
 }
 
-// Trouble is told about every read that failed.
+// Who says who gets at the folder, beside the person who runs the drive.
+type Who struct {
+	// Others lets everybody on this computer read it.
+	Others bool
+	// Owner is the person who may save in it and whom the files belong to, or nil for the one who runs the drive. A container
+	// runs it as root, for somebody who is not.
+	Owner *Owner
+}
+
+// Owner is a person and a group by their numbers.
+type Owner struct{ UID, GID uint32 }
+
+// Trouble is told about everything that failed.
 type Trouble func(library, file string, err error)
 
 // tree is what the folder has in it: sites, and in each its libraries.
@@ -39,6 +52,9 @@ type tree struct {
 	// windows is whether programs of Windows read here too, on WSL.
 	//lint:ignore U1000 the drive on Windows itself has no use for it
 	windows bool
+	// who gets at the folder. Its owner is known.
+	//lint:ignore U1000 on Windows a drive letter is of one person
+	who     Who
 	trouble Trouble
 	started time.Time
 	// ending is set while the folder is taken off, and then nobody goes on waiting.
@@ -79,6 +95,21 @@ func (t *tree) names(site string) (all []string) {
 	}
 	slices.Sort(all)
 	return all
+}
+
+// room says how much fits into the folder, and whether anything does.
+func (t *tree) room() (free int64, may bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, all := range t.sites {
+		for _, l := range all {
+			if free, may = l.Drive.Room(); may {
+				// All of them are on the same disk here first.
+				return free, true
+			}
+		}
+	}
+	return 0, false
 }
 
 // library returns a library of a site.

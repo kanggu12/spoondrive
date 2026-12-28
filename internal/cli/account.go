@@ -208,7 +208,7 @@ func (a *app) anew(ctx context.Context, host string, hidden bool) error {
 func (a *app) notify(ctx context.Context, host string) (bool, error) {
 	findScreen(service.Environment)
 	return notice.Show(ctx, notice.Notice{Title: "Sign in to SharePoint again",
-		Text: "Your sign-in to " + bare(host) + " has ended. Sign in to go on reading.", Button: "Sign in", Tag: bare(host)})
+		Text: "Your sign-in to " + bare(host) + " has ended. Sign in to go on reading.", Button: "Sign in", Tag: bare(host), Command: "spoondrive login"})
 }
 
 // able says whether a window for a sign-in can be shown here.
@@ -525,14 +525,26 @@ func (a *app) settle(host, cookie string, who sharepoint.Person) error {
 		if err := save(""); err != nil {
 			return err
 		}
-		_, err := a.client.Reload()
-		if errors.Is(err, service.ErrDown) {
-			err = nil
+		was, err := config.Load(a.places)
+		if err != nil {
+			return err
 		}
+		// What that one saved does not go to SharePoint in the name of this one.
+		err = a.close(was, func(c *config.Config) error {
+			before := *c
+			for _, l := range c.On {
+				if l.Host == host {
+					c.Refuse(l, c.Open(l)...)
+				}
+			}
+			c.Left(before)
+			return nil
+		})
 		_, cleared := a.clearCopies()
 		if err := errors.Join(err, cleared, a.unlist(host)); err != nil {
 			return err
 		}
+		a.kept()
 	}
 	if err := save(cookie); err != nil {
 		return err
@@ -619,14 +631,20 @@ func (a *app) logout(words []string) error {
 			return wrong("spoondrive status", "nobody is signed in to %s", bare(host))
 		}
 		if len(c.Accounts) > 1 {
-			return a.leave(host)
+			return a.leave(c, host)
 		}
+	}
+	err = a.settled(func(string) bool { return true })
+	if err != nil && !errors.Is(err, config.ErrDamaged) {
+		return err
 	}
 	// All of it goes, whatever the settings say: a window that was closed too early or settings that
 	// were deleted leave a sign-in without an account.
 	errs := []error{a.sessions().Clear(), place.Sweep(a.places.State)}
-	// The libraries leave the folder at once, and nothing new is copied.
-	if _, err := a.client.Reload(); err != nil && !errors.Is(err, service.ErrDown) {
+	// The libraries leave the folder at once, and nothing new is copied. They come back with the next sign-in, and for reading only.
+	if len(c.Write) > 0 && err == nil {
+		errs = append(errs, a.close(c, func(now *config.Config) error { was := *now; now.Write = nil; now.Left(was); return nil }))
+	} else if _, err := a.client.Reload(); err != nil && !errors.Is(err, service.ErrDown) {
 		errs = append(errs, err)
 	}
 	// The drive has just been told to stop signing in again, and its browser needs a moment to close.
@@ -662,23 +680,29 @@ func (a *app) logout(words []string) error {
 	if had > 0 {
 		a.say("Deleted %s of copies from this disk.", bytes(had))
 	}
+	a.kept()
 	return nil
 }
 
 // leave signs out of one server of several. The browser profile belongs to all of them and stays.
-func (a *app) leave(host string) error {
+func (a *app) leave(was config.Config, host string) error {
+	err := a.settled(func(p string) bool {
+		l, _, found := inLibrary(was.On, p)
+		return found && l.Host == host
+	})
+	if err != nil {
+		return err
+	}
 	// A window that is still open says that somebody is signed in.
 	signin.Dismiss(a.places.Left())
 	errs := []error{a.sessions().Save(host, "")}
-	_, err := config.Change(a.places, func(c *config.Config) error {
+	errs = append(errs, a.close(was, func(c *config.Config) error {
 		c.Accounts = slices.DeleteFunc(c.Accounts, func(one config.Account) bool { return one.Host == host })
-		c.On = slices.DeleteFunc(c.On, func(l config.Library) bool { return l.Host == host })
+		before := *c
+		c.On = slices.DeleteFunc(slices.Clone(c.On), func(l config.Library) bool { return l.Host == host })
+		c.Left(before)
 		return nil
-	})
-	errs = append(errs, err)
-	if _, err := a.client.Reload(); err != nil && !errors.Is(err, service.ErrDown) {
-		errs = append(errs, err)
-	}
+	}))
 	errs = append(errs, a.leftOnPurpose(), a.unlist(host))
 	// Nothing on a copy says which server it came from, so all of them go.
 	had, err := a.clearCopies()
@@ -687,6 +711,7 @@ func (a *app) leave(host string) error {
 	}
 	a.answer = gone{Hosts: []string{host}, Bytes: had}
 	a.say("Signed out of %s.", bare(host))
+	a.kept()
 	return nil
 }
 

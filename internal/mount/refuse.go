@@ -12,10 +12,7 @@ import (
 	"github.com/hanwen/go-fuse/v2/fuse"
 )
 
-// windows is whether programs of Windows open files here. They get "access denied" when they ask to
-// write, and Word, Excel and PowerPoint then open the file for reading. A folder that the kernel
-// has for reading only looks to them like a disk with a lock on it, and they give up. Linux
-// programs get along with both, and there the kernel turns every change away before it gets here.
+// windows is whether programs of Windows open files here. They know fewer errors than those of Linux.
 var windows = ofWindows()
 
 // ofWindows says whether the kernel is the one of WSL. A container on WSL has it too, and its folder can
@@ -37,7 +34,10 @@ func ofWindows() bool {
 	return false
 }
 
-// fixed says no to every change. All that is in the folder has it.
+// fixed says no to every change. All that is in the folder has it, and a library has changes of its own over it.
+//
+// The kernel could do the same for a folder that is for reading only. But then Word, Excel and PowerPoint, over WSL, take it for a
+// disk with a lock on it and give up, where they open a file for reading after this answer.
 type fixed struct{}
 
 var (

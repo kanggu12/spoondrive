@@ -183,7 +183,7 @@ func TestQuoted(t *testing.T) {
 }
 
 func TestNearest(t *testing.T) {
-	for typed, want := range map[string]string{"mount": "on", "umount": "off", "stauts": "status", "logni": "login", "LS": "ls", "xyzzy": "", "serv": "", "foo": "", "lgo": "", "lof": "log"} {
+	for typed, want := range map[string]string{"mount": "on", "umount": "off", "stauts": "status", "logni": "login", "LS": "ls", "xyzzy": "", "serv": "send", "foo": "", "lgo": "", "lof": "log"} {
 		if got := nearest(typed); got != want {
 			t.Errorf("%q: %q, want %q", typed, got, want)
 		}

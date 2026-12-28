@@ -129,8 +129,8 @@ func Users(folder string) (all []string) {
 }
 
 // New gives the drive a letter such as "S:", with nothing in it.
-func New(folder string, others bool, trouble Trouble) (*Mount, error) {
-	if others {
+func New(folder string, who Who, trouble Trouble) (*Mount, error) {
+	if who.Others {
 		return nil, ErrOnlyRoot
 	}
 	dll, err := library()

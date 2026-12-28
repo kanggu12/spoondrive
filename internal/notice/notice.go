@@ -26,6 +26,8 @@ type Notice struct {
 	Button string `json:"button"`
 	// Tag tells two of them apart. One with the same takes the place of the one before.
 	Tag string `json:"tag"`
+	// Command is what to type instead, for a desktop whose notifications have no buttons.
+	Command string `json:"-"`
 }
 
 // ErrNowhere means that there is no desktop here that could show something.
@@ -57,7 +59,7 @@ func onLinux(ctx context.Context, n Notice) (bool, error) {
 	said, err := heard(ctx, c)
 	if err != nil && ctx.Err() == nil {
 		// Before 0.8 it knows no buttons. Then it says at least what there is to do.
-		_, err := heard(ctx, exec.Command(program, "--app-name=spoondrive", "--icon=folder-remote", n.Title, n.Text+" Type: spoondrive login"))
+		_, err := heard(ctx, exec.Command(program, "--app-name=spoondrive", "--icon=folder-remote", n.Title, n.Text+" Type: "+n.Command))
 		if err != nil {
 			return false, err
 		}

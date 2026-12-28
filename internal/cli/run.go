@@ -9,9 +9,11 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -43,9 +45,22 @@ const (
 // foreground keeps the drive up until it is told to stop, and sees to what it was started with. It
 // is what a container runs, and all other commands work beside it.
 func (a *app) foreground(words []string) error {
-	k := &keeper{names: words, file: a.flags["sign-in"]}
+	k := &keeper{names: words, file: a.flags["sign-in"], write: a.flags["write"]}
+	who := mount.Who{Others: a.has("others")}
+	if a.has("write") && strings.Trim(k.write, " /") == "" {
+		return &problem{code: misused, text: "--write is empty", try: "spoondrive help run"}
+	}
+	if a.has("owner") {
+		var err error
+		if who.Owner, err = ownerOf(a.flags["owner"]); err != nil {
+			return &problem{code: misused, text: err.Error(), try: "spoondrive help run"}
+		}
+	}
 	if a.has("none") && len(words) > 0 {
 		return &problem{code: misused, text: "--none and names do not go together", try: "spoondrive help run"}
+	}
+	if a.has("none") && k.write != "" {
+		return &problem{code: misused, text: "--write needs the library of the folder, and --none leaves all out", try: "spoondrive help run"}
 	}
 	if len(words) > 0 {
 		if err := filled("run", words); err != nil {
@@ -72,7 +87,7 @@ func (a *app) foreground(words []string) error {
 	// This waits until no other drive runs, which would go by it.
 	settings := func(c *config.Config) error {
 		k.mu.Lock()
-		k.missing = words
+		k.missing, k.closed = words, k.write != ""
 		k.mu.Unlock()
 		if size > 0 {
 			c.Copies = size
@@ -82,6 +97,17 @@ func (a *app) foreground(words []string) error {
 			c.On = slices.DeleteFunc(c.On, func(l config.Library) bool {
 				return !slices.ContainsFunc(words, func(name string) bool { return mayMean(name, l) })
 			})
+			if k.write == "" {
+				// This line says all that is on, and so also that nothing is open for changes.
+				c.Write = nil
+			}
+		}
+		if k.write != "" {
+			write, same := a.inside(*c, k.write), k.write == c.Link
+			for _, l := range c.On {
+				c.Refuse(l, slices.DeleteFunc(slices.Clone(c.Open(l)), func(p string) bool { return same || mayOpen(write, l, p) })...)
+			}
+			c.ByHand, c.Own = false, nil
 		}
 		return nil
 	}
@@ -119,13 +145,40 @@ func (a *app) foreground(words []string) error {
 
 	var done sync.WaitGroup
 	done.Go(k.keep)
-	err := service.Run(ctx, a.places, service.Options{Log: k.log, Routes: a.routes, Others: a.has("others"), Missing: k.stillMissing, Settings: settings, Ask: ask})
+	err := service.Run(ctx, a.places, service.Options{Log: k.log, Routes: a.routes, Who: who, Missing: k.stillMissing, Settings: settings, Ask: ask})
 	stop()
 	done.Wait()
 	if errors.Is(err, service.ErrRunning) {
 		return &problem{code: service.RunningCode, text: err.Error(), try: "spoondrive down"}
 	}
 	return err
+}
+
+// mayOpen says whether --write can mean a folder that was open before. What waits in it is sent as soon as the drive is up.
+func mayOpen(write string, l config.Library, p string) bool {
+	if !sharepoint.IsAddress(write) {
+		return strings.EqualFold(strings.Trim(path.Clean("/"+write), "/"), path.Join(l.Name, p))
+	}
+	if sharepoint.SharedLink(sharepoint.Full(write)) != nil {
+		// Where such a link leads is known only later, except for the one of the last time.
+		return false
+	}
+	at, err := sharepoint.ParseLibrary(sharepoint.Full(write))
+	return err == nil && at.Host == l.Host && strings.EqualFold(at.Root, path.Join(l.Root, p))
+}
+
+// ownerOf reads 1000 or 1000:100.
+func ownerOf(text string) (*mount.Owner, error) {
+	uid, gid, two := strings.Cut(text, ":")
+	if !two {
+		gid = uid
+	}
+	u, uerr := strconv.ParseUint(uid, 10, 32)
+	g, gerr := strconv.ParseUint(gid, 10, 32)
+	if uerr != nil || gerr != nil {
+		return nil, fmt.Errorf("%q is not a user by number, such as 1000 or 1000:100", text)
+	}
+	return &mount.Owner{UID: uint32(u), GID: uint32(g)}, nil
 }
 
 // beside is how to run the commands while the drive runs in the foreground.
@@ -219,11 +272,21 @@ type keeper struct {
 	host, file string
 	// names are the libraries that shall be on, or none when that is left to the commands.
 	names []string
+	// write is the folder that shall be open for changes, or "" when that is left to the commands.
+	write string
 
-	signIn, libraries attempt
+	signIn, libraries, opening attempt
+
+	// in is the library with the folder that was opened, and at the path there. A logout closes it, and then it is opened again for
+	// whoever signs in.
+	in config.Library
+	at string
 
 	mu      sync.Mutex
 	missing []string
+	// closed is whether the folder has still to be opened. After "write on" or "write off" it has not: what somebody chose there
+	// counts, until this starts anew.
+	closed bool
 }
 
 // attempt is something that is tried until it works.
@@ -254,10 +317,29 @@ func (t *attempt) failed(why string, now time.Time, most time.Duration) bool {
 	return news
 }
 
+// stillMissing returns what is not as the command line says, with the folder that is not open.
 func (k *keeper) stillMissing() []string {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return slices.Clone(k.missing)
+	all := slices.Clone(k.missing)
+	if k.closed {
+		all = append(all, k.write+" for changes")
+	}
+	return all
+}
+
+// notOpen says whether the folder has to be opened.
+func (k *keeper) notOpen(c config.Config) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	switch {
+	case c.ByHand:
+		k.closed = false
+	case k.in != config.Library{}:
+		// A library that somebody turned off is not missed.
+		k.closed = slices.Contains(c.On, k.in) && !slices.Contains(c.Open(k.in), k.at)
+	}
+	return k.closed
 }
 
 func (k *keeper) keep() {
@@ -276,6 +358,7 @@ func (k *keeper) keep() {
 	for tick := time.NewTicker(look); ; {
 		k.enter()
 		k.show()
+		k.open()
 		select {
 		case <-tick.C:
 		case <-k.ctx.Done():
@@ -323,7 +406,8 @@ func (k *keeper) enter() {
 	was, err := os.ReadFile(k.given())
 	if _, before, _ := strings.Cut(string(was), "\n"); before != "" && before != k.host {
 		// It was started for another server until now, and what came from that one goes.
-		if err := errors.Join(k.leave(before), os.Remove(k.given())); err != nil {
+		c, err := config.Load(k.places)
+		if err := errors.Join(err, k.leave(c, before), os.Remove(k.given())); err != nil {
 			k.log.Say("Not signed out of %s: %v", bare(before), err)
 			return
 		}
@@ -394,9 +478,72 @@ func read(name string) (string, error) {
 	return string(data), err
 }
 
+// open opens the folder for changes that the drive was started with, once its library is there. That others are not there
+// yet is no reason to wait.
+func (k *keeper) open() {
+	c, err := config.Load(k.places)
+	if k.write == "" || err != nil {
+		return
+	}
+	in := func(one config.Account) bool { _, err := k.sessions().Cookie(one.Host); return err == nil }
+	if !k.notOpen(c) {
+		return
+	}
+	// Without a sign-in nothing can be looked up, and each library that comes on is a reason to try at once.
+	of := k.write
+	for _, l := range c.On {
+		of += "\n" + l.ID()
+	}
+	if !slices.ContainsFunc(c.Accounts, in) || !k.opening.due(of, k.now()) {
+		return
+	}
+	at, err := k.oneFolder(k.write)
+	var l config.Library
+	var p string
+	if err == nil {
+		// All that was open before and is not named any more is closed.
+		_, err = config.Change(k.places, func(c *config.Config) error {
+			found := false
+			if l, p, found = inLibrary(c.On, at); !found {
+				return errors.New("its library is not on")
+			}
+			c.Own = &config.Place{Library: l.ID(), Path: p}
+			if c.ByHand {
+				// Somebody chose others a moment ago.
+				return nil
+			}
+			c.Write = nil
+			c.Allow(l, p)
+			if sharepoint.SharedLink(sharepoint.Full(k.write)) != nil {
+				c.Link = k.write
+			}
+			return nil
+		})
+	}
+	if err == nil {
+		_, err = k.client.Closed()
+	}
+	if k.ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		if k.opening.failed(oneLine(err), k.now(), latest) {
+			k.log.Say("%s is not open for changes yet: %s", k.write, oneLine(err))
+		}
+		return
+	}
+	k.opening = attempt{}
+	k.mu.Lock()
+	k.in, k.at, k.closed = l, p, false
+	k.mu.Unlock()
+}
+
 // show switches the libraries on that the drive was started with.
 func (k *keeper) show() {
-	if len(k.stillMissing()) == 0 {
+	k.mu.Lock()
+	all := len(k.missing) == 0
+	k.mu.Unlock()
+	if all {
 		return
 	}
 	c, err := config.Load(k.places)

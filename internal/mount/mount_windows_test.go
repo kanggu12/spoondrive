@@ -48,7 +48,7 @@ func lettered(t *testing.T) (*Mount, *fakepoint.Server) {
 		t.Fatal("no letter is free")
 	}
 	began := time.Now()
-	m, err := New(free[len(free)-1], false, func(library, file string, err error) { t.Logf("%s: %s: %v", library, file, err) })
+	m, err := New(free[len(free)-1], Who{}, func(library, file string, err error) { t.Logf("%s: %s: %v", library, file, err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestManyAtOnce(t *testing.T) {
 func TestTheLetter(t *testing.T) {
 	m, _ := lettered(t)
 	letter := m.letter
-	if _, err := New(letter, false, nil); !errors.Is(err, ErrLetter) {
+	if _, err := New(letter, Who{}, nil); !errors.Is(err, ErrLetter) {
 		t.Errorf("a letter that is taken: %v", err)
 	}
 	if err := m.Close(false); err != nil {
@@ -199,7 +199,7 @@ func TestTheLetter(t *testing.T) {
 	if !slices.Contains(Free(), letter) {
 		t.Error("the letter is still there")
 	}
-	again, err := New(letter, false, nil)
+	again, err := New(letter, Who{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestKilled(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Logf("%s was gone after %s", letter, time.Since(began).Round(time.Millisecond))
-	m, err := New(letter, false, nil)
+	m, err := New(letter, Who{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

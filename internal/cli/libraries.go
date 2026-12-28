@@ -549,19 +549,23 @@ func (a *app) off(words []string) error {
 		a.answer = inFolder(c.Folder, nil)
 		return nil
 	}
-	if _, err = config.Change(a.places, func(c *config.Config) error {
+	err = a.settled(func(p string) bool {
+		return slices.ContainsFunc(gone, func(l config.Library) bool { return strings.HasPrefix(p, l.Name+"/") })
+	})
+	if err != nil {
+		return err
+	}
+	if err := a.close(c, func(c *config.Config) error {
 		c.On = slices.DeleteFunc(c.On, func(o config.Library) bool { return slices.Contains(gone, o) })
 		return nil
 	}); err != nil {
-		return err
-	}
-	if _, err := a.client.Reload(); err != nil && !errors.Is(err, service.ErrDown) {
 		return err
 	}
 	a.answer = inFolder(c.Folder, gone)
 	for _, l := range gone {
 		a.say("%s is off.", a.paint(bold, l.Name))
 	}
+	a.kept()
 	return nil
 }
 
@@ -603,6 +607,16 @@ func (a *app) open(words []string) error {
 	} else if err != nil {
 		return err
 	}
+	if err := a.reveal(folder); err != nil {
+		return err
+	}
+	a.answer = where{folder}
+	a.say("Opened %s", a.places.Short(folder))
+	return nil
+}
+
+// reveal shows a folder in the file manager.
+func (a *app) reveal(folder string) error {
 	if signin.OnWindows() {
 		// The Explorer of Windows wants the path as Windows sees it, and always ends with 1.
 		at, err := signin.ToWindows(folder)
@@ -622,8 +636,6 @@ func (a *app) open(words []string) error {
 			return wrong("cd "+quoted(a.places.Seen(folder)), "no file manager opened on this computer")
 		}
 	}
-	a.answer = where{folder}
-	a.say("Opened %s", a.places.Short(folder))
 	return nil
 }
 

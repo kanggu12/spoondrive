@@ -101,6 +101,8 @@ type app struct {
 	answer any
 	// notes are what was said beside it.
 	notes []string
+	// moved are the files that could not be sent any more when this command closed their folders, by where they are now.
+	moved []string
 }
 
 // has says whether an option was given.
@@ -112,6 +114,7 @@ var commands []command
 func init() {
 	asJSON := flag{"json", "", "print JSON, for programs"}
 	forPrograms := []flag{asJSON}
+	notSent := flag{"now", "", "go on also while files are not on SharePoint yet, and keep them on this computer"}
 	commands = []command{
 		{"Account", "login", "[ADDRESS]", "sign in, in a browser window",
 			"The first time, it goes on with a list of libraries to choose from.\n\nWithout an address, the sign-in leads to the SharePoint of your company. For another one, give it: contoso.sharepoint.com, or contoso for short.\n\nWhere no window can be shown, it says how to bring the sign-in from another computer. When that one has spoondrive too, either of these does it from there:\n\n  spoondrive login --copy\n  spoondrive login --print | ssh SERVER spoondrive login --stdin",
@@ -122,17 +125,23 @@ func init() {
 		{"Account", "renew", "[auto | ask | off]", "choose what happens when a sign-in ends",
 			"Your company decides how long a sign-in lasts. When it has ended and a program reads from the folder, the program waits, and this happens:\n\n  auto  sign in again without a window as long as Microsoft remembers you, and ask with a notification when it does not\n  ask   always ask with a notification, which opens the sign-in window\n  off   do nothing, and leave it to spoondrive login\n\nIt starts as auto. Nobody signs in while nothing is read.", forPrograms, (*app).renew},
 		{"Account", "logout", "[ADDRESS]", "sign out on this computer",
-			"Deletes the sign-ins, the browser profile that was made for them, and the copies on this disk. With an address, only that server is signed out.", forPrograms, (*app).logout},
+			"Deletes the sign-ins, the browser profile that was made for them, and the copies on this disk. With an address, only that server is signed out. While files that were saved here are not on SharePoint yet, it names them and does nothing.", []flag{notSent, asJSON}, (*app).logout},
 		{"Account", "reset", "", "start over, as after the installation",
-			"Signs out, stops the drive, and deletes the settings, the copies and the log. It asks before that. Nothing on SharePoint changes.",
-			[]flag{{"yes", "", "do not ask"}, {"now", "", "go on even while programs use the folder"}, asJSON}, (*app).reset},
+			"Signs out, stops the drive, and deletes the settings, the copies and the log. It asks before that. Nothing on SharePoint changes. Files that were saved here and are not on SharePoint yet are never deleted.",
+			[]flag{{"yes", "", "do not ask"}, {"now", "", "go on even while programs use the folder or files are not on SharePoint yet"}, asJSON}, (*app).reset},
 		{"Libraries", "ls", "[WORDS]", "list the libraries you can open",
 			"With WORDS, only libraries whose names contain all of them.",
 			[]flag{{"refresh", "", "ask SharePoint again; otherwise the list is up to 10 minutes old"}, asJSON}, (*app).ls},
 		{"Libraries", "on", "[NAME...]", "show libraries in your folder",
 			"Without a name you get a list to choose from. Part of the name is enough if only one library matches. An address copied from the browser works too: of a library, of a folder in one, or a link for sharing.", forPrograms, (*app).on},
 		{"Libraries", "off", "NAME...", "remove libraries from your folder",
-			"Nothing on SharePoint changes. Files that are open can be read to their end.", forPrograms, (*app).off},
+			"Nothing on SharePoint changes. Files that are open can be read to their end.", []flag{notSent, asJSON}, (*app).off},
+		{"Libraries", "write", "[on FOLDER | off [FOLDER]]", "choose the folders that programs can save in",
+			"Everything is for reading only until you open a folder. Then every program can add files and folders in it and change files, and everybody who can open the folder on SharePoint sees them there a few seconds later. What is on SharePoint already cannot be renamed or deleted from here.\n\nFOLDER is a path as find prints it, one on this computer, or an address copied from the browser. The name of a library opens all of it. off without a folder closes all of them.\n\n  spoondrive write on Finance/Documents/Plans\n  spoondrive write off Finance/Documents/Plans\n\nWhen somebody else changed a file at the same time, both versions stay: yours gets a name with (conflict) in it. A file is on this disk before the program that saves it goes on, and stays there until SharePoint has it.",
+			[]flag{notSent, asJSON}, (*app).write},
+		{"Libraries", "send", "", "send saved files to SharePoint now",
+			"They go by themselves a few seconds after a program closes them. This also tries those again that did not get through, waits until SharePoint has them, and names those that it does not take.",
+			[]flag{{"wait", "SECONDS", "wait so long, and not 10 minutes"}, asJSON}, (*app).send},
 		{"Libraries", "open", "[NAME]", "open the folder in the file manager", "", forPrograms, (*app).open},
 		{"Files", "find", "[WORDS]", "find files by name, type, age and size",
 			"All WORDS have to be in the name or in the folders and the library above it, and one of them in the name. *.docx stands for a whole name. Without any, the newest files come first.\n\nThe names in a library are read once and kept on this disk, so that no folder is opened for it. Times are days such as 2026-12-19, or 7d, 2w, 3m and 1y ago.\n\n  spoondrive find budget 2026\n  spoondrive find --type xlsx,pptx --newer 7d\n  spoondrive find --in finance/documents --count-by folder",
@@ -150,14 +159,15 @@ func init() {
 			[]flag{{"about", "WORDS", "only the passages that say the most about these words"}, {"n", "BYTES", "print so much"}, {"offset", "BYTES", "begin there"}, asJSON}, (*app).read},
 		{"Drive", "status", "", "show what is on and what is being read",
 			"PARTS shows a file from its start to its end, filled where it was read.", []flag{asJSON,
-				{"up", "", "end with 1 unless the drive is up"}, {"ready", "", "end with 1 unless it is up, everybody is signed in and no library is missing"}}, (*app).status},
+				{"up", "", "end with 1 unless the drive is up"}, {"ready", "", "end with 1 unless it is up, everybody is signed in, and nothing is missing that run was started with"}}, (*app).status},
 		{"Drive", "up", "", "start the drive", "It also comes up by itself when you sign in to this computer, until it is taken down.", forPrograms, (*app).up},
-		{"Drive", "down", "", "stop the drive", "Libraries that are on come back at the next start.",
+		{"Drive", "down", "", "stop the drive", "Libraries that are on come back at the next start, and what is not on SharePoint yet is sent then.",
 			[]flag{{"now", "", "stop even while programs use the folder"}, asJSON}, (*app).down},
 		{"Drive", "run", "[NAME...]", "run the drive in this terminal until Ctrl-C",
-			"For a container, or a system without systemd. The other commands work beside it.\n\nWith names, these libraries are on and no others. Without any, what was on before stays on. With --server and a file, it signs in by itself, and again whenever the file changes.",
+			"For a container, or a system without systemd. The other commands work beside it.\n\nWith names, these libraries are on and no others. Without any, what was on before stays on. With --server and a file, it signs in by itself, and again whenever the file changes. With --write, programs can save in this folder and in no other. With names and without --write, everything is for reading only again.",
 			[]flag{{"server", "ADDRESS", "the server that the file is for"}, {"sign-in", "FILE", "a file with a sign-in, such as login --print writes"},
-				{"cache", "SIZE", "how much the copies may take, as with cache size"}, {"none", "", "begin with no library on"}, {"others", "", "let everybody on this computer read the folder"}}, (*app).foreground},
+				{"cache", "SIZE", "how much the copies may take, as with cache size"}, {"none", "", "begin with no library on"}, {"others", "", "let everybody on this computer read the folder"},
+				{"write", "FOLDER", "let programs save in this folder, as with write on"}, {"owner", "UID[:GID]", "who can save, and whom the files belong to, when that is not who runs this"}}, (*app).foreground},
 		{"Drive", "folder", "[PATH]", "show or change where the libraries appear", "", forPrograms, (*app).folder},
 		{"Drive", "cache", "[clear | size SIZE]", "show, limit or delete the copies on this disk",
 			"What was read once opens again without SharePoint. When the limit is reached, copies that were read only once are deleted first.\n\n  spoondrive cache size 10G\n  spoondrive cache clear", forPrograms, (*app).cache},
@@ -370,7 +380,7 @@ func (a *app) parse(c *command, args []string) (words []string, err error) {
 // others are words that people know from elsewhere.
 var others = map[string]string{
 	"mount": "on", "add": "on", "umount": "off", "unmount": "off", "remove": "off", "rm": "off", "list": "ls", "libraries": "ls",
-	"start": "up", "stop": "down", "signin": "login", "sign-in": "login", "signout": "logout", "logs": "log", "info": "status", "check": "doctor",
+	"rw": "write", "open-for-changes": "write", "sync": "send", "push": "send", "upload": "send", "start": "up", "stop": "down", "signin": "login", "sign-in": "login", "signout": "logout", "logs": "log", "info": "status", "check": "doctor",
 }
 
 // nearest returns the command that somebody meant, or "".
@@ -568,7 +578,7 @@ func (a *app) version([]string) error {
 }
 
 func (a *app) serve([]string) error {
-	err := service.Run(a.ctx, a.places, service.Options{Routes: a.routes, Again: &service.Again{SignIn: a.anew, Able: a.able, Notify: a.notify}})
+	err := service.Run(a.ctx, a.places, service.Options{Routes: a.routes, Warn: a.warn, Again: &service.Again{SignIn: a.anew, Able: a.able, Notify: a.notify}})
 	if a.showed.Load() && os.Getenv("INVOCATION_ID") != "" {
 		// systemd kills all that the drive has started. A window that is still open saves its profile first.
 		signin.Dismiss(a.places.Left())

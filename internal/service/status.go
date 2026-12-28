@@ -1,8 +1,11 @@
 package service
 
 import (
+	"path"
+	"path/filepath"
 	"time"
 
+	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
@@ -39,6 +42,18 @@ type Status struct {
 	Foreground bool `json:"foreground,omitempty"`
 	// Missing are the names that the service was started with and that are not on yet.
 	Missing []string `json:"missing,omitempty"`
+	// Stuck are files that could not be taken out of libraries when these were turned off, with paths as in Unsent.
+	Stuck []drive.Change `json:"stuck,omitempty"`
+	// Moved is only in the answer to a reload that closed folders in which something waited.
+	Moved *Moved `json:"moved,omitempty"`
+}
+
+// Moved is what became of files that SharePoint does not have, and cannot get any more because their folder was closed.
+type Moved struct {
+	// Files are the paths where they are now.
+	Files []string `json:"files"`
+	// Failed says why others are still where they were, or is "".
+	Failed string `json:"failed,omitempty"`
 }
 
 // Older says whether the service runs another build than this program is.
@@ -68,6 +83,46 @@ type Library struct {
 	State  string          `json:"state"`
 	Pace   drive.Pace      `json:"pace"`
 	Files  []drive.Reading `json:"files"`
+	// Write are the folders that are open for changes, as paths that begin with the name of the library. One that is the
+	// library itself stands for all of it.
+	Write []string `json:"write"`
+	// Changes is what SharePoint does not have yet.
+	Changes []drive.Change `json:"changes"`
+}
+
+// NewLibrary is one of the settings, before anything is known of what goes on in it.
+func NewLibrary(c config.Config, l config.Library, folder, state string) Library {
+	one := Library{Name: l.Name, Folder: filepath.Join(folder, l.Name), Host: l.Host, State: state, Files: []drive.Reading{}, Write: []string{}, Changes: []drive.Change{}}
+	for _, p := range c.Open(l) {
+		one.Write = append(one.Write, path.Join(l.Name, p))
+	}
+	return one
+}
+
+// Unsent is what SharePoint does not have yet of all libraries, with paths that begin with the name of the library.
+func (st Status) Unsent() []drive.Change {
+	all := []drive.Change{}
+	for _, l := range st.Libraries {
+		for _, c := range l.Changes {
+			c.Path = path.Join(l.Name, c.Path)
+			all = append(all, c)
+		}
+	}
+	return append(all, st.Stuck...)
+}
+
+// Sent is the answer after changes were sent.
+type Sent struct {
+	Unsent []drive.Change `json:"unsent"`
+	// Moved is what became of files that waited in a folder which is closed.
+	Moved *Moved `json:"moved,omitempty"`
+}
+
+// Stopped is the answer of a drive that ends.
+type Stopped struct {
+	Running bool `json:"running"`
+	// Unsent is how much stays on this disk until the drive is up again.
+	Unsent int `json:"unsent"`
 }
 
 // Copies are the parts of files on the disk.

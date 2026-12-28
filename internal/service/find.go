@@ -31,8 +31,10 @@ const (
 	// ofText is how many bytes of a document one answer has when nobody says how many, and aboutText how many of
 	// passages.
 	ofText, aboutText = 30_000, 8_000
-	// longest is how long an answer may wait for the names in a library.
-	longest = 10 * time.Minute
+	// longest is how long an answer may wait for the names in a library, and usualWait how long one does when nobody says.
+	longest, usualWait = 10 * time.Minute, 50 * time.Second
+	// MostWait is how long a program can wait for an answer.
+	MostWait = longest
 )
 
 // File is a file or a folder in an answer.
@@ -65,6 +67,8 @@ type Gap struct {
 type Files struct {
 	// Folder is where the libraries are on this computer. With a path behind it, a program opens the file.
 	Folder string `json:"folder"`
+	// In is the one folder that was listed, as SharePoint writes its name.
+	In     string `json:"in,omitempty"`
 	Total  int    `json:"total"`
 	Offset int    `json:"offset,omitempty"`
 	Files  []File `json:"files"`
@@ -424,7 +428,7 @@ func questionOf(f url.Values, now time.Time) (q question, err error) {
 		q.Kinds[i] = strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(k, "*"), "."))
 	}
 	q.offset, q.max = number("offset", 0, 1<<30), number("limit", usual, mostRows)
-	q.wait = min(time.Duration(number("wait_seconds", 50, 1<<20))*time.Second, longest)
+	q.wait = min(time.Duration(number("wait_seconds", int(usualWait/time.Second), 1<<20))*time.Second, longest)
 	for name, to := range map[string]*time.Time{"newer": &q.After, "older": &q.Before} {
 		if t := f.Get(name); t != "" && err == nil {
 			*to, err = When(t, now)
@@ -522,6 +526,7 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 	}
 	var files []File
 	var gaps []Gap
+	in := ""
 	if len(all) != 1 || strings.TrimSpace(q.in) == "" {
 		// Above the libraries there is nothing but them.
 		for _, t := range all {
@@ -550,6 +555,7 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 			t.path = p
 			return Files{}, isFile(t)
 		}
+		in = t.name(p)
 		entries, at, old, err := t.drive.Latest(ctx, p)
 		if err != nil {
 			return Files{}, err
@@ -570,7 +576,7 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 		}
 		return strings.Compare(drive.Fold(a.Path), drive.Fold(b.Path))
 	})
-	out := Files{Folder: s.folder.Folder(), Total: len(files), Offset: q.offset, Gaps: gaps}
+	out := Files{Folder: s.folder.Folder(), In: in, Total: len(files), Offset: q.offset, Gaps: gaps}
 	out.Files = append([]File{}, files[min(q.offset, len(files)):min(q.offset+q.max, len(files))]...)
 	if end := q.offset + len(out.Files); end < out.Total && len(out.Files) > 0 {
 		out.Next = end

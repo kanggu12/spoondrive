@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
 )
@@ -39,6 +41,12 @@ type Library struct {
 // ID tells a library from all others, also after its name changed.
 func (l Library) ID() string { return l.Host + l.Root }
 
+// Place is a folder in a library, which has this ID.
+type Place struct {
+	Library string `json:"library"`
+	Path    string `json:"path"`
+}
+
 // Config is what a person set.
 type Config struct {
 	// Folder is where the libraries show up.
@@ -48,8 +56,60 @@ type Config struct {
 	Accounts []Account `json:"accounts"`
 	// On are the libraries in the folder.
 	On []Library `json:"on"`
+	// Write are the folders that are open for changes: paths in a library, by its ID. "" is all of it, and a library that is
+	// not here can only be read.
+	Write map[string][]string `json:"write,omitempty"`
+	// ByHand is whether somebody chose them after the drive was started with a folder of its own. It does not open that one again then.
+	ByHand bool `json:"by_hand,omitempty"`
+	// Own is the folder that the drive was started with, once it has been found.
+	Own *Place `json:"own,omitempty"`
+	// Link is the sharing link that the drive was started with when it opened its folder. Where one leads is not in it.
+	Link string `json:"link,omitempty"`
 	// Renew is what happens when a sign-in ends, and "" is the usual.
 	Renew string `json:"renew,omitempty"`
+}
+
+// Open are the folders of a library in which something may be changed.
+func (c Config) Open(l Library) []string { return c.Write[l.ID()] }
+
+// Allow opens a folder of a library for changes. It takes the place of those below it.
+func (c *Config) Allow(l Library, folder string) {
+	if c.Write == nil {
+		c.Write = map[string][]string{}
+	}
+	open := slices.DeleteFunc(slices.Clone(c.Open(l)), func(f string) bool { return f == folder || drive.Inside([]string{folder}, f) })
+	if !drive.Inside(open, folder) {
+		open = append(open, folder)
+	}
+	slices.Sort(open)
+	c.Write[l.ID()], c.Link = open, ""
+}
+
+// Refuse closes folders of a library again.
+func (c *Config) Refuse(l Library, folders ...string) {
+	if len(c.Open(l)) == 0 {
+		return
+	}
+	open := slices.DeleteFunc(slices.Clone(c.Open(l)), func(f string) bool { return slices.Contains(folders, f) })
+	if c.Write = maps.Clone(c.Write); len(open) > 0 {
+		c.Write[l.ID()] = open
+	} else {
+		delete(c.Write, l.ID())
+	}
+}
+
+// Left notes that folders were closed because their sign-in went, and was is how it was before. If the folder that the drive was started
+// with is one of them, the drive opens it again after the next sign-in. One that somebody had closed stays closed.
+func (c *Config) Left(was Config) {
+	if was.ownIsOpen() && !c.ownIsOpen() {
+		c.ByHand = false
+	}
+}
+
+func (c Config) ownIsOpen() bool {
+	return c.Own != nil && slices.ContainsFunc(c.On, func(l Library) bool {
+		return l.ID() == c.Own.Library && (slices.Contains(c.Open(l), c.Own.Path) || drive.Inside(c.Open(l), c.Own.Path))
+	})
 }
 
 // What happens when a sign-in ends while programs read.
@@ -131,6 +191,10 @@ func Change(p place.Places, f func(*Config) error) (Config, error) {
 		if err := f(&c); err != nil {
 			return err
 		}
+		// A library that comes back some day comes back for reading.
+		maps.DeleteFunc(c.Write, func(id string, open []string) bool {
+			return len(open) == 0 || !slices.ContainsFunc(c.On, func(l Library) bool { return l.ID() == id })
+		})
 		data, err := json.MarshalIndent(c, "", "  ")
 		if err != nil {
 			return err

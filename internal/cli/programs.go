@@ -44,6 +44,16 @@ func init() {
 			return []string{"--", g.Text(name)}
 		}
 	}
+	// unsentToo goes on although something would stay behind.
+	unsentToo := mcp.Param{Name: "now", Kind: mcp.Yes, What: "go on although files are not on SharePoint yet. They are moved to spoondrive-unsent in the home folder and are not sent any more, so only when the person says so"}
+	withNow := func(words func(mcp.Given) []string) func(mcp.Given) []string {
+		return func(g mcp.Given) []string {
+			if g.Yes("now") {
+				return append([]string{"--now"}, words(g)...)
+			}
+			return words(g)
+		}
+	}
 	limit := mcp.Param{Name: "limit", Kind: mcp.Number, What: "at most so many; 50 if left out"}
 	offset := mcp.Param{Name: "offset", Kind: mcp.Number, What: "pass over so many, to read on where an answer ended: its next"}
 	// which are the parameters that say which files are meant, beside the words.
@@ -92,7 +102,7 @@ func init() {
 	}
 	operations = []operation{
 		{at: "GET /api/status", own: true, runs: "status", words: none, Tool: mcp.Tool{Name: "get_status", Title: "Status of the drive", Reads: true,
-			About: "Says how everything stands: the folder that the libraries are in, who is signed in, which libraries are on with their paths and states, the files being read, and the copies on this disk."}},
+			About: "Says how everything stands: the folder that the libraries are in, who is signed in, which libraries are on with their paths and states, the files being read, the folders that are open for changes, what is not on SharePoint yet, and the copies on this disk."}},
 		{at: "GET /api/libraries", runs: "ls", Tool: mcp.Tool{Name: "list_libraries", Title: "Libraries", Reads: true, Outside: true, Rows: true,
 			About: "Lists the document libraries that the person can open on SharePoint, and which of them are on.",
 			Takes: []mcp.Param{{Name: "words", Kind: mcp.Text, What: "only libraries whose names contain all of these words"},
@@ -109,9 +119,18 @@ func init() {
 		{at: "POST /api/on", runs: "on", words: names, Tool: mcp.Tool{Name: "turn_on", Title: "Turn libraries on", Repeats: true, Outside: true,
 			About: "Shows libraries in the folder, starts the drive if it is down, and says at which path each library is. If one of the names is not found or fits several libraries, nothing changes.",
 			Takes: []mcp.Param{{Name: "names", Kind: mcp.Texts, Needs: true, What: "libraries by name, such as Finance/Documents or a part of it that fits only one, or by an address: of a library, of a folder in one, or a sharing link"}}}},
-		{at: "POST /api/off", runs: "off", words: names, Tool: mcp.Tool{Name: "turn_off", Title: "Turn libraries off", Repeats: true,
-			About: "Takes libraries out of the folder. Nothing on SharePoint changes, and files that are open can be read to their end.",
-			Takes: []mcp.Param{{Name: "names", Kind: mcp.Texts, Needs: true, What: "libraries that are on, by name or address"}}}},
+		{at: "POST /api/off", runs: "off", words: withNow(names), Tool: mcp.Tool{Name: "turn_off", Title: "Turn libraries off", Repeats: true,
+			About: "Takes libraries out of the folder. Nothing on SharePoint changes, and files that are open can be read to their end. While files that were saved there are not on SharePoint yet, nothing changes and the answer names them.",
+			Takes: []mcp.Param{{Name: "names", Kind: mcp.Texts, Needs: true, What: "libraries that are on, by name or address"}, unsentToo}}},
+		{at: "POST /api/write", runs: "write on", words: func(g mcp.Given) []string { return []string{"--", g.Text("folder")} }, Tool: mcp.Tool{Name: "open_for_changes", Title: "Let programs save in a folder", Destroys: true, Repeats: true, Outside: true,
+			About: "Opens a folder of a library for changes. Every program on this computer can then add files and folders in it and change files, at the path in the answer, and everybody who can open the folder on SharePoint sees that. What is on SharePoint already can be changed, and not renamed or deleted. Ask the person before opening a folder that they did not name.",
+			Takes: []mcp.Param{{Name: "folder", Kind: mcp.Text, Needs: true, What: "a folder, as a path from another answer or by its address. The name of a library opens all of it"}}}},
+		{at: "DELETE /api/write", runs: "write off", words: withNow(optional("folder")), Tool: mcp.Tool{Name: "close_for_changes", Title: "Make a folder read-only again", Repeats: true,
+			About: "Closes a folder that open_for_changes opened. While files that were saved there are not on SharePoint yet, nothing changes and the answer names them.",
+			Takes: []mcp.Param{{Name: "folder", Kind: mcp.Text, What: "the folder; left out, all that are open"}, unsentToo}}},
+		{at: "POST /api/send", own: true, runs: "send", words: func(g mcp.Given) []string { return []string{"--wait", strconv.Itoa(g.Number("wait_seconds", 50))} }, Tool: mcp.Tool{Name: "send_changes", Title: "Send changes now", Repeats: true, Outside: true,
+			About: "Sends files that programs saved in the folder to SharePoint now, waits until they are there, and returns those that are not, with the reason. They go by themselves a few seconds after a program closes them; ask this to be sure of it.",
+			Takes: []mcp.Param{{Name: "wait_seconds", Kind: mcp.Number, What: "how long to wait, at most 600; 50 if left out"}}}},
 		{at: "GET /api/files", own: true, runs: "find", words: options(filters("sort", "limit", "offset")), Tool: mcp.Tool{Name: "find_files", Title: "Find files", Reads: true, Outside: true,
 			About: "Finds files and folders by name, type, age and size, in all libraries that are on or in one place. It asks an index of the names on this computer: no folder is opened and no file read, so it is the way to look through large libraries. Without words, the newest files come first.",
 			Takes: append([]mcp.Param{{Name: "words", Kind: mcp.Text, What: "words that all have to be in the name or in the folders and the library above it, and one of them in the name; *.docx stands for a whole name"}}, append(which,
@@ -165,11 +184,11 @@ func init() {
 		{at: "PUT /api/renew", runs: "renew", words: func(g mcp.Given) []string { return []string{"--", g.Text("how")} }, Tool: mcp.Tool{Name: "set_renewal", Title: "What happens when a sign-in ends", Repeats: true,
 			About: "Chooses what happens when a sign-in has ended and a program reads from the folder. auto signs in again without a window as long as Microsoft remembers the person, and asks with a notification when it does not. ask always asks with a notification. off does nothing.",
 			Takes: []mcp.Param{{Name: "how", Kind: mcp.Text, Needs: true, What: "auto, ask or off"}}}},
-		{at: "DELETE /api/accounts", runs: "logout", words: optional("address"), Tool: mcp.Tool{Name: "sign_out", Title: "Sign out", Destroys: true, Repeats: true,
-			About: "Signs out on this computer: deletes the sign-ins, the browser profile made for them, the list of libraries and the copies on this disk. Signing in again takes the person.",
-			Takes: []mcp.Param{{Name: "address", Kind: mcp.Text, What: "sign out of this server only; left out, of all"}}}},
+		{at: "DELETE /api/accounts", runs: "logout", words: withNow(optional("address")), Tool: mcp.Tool{Name: "sign_out", Title: "Sign out", Destroys: true, Repeats: true,
+			About: "Signs out on this computer: deletes the sign-ins, the browser profile made for them, the list of libraries and the copies on this disk. Signing in again takes the person. While files are not on SharePoint yet, nothing changes and the answer names them.",
+			Takes: []mcp.Param{{Name: "address", Kind: mcp.Text, What: "sign out of this server only; left out, of all"}, unsentToo}}},
 		{runs: "reset", words: func(mcp.Given) []string { return []string{"--yes"} }, Tool: mcp.Tool{Name: "reset", Title: "Start over", Destroys: true, Repeats: true,
-			About: "Takes spoondrive back to how it was after the installation: signs out, stops the drive, and deletes the settings, the copies and the log on this computer. If programs use the folder, nothing changes and the answer names them. A drive in a container stays up, with nothing in it. Nothing on SharePoint changes."}},
+			About: "Takes spoondrive back to how it was after the installation: signs out, stops the drive, and deletes the settings, the copies and the log on this computer. If programs use the folder, or files are not on SharePoint yet, nothing changes and the answer names them. A drive in a container stays up, with nothing in it. Nothing on SharePoint changes."}},
 		{runs: "up", words: none, Tool: mcp.Tool{Name: "start_drive", Title: "Start the drive", Repeats: true,
 			About: "Starts the drive, or starts it again if it hangs. Libraries that were on are back in the folder."}},
 		{at: "POST /api/stop", own: true, runs: "down", Tool: mcp.Tool{Name: "stop_drive", Title: "Stop the drive", Destroys: true, Repeats: true,
@@ -191,7 +210,7 @@ func init() {
 		{at: "DELETE /api/copies", own: true, runs: "cache clear", words: none, Tool: mcp.Tool{Name: "clear_copies", Title: "Delete the copies", Destroys: true, Repeats: true,
 			About: "Deletes all copies of files on this disk. Nothing on SharePoint changes, and what is read again is downloaded again."}},
 		{at: "GET /api/log", runs: "log", Tool: mcp.Tool{Name: "get_log", Title: "Recent events", Reads: true, Rows: true,
-			About: "Says what happened, the newest last: libraries turned on or off, sign-ins that expired, servers that did not answer, files that could not be read.",
+			About: "Says what happened, the newest last: libraries turned on or off, files that did not get to SharePoint, sign-ins that expired, servers that did not answer, files that could not be read.",
 			Takes: []mcp.Param{{Name: "lines", Kind: mcp.Number, What: "how many lines; 20 if left out"}}},
 			words: func(g mcp.Given) []string { return []string{"-n", strconv.Itoa(g.Number("lines", 20))} }},
 		{at: "GET /api/doctor", runs: "doctor", words: none, Tool: mcp.Tool{Name: "check_computer", Title: "Check for problems", Reads: true, Outside: true,

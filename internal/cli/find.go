@@ -61,7 +61,7 @@ func (a *app) answered(command string, err error) error {
 		return err
 	case errors.As(err, &r):
 		p := &problem{code: failed, text: r.Text, more: r.More, try: r.Try}
-		if st, err := a.client.Status(); r.Kind == "usage" && strings.HasPrefix(r.Text, "there is no GET ") && err == nil && st.Older() {
+		if st, err := a.client.Status(); r.Kind == "usage" && strings.HasPrefix(r.Text, "there is no ") && strings.Contains(r.Text, " /api/") && err == nil && st.Older() {
 			// An update was installed, and what runs knows nothing of this command yet.
 			return wrong("spoondrive up", "version %s of the drive still runs, and %s is installed", st.Version, version.Version)
 		}

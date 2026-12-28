@@ -102,3 +102,48 @@ func TestBrokenSettingsStay(t *testing.T) {
 		t.Errorf("now %q", data)
 	}
 }
+
+func TestFoldersThatAreOpen(t *testing.T) {
+	p := places(t)
+	one, two := Library{Name: "Finance/Documents", Host: "https://contoso.sharepoint.com", Root: "/sites/finance/Shared Documents"}, Library{Name: "Design/Assets", Host: "https://contoso.sharepoint.com", Root: "/sites/design/Assets"}
+	change := func(f func(*Config)) Config {
+		t.Helper()
+		if _, err := Change(p, func(c *Config) error { f(c); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		// What counts is what the next command reads.
+		c, err := Load(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	open := func(c Config, l Library) string { return strings.Join(c.Open(l), "|") }
+	// There is nothing to close at first.
+	change(func(c *Config) { c.On = []Library{one}; c.Refuse(one, "Plans"); c.Refuse(one) })
+	c := change(func(c *Config) { c.On = []Library{one, two}; c.Allow(one, "Plans/2027"); c.Allow(one, "Reports") })
+	if open(c, one) != "Plans/2027|Reports" || open(c, two) != "" {
+		t.Errorf("%q", c.Write)
+	}
+	// The one above takes the place of it, and one below changes nothing. A name that begins the same is another folder.
+	c = change(func(c *Config) { c.Allow(one, "Plans"); c.Allow(one, "Plans/2028"); c.Allow(one, "Plans B") })
+	if open(c, one) != "Plans|Plans B|Reports" {
+		t.Errorf("%q", c.Write)
+	}
+	c = change(func(c *Config) { c.Refuse(one, "Plans", "Plans/2027"); c.Refuse(two, "Reports") })
+	if open(c, one) != "Plans B|Reports" {
+		t.Errorf("%q", c.Write)
+	}
+	if c = change(func(c *Config) { c.Allow(one, "") }); open(c, one) != "" || len(c.Open(one)) != 1 {
+		t.Errorf("all of it: %q", c.Write)
+	}
+	if c = change(func(c *Config) { c.Refuse(one, "") }); len(c.Write) != 0 {
+		t.Errorf("%q", c.Write)
+	}
+	// A library that is switched off comes back for reading only.
+	change(func(c *Config) { c.Allow(one, "Plans"); c.Allow(two, "Icons") })
+	change(func(c *Config) { c.On = []Library{two} })
+	if c = change(func(c *Config) { c.On = []Library{one, two} }); open(c, one) != "" || open(c, two) != "Icons" {
+		t.Errorf("%q", c.Write)
+	}
+}

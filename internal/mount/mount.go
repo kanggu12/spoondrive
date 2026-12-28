@@ -56,28 +56,30 @@ type Mount struct {
 	server *fuse.Server
 }
 
-// New puts the folder on the system, with nothing in it. With others everybody on the system can
-// read it, and otherwise only who runs this.
-func New(folder string, others bool, trouble Trouble) (*Mount, error) {
+// New puts the folder on the system, with nothing in it.
+func New(folder string, who Who, trouble Trouble) (*Mount, error) {
+	if who.Owner == nil {
+		who.Owner = &Owner{uint32(os.Getuid()), uint32(os.Getgid())}
+	}
 	if err := Prepare(folder); err != nil {
 		return nil, err
 	}
 	// The helper that mounts refuses a path that ends in a link.
 	folder = real(folder)
-	m := &Mount{folder: folder, tree: &tree{trouble: trouble, started: time.Now(), windows: windows}}
+	m := &Mount{folder: folder, tree: &tree{trouble: trouble, started: time.Now(), windows: windows, who: who}}
 	second, none := known, time.Duration(0)
 	o := &fs.Options{
 		EntryTimeout: &second,
 		AttrTimeout:  &second,
 		// A file that somebody just put there would stay hidden behind the answer that it is not.
 		NegativeTimeout: &none,
-		UID:             uint32(os.Getuid()),
-		GID:             uint32(os.Getgid()),
+		UID:             who.Owner.UID,
+		GID:             who.Owner.GID,
 		MountOptions: fuse.MountOptions{
-			AllowOther: others,
+			AllowOther: who.Others,
 			FsName:     "spoondrive",
 			Name:       strings.TrimPrefix(kind, "fuse."),
-			// Larger reads mean fewer ways between the kernel and here.
+			// Larger reads and writes mean fewer ways between the kernel and here.
 			MaxWrite:     1 << 20,
 			MaxReadAhead: 1 << 20,
 			// The kernel lets only 12 reads wait by itself. While somebody is signed out those of a few
@@ -91,11 +93,6 @@ func New(folder string, others bool, trouble Trouble) (*Mount, error) {
 		// root needs no helper, and a small system has none.
 		o.DirectMountStrict = true
 		o.DirectMountFlags = syscall.MS_NOSUID | syscall.MS_NODEV
-		if !windows {
-			o.DirectMountFlags |= syscall.MS_RDONLY
-		}
-	} else if !windows {
-		o.Options = []string{"ro"}
 	}
 	server, err := fs.Mount(folder, &shelf{tree: m.tree}, o)
 	if err != nil {

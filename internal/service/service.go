@@ -3,11 +3,13 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -73,12 +75,16 @@ type service struct {
 	left map[string]sharepoint.Allowance
 	// drives has those that were on since the start. The ones that are off are closed.
 	drives map[string]*drive.Drive
+	// gone are the libraries of drives that are not in the folder any more. Something can still wait in them.
+	gone map[string]config.Library
 	// states are those that the log has already told about.
 	states map[string]string
 	// probed is when a server that was away was asked last.
 	probed map[string]time.Time
 	// agains are the new sign-ins, by server.
 	agains map[string]*again
+	// troubles are for a notification, or nil where nobody would see one.
+	troubles *troubles
 	// keeping is held by whoever writes down what is to outlive the service about them.
 	keeping sync.Mutex
 }
@@ -87,8 +93,8 @@ type service struct {
 type Options struct {
 	// Log is where to say what happens, or nil for the usual file.
 	Log *Log
-	// Others lets everybody on this computer read the folder, and not only who runs the service.
-	Others bool
+	// Who gets at the folder beside the person who runs the service.
+	Who mount.Who
 	// Missing returns the names that should be on and are not.
 	Missing func() []string
 	// Routes adds what programs can ask for on the socket beside what the service answers by itself.
@@ -99,6 +105,9 @@ type Options struct {
 	// Ask is how often a server is asked whether the sign-in still holds, or 0 for not at all. A
 	// person finds out by reading, and what looks after a container cannot.
 	Ask time.Duration
+	// Warn tells a person about changes that SharePoint did not take, or that met those of somebody else, until ctx ends.
+	// It is nil where nobody sits in front of the computer.
+	Warn func(ctx context.Context, all []drive.Trouble) error
 	// Again gets a new sign-in when one has ended, or is nil where nobody sits in front of the computer.
 	Again *Again
 }
@@ -130,12 +139,14 @@ func Run(ctx context.Context, p place.Places, o Options) error {
 	if err := errors.Join(lock.Truncate(0), writeAt(lock, p.Socket)); err != nil {
 		return err
 	}
+	// Libraries that are taken out of the settings here have their names in those from before.
+	before, _ := config.Load(p)
 	if o.Settings != nil {
 		if _, err := config.Change(p, o.Settings); err != nil {
 			return err
 		}
 	}
-	if err := run(ctx, p, log, o); err != nil {
+	if err := run(ctx, p, log, before, o); err != nil {
 		log.Say("The drive did not start: %v", err)
 		return err
 	}
@@ -171,7 +182,7 @@ func keepWithin() {
 	}
 }
 
-func run(ctx context.Context, p place.Places, log *Log, o Options) error {
+func run(ctx context.Context, p place.Places, log *Log, before config.Config, o Options) error {
 	keepWithin()
 	c, err := config.Load(p)
 	if err != nil {
@@ -185,7 +196,7 @@ func run(ctx context.Context, p place.Places, log *Log, o Options) error {
 	}
 	ctx, stop := context.WithCancel(ctx)
 	s := &service{places: p, log: log, missing: o.Missing, routes: o.Routes, settings: o.Settings, ask: o.Ask, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, memory: drive.NewMemory(memory), stop: stop,
-		servers: map[string]*sharepoint.Server{}, drives: map[string]*drive.Drive{}, states: map[string]string{}, probed: map[string]time.Time{},
+		servers: map[string]*sharepoint.Server{}, drives: map[string]*drive.Drive{}, gone: map[string]config.Library{}, states: map[string]string{}, probed: map[string]time.Time{},
 		again: o.Again, agains: map[string]*again{}, ctx: ctx}
 	defer func() {
 		s.mu.Lock()
@@ -194,13 +205,27 @@ func run(ctx context.Context, p place.Places, log *Log, o Options) error {
 	}()
 	// A browser that is signing in ends in order, and a notification does not stay behind.
 	defer s.settled()
+	if o.Warn != nil {
+		s.troubles = &troubles{wake: make(chan struct{}, 1)}
+		warned := make(chan struct{})
+		go func() { defer close(warned); s.warn(ctx, o.Warn) }()
+		defer func() { <-warned }()
+	}
 	defer stop()
-	s.folder, err = mount.New(c.Folder, o.Others, s.trouble)
+	s.folder, err = mount.New(c.Folder, o.Who, s.trouble)
 	if err != nil {
 		return err
 	}
 	if s.again != nil {
 		s.recall()
+	}
+	// What libraries left that are not here any more, as when a container is started with others.
+	saved, err := Rescue(p, before, c)
+	for _, at := range saved {
+		log.Say("A file that was not on SharePoint yet is now %s", p.Short(at))
+	}
+	if err != nil {
+		log.Say("Not everything that is not on SharePoint yet could be put into %s: %v", p.Short(p.Unsent()), err)
 	}
 	s.apply(c)
 
@@ -224,7 +249,7 @@ func run(ctx context.Context, p place.Places, log *Log, o Options) error {
 	}
 	// What a command noted since the settings were read above found nobody to tell. From here on it
 	// does, and waits until this is through.
-	if err := s.reload(); err != nil {
+	if _, err := s.reload(); err != nil {
 		return errors.Join(err, l.Close(), s.folder.Close(true))
 	}
 	server := &http.Server{Handler: s.handler()}
@@ -249,6 +274,9 @@ func run(ctx context.Context, p place.Places, log *Log, o Options) error {
 						log.Say("The folder stays: %v", err)
 					}
 				}
+			}
+			if !s.stopping.Load() {
+				s.last()
 			}
 			log.Say("Down")
 			return nil
@@ -281,7 +309,7 @@ func (s *service) trouble(library, file string, err error) {
 }
 
 // reload makes the folder what the settings say now.
-func (s *service) reload() error {
+func (s *service) reload() (Moved, error) {
 	s.applying.Lock()
 	defer s.applying.Unlock()
 	c, err := config.Load(s.places)
@@ -293,18 +321,30 @@ func (s *service) reload() error {
 		})
 	}
 	if err != nil {
-		return err
+		return Moved{}, err
 	}
-	s.apply(c)
-	return nil
+	return s.apply(c), nil
 }
 
-// apply makes the folder what the settings say.
-func (s *service) apply(c config.Config) {
+// apply makes the folder what the settings say. It returns what was in folders that are closed now.
+func (s *service) apply(c config.Config) (moved Moved) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	was := s.config.On
+	before := s.config
+	was := before.On
 	s.config = c
+	// after is what can take long, and nobody has to wait for that.
+	var after []func() ([]string, error)
+	defer func() {
+		s.mu.Unlock()
+		var errs []error
+		for _, f := range after {
+			saved, err := f()
+			moved.Files, errs = append(moved.Files, saved...), append(errs, err)
+		}
+		if err := errors.Join(errs...); err != nil {
+			moved.Failed = strings.ReplaceAll(err.Error(), "\n", ". ")
+		}
+	}()
 	if s.copies != nil {
 		s.copies.Limit(c.Copies)
 	}
@@ -321,18 +361,37 @@ func (s *service) apply(c config.Config) {
 		if d := s.drives[id]; d != nil {
 			d.Reopen()
 		} else {
-			s.drives[id] = drive.New(s.server(l.Host).Files(l.Root, l.Web), s.memory, s.copies, id)
+			d := drive.New(s.server(l.Host).Files(l.Root, l.Web), s.memory, s.copies, id)
+			if s.troubles != nil {
+				d.Trouble = func(t drive.Trouble) { s.troubles.add(d, l.Name, t) }
+			}
+			s.drives[id] = d
 		}
+		after = append(after, s.open(l, s.drives[id], c.Open(l)))
 		all = append(all, mount.Library{Name: l.Name, Drive: s.drives[id]})
 		// At the start all of them are new, and one line for the drive is enough.
 		if s.up && !slices.Contains(was, l) {
 			s.log.Say("%s: on", l.Name)
+		}
+		if s.up && !slices.Equal(before.Open(l), c.Open(l)) {
+			s.log.Say("%s: %s", l.Name, openFor(c.Open(l)))
 		}
 	}
 	for _, l := range was {
 		if !slices.Contains(c.On, l) {
 			s.log.Say("%s: off", l.Name)
 		}
+		if s.drives[l.ID()] != nil && !keep[l.ID()] {
+			s.gone[l.ID()] = l
+		}
+	}
+	for id, l := range s.gone {
+		if keep[id] {
+			delete(s.gone, id)
+			continue
+		}
+		// Each time, because it may not have worked before: a disk can be full.
+		after = append(after, s.open(l, s.drives[id], nil))
 	}
 	for id, d := range s.drives {
 		if !keep[id] {
@@ -344,6 +403,73 @@ func (s *service) apply(c config.Config) {
 	s.folder.Set(all)
 	s.signedOut()
 	s.up = true
+	return moved
+}
+
+// openFor says for the log what can be changed in a library.
+func openFor(folders []string) string {
+	switch {
+	case len(folders) == 0:
+		return "for reading only"
+	case slices.Contains(folders, ""):
+		return "open for changes"
+	}
+	return "open for changes in " + strings.Join(folders, ", ")
+}
+
+// open opens folders of a library for changes, and closes all others. It returns what is left to do after that, without the lock:
+// what waits in those that are closed now goes to a place where people find it. mu is held.
+func (s *service) open(l config.Library, d *drive.Drive, folders []string) (after func() ([]string, error)) {
+	tell := func(format string, args ...any) { s.log.Say(l.Name+": "+format, args...) }
+	if err := d.Allow(folders, s.places.Outbox(l.ID()), func(format string, args ...any) { tell("%s", fmt.Sprintf(format, args...)) }); err != nil {
+		tell("nothing can be changed: %v", err)
+		return func() ([]string, error) { return nil, nil }
+	}
+	return func() ([]string, error) {
+		saved, err := d.Rescue(filepath.Join(s.places.Unsent(), filepath.FromSlash(l.Name)))
+		for _, at := range saved {
+			tell("a file that was not on SharePoint yet is now %s", s.places.Short(at))
+		}
+		if err != nil {
+			tell("not everything that is not on SharePoint yet could be put into %s: %v", s.places.Short(s.places.Unsent()), err)
+		}
+		return saved, err
+	}
+}
+
+// retry sends what waits for a server at once, now that it is there again. mu is held.
+func (s *service) retry(host string) {
+	for _, l := range s.config.On {
+		if d := s.drives[l.ID()]; d != nil && l.Host == host {
+			d.Retry()
+		}
+	}
+}
+
+// send sends all that is whole, and returns what SharePoint does not have when ctx ends or nothing more can go.
+func (s *service) send(ctx context.Context) []drive.Change {
+	s.mu.Lock()
+	all := slices.Collect(maps.Values(s.drives))
+	s.mu.Unlock()
+	var wait sync.WaitGroup
+	for _, d := range all {
+		wait.Go(func() { d.Settle(ctx) })
+	}
+	wait.Wait()
+	return s.status().Unsent()
+}
+
+// atTheEnd is how long the service goes on sending when it is told to end. The rest stays on the disk for the next time.
+const atTheEnd = 5 * time.Second
+
+// last sends what can go before the end, and says for the log what stays.
+func (s *service) last() (left int) {
+	ctx, cancel := context.WithTimeout(context.Background(), atTheEnd)
+	defer cancel()
+	if left = len(s.send(ctx)); left > 0 {
+		s.log.Say("%d not on SharePoint yet. This goes on when the drive is up again", left)
+	}
+	return left
 }
 
 // server returns the way to a server. All libraries on it share one. mu is held.
@@ -403,6 +529,7 @@ func (s *service) watch(ctx context.Context) {
 			s.log.Say("%s asked for a pause of %d s", bare(host), int(wait.Seconds())+1)
 		case Good:
 			s.log.Say("%s is back", bare(host))
+			s.retry(host)
 		}
 	}
 }
@@ -435,13 +562,20 @@ func (s *service) status() Status {
 	}
 	for _, l := range s.config.On {
 		// Programs that read this want a list of files, also an empty one.
-		one := Library{Name: l.Name, Folder: filepath.Join(folder, l.Name), Host: l.Host, State: states[l.Host], Files: []drive.Reading{}}
+		one := NewLibrary(s.config, l, folder, states[l.Host])
 		if d := s.drives[l.ID()]; d != nil {
+			one.Changes = append(one.Changes, d.Changes()...)
+			for i := range one.Changes {
+				one.Changes[i].Since = seconds(one.Changes[i].Since)
+			}
 			one.Pace, one.Files = d.Pace(), append(one.Files, d.Readings()...)
 			one.Pace.Last = seconds(one.Pace.Last)
 			for i := range one.Files {
 				one.Files[i].Last = seconds(one.Files[i].Last)
 			}
+		} else if waits, err := drive.Unsent(s.places.Outbox(l.ID()), s.config.Open(l)); err == nil {
+			// Nobody is signed in there.
+			one.Changes = append(one.Changes, waits...)
 		}
 		if one.State == Good || one.State == "" {
 			one.State = On
@@ -451,7 +585,38 @@ func (s *service) status() Status {
 		}
 		st.Libraries = append(st.Libraries, one)
 	}
+	for id, l := range s.gone {
+		if d := s.drives[id]; d != nil {
+			st.Stuck = append(st.Stuck, stuck(l.Name, d.Changes())...)
+		}
+	}
+	st.Stuck = append(st.Stuck, Stuck(s.places, s.config, s.outboxes())...)
 	return st
+}
+
+// outboxes are those that a drive has open. mu is held.
+func (s *service) outboxes() (all []string) {
+	for id := range s.drives {
+		all = append(all, s.places.Outbox(id))
+	}
+	return all
+}
+
+// clear tries once more to take out what earlier runs left of libraries that have no drive now.
+func (s *service) clear() (moved Moved) {
+	s.applying.Lock()
+	defer s.applying.Unlock()
+	s.mu.Lock()
+	c, but := s.config, s.outboxes()
+	s.mu.Unlock()
+	saved, err := rescue(s.places, c, c, but)
+	for _, at := range saved {
+		s.log.Say("A file that was not on SharePoint yet is now %s", s.places.Short(at))
+	}
+	if moved.Files = saved; err != nil {
+		moved.Failed = strings.ReplaceAll(err.Error(), "\n", ". ")
+	}
+	return moved
 }
 
 // seconds is a time as the answers have it.
@@ -540,17 +705,23 @@ func (s *service) handler() http.Handler {
 			// "1" is what commands before 0.4.0 say, and means all.
 			if at == host || at == "1" {
 				server.SignedIn()
+				s.retry(host)
 			}
 		}
 		s.mu.Unlock()
-		if err := s.reload(); err != nil {
+		moved, err := s.reload()
+		if err != nil {
 			fault(w, err)
 			return
 		}
 		s.signedIn()
 		// Somebody can have signed out, and then nothing is remembered.
 		s.keep()
-		send(w, http.StatusOK, s.status())
+		st := s.status()
+		if len(moved.Files) > 0 || moved.Failed != "" {
+			st.Moved = &moved
+		}
+		send(w, http.StatusOK, st)
 	})
 	m.HandleFunc("DELETE /api/copies", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := yes(w, r, ""); !ok {
@@ -561,6 +732,38 @@ func (s *service) handler() http.Handler {
 			had = s.copies.Clear()
 		}
 		send(w, http.StatusOK, map[string]int64{"bytes": had})
+	})
+	// Sends what was changed at once, and waits until SharePoint has it.
+	m.HandleFunc("POST /api/send", func(w http.ResponseWriter, r *http.Request) {
+		if !only(w, r, "wait_seconds") {
+			return
+		}
+		wait := usualWait
+		if text := r.Form.Get("wait_seconds"); text != "" {
+			n, err := strconv.ParseUint(text, 10, 16)
+			if err != nil {
+				refuse(w, "wait_seconds has to be a whole number from 0")
+				return
+			}
+			wait = min(time.Duration(n)*time.Second, longest)
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), wait)
+		defer cancel()
+		var said Sent
+		if slices.ContainsFunc(s.status().Unsent(), func(c drive.Change) bool { return c.Why == drive.ErrClosed.Error() }) {
+			// It cannot go to SharePoint any more, and it may find its way out of there now.
+			moved, err := s.reload()
+			if err != nil {
+				moved.Failed = err.Error()
+			}
+			left := s.clear()
+			moved.Files = append(append([]string{}, moved.Files...), left.Files...)
+			if moved.Failed = cmp.Or(moved.Failed, left.Failed); len(moved.Files) > 0 || moved.Failed != "" {
+				said.Moved = &moved
+			}
+		}
+		said.Unsent = s.send(ctx)
+		send(w, http.StatusOK, said)
 	})
 	// Takes the folder off. With ?now=1 also under programs that use it.
 	m.HandleFunc("POST /api/stop", func(w http.ResponseWriter, r *http.Request) {
@@ -578,11 +781,12 @@ func (s *service) handler() http.Handler {
 			}
 			return
 		}
+		left := s.last()
 		// Stopped by somebody, it does not come up again by itself.
 		if err := forget(s.places); err != nil {
 			s.log.Say("systemd still has the drive: %v", err)
 		}
-		send(w, http.StatusOK, map[string]bool{"running": false})
+		send(w, http.StatusOK, Stopped{Unsent: left})
 		// The answer has to be out before this process goes.
 		go func() { time.Sleep(50 * time.Millisecond); s.stop() }()
 	})
@@ -596,8 +800,8 @@ type Client struct {
 }
 
 // answers is how long the service has for an answer. All of them come out of memory, apart from
-// deleting the copies: a slow disk with 100,000 of them takes a while.
-const answers, deletes = 10 * time.Second, 5 * time.Minute
+// deleting the copies, for which a slow disk with 100,000 of them takes a while, and moving what was not sent.
+const answers, deletes, moves = 10 * time.Second, 5 * time.Minute, 30 * time.Minute
 
 // Dial makes the way to the service of a person.
 func Dial(p place.Places) *Client {
@@ -704,6 +908,20 @@ func (c *Client) Reload() (Status, error) {
 	return s, c.ask(http.MethodPost, "/api/reload", &s)
 }
 
+// Closed is Reload after folders were closed. What waited in them goes to another place first, which can be another disk.
+func (c *Client) Closed() (Moved, error) {
+	// Only a service that answers gets so much time.
+	if _, err := c.Status(); err != nil {
+		return Moved{}, err
+	}
+	patient := &Client{places: c.places, http: &http.Client{Timeout: moves, Transport: c.http.Transport}}
+	st, err := patient.Reload()
+	if st.Moved == nil {
+		return Moved{}, err
+	}
+	return *st.Moved, err
+}
+
 // SignedIn tells the service that somebody signed in to a server.
 func (c *Client) SignedIn(host string) (Status, error) {
 	var s Status
@@ -738,18 +956,30 @@ func (c *Client) Ask(ctx context.Context, at string, q url.Values, into any) err
 	return err
 }
 
-// Stop takes the folder off the system and ends the service.
-func (c *Client) Stop(now bool) error {
+// Stop takes the folder off the system and ends the service. It returns how much is not on SharePoint yet.
+func (c *Client) Stop(now bool) (int, error) {
 	path := "/api/stop"
 	if now {
 		path += "?now=1"
 	}
-	var none struct{}
+	patient := &Client{places: c.places, http: &http.Client{Timeout: answers + atTheEnd, Transport: c.http.Transport}}
+	var said Stopped
 	// Another command took it down at the same time, which is what was wanted.
-	if err := c.ask(http.MethodPost, path, &none); !errors.Is(err, errLeft) {
-		return err
+	if err := patient.ask(http.MethodPost, path, &said); !errors.Is(err, errLeft) {
+		return said.Unsent, err
 	}
-	return nil
+	return 0, nil
+}
+
+// Send sends what was changed at once, and returns what SharePoint does not have after the wait.
+func (c *Client) Send(ctx context.Context, wait time.Duration) (Sent, error) {
+	patient := &Client{places: c.places, http: &http.Client{Timeout: longest + time.Minute, Transport: c.http.Transport}}
+	var said Sent
+	err := patient.wait(ctx, http.MethodPost, "/api/send?wait_seconds="+strconv.Itoa(int(wait.Seconds())), &said)
+	if ctx.Err() != nil {
+		return Sent{}, ctx.Err()
+	}
+	return said, err
 }
 
 // Kill ends a service that does not answer, and takes its folder off the system.

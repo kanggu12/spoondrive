@@ -150,6 +150,7 @@ func (p *person) desk() string {
 	p.Helper()
 	folder := p.TempDir()
 	for name, does := range map[string]string{
+		"xdg-open": `printf '%s\n' "$*" >> '` + folder + `/opened'`,
 		"chromium": "SPOONDRIVE_THROWAWAY=1 BROWSE='" + folder + "' exec '" + os.Args[0] + "' \"$@\"",
 		"notify-send": `printf '%s\n' "$*" >> '` + folder + `/notices'
 trap 'echo gone >> "` + folder + `/notices"; exit 0' INT

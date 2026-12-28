@@ -6,7 +6,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -179,6 +178,18 @@ func (a *app) tell(st service.Status) (next string) {
 		}
 	}
 	a.line("Copies", plain, of(st.Copies.Bytes, st.Copies.Limit))
+	open := writables(st)
+	for i, one := range open {
+		name := "Write"
+		if i > 0 {
+			name = ""
+		}
+		if i == 3 && len(open) > 4 {
+			a.line(name, plain, fmt.Sprintf("and %d more", len(open)-i))
+			break
+		}
+		a.line(name, plain, one.Path)
+	}
 	if st.Older() {
 		runs := st.Version
 		if runs == version.Version {
@@ -202,6 +213,7 @@ func (a *app) tell(st service.Status) (next string) {
 		a.showLibraries(st)
 	}
 	a.showFiles(st)
+	a.showChanges(st)
 	return next
 }
 
@@ -224,8 +236,13 @@ func (a *app) resting() (service.Status, error) {
 		st.Accounts = append(st.Accounts, service.Account{Host: one.Host, Name: one.Name, Email: one.Email, State: state})
 	}
 	for _, l := range c.On {
-		st.Libraries = append(st.Libraries, service.Library{Name: l.Name, Folder: path.Join(c.Folder, l.Name), Host: l.Host, State: service.Down, Files: []drive.Reading{}})
+		one := service.NewLibrary(c, l, c.Folder, service.Down)
+		if waits, err := drive.Unsent(a.places.Outbox(l.ID()), c.Open(l)); err == nil {
+			one.Changes = append(one.Changes, waits...)
+		}
+		st.Libraries = append(st.Libraries, one)
 	}
+	st.Stuck = service.Stuck(a.places, c, nil)
 	return st, nil
 }
 
@@ -264,6 +281,40 @@ func (a *app) showFiles(st service.Status) {
 	a.say("")
 	a.table([]column{{title: "FILE", shrink: true}, {title: "PARTS", drop: 1}, {title: "READ", right: true, drop: 2}, {title: "BY", drop: 3}}, rows)
 	if more > 0 {
+		a.say("  and %d more", more)
+	}
+}
+
+// showChanges writes what SharePoint does not have yet, the oldest first.
+func (a *app) showChanges(st service.Status) {
+	const most = 8
+	all := st.Unsent()
+	if len(all) == 0 {
+		return
+	}
+	var rows [][]cell
+	for _, c := range all[:min(most, len(all))] {
+		size, state := bytes(c.Size), cell{"waits", plain}
+		if c.Folder {
+			size = ""
+		}
+		switch {
+		case c.State == drive.Sending:
+			state = cell{"sending " + of(c.Sent, c.Size), green}
+		case c.Why != "":
+			// A refusal stays until somebody does something about it.
+			state = cell{c.Why, yellow}
+			if c.State == drive.Refused {
+				state.colour = red
+			}
+		case c.Open:
+			state.text = "a program has it open"
+		}
+		rows = append(rows, []cell{{c.Path, plain}, {size, plain}, state})
+	}
+	a.say("")
+	a.table([]column{{title: "NOT ON SHAREPOINT YET", shrink: true}, {title: "SIZE", right: true, drop: 1}, {title: "STATE"}}, rows)
+	if more := len(all) - most; more > 0 {
 		a.say("  and %d more", more)
 	}
 }
@@ -320,6 +371,8 @@ func (a *app) up([]string) error {
 // running says whether the drive is up, for a program.
 type running struct {
 	Running bool `json:"running"`
+	// Unsent is how much stays on this disk until the drive is up again.
+	Unsent int `json:"unsent,omitempty"`
 }
 
 func (a *app) down([]string) error {
@@ -329,7 +382,15 @@ func (a *app) down([]string) error {
 	if err := a.goDown(err); err != nil {
 		return err
 	}
-	a.answer = running{false}
+	left := 0
+	if st, err := a.resting(); err == nil {
+		left = len(st.Unsent())
+	}
+	a.answer = running{Unsent: left}
+	if left > 0 {
+		a.say("%s not on SharePoint yet. That goes on when the drive is up again.", upper(plural(left, "change is", "changes are")))
+		a.next("spoondrive up")
+	}
 	return nil
 }
 
@@ -424,7 +485,7 @@ func (a *app) inUse(programs []string, command string) *problem {
 func (a *app) takeDown(now bool) error {
 	// This program would itself be in the way when it was typed in the folder.
 	_ = os.Chdir("/")
-	err := a.client.Stop(now)
+	_, err := a.client.Stop(now)
 	var busy *service.BusyError
 	if errors.As(err, &busy) {
 		return a.inUse(busy.Programs, "down")

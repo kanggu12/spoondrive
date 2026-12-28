@@ -10,6 +10,7 @@ import (
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/mount"
+	"github.com/kanggu12/spoondrive/internal/service"
 )
 
 // reset takes everything back to how it was after the installation. It can be stopped and run again,
@@ -25,6 +26,10 @@ func (a *app) reset([]string) error {
 	st, how := a.client.Status()
 	a.erase()
 	stays := st.Foreground || firstProcess()
+	err = a.settled(func(string) bool { return true })
+	if err != nil && !errors.Is(err, config.ErrDamaged) {
+		return err
+	}
 	if !a.has("yes") {
 		if !a.asks() {
 			return &problem{code: misused, text: "reset deletes the sign-in, the settings and the copies, and asks before it does", try: "spoondrive reset --yes"}
@@ -75,6 +80,10 @@ func (a *app) reset([]string) error {
 	// The settings go first, because a drive that is up cannot do anything with damaged ones.
 	remove(a.places.Config, a.places.Config+".damaged")
 	errs = append(errs, a.logout(nil))
+	if !stays {
+		moved, err := service.Rescue(a.places, c, config.Config{})
+		a.moved, errs = append(a.moved, moved...), append(errs, err)
+	}
 	// A drive that was started with a sign-in or with libraries takes them again, as the first time.
 	remove(a.given())
 	if !stays {
@@ -107,6 +116,7 @@ func (a *app) reset([]string) error {
 	if went.Bytes > 0 {
 		a.say("Deleted %s of copies from this disk.", bytes(went.Bytes))
 	}
+	a.kept()
 	a.say("spoondrive is as it was after the installation.")
 	if a.live {
 		a.next("spoondrive")

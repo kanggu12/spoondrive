@@ -30,10 +30,17 @@ import (
 
 const docs = "/sites/finance/Shared Documents"
 
-// TestMain is also the service that dies in TestAfterACrash.
+// TestMain is also the service that dies in TestAfterACrash, and the program that writes through its memory.
 func TestMain(m *testing.M) {
+	if file := os.Getenv("SPOONDRIVE_TEST_MAP"); file != "" {
+		if err := throughMemory(file); err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if folder := os.Getenv("SPOONDRIVE_TEST_HOLD"); folder != "" {
-		if _, err := New(folder, false, func(string, string, error) {}); err != nil {
+		if _, err := New(folder, Who{}, func(string, string, error) {}); err != nil {
 			panic(err)
 		}
 		os.Stdout.WriteString("on\n")
@@ -59,7 +66,7 @@ func setup(t *testing.T) (string, *Mount, *fakepoint.Server, []Library) {
 	}
 	server := sharepoint.NewServer(web.URL, s, "test")
 	folder := filepath.Join(t.TempDir(), "Share Point")
-	m, err := New(folder, false, func(l, f string, err error) { t.Logf("trouble with %s in %s: %v", f, l, err) })
+	m, err := New(folder, Who{}, func(l, f string, err error) { t.Logf("trouble with %s in %s: %v", f, l, err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,18 +143,17 @@ func TestWhatPeopleSee(t *testing.T) {
 	t.Logf("%s", out)
 }
 
-// TestNothingCanBeChanged does so in both kinds of the folder, wherever it runs.
+// TestNothingCanBeChanged is about a folder that nobody opened for changes, also beside one that is open.
 func TestNothingCanBeChanged(t *testing.T) {
-	was := windows
-	defer func() { windows = was }()
-	for kind, want := range map[bool]syscall.Errno{false: syscall.EROFS, true: syscall.EACCES} {
-		windows = kind
-		t.Run(want.Error(), func(t *testing.T) { nothingCanBeChanged(t, want) })
+	folder, _, fake, all := setup(t)
+	const want = syscall.EACCES
+	for _, l := range all {
+		if l.Name == "Finance/Documents" {
+			if err := l.Drive.Allow([]string{"Quarter 3"}, t.TempDir(), t.Logf); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-}
-
-func nothingCanBeChanged(t *testing.T, want syscall.Errno) {
-	folder, _, fake, _ := setup(t)
 	at := folder + "/Finance/Documents/"
 	open := func(how int) error {
 		f, err := os.OpenFile(at+"Notes.txt", how, 0)
@@ -177,6 +183,11 @@ func nothingCanBeChanged(t *testing.T, want syscall.Errno) {
 		"touch":    os.Chtimes(at+"Notes.txt", time.Now(), time.Now()),
 		"mode":     os.Chmod(at+"Notes.txt", 0o600),
 		"site":     os.Mkdir(folder+"/new", 0o700),
+		"open one": os.Rename(at+"Quarter 3", at+"b"),
+		"above it": os.Chmod(at, 0o700),
+		"into it":  os.Rename(at+"Notes.txt", at+"Quarter 3/b.txt"),
+		"beside":   os.WriteFile(at+"Quarter 3b", nil, 0o600),
+		"other":    os.WriteFile(folder+"/Finance/Reports/b.txt", nil, 0o600),
 	} {
 		if !errors.Is(err, want) {
 			t.Errorf("%s: %v", what, err)
@@ -186,8 +197,17 @@ func nothingCanBeChanged(t *testing.T, want syscall.Errno) {
 	if err := errors.Join(open(os.O_RDONLY), syscall.Access(at+"Notes.txt", 4), syscall.Access(at, 5)); err != nil {
 		t.Error(err)
 	}
+	// Copies of whole folders bring a mode and a time for the one that is open too. Nobody has a use for them, and nothing goes out.
+	if err := errors.Join(os.Chmod(at+"Quarter 3", 0o700), os.Chtimes(at+"Quarter 3", time.Now(), time.Now())); err != nil {
+		t.Error(err)
+	}
 	if err := syscall.Access(at+"Notes.txt", 1); !errors.Is(err, syscall.EACCES) {
 		t.Errorf("a program: %v", err)
+	}
+	for _, l := range all {
+		if n := l.Drive.Settle(t.Context()); n != 0 {
+			t.Errorf("%d changes wait for %s", n, l.Name)
+		}
 	}
 	if n := fake.Counts()["write"]; n != 0 {
 		t.Errorf("%d requests that change something", n)
@@ -391,7 +411,7 @@ func TestAfterACrash(t *testing.T) {
 	if _, err := os.ReadDir(folder); err == nil {
 		t.Fatal("the crash left nothing behind, so this shows nothing")
 	}
-	again, err := New(folder, false, func(string, string, error) {})
+	again, err := New(folder, Who{}, func(string, string, error) {})
 	if err != nil {
 		t.Fatalf("after a crash: %v", err)
 	}
@@ -519,7 +539,7 @@ func TestASiteWhileItsLibraryGoes(t *testing.T) {
 
 func TestTheDriveOfSomebodyElseStays(t *testing.T) {
 	folder, _, _, _ := setup(t)
-	if _, err := New(folder, false, nil); !errors.Is(err, ErrTaken) {
+	if _, err := New(folder, Who{}, nil); !errors.Is(err, ErrTaken) {
 		t.Errorf("a second drive on the folder: %v", err)
 	}
 	if _, err := os.ReadDir(folder + "/Finance"); err != nil {
