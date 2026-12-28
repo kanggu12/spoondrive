@@ -77,7 +77,7 @@ func (s *Server) Has(p string) ([]byte, bool) {
 	if f == nil {
 		return nil, false
 	}
-	return f.bytes(p, 0, f.Size), true
+	return f.bytes(0, f.Size), true
 }
 
 // Names returns the paths of all files and folders below a path.
@@ -144,6 +144,23 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, p string, f Faul
 		panic(http.ErrAbortHandler)
 	}
 	s.mu.Lock()
+	if !strings.HasSuffix(p, "/_api/contextinfo") {
+		switch {
+		case s.faults.Unheard > 0:
+			s.faults.Unheard--
+			s.mu.Unlock()
+			panic(http.ErrAbortHandler)
+		case s.faults.Late > 0:
+			s.faults.Late--
+			s.mu.Unlock()
+			time.AfterFunc(f.LateBy, func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				s.apply(nobody{}, r, p, data, f)
+			})
+			panic(http.ErrAbortHandler)
+		}
+	}
 	lost := s.faults.Lost > 0
 	if lost {
 		s.faults.Lost--
@@ -184,6 +201,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request, p string, data []
 		s.touched = append(s.touched, p)
 		return http.StatusCreated, nil
 	}
+	s.odd(r)
 	return http.StatusInternalServerError, nil
 }
 
@@ -194,6 +212,7 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request, p string, data []by
 	switch {
 	case is == "" && not != "*":
 		// The real one overwrites whatever is there. Nothing here may ask for that.
+		s.odd(r)
 		return http.StatusTeapot, nil
 	case s.library(p) == "" || !s.isFolder(path.Dir(p)) || s.isFolder(p):
 		return http.StatusPreconditionFailed, nil
@@ -202,7 +221,7 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request, p string, data []by
 	case at != "" && s.locked[at]:
 		return http.StatusLocked, nil
 	case is != "":
-		old, now := strings.LastIndexByte(is, ','), s.files[at].etag(at)
+		old, now := strings.LastIndexByte(is, ','), s.files[at].etag()
 		if old < 0 || !strings.HasPrefix(now, is[:old]) {
 			// Of another file.
 			return http.StatusInternalServerError, nil
@@ -219,7 +238,7 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request, p string, data []by
 	}
 	made := s.files[at] == nil
 	s.store(at, data)
-	w.Header().Set("ETag", s.files[at].etag(at))
+	w.Header().Set("ETag", s.files[at].etag())
 	if made {
 		return http.StatusCreated, nil
 	}
@@ -269,30 +288,29 @@ func propertied(p string, data []byte) []byte {
 
 // step answers the REST interface about a piece of a file.
 func (s *Server) step(r *http.Request, q string, data []byte, f Faults) (int, any) {
-	refuse := func(code, why string) any {
-		return map[string]any{"odata.error": map[string]any{"code": code, "message": map[string]any{"lang": "en-US", "value": why}}}
-	}
 	token := fmt.Sprintf("0xFA%d,28 Dec 2026 07:00:00 -0000", s.token)
 	if q == "contextinfo" {
 		s.counts["token"]++
 		return http.StatusOK, map[string]any{"FormDigestTimeoutSeconds": 1800, "FormDigestValue": token}
 	}
+	good := r.Header.Get("X-RequestDigest") == token
 	// The path of the file can stand behind the question mark.
-	is := aStep.FindStringSubmatch(strings.Replace(q, "(decodedurl=@f)", "(decodedurl="+r.URL.Query().Get("@f")+")", 1))
-	if is == nil {
-		return http.StatusInternalServerError, nil
-	}
-	if r.Header.Get("X-RequestDigest") != token {
-		return http.StatusForbidden, refuse("-2130575251, Microsoft.SharePoint.SPException", "The security validation for this page is invalid.")
+	q = strings.Replace(q, "(decodedurl=@f)", "(decodedurl="+r.URL.Query().Get("@f")+")", 1)
+	is := aStep.FindStringSubmatch(q)
+	switch {
+	case is == nil:
+		return s.call(r, q, data, f, good)
+	case !good:
+		return noToken()
 	}
 	s.counts["piece"]++
 	p, id := strings.ReplaceAll(is[1], "''", "'"), is[3]
 	off, _ := strconv.ParseInt(is[4], 10, 64)
 	if s.files[p] == nil {
-		return http.StatusNotFound, refuse("-2130575338, Microsoft.SharePoint.SPException", "File Not Found.")
+		return http.StatusNotFound, refusal("-2130575338, Microsoft.SharePoint.SPException", "File Not Found.")
 	}
 	if s.locked[p] {
-		return http.StatusLocked, refuse("-2147018894, Microsoft.SharePoint.SPFileLockException", "The file is locked for shared use.")
+		return http.StatusLocked, refusal("-2147018894, Microsoft.SharePoint.SPFileLockException", "The file is locked for shared use.")
 	}
 	if f.Full {
 		return http.StatusInsufficientStorage, nil
@@ -303,10 +321,10 @@ func (s *Server) step(r *http.Request, q string, data []byte, f Faults) (int, an
 		return http.StatusOK, map[string]any{"value": strconv.Itoa(len(data))}
 	}
 	if one == nil || one.path != p {
-		return http.StatusInternalServerError, refuse("-1, Microsoft.SharePoint.SoapServer.SPBITSSessionNotFoundException", "The upload session was not found.")
+		return http.StatusInternalServerError, refusal("-1, Microsoft.SharePoint.SoapServer.SPBITSSessionNotFoundException", "The upload session was not found.")
 	}
 	if off > int64(len(one.data)) {
-		return http.StatusInternalServerError, refuse("-1, System.ArgumentException", "The offset does not match.")
+		return http.StatusInternalServerError, refusal("-1, System.ArgumentException", "The offset does not match.")
 	}
 	// The same piece once more changes nothing.
 	one.data = append(one.data[:off:off], data...)
@@ -315,5 +333,5 @@ func (s *Server) step(r *http.Request, q string, data []byte, f Faults) (int, an
 	}
 	delete(s.uploads, id)
 	s.store(p, one.data)
-	return http.StatusOK, map[string]any{"ETag": s.files[p].etag(p)}
+	return http.StatusOK, map[string]any{"ETag": s.files[p].etag()}
 }

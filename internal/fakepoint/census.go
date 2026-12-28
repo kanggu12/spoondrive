@@ -69,6 +69,8 @@ func (s *Server) census(w http.ResponseWriter, r *http.Request, what string, ans
 		return
 	}
 	s.counts["items"]++
+	// Somebody who does not see them finds a list that is shorter than its count.
+	all = slices.DeleteFunc(all, func(o one) bool { return s.unseen(o.path) })
 	wanted := strings.Split(q.Get("$select"), ",")
 	for _, f := range wanted {
 		if !slices.Contains(fields, f) {
@@ -138,7 +140,7 @@ func (s *Server) census(w http.ResponseWriter, r *http.Request, what string, ans
 			case f == "Last_x0020_Modified":
 				row[f] = o.file.Modified.UTC().Format("2006-01-02T15:04:05Z")
 			case f == "File/ETag":
-				row["File"] = map[string]any{"ETag": o.file.etag(o.path)}
+				row["File"] = map[string]any{"ETag": o.file.etag()}
 			}
 		}
 		value = append(value, row)

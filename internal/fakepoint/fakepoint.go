@@ -28,6 +28,9 @@ type File struct {
 	Modified time.Time
 	version  int
 	id       int
+	// seed is what made-up content grows from, and older what was in the versions before this one.
+	seed  string
+	older [][]byte
 }
 
 // Faults are what goes wrong. The zero value is a server in good health.
@@ -51,6 +54,14 @@ type Faults struct {
 	WholeFile bool
 	// Lost breaks this many connections after a change was made, before anybody hears of it.
 	Lost int
+	// Unheard breaks this many before anything is done. Late breaks this many, and does what was asked LateBy later. Neither
+	// counts the questions for a token.
+	Unheard, Late int
+	LateBy        time.Duration
+	// Both is how long a folder that moves is in both places.
+	Both time.Duration
+	// Blind takes a folder for empty when this person sees nothing in it.
+	Blind bool
 	// Full says that there is no room for anything new.
 	Full bool
 	// PageForAll sends the sign-in page with a 200 to requests that are not signed in.
@@ -82,9 +93,15 @@ type Server struct {
 	// made are the folders that were made as such, locked the files that somebody has open, and uploads what has not come
 	// whole. token is the number of the one that the REST interface takes, and touched is what was changed over the network.
 	made, locked map[string]bool
-	uploads      map[string]*upload
-	token        int
-	touched      []string
+	// hidden is what this person does not see, bin what is in the recycle bin, and thrown how much ever went there. strange are the
+	// requests that nothing here may send.
+	hidden  map[string]bool
+	bin     []*binned
+	thrown  int
+	strange []string
+	uploads map[string]*upload
+	token   int
+	touched []string
 	// name and email are those of the person.
 	name, email string
 	// busy and most count the requests that run at the same time.
@@ -102,7 +119,7 @@ func New() *Server {
 	return &Server{files: map[string]*File{}, sites: map[string]string{}, libs: map[string]string{},
 		closed: map[string]bool{}, valid: map[string]bool{}, counts: map[string]int{}, name: Person, email: Email,
 		ids: map[string]int{}, changed: map[string]time.Time{}, deleted: map[string]time.Time{},
-		made: map[string]bool{}, locked: map[string]bool{}, uploads: map[string]*upload{}}
+		made: map[string]bool{}, locked: map[string]bool{}, hidden: map[string]bool{}, uploads: map[string]*upload{}}
 }
 
 // Sample puts something on the server to look at.
@@ -158,7 +175,7 @@ func (s *Server) place(p string, f File) {
 		f.Size = int64(len(f.Data))
 	}
 	if old := s.files[p]; old != nil {
-		f.version, f.id = old.version, old.id
+		f.version, f.id, f.older = old.version, old.id, append(slices.Clip(old.older), old.Data)
 	} else {
 		// The folders above it get theirs first, as somebody made them before.
 		if root := s.library(p); root != "" {
@@ -173,6 +190,7 @@ func (s *Server) place(p string, f File) {
 		f.id = s.last
 	}
 	f.version++
+	f.seed = fmt.Sprintf("%s %d", p, f.version)
 	s.files[p] = &f
 	s.changed[s.library(p)] = time.Now()
 }
@@ -266,18 +284,18 @@ func (s *Server) Counts() map[string]int {
 func (s *Server) Bytes(p string, off, n int64) []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.files[p].bytes(p, off, n)
+	return s.files[p].bytes(off, n)
 }
 
-// bytes returns a part of a file. Made-up content differs with the place, the file and its
+// bytes returns a part of a file. Made-up content differs with the place where the file came first and its
 // version, so that a part from the wrong one never goes unnoticed.
-func (f *File) bytes(p string, off, n int64) []byte {
+func (f *File) bytes(off, n int64) []byte {
 	n = max(0, min(n, f.Size-off))
 	if f.Data != nil {
 		return f.Data[off : off+n]
 	}
 	out := make([]byte, 0, n+64)
-	seed := sha256.Sum256(fmt.Appendf(nil, "%s %d", p, f.version))
+	seed := sha256.Sum256([]byte(f.seed))
 	const page = 4096
 	for at := off / page; int64(len(out)) < n+off%page; at++ {
 		var s [32]byte
@@ -292,10 +310,9 @@ func (f *File) bytes(p string, off, n int64) []byte {
 	return out[off%page:][:n]
 }
 
-func (f *File) etag(p string) string {
-	// Another file under the same name is another one.
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s %d", p, f.id))
-	return fmt.Sprintf(`"{%X},%d"`, sum[:16], f.version)
+// etag names the file and its version. Another file under the same name is another one, and a file that moves stays the same.
+func (f *File) etag() string {
+	return fmt.Sprintf(`"{%s},%d"`, strings.ToUpper(guid("file", f.id)), f.version)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -440,6 +457,11 @@ func (s *Server) follow(w http.ResponseWriter, r *http.Request, p string) {
 func (s *Server) isClosed(p string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.shut(p)
+}
+
+// shut is isClosed with the lock held.
+func (s *Server) shut(p string) bool {
 	for c, closed := range s.closed {
 		if closed && (p == c || strings.HasPrefix(p, c+"/")) {
 			return true
@@ -463,6 +485,10 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, p string) {
 	defer s.mu.Unlock()
 	if what, is := strings.CutPrefix(q, "web/GetList(@l)"); is {
 		s.census(w, r, what, answer)
+		return
+	}
+	if is := aThing.FindStringSubmatch(q); is != nil {
+		s.about(w, is, answer)
 		return
 	}
 	switch q {
@@ -545,19 +571,22 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, p string) {
 		if !below {
 			continue
 		}
-		if name, _, deeper := strings.Cut(rest, "/"); deeper {
+		name, _, deeper := strings.Cut(rest, "/")
+		switch {
+		case s.unseen(p + "/" + name):
+		case deeper:
 			folders[p+"/"+name] = true
-		} else {
+		default:
 			files = append(files, f)
 		}
 	}
 	for f := range s.made {
-		if path.Dir(f) == p {
+		if path.Dir(f) == p && !s.unseen(f) {
 			folders[f] = true
 		}
 	}
 	file := s.files[p]
-	if file == nil && !s.isFolder(p) {
+	if file == nil && !s.isFolder(p) || s.unseen(p) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -574,7 +603,7 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, p string) {
 			}
 		} else {
 			fmt.Fprintf(w, `<D:resourcetype/><D:getcontentlength>%d</D:getcontentlength><D:getlastmodified>%s</D:getlastmodified><D:getetag>%s</D:getetag>`,
-				f.Size, f.Modified.UTC().Format(http.TimeFormat), strings.ReplaceAll(f.etag(at), `"`, "&quot;"))
+				f.Size, f.Modified.UTC().Format(http.TimeFormat), strings.ReplaceAll(f.etag(), `"`, "&quot;"))
 		}
 		fmt.Fprint(w, `</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`)
 	}
@@ -598,6 +627,9 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, p string) {
 func (s *Server) read(w http.ResponseWriter, r *http.Request, p string, f Faults) {
 	s.mu.Lock()
 	file := s.files[p]
+	if s.unseen(p) {
+		file = nil
+	}
 	drop := s.faults.Drop > 0
 	if drop {
 		s.faults.Drop--
@@ -607,7 +639,7 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request, p string, f Faults
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	w.Header().Set("ETag", file.etag(p))
+	w.Header().Set("ETag", file.etag())
 	from, to := int64(0), file.Size-1
 	if spec, part := strings.CutPrefix(r.Header.Get("Range"), "bytes="); part && !f.WholeFile {
 		a, b, _ := strings.Cut(spec, "-")
@@ -632,7 +664,7 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request, p string, f Faults
 			panic(http.ErrAbortHandler)
 		}
 		time.Sleep(f.Crawl)
-		if _, err := w.Write(file.bytes(p, off, min(step, to-off+1))); err != nil {
+		if _, err := w.Write(file.bytes(off, min(step, to-off+1))); err != nil {
 			return
 		}
 	}
