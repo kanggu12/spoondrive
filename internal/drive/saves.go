@@ -212,6 +212,10 @@ func (o *outbox) place(p string, programs ...int) *target {
 	if was, there := o.thrown[p]; there && time.Since(was.at) < aside && slices.Contains(programs, was.program) {
 		t.back = &was.recall
 	}
+	for _, v := range o.views[p] {
+		// What has arrived of the last one after all is from here too, and nobody else's.
+		t.tried = append(t.tried, v.tried...)
+	}
 	return t
 }
 

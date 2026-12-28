@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -1119,9 +1120,12 @@ func (d *Drive) rename(ctx context.Context, from, to string, replace bool) error
 				f.gone.Store(true)
 			}
 		}
+		all, before := maps.Clone(one.programs), one.to
 		one.by(program, true)
 		kept = o.keeps(there.draft)
-		err = o.replace(one, to, there, exists && kept == nil)
+		if err = o.replace(one, to, there, exists && kept == nil); err == nil {
+			o.leaves(from, all, before)
+		}
 	case away && spare && one != nil && !one.rested():
 		// What was saved last goes into the history first.
 		o.mu.Unlock()

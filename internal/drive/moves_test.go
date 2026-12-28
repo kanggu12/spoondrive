@@ -555,3 +555,205 @@ func TestNamesOfBackups(t *testing.T) {
 		})
 	}
 }
+
+// TestAnOldNameWithAnotherFile has a program with a file on its screen while its folder gets another name here, and another folder with
+// a file of the same name takes its place. The program knows only the name.
+func TestAnOldNameWithAnotherFile(t *testing.T) {
+	for how := range ways {
+		t.Run(fmt.Sprint(how), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := newCabinet()
+				for _, p := range []string{"open/Now", "open/Next"} {
+					c.folders[p] = true
+				}
+				c.save("open/Now/Plan.txt", "of May")
+				c.save("open/Next/Plan.txt", "of June")
+				d, _ := bench(t, c, t.TempDir())
+				const editor, other = 7, 8
+				if got := readBy(t, d, "open/Now/Plan.txt", editor); got != "of May" {
+					t.Fatalf("%q", got)
+				}
+				d.move(t, "open/Now", "open/May")
+				d.move(t, "open/Next", "open/Now")
+				if err := saves(t, d, "open/Now/Plan.txt", "of May, and more", how, editor); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Hour)
+				if c.has("open/Now/Plan.txt") != "of June" || !c.some(func(data string) bool { return data == "of May, and more" }) || c.has("open/May/Plan.txt") != "of May" {
+					t.Errorf("June has %q, and there is %q", c.has("open/Now/Plan.txt"), c.names())
+				}
+				// One that has read nothing means what is there.
+				if err := saves(t, d, "open/Now/Plan.txt", "of July", how, other); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Hour)
+				expect(t, "copied over it", c.has("open/Now/Plan.txt"), "of July")
+				finish(t, d)
+			})
+		})
+	}
+}
+
+// TestAnOldNameWithANewFile is the same without another file there. What the program saves is a new one, and nobody else is in its way.
+func TestAnOldNameWithANewFile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newCabinet()
+		d, _ := bench(t, c, t.TempDir())
+		readBy(t, d, "open/Plan.txt", 7)
+		d.move(t, "open/Plan.txt", "open/Old plan.txt")
+		for _, one := range []struct {
+			who  int
+			text string
+		}{{8, "of another one"}, {7, "of the first"}, {7, "of the first, again"}} {
+			if err := saves(t, d, "open/Plan.txt", one.text, 0, one.who); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(time.Hour)
+		expect(t, "the server", c.names(), []string{"Old plan.txt", "Plan.txt"})
+		expect(t, "what is there", c.has("open/Plan.txt"), "of the first, again")
+		// It goes back to where it was, and the program goes on from there.
+		d.delete(t, "open/Plan.txt")
+		time.Sleep(time.Hour)
+		d.move(t, "open/Old plan.txt", "open/Plan.txt")
+		readBy(t, d, "open/Plan.txt", 7)
+		if err := saves(t, d, "open/Plan.txt", "the next one", 0, 7); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Hour)
+		expect(t, "the server", c.names(), []string{"Plan.txt"})
+		expect(t, "what is there", c.has("open/Plan.txt"), "the next one")
+		finish(t, d)
+	})
+}
+
+// TestANewFileThatArrivedAfterAll loses the answer to a new file, and that is deleted or gets another name before anybody knows that
+// the server has it. A colleague goes on with it there. The program that wrote it has not seen that.
+func TestANewFileThatArrivedAfterAll(t *testing.T) {
+	const p, editor, other = "open/New.txt", 7, 8
+	for name, goes := range map[string]func(t *testing.T, d *Drive) error{
+		"deleted": func(t *testing.T, d *Drive) error { return d.Remove(By(t.Context(), other), p, nil) },
+		"moved":   func(t *testing.T, d *Drive) error { return d.Rename(By(t.Context(), other), p, "open/Old.txt", false) },
+	} {
+		for how := range ways {
+			t.Run(fmt.Sprint(name, " ", how), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c := newCabinet()
+					d, _ := bench(t, c, t.TempDir())
+					arrived := false
+					c.with(func() {
+						c.lose = func(what, _ string) bool { arrived = arrived || what == "put"; return true }
+						c.fail = func(string, string) error {
+							if arrived {
+								return ErrOffline
+							}
+							return nil
+						}
+					})
+					if err := saves(t, d, p, "first", 0, editor); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(10 * time.Second)
+					expect(t, "what arrived", c.has(p), "first")
+					if err := goes(t, d); err != nil {
+						t.Fatal(err)
+					}
+					c.with(func() { c.fail, c.lose = nil, nil })
+					c.save(p, "first, and of a colleague")
+					time.Sleep(time.Hour)
+					looks(t, d)
+					if err := saves(t, d, p, "first, second", how, editor); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(time.Hour)
+					if c.has(p) != "first, and of a colleague" || !c.some(func(data string) bool { return data == "first, second" }) {
+						t.Errorf("it has %q, and there is %q", c.has(p), c.names())
+					}
+					finish(t, d)
+				})
+			})
+		}
+	}
+}
+
+// TestANewFileInThePlaceOfOneThatArrived is the same without a colleague. What the server has came from here, and is nobody else's.
+func TestANewFileInThePlaceOfOneThatArrived(t *testing.T) {
+	const p = "open/New.txt"
+	for _, who := range []int{7, 8, 0} {
+		t.Run(fmt.Sprint(who), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := newCabinet()
+				d, _ := bench(t, c, t.TempDir())
+				arrived := false
+				c.with(func() {
+					c.lose = func(what, _ string) bool { arrived = arrived || what == "put"; return true }
+					c.fail = func(string, string) error {
+						if arrived {
+							return ErrOffline
+						}
+						return nil
+					}
+				})
+				if err := saves(t, d, p, "first", 0, 7); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(10 * time.Second)
+				d.delete(t, p)
+				if err := saves(t, d, p, "second", 0, who); err != nil {
+					t.Fatal(err)
+				}
+				c.with(func() { c.fail, c.lose = nil, nil })
+				d.Retry()
+				time.Sleep(time.Hour)
+				expect(t, "names", c.names(), []string{"New.txt", "Plan.txt"})
+				expect(t, "the server", c.has(p), "second")
+				finish(t, d)
+			})
+		})
+	}
+}
+
+// TestTheNextFileThere has another program here make the next file in the place of one that may have arrived. That is there for
+// everybody then, also for who does not say which program it is.
+func TestTheNextFileThere(t *testing.T) {
+	const p = "open/New.txt"
+	synctest.Test(t, func(t *testing.T) {
+		c := newCabinet()
+		d, _ := bench(t, c, t.TempDir())
+		c.with(func() {
+			c.fail = func(what, _ string) error {
+				if what == "put" {
+					return ErrOffline
+				}
+				return nil
+			}
+		})
+		if err := saves(t, d, p, "first", 0, 7); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Second)
+		d.delete(t, p)
+		c.with(func() { c.fail = nil })
+		for _, one := range []struct {
+			who  int
+			text string
+		}{{8, "of another one"}, {7, "second"}} {
+			if err := saves(t, d, p, one.text, 0, one.who); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Hour)
+			expect(t, "names", c.names(), []string{"New.txt", "Plan.txt"})
+			expect(t, "the server", c.has(p), one.text)
+		}
+		c.save(p, "of a colleague")
+		looks(t, d)
+		if err := saves(t, d, p, "third", 0, 0); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Hour)
+		if c.has(p) != "of a colleague" || !c.some(func(data string) bool { return data == "third" }) {
+			t.Errorf("it has %q, and there is %q", c.has(p), c.names())
+		}
+		finish(t, d)
+	})
+}

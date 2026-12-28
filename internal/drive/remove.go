@@ -378,6 +378,7 @@ func (o *outbox) remove(ctx context.Context, until time.Time, p string, shown *E
 			return have, o.removeBackup(ctx, until, at, a, really)
 		}
 		if really && !o.goesHome(one) {
+			o.leaves(p, one.programs, one.to)
 			o.drop(one)
 		}
 		o.mu.Unlock()

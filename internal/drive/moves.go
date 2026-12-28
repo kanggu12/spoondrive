@@ -433,7 +433,7 @@ func (o *outbox) relocate(v *voyage, now Entry, sure bool) (drafts []*draft) {
 			}
 		}
 	}
-	rekey(o.views, v.From, at)
+	o.takeAlong(v.From, at)
 	rekey(o.aways, v.From, at)
 	rekey(o.fromUs, v.From, at)
 	for _, all := range o.views {

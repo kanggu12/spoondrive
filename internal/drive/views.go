@@ -35,6 +35,11 @@ type view struct {
 	// saves after that is the next version of the copy.
 	beside string
 	copy   *target
+	// past is whether the file went elsewhere from here, and this is what programs that know only its old name have there. It counts for
+	// nobody else, and only when another file is there.
+	past bool
+	// tried are the sums of what went out from there without an answer, for one that was new.
+	tried []string
 	// same is the one that this turned out to be, under another tag. Files that are open at this one count there.
 	same *view
 }
@@ -266,7 +271,7 @@ func (o *outbox) overlooked(f *File) {
 
 // tidy forgets the versions of a file that nothing goes by any more. mu is held.
 func (o *outbox) tidy(p string) {
-	last := lastSeen(o.views[p])
+	last := lastSeen(present(o.views[p]))
 	all := slices.DeleteFunc(o.views[p], func(v *view) bool {
 		return v.users == 0 && (v != last && len(v.by) == 0 || time.Since(v.left) > knownFor)
 	})
@@ -331,6 +336,66 @@ func (o *outbox) tidyAll() {
 	}
 }
 
+// present are the versions without those of files that went elsewhere from here.
+func present(all []*view) []*view {
+	if !slices.ContainsFunc(all, func(v *view) bool { return v.past }) {
+		return all
+	}
+	return slices.DeleteFunc(slices.Clone(all), func(v *view) bool { return v.past })
+}
+
+// takeAlong takes what programs have read along with a file or a folder. A program that knows only the old name may save under that, and
+// if another file is there by then, it has not read that one. mu is held.
+func (o *outbox) takeAlong(from string, at func(string) string) {
+	was := map[string][]*view{}
+	for p, all := range o.views {
+		if below(from, p) {
+			was[p] = all
+			delete(o.views, p)
+		}
+	}
+	for p, all := range was {
+		var stay []*view
+		for _, v := range all {
+			switch {
+			case v.past:
+				stay = append(stay, v)
+				continue
+			case v.read && len(v.by) > 0:
+				old := &view{Entry: v.Entry, of: v.of, at: v.at, left: time.Now(), by: map[int]int{}, read: true, past: true}
+				for program := range v.by {
+					old.by[program] = 0
+				}
+				stay = append(stay, old)
+			}
+			// What there was under the new name stays past, unless it is this one, which is back.
+			to := at(p)
+			o.views[to] = append(slices.DeleteFunc(o.views[to], func(one *view) bool { return one.past && one.is(v.Entry) }), v)
+		}
+		if len(stay) > 0 {
+			o.views[p] = append(o.views[p], stay...)
+		}
+	}
+}
+
+// leaves notes what programs have saved as a new file, when that goes away from there before anybody knows whether the server has it. If it
+// does, somebody else can go on with it, and those programs have not seen that. mu is held.
+func (o *outbox) leaves(p string, programs map[int]bool, to *target) {
+	if to == nil || to.now() != "" || len(programs) == 0 {
+		return
+	}
+	tried := to.unanswered()
+	if len(tried) == 0 {
+		return
+	}
+	v := &view{Entry: Entry{ETag: outdated}, of: tried[len(tried)-1], at: time.Now(), left: time.Now(), read: true, past: true, tried: tried}
+	o.views[p] = append(slices.DeleteFunc(o.views[p], func(one *view) bool { return one.past && one.ETag == outdated }), v)
+	for program := range programs {
+		o.goes(p, program, v)
+	}
+	o.tidy(p)
+}
+
 // lastSeen is the version that somebody opened last, or nil.
 func lastSeen(all []*view) (last *view) {
 	for _, v := range all {
@@ -375,9 +440,10 @@ func (o *outbox) seen(p string, programs []int) (first *view) {
 	if v := o.own(p, programs); v != nil {
 		return v
 	}
-	all := slices.DeleteFunc(slices.Clone(o.views[p]), func(v *view) bool { return !v.read })
+	here := present(o.views[p])
+	all := slices.DeleteFunc(slices.Clone(here), func(v *view) bool { return !v.read })
 	if len(all) == 0 {
-		all = o.views[p]
+		all = here
 	}
 	for _, v := range all {
 		if v.users > 0 && (first == nil || v.at.Before(first.at)) {
@@ -396,6 +462,8 @@ func (o *outbox) sent(d *draft, p, base, tag, of string) {
 	v := o.began(d, p, tag, of)
 	v.of, v.at, v.left = of, time.Now(), time.Now()
 	v.beside, v.copy = "", nil
+	// It is what is there, also when it follows one that was gone.
+	v.past, v.tried = false, nil
 	if t := d.to; t != nil && t.made != nil {
 		t.mixed = t.mixed || !subset(d.writers(), t.made)
 	}
@@ -483,7 +551,7 @@ func (o *outbox) another(p string, to *target, read map[int]bool, programs []int
 	if to == nil || slices.ContainsFunc(programs, func(program int) bool { _, has := read[program]; return has }) {
 		return nil
 	}
-	if v := o.own(p, programs); v != nil && !to.began(v) {
+	if v := o.own(p, programs); v != nil && !to.began(v) && !(v.past && to.now() == "") {
 		return v
 	}
 	return nil
