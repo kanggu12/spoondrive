@@ -341,6 +341,10 @@ func TestWhoTookDeletingAway(t *testing.T) {
 	c.CloseAll()
 	c.Allow(finance, "Plans")
 	step("a sign-out, and the folder of the drive again", true)
+	c.SaveOnly, c.Braked = false, time.Now()
+	c.AllowDeleting(design, "Icons")
+	step("a person turns it on after the brake, and the drive was started without a folder", false)
+	c.SaveOnly = true
 	c.AllowDeleting(design, "Icons")
 	step("a person turns it on, and nobody knows yet with which folder the drive was started", true)
 	c.Own = &Place{Library: finance.ID(), Path: "Plans/2027"}

@@ -135,7 +135,7 @@ func (c *Config) AllowDeleting(l Library, folder string) {
 	switch own := c.Own; {
 	case own != nil && own.Library == l.ID() && (own.Path == folder || drive.Inside([]string{folder}, own.Path)):
 		c.SaveOnly = false
-	case braked:
+	case own != nil && braked:
 		// It is off in the folder that the drive was started with, and this says nothing about that one.
 		c.SaveOnly = true
 	}
