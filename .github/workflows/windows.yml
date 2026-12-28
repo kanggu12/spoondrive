@@ -46,6 +46,8 @@ jobs:
         if: always()
         shell: bash
         run: |
+          # The first PowerShell and the first question to WMI take up to half a minute on a new machine, and more on ARM.
+          powershell.exe -NoProfile -Command 'Get-CimInstance Win32_Process | Out-Null'
           export SPOONDRIVE_TEST_BROWSER='C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
           go test -count=1 -v -run TestWindow ./internal/signin
       - name: the letter
