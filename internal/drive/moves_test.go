@@ -123,6 +123,29 @@ func TestMoves(t *testing.T) {
 			expect(p.T, "how many files there are", len(all), 3)
 			p.c.remove("open/" + all[0])
 		}, []string{"May.txt", "in/"}, 0},
+		{"a colleague saves it in the same moment, and it stays in its folder", func(p *played) {
+			// The tag goes up by one, as with a move, and the size is the same. Only the label of the version says it.
+			p.c.save("open/Plan.txt", "an old plan.")
+			looks(p.T, p.d)
+			f, _ := p.opens(saver, "open/Plan.txt")
+			time.Sleep(5 * time.Second)
+			p.c.with(func() {
+				p.c.arrives = func(what, at string) {
+					if what == "move" {
+						p.c.save(at, "of a coll...")
+					}
+				}
+			})
+			p.renames(saver, "open/Plan.txt", "open/May.txt")
+			p.c.with(func() { p.c.arrives = nil })
+			p.overwrites(f, "from here")
+			shut(p.T, f)
+			time.Sleep(time.Minute)
+			expect(p.T, "of the colleague", p.c.has("open/May.txt"), "of a coll...")
+			all := p.c.names()
+			expect(p.T, "how many files there are", len(all), 3)
+			p.c.remove("open/" + all[0])
+		}, []string{"May.txt", "in/"}, 0},
 		{"only the letters are other ones", func(p *played) {
 			p.renames(saver, "open/Plan.txt", "open/PLAN.txt")
 			expect(p.T, "the folder", p.d.names(p.T, "open"), []string{"PLAN.txt", "in/"})
@@ -375,6 +398,95 @@ func TestMovesWithoutAnAnswer(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// TestAnotherOneHasTheNewName loses a request to move something, and a colleague makes a file or a folder with the new name before
+// anybody could look. That is not the one that was to be moved.
+func TestAnotherOneHasTheNewName(t *testing.T) {
+	for _, folder := range []bool{false, true} {
+		t.Run(fmt.Sprint(folder), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				dir := t.TempDir()
+				p := &played{T: t, c: newCabinet()}
+				p.c.folders["open/in"] = true
+				p.c.save("open/in/a.txt", "a")
+				p.start(dir)
+				from, to := "open/in/a.txt", "open/in/b.txt"
+				if folder {
+					from, to = "open/in", "open/out"
+				}
+				p.c.with(func() {
+					p.c.fail = func(what, _ string) error {
+						if !strings.HasPrefix(what, "move") {
+							return nil
+						}
+						if folder {
+							p.c.folders[to] = true
+						} else {
+							p.c.store(to, []byte("of a colleague"))
+						}
+						return ErrUnsure
+					}
+				})
+				cannot(t, "without an answer", p.d.Rename(p.by(another), from, to, true), ErrBusy)
+				time.Sleep(20 * time.Minute)
+				want := []string{"Plan.txt", "in/", "in/a.txt", "in/b.txt"}
+				if folder {
+					want = []string{"Plan.txt", "in/", "in/a.txt", "out/"}
+				}
+				expect(t, "the server", p.c.names(), want)
+				expect(t, "the file", p.d.has(t, "open/in/a.txt"), "a")
+				looks(t, p.d)
+				if !folder {
+					expect(t, "of the colleague", p.d.has(t, to), "of a colleague")
+				}
+				p.d.over(t, "open/in/a.txt", "saved after that")
+				time.Sleep(time.Minute)
+				expect(t, "where it is saved", p.c.has("open/in/a.txt"), "saved after that")
+				expect(t, "notes on the disk", notes(dir), 0)
+				finish(t, p.d)
+			})
+		})
+	}
+}
+
+// TestAProgramBeginsToWrite asks for a file to be deleted and moved while another program has just begun to change it, and what is in it
+// is still on its way here.
+func TestAProgramBeginsToWrite(t *testing.T) {
+	for _, one := range []struct {
+		name string
+		do   func(p *played) error
+	}{
+		{"deleted", func(p *played) error { return p.d.Remove(p.by(another), "open/Plan.txt", nil) }},
+		{"moved", func(p *played) error { return p.d.Rename(p.by(another), "open/Plan.txt", "open/in/Plan.txt", true) }},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := &played{T: t, c: newCabinet()}
+				p.c.folders["open/in"] = true
+				p.start(t.TempDir())
+				looks(t, p.d)
+				f, err := p.d.Open(p.by(saver), "open/Plan.txt")
+				if err != nil {
+					t.Fatal(err)
+				}
+				f = f.By(saver).Shared()
+				p.c.with(func() { p.c.slow = 5 * time.Second })
+				wrote := make(chan error)
+				go func() { _, err := f.WriteAt(p.Context(), []byte("The"), 0); wrote <- err }()
+				time.Sleep(time.Second)
+				cannot(t, one.name, one.do(p), errWriting)
+				if err := <-wrote; err != nil {
+					t.Error(err)
+				}
+				shut(t, f)
+				time.Sleep(time.Minute)
+				expect(t, "requests", len(p.c.requests()), 0)
+				p.plan("open/Plan.txt", "The old plan", "the old plan")
+				finish(t, p.d)
+			})
+		})
 	}
 }
 

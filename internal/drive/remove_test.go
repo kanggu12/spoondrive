@@ -445,10 +445,12 @@ func TestDeletingWhereItIsNotAllowed(t *testing.T) {
 		d.Brake = &counter{most: 1}
 		d.delete(t, "open/a/b/x")
 		c.save("open/a/b/y", "y")
+		c.with(func() { c.folders["open/a/b/z"] = true })
 		time.Sleep(time.Minute)
 		d.names(t, "open/a/b")
 		time.Sleep(time.Second)
 		cannot(t, "after the brake", d.Remove(t.Context(), "open/a/b/y", nil), ErrBraked)
+		cannot(t, "a folder after the brake", d.Remove(t.Context(), "open/a/b/z", nil), ErrBraked)
 		expect(t, "requests", c.requests(), []string{"recycle open/a/b/x"})
 		finish(t, d)
 	})
@@ -899,5 +901,38 @@ func TestNothingIsDeletedByItself(t *testing.T) {
 			finish(t, d)
 		}
 		expect(t, "requests", len(c.requests()), 0)
+	})
+}
+
+// TestAFolderThatFillsMeanwhile has two programs delete an empty folder. The first one is refused, and until then a third program saves
+// something in it.
+func TestAFolderThatFillsMeanwhile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newCabinet()
+		c.folders["open/in"] = true
+		d, _ := bench(t, c, t.TempDir())
+		d.names(t, "open/in")
+		c.with(func() {
+			c.slow = 5 * time.Second
+			c.fail = func(what, _ string) error {
+				if what == "recycle folder" {
+					return ErrDenied
+				}
+				return nil
+			}
+		})
+		said := make(chan error, 2)
+		for who := range 2 {
+			go func() { said <- d.Remove(By(t.Context(), who+1), "open/in", nil) }()
+			time.Sleep(time.Second)
+		}
+		d.make(t, "open/in/New.txt", "saved here")
+		cannot(t, "the first one", <-said, ErrDenied)
+		c.with(func() { c.fail = nil })
+		cannot(t, "the second one", <-said, ErrNotEmpty)
+		expect(t, "requests", len(c.requests()), 1)
+		time.Sleep(time.Hour)
+		expect(t, "the server", c.names(), []string{"Plan.txt", "in/", "in/New.txt"})
+		finish(t, d)
 	})
 }
