@@ -1107,14 +1107,20 @@ func (d *Drive) rename(ctx context.Context, from, to string, replace bool) error
 		return err
 	}
 	one, program := o.at(from), asks(ctx)
-	if at, a := o.backupOf(one); a != nil && one.asThere() {
+	// makesRoom is whether it only goes out of the way for a new version of itself.
+	makesRoom := scratch(path.Base(to)) && parent(from) == parent(to)
+	if at, a := o.backupOf(one); a != nil && one.asThere() && !makesRoom {
 		// The file still has its own name on the server, and that is where it goes from.
 		o.unhide(at, a, nil)
 		o.drop(one)
 		o.mu.Unlock()
 		return d.rename(ctx, at, to, replace)
 	}
-	if at, a := o.backupOf(o.at(to)); a != nil {
+	named := o.at(to)
+	if makesRoom {
+		named = one
+	}
+	if at, a := o.backupOf(named); a != nil {
 		// A program saves the file under the name that it has got now, and so that was no backup. The server gives it that name first.
 		a.at = time.Time{}
 		o.stir()
@@ -1134,7 +1140,7 @@ func (d *Drive) rename(ctx context.Context, from, to string, replace bool) error
 		older = a.d
 	}
 	spare := !exists && !have.Folder && (have.draft == nil || have.draft.onServer()) && backupName(from, to) && o.mayTake(from) == nil
-	away := !have.Folder && (scratch(path.Base(to)) && parent(from) == parent(to) || spare) && (!exists || there.draft != nil && !there.draft.onServer())
+	away := !have.Folder && (makesRoom || spare) && (!exists || there.draft != nil && !there.draft.onServer())
 	switch {
 	case one != have.draft || o.at(to) != there.draft || d.trail.length() != moves:
 		// Something happened since the look above.
