@@ -207,7 +207,7 @@ func (o *outbox) embark(ctx context.Context, until time.Time, v *voyage, have En
 			return errWriting
 		}
 	}
-	if o.waitIn(v.To) {
+	if o.waitIn(v.To, v.From) {
 		return errUnsent
 	}
 	for p, a := range o.aways {
@@ -245,15 +245,23 @@ func (o *outbox) embark(ctx context.Context, until time.Time, v *voyage, have En
 }
 
 // waitIn says whether something waits here that was saved in a folder which is not there. Somebody else has deleted that, or it goes to
-// the server soon. What the server had already went with the folder, and is not known here any more after this. mu is held.
-func (o *outbox) waitIn(p string) bool {
+// the server soon. What the server had already went with the folder, and is not known here any more after this. What never goes there
+// keeps nobody waiting: it is in the folder that gets this name, which is from now. mu is held.
+func (o *outbox) waitIn(p, from string) bool {
 	var gone []*draft
 	for in, some := range o.in {
 		if !below(p, in) {
 			continue
 		}
 		for _, d := range some {
-			if d.to == nil || !d.rested() {
+			switch {
+			case d.to != nil && !d.rested():
+				return true
+			case d.to != nil:
+			case o.at(from+d.path[len(p):]) == nil:
+				continue
+			case theirs(d.path, d.origin):
+				// Both have something of a person under this name.
 				return true
 			}
 			gone = append(gone, d)
