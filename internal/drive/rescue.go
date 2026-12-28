@@ -96,6 +96,13 @@ func (d *Drive) Rescue(to string) (saved []string, err error) {
 	var out []*draft
 	// written are files that have the name of a backup, and that somebody has written to after they got it.
 	written := map[*draft]bool{}
+	for p, a := range o.aways {
+		if a.verdict != nil && !Inside(o.open, p) && !a.d.rested() {
+			// A program has written to it since another one deleted it, and nobody knew yet whether it stays. It does now. These are first,
+			// since whoever waits for that hears of all that happens to the others.
+			out = append(out, a.d)
+		}
+	}
 	for _, all := range o.in {
 		for _, d := range all {
 			if !Inside(o.open, d.path) {
@@ -103,12 +110,6 @@ func (d *Drive) Rescue(to string) (saved []string, err error) {
 				_, a := o.backupOf(d)
 				written[d] = a != nil && !d.asThere()
 			}
-		}
-	}
-	for p, a := range o.aways {
-		if a.verdict != nil && !Inside(o.open, p) && !a.d.rested() {
-			// A program has written to it since another one deleted it, and nobody knew yet whether it stays. It does now.
-			out = append(out, a.d)
 		}
 	}
 	o.mu.Unlock()
