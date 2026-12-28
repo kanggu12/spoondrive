@@ -105,6 +105,12 @@ func (d *Drive) Rescue(to string) (saved []string, err error) {
 			}
 		}
 	}
+	for p, a := range o.aways {
+		if a.verdict != nil && !Inside(o.open, p) && !a.d.rested() {
+			// A program has written to it since another one deleted it, and nobody knew yet whether it stays. It does now.
+			out = append(out, a.d)
+		}
+	}
 	o.mu.Unlock()
 	var errs []error
 	for _, d := range out {
@@ -123,6 +129,10 @@ func (d *Drive) Rescue(to string) (saved []string, err error) {
 			continue
 		}
 		ours, users := o.at(d.path) == d, d.users
+		if a := o.aways[d.path]; a != nil && a.d == d && !d.here {
+			o.unhide(d.path, a, nil)
+			o.bury(d)
+		}
 		// Whoever still has it open hears that nothing can be written there any more.
 		d.closed = true
 		if ours && !d.folder && d.to != nil && at != "" {
