@@ -105,6 +105,8 @@ spoondrive reset             # start over, as after the installation
   versions stay.
 - **Deletes and moves only where you allow that too.** What is deleted goes to the recycle bin of SharePoint, and only in
   the version that you saw. After 100 files in 10 minutes it stops, and you decide how to go on.
+- **Shows what others do.** A folder that is open in Explorer changes by itself when somebody else adds, saves or deletes
+  something in it.
 - **Fetches ahead.** `grep -r`, `find` and `cp -r` open thousands of small files one after another. spoondrive sees the
   order and has the next ones ready.
 - **Renews your sign-in.** When it ends while you work, the browser signs in again without a window. If Microsoft wants

@@ -99,7 +99,7 @@ spoondrive repeats this one request every minute.
 
 | What | How |
 |:---|:---|
-| A folder | one `PROPFIND` for everything in it. The listing is used for 30 seconds. After that, for up to 10 minutes, it is shown at once while a new one is fetched. An older one is shown only if the server does not answer within 2 seconds |
+| A folder | one `PROPFIND` for everything in it. The listing is used for 30 seconds. After that a program waits for a new one, and gets the old one if the server does not answer within 2 seconds. Explorer, and a program that goes through many folders, get one of up to 10 minutes at once while the new one is fetched. So do all others while the server is slow, and those after the first 4 within 10 seconds |
 | A file | pieces of 2 MB. If a program reads a file in order, the next 3 are fetched ahead. If several programs want the same piece, it is fetched once |
 | A long file from start to end | after 16 MB in order, one request brings 4 pieces, and two such requests are ahead of the program |
 | Many small files | once a program has read 3 files in the order of the folder, the next ones are fetched ahead: 4 at a time, and at most 16 in total. The same goes for folders |
@@ -153,14 +153,20 @@ virus scanner that looks at the newer one changes nothing for the editor. What t
 into the copy that it got, until it reads the file again. If somebody opens that copy and works on it meanwhile, the
 editor gets another one.
 
+A program that writes to a name without reading the file, as an export or a copy does, takes the place of the version
+that a listing here had. If somebody else has saved the file since then, or has made one with this name, what the program
+writes goes beside it. That happens once for each version of somebody else: a report that is written anew each day takes
+the place of that version the next time, and does not leave a copy each day. SharePoint writes something into Office
+files that arrive there. The drive remembers what it has sent, also over a restart, and makes no copy because of that.
+
 Among the programs of this computer, the last one that saves wins, as on any disk: all who have read a version go on
 from the one that takes its place here. If two of them have read different versions of somebody elsewhere, they are kept
 apart, and the one with the older version saves to a file of its own.
 
-This has limits. A restart of the drive ends it, because it is not on the disk. Some programs cannot be told apart:
-those of the host when the drive is in a container, and those of Windows that open files of WSL. For them the version
-counts that any of them has read last. And of the files in one library that nobody has open, the drive remembers the
-last 50,000. SharePoint has the versions before in its version history in any case.
+This has limits. Which program has read what is not on the disk, and a restart of the drive ends that. Some programs
+cannot be told apart: those of the host when the drive is in a container, and those of Windows that open files of WSL.
+For them the version counts that any of them has read last. And of the files in one library that nobody has open, the
+drive remembers the last 50,000. SharePoint has the versions before in its version history in any case.
 
 Parts of a large file cannot say which version they are for. The drive looks at the version before the first part, and
 again right before the last one, which has only 64 KB so that it is there at once. That leaves a gap of less than a
@@ -207,9 +213,17 @@ listing, a restart, a sign-in or a change of the settings, and the drive never m
 the drive showed when the program asked, and SharePoint refuses it if there is another one by then. For a folder,
 SharePoint has to say that it is empty, also of what the account does not see. Everything goes into the recycle bin.
 
-**What nobody has seen stays.** A version that somebody else saved is new for 5 seconds after the drive has first heard of
-it, and is not deleted in that time, however often a program tries. The drive compares it by its number, size and time,
-and looks into the file if only its tag is new.
+**What nobody has seen stays.** A version that somebody else saved is new until a program here has got it in the listing of
+the folder, has read it, or has heard that it could not delete the file because of it. It is not deleted before that, nor in
+the 5 seconds after that. A question for the name alone does not count, because the system asks that before everything
+that a program does with a file. On Linux, `ls -l FILE` is such a question. `rm FILE` is then refused once, and works 5
+seconds later. A file that somebody else has made can be deleted as soon as it was in a listing.
+
+All that stays so when the file or its folder gets another name, after a restart, and after the library was off for a
+while. For that the drive has the last listing of each folder on the disk. It has none of a folder that programs only
+passed on their way through many, and none after `spoondrive cache clear`. What somebody else saves there while the
+drive is down looks as if it had always been so. The drive compares versions by their number, size and time, and looks
+into the file if only its tag is new.
 
 **What comes before.** What was saved in the file goes to SharePoint first. So do new files of the same name, and new
 files that the same program closed within the last minute, in all libraries: it may have made them out of the one that it
@@ -262,6 +276,29 @@ that down to 32.
 Since 0.6.0, a long file takes a quarter of the requests, and comes faster. With 330 ms before each answer, as far away
 as SharePoint Online was in our tests, the fake one sent 3 GB in order at 62 to 72 MB/s. Before, it was 24 to 28.
 
+## What others change
+
+A window of Explorer keeps its folder open, and so the drive knows which folders somebody looks at. For each library with
+such a folder it sends SharePoint one small question: how many files there are, and when the last one was changed or
+deleted. If the answer is another than before, the drive lists the open folders again, and tells Explorer what came,
+went or changed in them. The rest of the library costs nothing.
+
+| What | How often |
+|:---|:---|
+| The question, while somebody uses the folder | every 10 seconds |
+| After 10 minutes, 1 hour and 3 hours without anybody | every 30 seconds, every minute and every 5 minutes |
+| After a request that failed | every 30 seconds. When signed out, no window opens because of this, and the old sign-in is tried again after 5 minutes |
+| Folders that are listed after one change | at most 8 for each library, and the one that you used last comes first |
+| The same folder again | after 10 times as long as its listing took. If the changes were always elsewhere, or the folder cannot be listed, after 20, 40 and then 80 seconds |
+| No folder is open | never |
+
+If more than 100 things changed, Explorer reads the folder once more as a whole. If the folder itself was deleted, it is
+told so after the second answer that says that.
+
+This is for the drive on Windows. Linux has no way for a folder like this one to tell programs of a change on the
+server, so a file manager there shows it when it reads the folder again. The same goes for Explorer in
+`\\wsl.localhost`.
+
 ## Versions
 
 When a file changes on SharePoint, it gets a new inode number, as if it had been replaced on this computer. A program
@@ -285,8 +322,8 @@ once a week. With 5 GB of copies, 44% of what people opened was still on the dis
 ago left first, as before 0.6.0. With a program that reads everything every two weeks, it was 37%, and 28% before.
 
 The lists of folders are among them, each with the time at which SharePoint gave it. After a restart, a list that is not
-older than 30 seconds is used as it is, and one of up to 10 minutes is shown at once while a new one is on its way. For an
-older one the drive waits up to 2 seconds for SharePoint, and then shows what it has. A list with 5,000 files takes 7 ms
+older than 30 seconds is used as it is. For an older one the drive waits up to 2 seconds for SharePoint, and then shows what
+it has, except in [the cases above](#reading) in which it comes at once. A list with 5,000 files takes 7 ms
 to read. When a folder is gone, or closed to the account, its list goes too.
 
 ## Errors

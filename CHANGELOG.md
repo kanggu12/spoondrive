@@ -6,6 +6,38 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 ## [Unreleased]
 
+Explorer shows by itself what others change on SharePoint.
+
+### Added
+
+- A folder that is open in Explorer changes when somebody else adds, saves, renames or deletes something in it, mostly
+  within 10 to 20 seconds. Nobody needs to press F5. Libraries that you turn on or off come and go there by themselves
+  too.
+
+### Changed
+
+- Programs that Windows and Linux cannot tell of a change, such as `ls`, `dir` and the file managers of Linux, get the
+  newest list of a folder. Before, they got one that could be 10 minutes old, and the new one the next time.
+
+### Fixed
+
+- A program could delete the new version of a file that somebody else had just saved, although no program here had
+  shown that version yet. The deletion is refused now, until one has. This is so for new files too, after a restart, and
+  after the file or its folder has got another name.
+- A program that writes to a file without reading it, as an export does, could write over the new version of somebody
+  else that nobody here had seen yet. What it writes goes beside the file now, as a conflict copy.
+- An editor makes a backup by giving a file another name, such as `Plan.old`. If another program read the backup in the
+  minute after that, and somebody else saved the file at that moment, that program could write over the other version
+  without a copy of its own. Both are kept now.
+- A program had an old version of a file on the screen, and somebody else and then another program here had saved the file
+  since. If SharePoint changed something about the file in the moment before the first program saved, that program wrote
+  over the others. What it saves is beside the file now, as a conflict copy.
+- A program saved by way of a temporary file, and another program had left one with the same name. If that other program had
+  read a newer version of the file, or had just saved the file itself, that version was written over, although the program
+  that saved last had never read it. What it saves goes beside the file now, as a conflict copy.
+- A program had a file open, somebody else saved the file, and then its folder got another name. What the program saved
+  after that brought the old folder back, with this one file in it. It is beside the file now, as a conflict copy.
+
 ## [0.8.0] - 2026-12-28
 
 Programs can delete, move and rename, in the folders where you turn that on.

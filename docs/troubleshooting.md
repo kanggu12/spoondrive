@@ -115,6 +115,9 @@ Programs show an error of the system when they cannot read a file. The line in `
 - **Word, Excel or another program opens the document as read-only**: its folder is [not open for changes](#saving-files).
 - **An old version is shown**: a file that you open is at most 30 seconds old, but a program that has it open keeps its
   version. Close the file and open it again.
+- **A window does not show what somebody else has just added**: on the drive of Windows it mostly comes within 10 to 20
+  seconds. It can take over a minute while a lot changes elsewhere in the library, and 5 minutes in a window that nobody
+  has used for hours. On Linux, and under `\\wsl.localhost`, read the folder again, in Explorer with F5.
 
 ## Saving files
 
