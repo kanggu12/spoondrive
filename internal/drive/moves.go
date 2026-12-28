@@ -248,6 +248,12 @@ func (o *outbox) embark(ctx context.Context, until time.Time, v *voyage, have En
 // the server soon. What the server had already went with the folder, and is not known here any more after this. What never goes there
 // keeps nobody waiting: it is in the folder that gets this name, which is from now. mu is held.
 func (o *outbox) waitIn(p, from string) bool {
+	for at := range o.aways {
+		if below(p, at) {
+			// Something in it waits for its new version or its new name, and the file of the other folder would be hidden meanwhile.
+			return true
+		}
+	}
 	var gone []*draft
 	for in, some := range o.in {
 		if !below(p, in) {
