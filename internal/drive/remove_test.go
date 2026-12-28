@@ -350,6 +350,7 @@ func benchFor(t *testing.T, c *cabinet, dir string, hears func(Trouble)) (*Drive
 		t.Fatal(err)
 	}
 	d.AllowDeleting([]string{"open"})
+	inView(t, d)
 	return d, n
 }
 

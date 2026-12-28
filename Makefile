@@ -45,12 +45,13 @@ lint:
 	scripts/versions.sh
 
 # On a copy in a container that is gone after: they mount folders, delete files and kill services.
-# The mount goes another way as root, so it runs a second time. The hostile documents take minutes with the race
+# The mount goes another way as root, so it runs a second time, and so does the drive while somebody looks at its folders. The hostile documents take minutes with the race
 # detector, and there is one thread in what reads them.
 test:
 	sh scripts/throwaway.sh
 	sh scripts/throwaway.sh go test -count=1 ./internal/text
 	ROOT=1 sh scripts/throwaway.sh go test -count=1 ./internal/mount
+	sh scripts/throwaway.sh env SPOONDRIVE_TEST_IN_VIEW=1 go test -count=1 ./internal/drive
 
 ## window: the sign-in with a real Chromium, in a container
 window:

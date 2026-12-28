@@ -37,6 +37,81 @@ func TestStories(t *testing.T) {
 	}
 }
 
+// TestStoriesInView tells the same stories with windows that have the folders in view. The drive lists them again and again then, while
+// everything else goes on. At the end the windows show what is there, and nobody has touched them.
+func TestStoriesInView(t *testing.T) {
+	from, _ := strconv.Atoi(os.Getenv("SPOONDRIVE_FROM"))
+	for seed := from; seed < from+roundsOr(120); seed++ {
+		t.Run(strconv.Itoa(seed), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				s := newStory(t, seed)
+				s.windows = map[string]*window{}
+				s.looksIn()
+				s.run()
+			})
+		})
+	}
+}
+
+// window shows a folder, as Explorer does.
+type window struct {
+	mu      sync.Mutex
+	names   map[string]bool
+	watched *Watched
+	picture *Picture
+}
+
+// looksIn opens windows on all folders.
+func (s *story) looksIn() {
+	if s.windows == nil {
+		return
+	}
+	for _, p := range []string{"open", "open/in", "open/out", "open/on"} {
+		w := &window{names: map[string]bool{}}
+		x := s.d.Picture(p, 1100*time.Millisecond, func(n News) bool {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			for _, e := range n.Gone {
+				delete(w.names, e.Name)
+			}
+			for _, e := range n.Came {
+				w.names[e.Name] = true
+			}
+			// What a program saw when it deleted something is what it has read itself, and not what is in a window.
+			return false
+		})
+		w.picture = x
+		s.windows[p] = w
+		all, _ := s.d.List(s.Context(), p)
+		w.mu.Lock()
+		for _, e := range all {
+			w.names[e.Name] = true
+		}
+		w.mu.Unlock()
+		x.Gave(all, false)
+		w.watched = s.d.Watch(p, func(gone bool) {
+			if !gone {
+				x.Look()
+				return
+			}
+			go x.Gone(func([]Entry) {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				clear(w.names)
+			})
+		})
+		x.Look()
+	}
+}
+
+// looksAway closes the windows.
+func (s *story) looksAway() {
+	for _, w := range s.windows {
+		w.watched.Stop()
+	}
+}
+
 // writer is a program here with a text on the screen.
 type writer struct {
 	// at is where it has read the text, and where it saves it.
@@ -58,7 +133,9 @@ type story struct {
 	c       *cabinet
 	d       *Drive
 	dir     string
-	brake   *counter
+	// disk is where the drive keeps what it has read, or "" when it keeps nothing.
+	disk  string
+	brake *counter
 	// said guards the log, which the drive writes to from all sides.
 	said    sync.Mutex
 	log     []string
@@ -84,6 +161,8 @@ type story struct {
 	more bool
 	kept string
 	n    int
+	// windows are those that somebody has open here, by their folder, or nil.
+	windows map[string]*window
 }
 
 func newStory(t *testing.T, seed int) *story {
@@ -123,6 +202,9 @@ func newStory(t *testing.T, seed int) *story {
 			}
 		})
 	}
+	if seed%2 == 0 {
+		s.disk = t.TempDir()
+	}
 	s.start()
 	return s
 }
@@ -140,7 +222,14 @@ func (s *story) fail(format string, args ...any) {
 
 func (s *story) start() {
 	s.c.with(func() { s.c.open, s.c.deleting = []string{"open"}, []string{"open"} })
-	s.d, s.brake = New(stiller{still{s.c}}, NewMemory(1<<20), nil, "x"), &counter{most: 100_000}
+	var copies *Copies
+	if s.disk != "" {
+		var err error
+		if copies, err = OpenCopies(s.disk, 1<<24); err != nil {
+			s.Fatal(err)
+		}
+	}
+	s.d, s.brake = New(stiller{still{s.c}}, NewMemory(1<<20), copies, "x"), &counter{most: 100_000}
 	s.d.Brake = s.brake
 	if err := s.d.Allow([]string{"open"}, s.dir, func(format string, args ...any) { s.note("  log: "+format, args...) }); err != nil {
 		s.Fatal(err)
@@ -583,6 +672,11 @@ func (s *story) clears(p string, who int) error {
 func (s *story) run() {
 	for range 50 {
 		time.Sleep([]time.Duration{100 * time.Millisecond, 2 * time.Second, 40 * time.Second, 15 * time.Minute}[s.r.IntN(4)])
+		if s.disk != "" {
+			// The service does that every other second.
+			s.d.Rest()
+			synctest.Wait()
+		}
 		who, p := 1+s.r.IntN(4), somewhere(s.r)
 		w := s.writers[who]
 		if s.more {
@@ -658,6 +752,7 @@ func (s *story) again() {
 	clear(s.read)
 	synctest.Wait()
 	s.c.with(func() { s.note("the end, and another begin") })
+	s.looksAway()
 	was := map[string][]byte{}
 	for _, at := range left(s.T, s.dir) {
 		was[at], _ = os.ReadFile(at)
@@ -686,6 +781,7 @@ func (s *story) again() {
 	}
 	s.c.requests()
 	s.start()
+	s.looksIn()
 	time.Sleep([]time.Duration{time.Second, time.Minute, time.Hour}[s.r.IntN(3)])
 	for _, one := range s.c.requests() {
 		if !strings.HasPrefix(one, "restore ") {
@@ -730,7 +826,8 @@ func (s *story) ends() {
 	for p, f := range c.files {
 		all[p] = "\n" + string(f.data)
 		if strings.Contains(p, "(conflict") {
-			// Programs here that went by the same version have one copy together, and write over each other there.
+			// Programs here that went by the same version have one copy together, and write over each other there. What was written over
+			// before the copy went out is nowhere.
 			copies += "\n" + strings.Join(f.older, "\n")
 		}
 		older += "\n" + strings.Join(f.older, "\n")
@@ -753,11 +850,31 @@ func (s *story) ends() {
 	c.mu.Unlock()
 	for _, line := range slices.Concat(s.theirs, slices.Concat(slices.Collect(maps.Values(s.lines))...)) {
 		has := func(data string) bool { return strings.Contains(data, "\n"+line) }
-		if !slices.ContainsFunc(slices.Collect(maps.Values(all)), has) && !has(waits) && !(s.known[line] && has(older)) && !(strings.HasPrefix(line, "line") && has(copies)) {
+		if !slices.ContainsFunc(slices.Collect(maps.Values(all)), has) && !has(waits) && !(s.known[line] && has(older)) && !(strings.HasPrefix(line, "line") && (has(copies) || s.known[line] && copies != "")) {
 			s.fail("%q is gone. There is %q", line, all)
 		}
 	}
 	if len(s.d.Changes()) == 0 {
+		there := c.names()
+		for _, w := range s.windows {
+			// The mount does that every few seconds.
+			w.picture.Look()
+		}
+		time.Sleep(2 * time.Second)
+		for p, w := range s.windows {
+			var want []string
+			for _, one := range there {
+				if one = "open/" + strings.TrimSuffix(one, "/"); parent(one) == p {
+					want = append(want, path.Base(one))
+				}
+			}
+			w.mu.Lock()
+			shown := slices.DeleteFunc(slices.Sorted(maps.Keys(w.names)), scratch)
+			w.mu.Unlock()
+			if slices.Sort(want); !slices.Equal(shown, want) {
+				s.fail("the window on %s shows %q, and there is %q", p, shown, want)
+			}
+		}
 		looks(s.T, s.d)
 		var shown []string
 		var walk func(p string)
@@ -782,6 +899,7 @@ func (s *story) ends() {
 			s.fail("the drive shows %q, and there is %q", shown, there)
 		}
 	}
+	s.looksAway()
 	finish(s.T, s.d)
 	// A drive that ended while nobody knew what became of a backup would have gone on asking for that long.
 	time.Sleep(entombed)

@@ -350,8 +350,31 @@ func desk(t *testing.T, c *cabinet, dir string) *Drive {
 	if err := d.Allow([]string{"open"}, dir, t.Logf); err != nil {
 		t.Fatal(err)
 	}
+	inView(t, d)
 	return d
 }
+
+// inView has somebody look at the folders while a test goes on, if SPOONDRIVE_TEST_IN_VIEW is set. The drive lists them again and again
+// then, and compares what is in them at each change. Everything has to come out the same.
+func inView(t *testing.T, d *Drive) {
+	if !looking() {
+		return
+	}
+	for _, p := range []string{"open", "open/a", "open/in"} {
+		w := d.Watch(p, func(bool) {
+			if !d.blocks.closed.Load() {
+				d.Shown(p)
+			}
+		})
+		t.Cleanup(func() {
+			w.Stop()
+			// Until the last answer is here.
+			time.Sleep(5 * time.Minute)
+		})
+	}
+}
+
+func looking() bool { return os.Getenv("SPOONDRIVE_TEST_IN_VIEW") != "" }
 
 // stops closes all folders of a drive. What is on its way then still gets there.
 func stops(t *testing.T, d *Drive) {
@@ -1497,7 +1520,8 @@ func anyOrder(t *testing.T, seed int) {
 			for _, p := range left(t, dir) {
 				was[p], _ = os.ReadFile(p)
 			}
-			// The one before must not do anything any more.
+			// The one before must not do anything any more, and nobody looks at it.
+			d.Close()
 			d.Allow(nil, dir, t.Logf)
 			o := d.out.Load()
 			for {

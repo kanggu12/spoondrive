@@ -204,7 +204,7 @@ func TestMoves(t *testing.T) {
 		}, []string{"Plan.txt", "in/", "x.txt"}, 1},
 		{"what is refused", func(p *played) {
 			p.c.save("open/Other.txt", "other")
-			p.c.folders["open/in/deep"] = true
+			p.c.with(func() { p.c.folders["open/in/deep"] = true })
 			looks(p.T, p.d)
 			for _, one := range []struct {
 				from, to string
@@ -372,7 +372,7 @@ func TestMovesWithoutAnAnswer(t *testing.T) {
 						p.d.over(t, "open/in/a.txt", "saved before")
 						time.Sleep(20 * time.Second)
 						f, _ := p.opens(saver, "open/in/a.txt")
-						one.broken(p.c)
+						p.c.with(func() { one.broken(p.c) })
 						began, done := time.Now(), make(chan error)
 						go func() { done <- p.d.Rename(p.by(another), from, to, true) }()
 						synctest.Wait()

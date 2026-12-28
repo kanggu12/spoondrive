@@ -1268,7 +1268,10 @@ func TestAFolderOverAFileThatWaits(t *testing.T) {
 							p.renames(another, "open/in/Plan.txt", "open/in/Plan.old")
 						}
 						moves := func() error { return p.d.Rename(p.by(another), "open/in", "open/out", true) }
-						cannot(t, "within the minute", moves(), ErrBusy)
+						if err := moves(); !errors.Is(err, ErrBusy) && !(looking() && errors.Is(err, ErrExists)) {
+							// With the folder in view, the listing is some seconds old and has the folder still.
+							t.Errorf("within the minute: %v", err)
+						}
 						// It is over by itself.
 						time.Sleep(2 * time.Hour)
 						p.d.names(t, "open")
