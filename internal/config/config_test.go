@@ -315,6 +315,43 @@ func TestTheBrakeHolds(t *testing.T) {
 	}
 }
 
+// TestWhoTookDeletingAway tells a person who takes it away from a folder apart from all else that opens and closes folders.
+func TestWhoTookDeletingAway(t *testing.T) {
+	c := Config{On: []Library{finance, design}}
+	c.AllowDeleting(finance, "Plans")
+	step := func(what string, want bool) {
+		t.Helper()
+		if c.SaveOnly != want {
+			t.Errorf("%s: %v", what, c.SaveOnly)
+		}
+	}
+	c.Allow(finance, "Reports")
+	if _, err := c.OnlySave(finance, "Icons"); err != nil {
+		t.Fatal(err)
+	}
+	step("other folders for saving", false)
+	if _, err := c.OnlySave(finance, "Plans/2027"); err == nil {
+		t.Error("a folder in it is for saving only")
+	}
+	step("a refusal", false)
+	if _, err := c.OnlySave(finance, "Plans"); err != nil {
+		t.Fatal(err)
+	}
+	step("that very folder", true)
+	c.CloseAll()
+	c.Allow(finance, "Plans")
+	step("a sign-out, and the folder of the drive again", true)
+	c.AllowDeleting(design, "Icons")
+	step("a person turns it on somewhere", false)
+	c.Close(finance, "Plans")
+	step("a person closes a folder for saving only", false)
+	c.Refuse(design, "Icons")
+	c.AllowDeleting(design, "Icons")
+	step("the library is chosen anew", false)
+	c.Close(design, "Icons")
+	step("a person closes that one", true)
+}
+
 func TestSettingsOfOlderVersions(t *testing.T) {
 	p := places(t)
 	// The settings as version 0.7.0 knows them.

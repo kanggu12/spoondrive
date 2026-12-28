@@ -64,6 +64,9 @@ type Config struct {
 	Delete map[string][]string `json:"delete,omitempty"`
 	// Braked is when so much was deleted that it was stopped. Nothing can be deleted then until a person opens a folder for it again.
 	Braked time.Time `json:"braked,omitzero"`
+	// SaveOnly is whether a person took deleting away from a folder. A drive that was started with --delete leaves it like that then,
+	// also after a restart, until a person opens a folder for it again.
+	SaveOnly bool `json:"save_only,omitempty"`
 	// ByHand is whether somebody chose them after the drive was started with a folder of its own. It does not open that one again then.
 	ByHand bool `json:"by_hand,omitempty"`
 	// Own is the folder that the drive was started with, once it has been found.
@@ -128,6 +131,7 @@ func (c *Config) AllowDeleting(l Library, folder string) {
 	}
 	c.Allow(l, folder)
 	set(&c.Delete, l, with(c.Deletes(l), folder))
+	c.SaveOnly = false
 }
 
 // AboveError means that a folder cannot be for saving only, because it is in one that is open for deleting too.
@@ -156,7 +160,9 @@ func (c *Config) OnlySave(l Library, folder string) (lowered []string, err error
 	below := func(f string) bool { return f == folder || drive.Inside([]string{folder}, f) }
 	// After the brake these are in the settings too, and none of them counts.
 	set(&c.Delete, l, slices.DeleteFunc(slices.Clone(c.Delete[l.ID()]), below))
-	return slices.DeleteFunc(deletes, func(f string) bool { return !below(f) }), nil
+	lowered = slices.DeleteFunc(deletes, func(f string) bool { return !below(f) })
+	c.SaveOnly = c.SaveOnly || len(lowered) > 0
+	return lowered, nil
 }
 
 // CloseAll closes all folders of all libraries, for changes and for deleting. Nothing else may empty Write, which would leave Delete behind.
@@ -169,6 +175,14 @@ func (c *Config) Refuse(l Library, folders ...string) {
 	}
 	set(&c.Write, l, slices.DeleteFunc(slices.Clone(c.Open(l)), func(f string) bool { return slices.Contains(folders, f) }))
 	set(&c.Delete, l, within(c.Delete[l.ID()], c.Open(l)))
+}
+
+// Close closes folders of a library because a person says so. A drive that was started with --delete then does not let programs delete
+// in them again by itself.
+func (c *Config) Close(l Library, folders ...string) {
+	could := len(c.Deletes(l))
+	c.Refuse(l, folders...)
+	c.SaveOnly = c.SaveOnly || len(c.Deletes(l)) < could
 }
 
 // Left notes that folders were closed because their sign-in went, and was is how it was before. If the folder that the drive was started
