@@ -828,20 +828,35 @@ func (f *folder) fill(entries []Entry) {
 	}
 }
 
-// makeRoom throws out the older half of the listings when there are many. mu is held.
+// makeRoom throws out the older half of the listings when there are many. What the server says later about a folder is held against the
+// listing before that, so one that would be missed then stays. mu is held.
 func (d *Drive) makeRoom() {
 	entries := 0
 	for _, f := range d.folders {
 		entries += len(f.entries)
 	}
-	if len(d.folders) < manyFolders && entries < manyEntries {
+	many := func() bool { return len(d.folders) >= manyFolders || entries >= manyEntries }
+	if !many() {
 		return
 	}
-	old := slices.SortedFunc(maps.Keys(d.folders), func(a, b string) int { return d.folders[a].at.Compare(d.folders[b].at) })
+	// Those that the disk does not have come last. After a save that takes a moment.
+	alone := func(p string) int {
+		if d.blocks.copies != nil && d.folders[p].kept.IsZero() {
+			return 1
+		}
+		return 0
+	}
+	older := func(a, b string) int { return d.folders[a].at.Compare(d.folders[b].at) }
+	old := slices.SortedFunc(maps.Keys(d.folders), func(a, b string) int { return cmp.Or(alone(a)-alone(b), older(a, b)) })
 	// The newest one stays, however long it is: somebody looks at it now.
-	for _, p := range old[:len(old)-1] {
-		if len(d.folders) <= manyFolders/2 && entries <= manyEntries/2 {
+	newest := slices.MaxFunc(old, older)
+	for _, p := range old {
+		if len(d.folders) <= manyFolders/2 && entries <= manyEntries/2 || alone(p) == 1 && !many() {
 			return
+		}
+		if p == newest || d.coming[p] != nil {
+			// The answer that is on its way is held against this one.
+			continue
 		}
 		entries -= len(d.folders[p].entries)
 		d.folders[p].leaves(p, d.unread)
@@ -867,9 +882,11 @@ func (d *Drive) aside(p string, f *folder) {
 	if len(d.forgotten) >= manyFolders/10 {
 		// Nobody has looked at most of these since.
 		for at, f := range d.forgotten {
-			f.leaves(at, d.unread)
+			if d.coming[at] == nil {
+				f.leaves(at, d.unread)
+				delete(d.forgotten, at)
+			}
 		}
-		clear(d.forgotten)
 	}
 	d.forgotten[p] = f
 }

@@ -61,18 +61,21 @@ func (n *newsroom) opens() {
 	synctest.Wait()
 }
 
+// many lists so many other folders that there is no room in the memory for all listings.
+func (n *newsroom) many(in string) {
+	n.Helper()
+	n.with(func() {
+		for i := range manyFolders + 10 {
+			n.folders[fmt.Sprintf("%s/%04d", in, i)] = true
+		}
+	})
+	for i := range manyFolders + 10 {
+		n.d.names(n.T, fmt.Sprintf("%s/%04d", in, i))
+	}
+}
+
 // TestUnseenAfterAll has something happen because of which the drive has no listing in its memory any more.
 func TestUnseenAfterAll(t *testing.T) {
-	many := func(n *newsroom, in string) {
-		n.with(func() {
-			for i := range manyFolders + 10 {
-				n.folders[fmt.Sprintf("%s/%04d", in, i)] = true
-			}
-		})
-		for i := range manyFolders + 10 {
-			n.d.names(n.T, fmt.Sprintf("%s/%04d", in, i))
-		}
-	}
 	for name, happens := range map[string]func(n *newsroom) (now string){
 		"nothing": func(*newsroom) string { return "open/in" },
 		"the drive starts again": func(n *newsroom) string {
@@ -103,19 +106,19 @@ func TestUnseenAfterAll(t *testing.T) {
 			return "open/in"
 		},
 		"many other folders are listed": func(n *newsroom) string {
-			many(n, "open")
+			n.many("open")
 			return "open/in"
 		},
 		"many other listings count no more": func(n *newsroom) string {
 			n.d.forget(changed)
-			many(n, "open")
+			n.many("open")
 			for i := range manyFolders + 10 {
 				n.d.forget(fmt.Sprintf("open/%04d/x", i))
 			}
 			return "open/in"
 		},
 		"many are listed, and the folder gets another name": func(n *newsroom) string {
-			many(n, "open")
+			n.many("open")
 			if err := n.d.Rename(By(n.Context(), saver), "open/in", "open/out", true); err != nil {
 				n.Fatal(err)
 			}
@@ -332,12 +335,31 @@ func TestUnseenAfterAMoment(t *testing.T) {
 	for name, goes := range map[string]func(n *newsroom){
 		"other folders were listed": func(n *newsroom) {
 			inView(n, func() {
-				n.d.mu.Lock()
-				n.d.folders["open/in"].leaves("open/in", n.d.unread)
-				delete(n.d.folders, "open/in")
-				n.d.mu.Unlock()
+				n.many("open")
 				theirs(n)
 			})
+		},
+		"other folders were listed while the server was asked": func(n *newsroom) {
+			n.save(changed, "theirs")
+			n.with(func() { n.late = time.Minute })
+			answered := make(chan struct{})
+			go func() {
+				defer close(answered)
+				_, _ = n.d.renew("open/in")
+			}()
+			time.Sleep(time.Second)
+			n.with(func() { n.late = 0 })
+			n.many("open")
+			<-answered
+		},
+		"a file beside it was saved here, and other folders were listed": func(n *newsroom) {
+			if err := saves(n.T, n.d, "open/in/Other.txt", "mine", 0, saver); err != nil {
+				n.Fatal(err)
+			}
+			// It is on the server by then, and the disk has no new listing yet.
+			time.Sleep(time.Minute)
+			n.many("open")
+			theirs(n)
 		},
 		"the library was off": func(n *newsroom) {
 			inView(n, func() {
