@@ -160,7 +160,7 @@ dockers_v2:
       - linux/arm64
     labels:
       org.opencontainers.image.title: spoondrive
-      org.opencontainers.image.description: SharePoint as a folder, signed in through your browser
+      org.opencontainers.image.description: SharePoint as a folder in which any program opens and saves files, signed in through your browser
       org.opencontainers.image.version: "{{ .Version }}"
       org.opencontainers.image.revision: "{{ .FullCommit }}"
       org.opencontainers.image.created: "{{ .CommitDate }}"
@@ -169,7 +169,7 @@ dockers_v2:
     # On the list of the two images, which is what a registry shows a page of.
     annotations:
       org.opencontainers.image.title: spoondrive
-      org.opencontainers.image.description: SharePoint as a folder, signed in through your browser
+      org.opencontainers.image.description: SharePoint as a folder in which any program opens and saves files, signed in through your browser
       org.opencontainers.image.version: "{{ .Version }}"
       org.opencontainers.image.revision: "{{ .FullCommit }}"
       org.opencontainers.image.created: "{{ .CommitDate }}"

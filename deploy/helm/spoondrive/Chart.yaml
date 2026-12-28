@@ -1,6 +1,6 @@
 apiVersion: v2
 name: spoondrive
-description: SharePoint as a folder on every node, for the pods of the cluster to read.
+description: SharePoint as a folder on every node, in which the pods of the cluster read and save files.
 type: application
 # The chart and spoondrive are released together, with the same number. The release workflow sets both
 # from the tag when it packs the chart; these are for an install from this folder.
