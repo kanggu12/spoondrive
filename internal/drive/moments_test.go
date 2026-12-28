@@ -1128,3 +1128,165 @@ func TestABackupThatIsPutAway(t *testing.T) {
 		finish(t, p.d)
 	})
 }
+
+// ever says whether a file on the server has something in it, or had it in a version before that.
+func (c *cabinet) ever(data string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, f := range c.files {
+		if string(f.data) == data || slices.Contains(f.older, data) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestABackupIsPutAwayWhileTheServerCannot is the same as TestABackupThatIsPutAway, and the server does not give the file its new name just
+// then. The editor can save all the same.
+func TestABackupIsPutAwayWhileTheServerCannot(t *testing.T) {
+	for why, fails := range map[string]error{"offline": ErrOffline, "locked": ErrLocked, "denied": ErrDenied, "the name is taken": nil, "deleting is off": nil} {
+		for _, first := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, written in place before %v", why, first), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					p := play(t, t.TempDir())
+					p.renames(another, "open/Plan.txt", "open/Plan.old")
+					if first {
+						p.d.over(t, "open/Plan.old", "in place")
+					}
+					time.Sleep(10 * time.Second)
+					p.c.with(func() {
+						p.c.fail = func(what, _ string) error {
+							if what == "move" || why == "offline" {
+								return fails
+							}
+							return nil
+						}
+					})
+					switch why {
+					case "the name is taken":
+						p.c.save("open/Plan.old", "of a colleague")
+					case "deleting is off":
+						p.d.AllowDeleting(nil)
+					}
+					p.writes(saver, "open/~WRD0000.tmp", "edited")
+					began := time.Now()
+					p.renames(saver, "open/Plan.old", "open/~WRL0001.tmp")
+					p.renames(saver, "open/~WRD0000.tmp", "open/Plan.old")
+					p.removes(saver, "open/~WRL0001.tmp")
+					if took := time.Since(began); took > 5*time.Second {
+						t.Errorf("the editor waited %v", took)
+					}
+					time.Sleep(2 * time.Minute)
+					p.c.with(func() { p.c.fail = nil })
+					p.d.AllowDeleting([]string{"open"})
+					time.Sleep(2 * time.Hour)
+					for _, data := range []string{"edited", "the old plan"} {
+						if !p.c.ever(data) {
+							t.Errorf("%q is not on the server: %q", data, p.c.names())
+						}
+					}
+					finish(t, p.d)
+				})
+			})
+		}
+	}
+}
+
+// TestOpenWhileTheFolderIsClosed has a program only look at a file, which another one deletes to save it and a third one writes to. The folder
+// is closed before anybody knows what becomes of the file, and opened again later. What the first one writes then is not lost.
+func TestOpenWhileTheFolderIsClosed(t *testing.T) {
+	const third = 9
+	for range 10 {
+		synctest.Test(t, func(t *testing.T) {
+			p := play(t, t.TempDir())
+			unsent := t.TempDir()
+			f, _ := p.opens(saver, "open/Plan.txt")
+			g, _ := p.opens(third, "open/Plan.txt")
+			p.writes(another, "open/Report.txt", "a report")
+			p.removes(another, "open/Plan.txt")
+			p.overwrites(f, "written to the old one")
+			o := p.d.out.Load()
+			o.mu.Lock()
+			o.open = nil
+			o.mu.Unlock()
+			for range 2 {
+				if _, err := p.d.Rescue(unsent); err != nil {
+					t.Error(err)
+				}
+				if err := p.d.Allow(nil, "", t.Logf); err != nil {
+					t.Error(err)
+				}
+				p.d.AllowDeleting(nil)
+			}
+			expect(t, "what was written", len(keptIn(t, unsent, "written to the old one")), 1)
+			time.Sleep(10 * time.Minute)
+			if err := p.d.Allow([]string{"open"}, "", t.Logf); err != nil {
+				t.Error(err)
+			}
+			p.d.AllowDeleting([]string{"open"})
+			time.Sleep(time.Minute)
+			expect(t, "the file", p.d.has(t, "open/Plan.txt"), "the old plan")
+			p.overwrites(g, "of the third one")
+			shut(t, g)
+			f.Done()
+			time.Sleep(time.Hour)
+			if !p.c.ever("of the third one") {
+				t.Errorf("it was saved without an error, and is nowhere: %q", p.c.names())
+			}
+			finish(t, p.d)
+		})
+	}
+}
+
+// TestAFolderOverAFileThatWaits gives a folder the name of one that somebody else has deleted, within the minute in which a file of that one
+// has another name only here. Nothing of the folder is hidden because of that, and nothing is lost.
+func TestAFolderOverAFileThatWaits(t *testing.T) {
+	for _, name := range []string{"Plan.old", "~WRL0001.tmp"} {
+		for _, written := range []bool{false, true} {
+			for _, both := range []bool{false, true} {
+				if name != "Plan.old" && both {
+					continue
+				}
+				t.Run(fmt.Sprintf("%s, written in place %v, in both %v", name, written, both), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						p := &played{T: t, c: newCabinet()}
+						p.c.folders["open/in"], p.c.folders["open/out"] = true, true
+						p.c.save("open/in/Plan.txt", "plan of in")
+						p.c.save("open/out/Plan.txt", "plan of out")
+						p.start(t.TempDir())
+						p.d.names(t, "open/in")
+						p.d.names(t, "open/out")
+						time.Sleep(fresh)
+						p.renames(another, "open/out/Plan.txt", "open/out/"+name)
+						if written && name == "Plan.old" {
+							p.d.over(t, "open/out/Plan.old", "in place")
+						}
+						p.c.with(func() { delete(p.c.folders, "open/out"); delete(p.c.files, "open/out/Plan.txt") })
+						p.d.names(t, "open")
+						time.Sleep(time.Second)
+						if both {
+							p.renames(another, "open/in/Plan.txt", "open/in/Plan.old")
+						}
+						moves := func() error { return p.d.Rename(p.by(another), "open/in", "open/out", true) }
+						cannot(t, "within the minute", moves(), ErrBusy)
+						// It is over by itself.
+						time.Sleep(2 * time.Hour)
+						p.d.names(t, "open")
+						time.Sleep(fresh)
+						if name != "Plan.old" {
+							if err := moves(); err != nil {
+								t.Errorf("two hours later: %v", err)
+							} else {
+								expect(t, "in it", p.d.has(t, "open/out/Plan.txt"), "plan of in")
+							}
+						}
+						if !p.c.ever("plan of in") || written && name == "Plan.old" && !p.c.ever("in place") {
+							t.Errorf("something is gone: %q", p.c.names())
+						}
+						finish(t, p.d)
+					})
+				})
+			}
+		}
+	}
+}
