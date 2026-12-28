@@ -1123,6 +1123,8 @@ func (d *Drive) rename(ctx context.Context, from, to string, replace bool) error
 	case one != have.draft || o.at(to) != there.draft || d.trail.length() != moves:
 		// Something happened since the look above.
 		err = errAgain
+	case one != nil && !one.onServer() && one.folder && !strings.EqualFold(from, to) && o.waitIn(to):
+		err = errUnsent
 	case one != nil && !one.onServer() && one.folder:
 		o.moveFolder(one, to)
 	case one != nil && !one.onServer() && !(away && one.to != nil):

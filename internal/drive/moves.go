@@ -203,6 +203,9 @@ func (o *outbox) embark(ctx context.Context, until time.Time, v *voyage, have En
 			return errWriting
 		}
 	}
+	if o.waitIn(v.To) {
+		return errUnsent
+	}
 	for p, a := range o.aways {
 		if a == v.backup || !below(v.From, p) {
 			continue
@@ -235,6 +238,30 @@ func (o *outbox) embark(ctx context.Context, until time.Time, v *voyage, have En
 	}
 	v.grip = o.hold(true, v.From, v.To)
 	return nil
+}
+
+// waitIn says whether something waits here that was saved in a folder which is not there. Somebody else has deleted that, or it goes to
+// the server soon. What the server had already went with the folder, and is not known here any more after this. mu is held.
+func (o *outbox) waitIn(p string) bool {
+	var gone []*draft
+	for in, some := range o.in {
+		if !below(p, in) {
+			continue
+		}
+		for _, d := range some {
+			if d.to == nil || !d.rested() {
+				return true
+			}
+			gone = append(gone, d)
+		}
+	}
+	for _, d := range gone {
+		o.take(d)
+		if d.users == 0 {
+			o.bury(d)
+		}
+	}
+	return false
 }
 
 // sail has the server move it, and writes down before that what is about to happen.
