@@ -220,6 +220,7 @@ func (o *outbox) send(j job) {
 	switch {
 	case err == nil:
 		d.fails, d.again, d.why, d.refused, d.next = 0, 0, nil, false, time.Time{}
+		o.arrived(j.path)
 		if of := j.to.contents(); of != "" {
 			o.fromUs[j.path] = ours{guid(e.ETag), of, time.Now()}
 		}
@@ -238,7 +239,7 @@ func (o *outbox) send(j job) {
 		d.fails++
 		switch {
 		case errors.Is(err, ErrLocked):
-			if wait = occupied; o.overdue(j.path, err, d.fails) {
+			if wait = occupied; o.overdue(j.path, err) {
 				o.trouble(Trouble{Path: j.path, Why: err.Error()})
 			}
 		case refused(err):

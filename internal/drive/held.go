@@ -26,17 +26,21 @@ const (
 	asking = 10 * time.Second
 	// askAgain is after how many tries to send a file somebody asks again who has it open.
 	askAgain = 10
-	// soonOccupied is after how many tries a person hears of somebody else with a name. What the server does not explain can take longer.
-	soonOccupied = 4
+	// soonOccupied is after how long a person hears that a file waits for somebody else with a name, and longOccupied after how long when
+	// nobody knows for whom. Mostly it is closed before that.
+	soonOccupied, longOccupied = 2 * time.Minute, 10 * time.Minute
 	// saidFor is how long after a person has heard that somebody has a file open nobody says it once more.
 	saidFor = 30 * time.Minute
 )
 
 // told is what a person has heard of a file that somebody has open.
 type told struct {
+	// at is when that was.
 	at time.Time
-	// waits is whether that was also that what they saved waits here.
-	waits bool
+	// began is when a file from here began to wait for that, and last when it was tried last. waits is whether the person has heard of the
+	// waiting too. A file that is saved again meanwhile waits on.
+	began, last time.Time
+	waits       bool
 }
 
 // openBy is ErrLocked with somebody to talk to.
@@ -71,34 +75,45 @@ func (o *outbox) whose(p string, was error, tries int) error {
 	return openBy{by}
 }
 
-// overdue says whether a person should hear now that a file waits because it is open elsewhere, after so many tries. They hear it once, for
-// as long as it goes on, and also when it is saved again and again meanwhile. mu is held.
-func (o *outbox) overdue(p string, err error, tries int) bool {
-	if was := o.said[p]; time.Since(was.at) < saidFor {
-		if was.waits {
-			o.say(p, true)
-		}
-		return false
+// overdue says whether a person should hear now that a file waits because it is open elsewhere. They hear it once for as long as that goes
+// on, however often it is saved or tried meanwhile. mu is held.
+func (o *outbox) overdue(p string, err error) bool {
+	now, w := time.Now(), o.said[p]
+	if w.began.IsZero() || now.Sub(w.last) > longOccupied {
+		// The last one that waited here went out, or there is none any more.
+		w.began, w.waits = now, false
 	}
+	w.last = now
 	var by openBy
 	most := longOccupied
 	if errors.As(err, &by) && !by.by.Me {
 		most = soonOccupied
 	}
-	if tries < most {
-		return false
+	due := !w.waits && now.Sub(w.at) >= saidFor && now.Sub(w.began) >= most
+	if due {
+		w.at, w.waits = now, true
 	}
-	o.say(p, true)
-	return true
+	o.say(p, w)
+	return due
 }
 
-// say notes that a person hears now that somebody has a file open. mu is held.
-func (o *outbox) say(p string, waits bool) {
-	maps.DeleteFunc(o.said, func(_ string, was told) bool { return time.Since(was.at) > saidFor })
+// say notes what a person has heard of a file. mu is held.
+func (o *outbox) say(p string, w told) {
+	maps.DeleteFunc(o.said, func(_ string, w told) bool {
+		return time.Since(w.at) > saidFor && time.Since(w.last) > longOccupied
+	})
 	if o.said == nil {
 		o.said = map[string]told{}
 	}
-	o.said[p] = told{time.Now(), waits}
+	o.said[p] = w
+}
+
+// arrived notes that a file waits for nobody any more. mu is held.
+func (o *outbox) arrived(p string) {
+	if w, some := o.said[p]; some {
+		w.began, w.waits = time.Time{}, false
+		o.said[p] = w
+	}
 }
 
 // beside is called when a program has made a file at p. The one that Office and LibreOffice put beside a document says that somebody here
@@ -136,7 +151,9 @@ func (o *outbox) beside(p string) {
 	if time.Since(o.said[p].at) < saidFor {
 		return
 	}
-	o.say(p, false)
+	w := o.said[p]
+	w.at = time.Now()
+	o.say(p, w)
 	o.tell("%s: %v, and somebody here opens it too", p, openBy{by})
 	o.trouble(Trouble{Path: p, By: by.Name})
 }

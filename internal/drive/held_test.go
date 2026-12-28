@@ -172,6 +172,51 @@ func TestItWaitsForSomebodyWithAName(t *testing.T) {
 	})
 }
 
+// TestItWaitsAgain has a file go out, and the next version of it wait for hours. Somebody hears of that one too, and not too soon.
+func TestItWaitsAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const p = "open/Numbers.xlsx"
+		c, d, heard := inOffice(t)
+		defer finish(t, d)
+		c.set(func() { c.by[p] = Holder{Name: "Sora Lee"} })
+		locks := func(is bool) {
+			c.with(func() {
+				c.fail = func(what, _ string) error {
+					if is && what == "put" {
+						return ErrLocked
+					}
+					return nil
+				}
+			})
+		}
+		waits := func(text string, most time.Duration, want int) {
+			t.Helper()
+			if err := saves(t, d, p, text, 0, saver); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(most)
+			if got := heard(); len(got) != want {
+				t.Errorf("%s: after %s they heard %+v", text, most, got)
+			}
+		}
+		locks(true)
+		waits("one", 5*time.Minute, 1)
+		locks(false)
+		time.Sleep(time.Minute)
+		if c.has(p) != "one" {
+			t.Fatal("it did not go out")
+		}
+		locks(true)
+		waits("two", 15*time.Minute, 0)
+		time.Sleep(3 * time.Hour)
+		if got := heard(); len(got) != 1 {
+			t.Errorf("after three hours more they heard %+v", got)
+		}
+		locks(false)
+		time.Sleep(time.Minute)
+	})
+}
+
 func TestOpenByIsLocked(t *testing.T) {
 	if err := error(openBy{Holder{Name: "Sora Lee"}}); !errors.Is(err, ErrLocked) || refused(err) {
 		t.Error("it is not tried again")
@@ -256,7 +301,8 @@ func TestHeardOnce(t *testing.T) {
 			later: func(c *office, _ *Drive) { c.set(func() { c.by[p] = sora }) }},
 		"the question failed first": {before: func(c *office, _ *Drive) { c.set(func() { c.fails = ErrOffline }) },
 			later: func(c *office, _ *Drive) { c.set(func() { c.fails = nil; c.by[p] = sora }) }},
-		"nobody ever has a name": {},
+		"nobody ever has a name":                      {},
+		"nobody has a name, and they go on saving it": {each: func(d *Drive) { _ = saves(t, d, p, time.Now().String(), 0, saver) }},
 		"the computer sleeps now and then": {before: func(c *office, _ *Drive) { c.set(func() { c.by[p] = sora }) },
 			each: func(d *Drive) { d.Awake() }},
 		"they go on saving it": {before: func(c *office, _ *Drive) { c.set(func() { c.by[p] = sora }) },

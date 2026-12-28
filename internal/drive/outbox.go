@@ -104,9 +104,6 @@ const (
 	// mostAgain is how often a file follows at once after something was in its way. More than a few times mean that the answers of
 	// the server do not fit together, and all of the file goes there each time.
 	mostAgain = 10
-	// longOccupied is after how many tries somebody hears that a file is still open elsewhere, when nobody knows with whom. Mostly it is
-	// closed before that.
-	longOccupied = 20
 )
 
 // scratch says whether a file with this name is only for the program that made it. It stays on this computer.
