@@ -109,7 +109,7 @@ func TestTheGuidesHaveEveryOperation(t *testing.T) {
 				t.Errorf("docs/api.md has %d rows for %s", len(row), o.at)
 				continue
 			}
-			for _, p := range o.Takes {
+			for _, p := range slices.Concat(o.Takes, o.also) {
 				if !strings.Contains(row[0], "`"+p.Name+"`") {
 					t.Errorf("docs/api.md has no word about %s of %s", p.Name, o.at)
 				}

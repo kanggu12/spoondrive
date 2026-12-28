@@ -22,6 +22,8 @@ type operation struct {
 	mcp.Tool
 	// at is the method and the path on the socket, or "" for what needs a person or the drive to be down.
 	at string
+	// also are parameters that only the socket takes. A tool has no word about them, so no model comes upon them.
+	also []mcp.Param
 	// own is what the service answers by itself. The commands ask it that way too.
 	own bool
 	// runs is the command, and words are what follows it.
@@ -122,8 +124,18 @@ func init() {
 		{at: "POST /api/off", runs: "off", words: withNow(names), Tool: mcp.Tool{Name: "turn_off", Title: "Turn libraries off", Repeats: true,
 			About: "Takes libraries out of the folder. Nothing on SharePoint changes, and files that are open can be read to their end. While files that were saved there are not on SharePoint yet, nothing changes and the answer names them.",
 			Takes: []mcp.Param{{Name: "names", Kind: mcp.Texts, Needs: true, What: "libraries that are on, by name or address"}, unsentToo}}},
-		{at: "POST /api/write", runs: "write on", words: func(g mcp.Given) []string { return []string{"--", g.Text("folder")} }, Tool: mcp.Tool{Name: "open_for_changes", Title: "Let programs save in a folder", Destroys: true, Repeats: true, Outside: true,
-			About: "Opens a folder of a library for changes. Every program on this computer can then add files and folders in it and change files, at the path in the answer, and everybody who can open the folder on SharePoint sees that. What is on SharePoint already can be changed, and not renamed or deleted. Ask the person before opening a folder that they did not name.",
+		{at: "POST /api/write", runs: "write on", words: func(g mcp.Given) []string {
+			// What nobody said something about stays as it is.
+			how := "--" + asIs
+			if _, said := g["delete"]; said {
+				how = "--json"
+				if g.Yes("delete") {
+					how = "--delete"
+				}
+			}
+			return []string{how, "--", g.Text("folder")}
+		}, also: []mcp.Param{{Name: "delete", Kind: mcp.Yes, What: "true lets programs also rename, move and delete there, false takes that away, and left out it stays as it is"}}, Tool: mcp.Tool{Name: "open_for_changes", Title: "Let programs save in a folder", Destroys: true, Repeats: true, Outside: true,
+			About: "Opens a folder of a library for changes. Every program on this computer can then add files and folders in it and change files, at the path in the answer, and everybody who can open the folder on SharePoint sees that. Renaming, moving and deleting there is something else, which only the person turns on, with spoondrive write on --delete. Ask the person before opening a folder that they did not name.",
 			Takes: []mcp.Param{{Name: "folder", Kind: mcp.Text, Needs: true, What: "a folder, as a path from another answer or by its address. The name of a library opens all of it"}}}},
 		{at: "DELETE /api/write", runs: "write off", words: withNow(optional("folder")), Tool: mcp.Tool{Name: "close_for_changes", Title: "Make a folder read-only again", Repeats: true,
 			About: "Closes a folder that open_for_changes opened. While files that were saved there are not on SharePoint yet, nothing changes and the answer names them.",
@@ -278,7 +290,7 @@ func (a *app) routes(m *http.ServeMux) {
 		var all []one
 		for _, o := range operations {
 			if method, path, there := strings.Cut(o.at, " "); there {
-				all = append(all, one{method, path, o.About, o.Takes})
+				all = append(all, one{method, path, o.About, slices.Concat(o.Takes, o.also)})
 			}
 		}
 		service.Send(w, http.StatusOK, map[string]any{"version": version.Version, "operations": all,
@@ -305,5 +317,5 @@ func parameters(o operation, r *http.Request) (mcp.Given, error) {
 			all[name] = values[0]
 		}
 	}
-	return mcp.Take(o.at, o.Takes, all)
+	return mcp.Take(o.at, slices.Concat(o.Takes, o.also), all)
 }

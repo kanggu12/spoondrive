@@ -3,11 +3,17 @@
 package commands
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // can returns the folders that are open for changes, each with what can be done in it.
@@ -61,6 +67,27 @@ func (p *person) settings(change func(map[string]any)) (all map[string]any) {
 		}
 	}
 	return all
+}
+
+// post asks the socket of the drive, as a program does.
+func (p *person) post(at string, form url.Values) (answer string, code int) {
+	p.Helper()
+	socket := p.status().Socket
+	to := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}
+	c := http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DialContext: to}}
+	defer c.CloseIdleConnections()
+	r, err := c.PostForm("http://spoondrive"+at, form)
+	if err != nil {
+		p.Fatal(err)
+	}
+	defer r.Body.Close()
+	text, err := io.ReadAll(r.Body)
+	if err != nil {
+		p.Fatal(err)
+	}
+	return string(text), r.StatusCode
 }
 
 func TestWriteOnDelete(t *testing.T) {
@@ -266,7 +293,10 @@ func TestNeverDelete(t *testing.T) {
 	}
 	const no = "deleting is off for good here: the drive was started with --never-delete"
 	p.want(1, no, "write", "on", "--delete", its)
-	p.is("after a refusal", its+" save")
+	if answer, code := p.post("/api/write", url.Values{"folder": {its}, "delete": {"true"}}); code != http.StatusUnprocessableEntity || !strings.Contains(answer, no) {
+		t.Errorf("%d %s", code, answer)
+	}
+	p.is("after two refusals", its+" save")
 	// Settings that somebody writes by hand count no more than a command.
 	p.settings(func(all map[string]any) { all["delete"] = all["write"] })
 	p.want(0, "", "on", "finance/doc")
@@ -274,4 +304,54 @@ func TestNeverDelete(t *testing.T) {
 		t.Errorf("%+v", st.Libraries)
 	}
 	p.stop(r, said, ends)
+}
+
+// TestToolsLeaveDeletingAlone opens folders as programs do. Only a person turns deleting on, or a program that says so.
+func TestToolsLeaveDeletingAlone(t *testing.T) {
+	p := newPerson(t)
+	p.fake.Folder(plans)
+	p.fake.Folder(plans + "/2027")
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	const all, part = "Finance/Documents/Plans", "Finance/Documents/Plans/2027"
+	c := p.connect()
+	c.ask("initialize", object{"protocolVersion": "2025-06-18", "capabilities": object{}, "clientInfo": object{"name": "test", "version": "1"}})
+	tool := func(folder string) {
+		t.Helper()
+		var open []object
+		if c.call(&open, "open_for_changes", object{"folder": folder}) {
+			t.Errorf("%s: %v", folder, open)
+		}
+	}
+	tool(all)
+	p.is("a tool opens a folder", all+" save")
+	fault := object{}
+	if !c.call(&fault, "open_for_changes", object{"folder": all, "delete": true}) || !strings.Contains(asText(fault), `no parameter`) {
+		t.Errorf("%v", fault)
+	}
+	p.is("a tool that asks for more", all+" save")
+	p.want(0, "", "write", "on", "--delete", part)
+	tool(all)
+	tool(part)
+	p.is("a tool opens what is open", all+" save|"+part+" delete")
+
+	post := func(want string, more url.Values) {
+		t.Helper()
+		answer, code := p.post("/api/write", more)
+		if code != http.StatusOK {
+			t.Errorf("%v: %d %s", more, code, answer)
+		}
+		p.is(more.Encode(), want)
+	}
+	post(all+" save|"+part+" delete", url.Values{"folder": {all}})
+	post(all+" delete", url.Values{"folder": {all}, "delete": {"true"}})
+	post(all+" delete", url.Values{"folder": {part}})
+	post(all+" save", url.Values{"folder": {all}, "delete": {"false"}})
+	if answer, code := p.post("/api/write", url.Values{"folder": {all}, "delete": {"perhaps"}}); code != http.StatusBadRequest || !strings.Contains(answer, "true or false") {
+		t.Errorf("%d %s", code, answer)
+	}
+	if answer, code := p.post("/api/write", url.Values{"folder": {all}, "delete": {""}}); code != http.StatusBadRequest {
+		t.Errorf("an empty one: %d %s", code, answer)
+	}
+	p.is("after requests that make no sense", all+" save")
 }
