@@ -1251,8 +1251,9 @@ func TestTheProgramEndsInTheMiddle(t *testing.T) {
 		time.Sleep(time.Minute)
 		expect(t, "the server", c.names(), []string{names[0], "Plan.txt", "in/", "in/New.txt"})
 		expect(t, "contents", []string{c.has("open/Plan.txt"), c.has("open/in/New.txt"), c.has("open/" + names[0])}, []string{"changed", "new", "half"})
-		finish(t, e)
-		// Windows does not delete a file that somebody has open, and the test does that at its end.
+		// The first drive is not really gone and has two files open, which Windows does not delete. What is left then goes at the next start.
+		stops(t, e)
+		// The test deletes them all at its end.
 		half.Done()
 		touched.Done()
 	})
