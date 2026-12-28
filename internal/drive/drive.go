@@ -40,6 +40,9 @@ type Entry struct {
 	draft *draft
 }
 
+// Draft says whether there is something here that a program wrote, in the place of what the server has.
+func (e Entry) Draft() bool { return e.draft != nil }
+
 // Version is what the server said about a file when it sent a part of it.
 type Version struct {
 	ETag string
@@ -457,6 +460,27 @@ func habitual(whole string) bool {
 	}
 	// Those of Unix, as .git and .hidden, and what programs make for themselves while they save. That never goes to the server.
 	return strings.HasPrefix(name, ".") || scratch(whole)
+}
+
+// Here returns what is known of something in a library, without a question to the server.
+func (d *Drive) Here(p string) (Entry, bool) {
+	o := d.out.Load()
+	if o != nil {
+		if e, err, known := o.quick(p); known {
+			return e, err == nil
+		}
+	}
+	d.mu.Lock()
+	f := d.folders[parent(p)]
+	d.mu.Unlock()
+	if f == nil {
+		return Entry{}, false
+	}
+	if o != nil {
+		return o.find(p, f)
+	}
+	e, there := f.byName[path.Base(p)]
+	return e, there
 }
 
 // Current says whether an entry is still what the server has, as far as can be found out. Somebody

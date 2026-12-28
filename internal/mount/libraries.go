@@ -60,6 +60,9 @@ type tree struct {
 	// ending is set while the folder is taken off, and then nobody goes on waiting.
 	ending atomic.Bool
 
+	// own is what only the drive of this system has.
+	own
+
 	// mu guards sites.
 	mu    sync.Mutex
 	sites map[string]map[string]Library
@@ -94,6 +97,15 @@ func (t *tree) names(site string) (all []string) {
 		all = append(all, name)
 	}
 	slices.Sort(all)
+	return all
+}
+
+// contents returns the names of all libraries by those of their sites.
+func (t *tree) contents() map[string][]string {
+	all := map[string][]string{}
+	for _, site := range t.names("") {
+		all[site] = t.names(site)
+	}
 	return all
 }
 

@@ -218,11 +218,11 @@ func (s *Server) Age(by time.Duration) {
 	}
 }
 
-// Remove takes a file away.
+// Remove takes a file away, or a folder with all that is in it.
 func (s *Server) Remove(p string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.files, p)
+	maps.DeleteFunc(s.files, func(at string, _ *File) bool { return at == p || strings.HasPrefix(at, p+"/") })
 	s.deleted[s.library(p)] = time.Now()
 }
 

@@ -48,6 +48,9 @@ func here() {
 	named("run").more = strings.Replace(named("run").more, "For a container, or a system without systemd.", "For another program that starts the drive and keeps it up.", 1)
 }
 
+// herald is what the drive on Linux has.
+func (a *app) herald([]string) error { return a.help(nil) }
+
 // driver is the line of the doctor about what the system has to have.
 func driver() (string, bool, string, string) {
 	const about = "WinFsp"

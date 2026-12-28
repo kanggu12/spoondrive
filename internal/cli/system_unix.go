@@ -144,3 +144,6 @@ func (a *app) typedFolder(word string) (string, error) {
 
 // leave takes away a folder that was made here and is empty now. With anything in it, this does nothing.
 func leave(folder string) { _ = os.Remove(folder) }
+
+// herald is a part of the drive that passes on to programs what somebody else has changed.
+func (a *app) herald([]string) error { return mount.Herald(os.Stdin, os.Stdout) }

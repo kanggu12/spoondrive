@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"path"
 	"sync"
 	"time"
 )
@@ -11,6 +12,8 @@ const echo = 3 * time.Second
 // News is what a program does not know yet of a folder that it shows.
 type News struct {
 	Gone, Came, Changed []Entry
+	// Ours are files that have another size or time because of a program on this computer, which writes to them or has just done so.
+	Ours []Entry
 	// All is whether nobody knows what the program shows. It has to list the folder once more then.
 	All bool
 }
@@ -30,6 +33,8 @@ type Picture struct {
 	entries []Entry
 	at      time.Time
 	known   bool
+	// did is what the program knows beside that: what it was told of single names in another way. Nothing is there under a name with nil.
+	did map[string]*Entry
 	// told is when there were news last, and due is whether somebody is about to look for some.
 	told time.Time
 	due  bool
@@ -48,7 +53,7 @@ func (x *Picture) Gave(all []Entry, inView bool) bool {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if x.at = time.Now(); !inView || !x.known {
-		x.entries, x.known = all, true
+		x.entries, x.known, x.did = all, true, nil
 	}
 	return time.Since(x.told) >= echo
 }
@@ -58,6 +63,38 @@ func (x *Picture) At() time.Time {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	return x.at
+}
+
+// Did notes that the program knows how it stands with a name now. Linux tells everybody itself of what is done on this computer.
+func (x *Picture) Did(name string) {
+	e, there := x.drive.Here(path.Join(x.p, name))
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.did == nil {
+		x.did = map[string]*Entry{}
+	}
+	if x.did[name] = nil; there {
+		x.did[name] = &e
+	}
+}
+
+// has returns the entries of the picture. mu is held.
+func (x *Picture) has() []Entry {
+	if len(x.did) == 0 {
+		return x.entries
+	}
+	all := make([]Entry, 0, len(x.entries)+len(x.did))
+	for _, e := range x.entries {
+		if _, did := x.did[e.Name]; !did {
+			all = append(all, e)
+		}
+	}
+	for _, e := range x.did {
+		if e != nil {
+			all = append(all, *e)
+		}
+	}
+	return all
 }
 
 // Look compares the picture with what is known of the folder, in a moment. It does not wait for that.
@@ -104,10 +141,12 @@ func (x *Picture) compare() {
 	}
 	n := News{All: !x.known}
 	if x.known {
-		n.Gone, n.Came, n.Changed = Difference(x.entries, now)
+		was := x.has()
+		n.Gone, n.Came, n.Changed = Difference(was, now)
+		n.Changed, n.Ours = split(was, n.Changed)
 	}
-	x.entries, x.known = now, true
-	some := n.All || len(n.Gone)+len(n.Came)+len(n.Changed) > 0
+	x.entries, x.known, x.did = now, true, nil
+	some := n.All || len(n.Gone)+len(n.Came)+len(n.Changed)+len(n.Ours) > 0
 	if some {
 		x.told = time.Now()
 	}
@@ -122,8 +161,30 @@ func (x *Picture) Gone(tell func(was []Entry)) {
 	x.turn.Lock()
 	defer x.turn.Unlock()
 	x.mu.Lock()
-	was := x.entries
-	x.entries, x.told, x.known = nil, time.Now(), true
+	was := x.has()
+	x.entries, x.told, x.known, x.did = nil, time.Now(), true, nil
 	x.mu.Unlock()
 	tell(was)
+}
+
+// split takes those out of the changed files that a program on this computer writes to, and those that SharePoint has as they were written
+// here. Their time is another one then.
+func split(was, changed []Entry) (theirs, ours []Entry) {
+	if len(changed) == 0 {
+		return nil, nil
+	}
+	before := map[string]Entry{}
+	for _, e := range was {
+		if e.draft != nil {
+			before[e.Name] = e
+		}
+	}
+	for _, e := range changed {
+		if o, there := before[e.Name]; e.draft != nil || there && o.Size == e.Size {
+			ours = append(ours, e)
+		} else {
+			theirs = append(theirs, e)
+		}
+	}
+	return theirs, ours
 }

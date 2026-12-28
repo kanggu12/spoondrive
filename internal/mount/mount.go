@@ -53,6 +53,7 @@ func Helper() string {
 type Mount struct {
 	folder string
 	tree   *tree
+	root   *fs.Inode
 	server *fuse.Server
 }
 
@@ -67,6 +68,7 @@ func New(folder string, who Who, trouble Trouble) (*Mount, error) {
 	// The helper that mounts refuses a path that ends in a link.
 	folder = real(folder)
 	m := &Mount{folder: folder, tree: &tree{trouble: trouble, started: time.Now(), windows: windows, who: who}}
+	m.tree.herald.folder = folder
 	second, none := known, time.Duration(0)
 	o := &fs.Options{
 		EntryTimeout: &second,
@@ -75,6 +77,9 @@ func New(folder string, who Who, trouble Trouble) (*Mount, error) {
 		NegativeTimeout: &none,
 		UID:             who.Owner.UID,
 		GID:             who.Owner.GID,
+		// The number that the kernel has for it from the beginning. Without this it changes when somebody first asks, and those who listen
+		// to the folder before that are not found.
+		RootStableAttr: &fs.StableAttr{Ino: 1},
 		MountOptions: fuse.MountOptions{
 			AllowOther: who.Others,
 			FsName:     "spoondrive",
@@ -94,11 +99,12 @@ func New(folder string, who Who, trouble Trouble) (*Mount, error) {
 		o.DirectMountStrict = true
 		o.DirectMountFlags = syscall.MS_NOSUID | syscall.MS_NODEV
 	}
-	server, err := fs.Mount(folder, &shelf{tree: m.tree}, o)
+	root := &shelf{tree: m.tree}
+	server, err := fs.Mount(folder, root, o)
 	if err != nil {
 		return nil, explain(err)
 	}
-	m.server = server
+	m.server, m.root = server, root.EmbeddedInode()
 	return m, nil
 }
 
@@ -143,18 +149,24 @@ func ForOthers() error {
 func (m *Mount) Folder() string { return m.folder }
 
 // Set says which libraries are in the folder.
-func (m *Mount) Set(all []Library) { m.tree.set(all) }
+func (m *Mount) Set(all []Library) {
+	before := m.tree.contents()
+	m.tree.set(all)
+	go m.tree.others(m.root, before)
+}
 
 // Close takes the folder off the system. With now it also does so under programs that use it.
 func (m *Mount) Close(now bool) error {
 	// A read that nobody waits for any more would hold it up.
 	m.tree.ending.Store(true)
+	m.tree.herald.end(true)
 	if now {
 		// The folder goes at once, and what programs have open fails when the service ends.
 		return detach(m.folder)
 	}
 	if err := m.server.Unmount(); err != nil {
 		m.tree.ending.Store(false)
+		m.tree.herald.end(false)
 		return why(err)
 	}
 	return nil
@@ -174,7 +186,11 @@ func why(err error) error {
 }
 
 // Wait returns when the folder is off the system, whoever took it off.
-func (m *Mount) Wait() { m.server.Wait() }
+func (m *Mount) Wait() {
+	m.server.Wait()
+	m.tree.lookers.leaveAll()
+	m.tree.herald.end(true)
+}
 
 // Prepare makes sure that the folder is there and can be used. Only the one service that runs may
 // call it.

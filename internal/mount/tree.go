@@ -44,12 +44,29 @@ var (
 )
 
 func (s *shelf) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	if e, is := s.tree.herald.asks(ctx); is {
+		if e.about(s.EmbeddedInode(), name, came) {
+			// Then the kernel asks for it to be made.
+			return nil, syscall.ENOENT
+		}
+		if known := s.GetChild(name); known != nil && e.about(s.EmbeddedInode(), name, gone) {
+			s.fill(&out.Attr)
+			return known, 0
+		}
+	}
+	return s.on(ctx, name, out)
+}
+
+// on returns the site or the library with a name, if it is on.
+func (s *shelf) on(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	// What the kernel has taken out once is of no use to it any more, and the same site or library is another one after that.
+	again := s.tree.outs(s.site, name)
 	if s.site == "" {
 		if !slices.Contains(s.tree.names(""), name) {
 			return nil, syscall.ENOENT
 		}
 		s.fill(&out.Attr)
-		n := s.NewInode(ctx, &shelf{tree: s.tree, site: name}, fs.StableAttr{Mode: syscall.S_IFDIR, Ino: drive.Number("site", name)})
+		n := s.NewInode(ctx, &shelf{tree: s.tree, site: name}, fs.StableAttr{Mode: syscall.S_IFDIR, Ino: drive.Number("site", name), Gen: again})
 		return n, 0
 	}
 	l, found := s.tree.library(s.site, name)
@@ -58,7 +75,7 @@ func (s *shelf) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*f
 	}
 	s.fill(&out.Attr)
 	return s.NewInode(ctx, &node{tree: s.tree, library: l, entry: drive.Entry{Folder: true, Modified: s.tree.started}},
-		fs.StableAttr{Mode: syscall.S_IFDIR, Ino: l.Drive.Number("", drive.Entry{Folder: true})}), 0
+		fs.StableAttr{Mode: syscall.S_IFDIR, Ino: l.Drive.Number("", drive.Entry{Folder: true}), Gen: again}), 0
 }
 
 func (s *shelf) Readdir(context.Context) (fs.DirStream, syscall.Errno) {
@@ -85,7 +102,11 @@ func (s *shelf) Getattr(_ context.Context, _ fs.FileHandle, out *fuse.AttrOut) s
 
 func (s *shelf) fill(a *fuse.Attr) { s.tree.fill(a, drive.Entry{Folder: true}) }
 
-func (s *shelf) Access(_ context.Context, want uint32) syscall.Errno { return may(want, true) }
+func (s *shelf) Access(ctx context.Context, want uint32) syscall.Errno {
+	// The first thing that the herald asks for comes here, and shows that it is known.
+	s.tree.herald.asks(ctx)
+	return may(want, true)
+}
 
 func (s *shelf) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno {
 	return size(out, s.tree.room)
@@ -107,7 +128,6 @@ func size(out *fuse.StatfsOut, room func() (int64, bool)) syscall.Errno {
 // its size, where a new size under them would cut off what they read without an error.
 type node struct {
 	fs.Inode
-	fixed
 	tree    *tree
 	library Library
 
@@ -188,6 +208,9 @@ func (n *node) child(ctx context.Context, p string, e drive.Entry, out *fuse.Ent
 }
 
 func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	if e, is := n.tree.herald.asks(ctx); is {
+		return n.heraldLooks(ctx, e, name, out)
+	}
 	p := n.where(name)
 	wait, stop := n.tree.patient(ctx)
 	defer stop()
@@ -202,11 +225,12 @@ func (n *node) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 	ctx, stop := n.tree.patient(ctx)
 	defer stop()
 	p := n.where("")
-	// Linux has no way to tell a program of what changes on the server, and so it gets the newest there is.
+	// Not every program that lists a folder hears of what is new a moment later, and so it gets the newest there is.
 	entries, err := n.library.Drive.Look(drive.By(ctx, processOf(ctx)), p)
 	if err != nil {
 		return nil, n.failed(ctx, p, err)
 	}
+	n.tree.listed(n, p, entries)
 	all := make([]fuse.DirEntry, 0, len(entries))
 	for _, e := range entries {
 		at := n.stable(e, path.Join(p, e.Name))
@@ -264,6 +288,11 @@ func (n *node) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno {
 }
 
 func (n *node) Open(ctx context.Context, how uint32) (fs.FileHandle, uint32, syscall.Errno) {
+	if e, is := n.tree.herald.asks(ctx); is {
+		// Without a handle there is nothing that it could write to.
+		_, err := n.heraldTouches(e)
+		return nil, fuse.FOPEN_KEEP_CACHE, err
+	}
 	p, e := n.now()
 	writes := how&syscall.O_ACCMODE != syscall.O_RDONLY || how&syscall.O_TRUNC != 0
 	if writes && !n.may(ctx, p) {
@@ -387,8 +416,12 @@ func (h *handle) Read(ctx context.Context, buf []byte, off int64) (fuse.ReadResu
 
 func (h *handle) Release(context.Context) syscall.Errno {
 	h.node.mu.Lock()
+	wrote := h.node.writers[h]
 	delete(h.node.writers, h)
 	h.node.mu.Unlock()
+	if wrote {
+		h.node.told()
+	}
 	h.closed()
 	h.file.Done()
 	return 0

@@ -262,18 +262,9 @@ func (m *Mount) Folder() string { return m.letter + `\` }
 
 // Set says which libraries are on the drive.
 func (m *Mount) Set(all []Library) {
-	before := m.letters.sites()
+	before := m.tree.contents()
 	m.tree.set(all)
-	m.letters.others(before, m.letters.sites())
-}
-
-// sites returns the names of the libraries by those of their sites.
-func (l *letters) sites() map[string][]string {
-	all := map[string][]string{}
-	for _, site := range l.tree.names("") {
-		all[site] = l.tree.names(site)
-	}
-	return all
+	m.letters.others(before, m.tree.contents())
 }
 
 // Wait returns when the letter is gone, whoever took it.

@@ -32,8 +32,22 @@ import (
 
 const docs = "/sites/finance/Shared Documents"
 
-// TestMain is also the service that dies in TestAfterACrash, and the program that writes through its memory.
+// TestMain is also the service that dies in TestAfterACrash, the program that writes through its memory, the herald, and a window that shows
+// a folder.
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == "herald" {
+		if err := Herald(os.Stdin, os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if folder := os.Getenv("SPOONDRIVE_TEST_LISTEN"); folder != "" {
+		if err := listen(folder); err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if file := os.Getenv("SPOONDRIVE_TEST_MAP"); file != "" {
 		if err := throughMemory(file); err != nil {
 			fmt.Println(err)

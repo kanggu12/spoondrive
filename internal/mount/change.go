@@ -19,6 +19,7 @@ var (
 	_ fs.NodeSetattrer = (*node)(nil)
 	_ fs.NodeCreater   = (*node)(nil)
 	_ fs.NodeMkdirer   = (*node)(nil)
+	_ fs.NodeMknoder   = (*node)(nil)
 	_ fs.NodeUnlinker  = (*node)(nil)
 	_ fs.NodeRmdirer   = (*node)(nil)
 	_ fs.NodeRenamer   = (*node)(nil)
@@ -38,7 +39,19 @@ func (t *tree) owner(ctx context.Context) bool {
 
 // may says whether whoever asks may change what is at a path.
 func (n *node) may(ctx context.Context, p string) bool {
+	if _, is := n.tree.herald.asks(ctx); is {
+		// It never changes anything, and what it is there for is answered before anybody asks this.
+		return false
+	}
 	return n.library.Drive.May(p) && n.tree.owner(ctx)
+}
+
+// Mknod is what the herald does. Programs make files in another way, and SharePoint has nothing else that this could make.
+func (n *node) Mknod(ctx context.Context, name string, mode, _ uint32, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	if e, is := n.tree.herald.asks(ctx); is && mode&syscall.S_IFMT == syscall.S_IFREG {
+		return n.heraldMakes(ctx, e, name, false, out)
+	}
+	return nil, no
 }
 
 func (n *node) Create(ctx context.Context, name string, how, _ uint32, out *fuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
@@ -58,11 +71,15 @@ func (n *node) Create(ctx context.Context, name string, how, _ uint32, out *fuse
 	if err != nil {
 		return nil, nil, 0, n.failed(ctx, p, err)
 	}
+	n.did(name)
 	c := n.child(ctx, p, n.library.Drive.Now(p, f.Entry()), out)
 	return c, c.Operations().(*node).opened(ctx, f, true), 0, 0
 }
 
 func (n *node) Mkdir(ctx context.Context, name string, _ uint32, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	if e, is := n.tree.herald.asks(ctx); is {
+		return n.heraldMakes(ctx, e, name, true, out)
+	}
 	p := n.where(name)
 	if !n.may(ctx, p) {
 		return nil, no
@@ -73,6 +90,7 @@ func (n *node) Mkdir(ctx context.Context, name string, _ uint32, out *fuse.Entry
 	if err != nil {
 		return nil, n.failed(ctx, p, err)
 	}
+	n.did(name)
 	return n.child(ctx, p, e, out), 0
 }
 
@@ -81,8 +99,11 @@ func (n *node) Unlink(ctx context.Context, name string) syscall.Errno { return n
 func (n *node) Rmdir(ctx context.Context, name string) syscall.Errno { return n.remove(ctx, name) }
 
 func (n *node) remove(ctx context.Context, name string) syscall.Errno {
+	if e, is := n.tree.herald.asks(ctx); is {
+		return n.heraldDeletes(e, name)
+	}
 	p := n.where(name)
-	if !n.may(ctx, p) {
+	if !n.may(ctx, p) || ours(ctx) {
 		return no
 	}
 	wait, stop := n.tree.patient(ctx)
@@ -98,6 +119,7 @@ func (n *node) remove(ctx context.Context, name string) syscall.Errno {
 	if err := n.library.Drive.Remove(named(ctx, wait), p, shown); err != nil {
 		return n.failed(ctx, p, inUse(err))
 	}
+	n.did(name)
 	return 0
 }
 
@@ -116,7 +138,7 @@ const keepOther = 1
 func (n *node) Rename(ctx context.Context, name string, into fs.InodeEmbedder, newName string, how uint32) syscall.Errno {
 	to, ok := into.(*node)
 	from := n.where(name)
-	if !ok || !n.may(ctx, from) {
+	if !ok || !n.may(ctx, from) || ours(ctx) {
 		return no
 	}
 	wait, stop := n.tree.patient(ctx)
@@ -139,6 +161,8 @@ func (n *node) Rename(ctx context.Context, name string, into fs.InodeEmbedder, n
 	if err := n.library.Drive.Rename(named(ctx, wait), from, p, how&keepOther == 0); err != nil {
 		return n.failed(ctx, from, inUse(err))
 	}
+	n.did(name)
+	to.did(newName)
 	if moved := n.GetChild(name); moved != nil {
 		renamed(moved, from, p)
 		// Until the system looks the new name up, it asks this node, which was about something on the server.
@@ -178,6 +202,15 @@ func (n *node) Link(context.Context, fs.InodeEmbedder, string, *fuse.EntryOut) (
 	return nil, n.unknown()
 }
 
+// told is did for this one itself.
+func (n *node) told() {
+	if name, above := n.Parent(); above != nil {
+		if up, ok := above.Operations().(*node); ok {
+			up.did(name)
+		}
+	}
+}
+
 func (n *node) unknown() syscall.Errno {
 	if n.library.Drive.Holds(n.where("")) {
 		return syscall.EPERM
@@ -186,6 +219,14 @@ func (n *node) unknown() syscall.Errno {
 }
 
 func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn, out *fuse.AttrOut) syscall.Errno {
+	if e, is := n.tree.herald.asks(ctx); is {
+		if _, set := in.GetSize(); set {
+			return no
+		}
+		now, err := n.heraldTouches(e)
+		n.tree.fill(&out.Attr, now)
+		return err
+	}
 	p, e := n.now()
 	size, set := in.GetSize()
 	if !n.may(ctx, p) && (set || !e.Folder || !n.library.Drive.Holds(p) || !n.tree.owner(ctx)) {
@@ -203,6 +244,7 @@ func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn,
 	if at, set := in.GetMTime(); set {
 		n.library.Drive.SetTime(p, e, at)
 	}
+	n.told()
 	// SharePoint has no owners and no modes, and programs that copy a file would stop at an error.
 	return n.Getattr(ctx, f, out)
 }

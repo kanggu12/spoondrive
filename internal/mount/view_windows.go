@@ -39,6 +39,9 @@ const (
 	asPaths = 0x0005 | 0x3000
 )
 
+// own is empty here: the drive letter has what is only of Windows.
+type own struct{}
+
 // changeNotify tells all windows of Explorer that something is another now. The driver has a way too, which said that all went well
 // when it was tried, and reached no program.
 var changeNotify = windows.NewLazySystemDLL("shell32.dll").NewProc("SHChangeNotify")
@@ -299,7 +302,9 @@ func (l *letters) news(one *view, x *drive.Picture, gone bool) {
 
 // say tells Windows what is another in a folder.
 func (l *letters) say(lib Library, p string, n drive.News) {
-	if n.All || len(n.Gone)+len(n.Came)+len(n.Changed) > few {
+	// Explorer does not mind who changed a file.
+	changed := slices.Concat(n.Changed, n.Ours)
+	if n.All || len(n.Gone)+len(n.Came)+len(changed) > few {
 		l.pass(folderOther, l.where(lib, p, ""))
 		return
 	}
@@ -309,7 +314,7 @@ func (l *letters) say(lib Library, p string, n drive.News) {
 	for _, e := range n.Came {
 		l.pass(either(e.Folder, folderCame, fileCame), l.where(lib, p, e.Name))
 	}
-	for _, e := range n.Changed {
+	for _, e := range changed {
 		l.pass(fileOther, l.where(lib, p, e.Name))
 	}
 }
