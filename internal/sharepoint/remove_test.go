@@ -43,6 +43,12 @@ func soon(t *testing.T) context.Context {
 	return ctx
 }
 
+// numberOf is what a file or folder keeps wherever it goes, and its name.
+func numberOf(ctx context.Context, files *Files, p string, folder bool) (id, name string, err error) {
+	is, err := files.Facts(ctx, p, folder)
+	return is.ID, is.Name, err
+}
+
 // version is the ETag of a file as a listing says it.
 func version(t *testing.T, files *Files, p string) string {
 	t.Helper()
@@ -196,14 +202,14 @@ func TestRecycleFolder(t *testing.T) {
 func TestMoves(t *testing.T) {
 	fake, files := deletable(t)
 	ctx := soon(t)
-	id, name, err := files.ID(ctx, "Open/a.txt", false)
+	id, name, err := numberOf(ctx, files, "Open/a.txt", false)
 	if err != nil || name != "a.txt" || id != fake.ID(docs+"/Open/a.txt") {
 		t.Errorf("%q, %q, %v", id, name, err)
 	}
-	if _, _, err := files.ID(ctx, "Open/nothing.txt", false); !errors.Is(err, drive.ErrNotFound) {
+	if _, _, err := numberOf(ctx, files, "Open/nothing.txt", false); !errors.Is(err, drive.ErrNotFound) {
 		t.Error(err)
 	}
-	if _, _, err := files.ID(ctx, "Open/Nowhere", true); !errors.Is(err, drive.ErrNotFound) {
+	if _, _, err := numberOf(ctx, files, "Open/Nowhere", true); !errors.Is(err, drive.ErrNotFound) {
 		t.Error(err)
 	}
 	for _, one := range []struct {
@@ -227,7 +233,7 @@ func TestMoves(t *testing.T) {
 			t.Errorf("%s: %v", one.what, err)
 		}
 	}
-	if now, _, err := files.ID(ctx, "Saving/new.txt", false); err != nil || now != id {
+	if now, _, err := numberOf(ctx, files, "Saving/new.txt", false); err != nil || now != id {
 		t.Errorf("it was %s and is %s, %v", id, now, err)
 	}
 	if err := files.MoveFolder(ctx, "Open/Full", "Open/Empty"); !errors.Is(err, drive.ErrExists) {
@@ -236,20 +242,70 @@ func TestMoves(t *testing.T) {
 	if err := files.MoveFolder(ctx, "Open/Full", "Open/Full/Deeper"); err == nil {
 		t.Error("a folder is in itself")
 	}
-	id, _, err = files.ID(ctx, "Open/Full", true)
+	id, _, err = numberOf(ctx, files, "Open/Full", true)
 	if err != nil || id != fake.ID(docs+"/Open/Full") {
 		t.Errorf("%q, %v", id, err)
 	}
 	if err := files.MoveFolder(ctx, "Open/Full", "Open/Empty/Moved"); err != nil {
 		t.Error(err)
 	}
-	if now, _, err := files.ID(ctx, "Open/Empty/Moved", true); err != nil || now != id {
+	if now, _, err := numberOf(ctx, files, "Open/Empty/Moved", true); err != nil || now != id {
 		t.Errorf("it was %s and is %s, %v", id, now, err)
 	}
 	if got, _ := fake.Has(docs + "/Open/Empty/Moved/c.txt"); string(got) != "Open/Full/c.txt" {
 		t.Errorf("%q", got)
 	}
 	quiet(t, fake, 0, 9, 0)
+}
+
+func TestFacts(t *testing.T) {
+	fake, files := deletable(t)
+	ctx := soon(t)
+	fake.Put(docs+"/Open/a.txt", fakepoint.File{Data: []byte("the second")})
+	e, err := files.Stat(ctx, "Open/a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What a listing says and this have to be the same, down to the letter: one is held against the other.
+	want := drive.Facts{ID: fake.ID(docs + "/Open/a.txt"), Name: "a.txt", Tag: e.ETag, Label: "2.0", Size: e.Size}
+	if is, err := files.Facts(ctx, "Open/A.TXT", false); err != nil || is != want {
+		t.Errorf("%+v %v, want %+v", is, err, want)
+	}
+	if is, err := files.Facts(ctx, "Open/Full", true); err != nil || is != (drive.Facts{ID: fake.ID(docs + "/Open/Full"), Name: "Full"}) {
+		t.Errorf("%+v %v", is, err)
+	}
+	// The kind of a thing is a part of the question.
+	for p, folder := range map[string]bool{"Open/nothing.txt": false, "Open/Nowhere": true, "Open/Full": false, "Open/a.txt": true} {
+		if is, err := files.Facts(ctx, p, folder); !errors.Is(err, drive.ErrNotFound) {
+			t.Errorf("%s: %+v %v", p, is, err)
+		}
+	}
+	quiet(t, fake, 0, 0, 0)
+}
+
+func TestThrew(t *testing.T) {
+	fake, files := deletable(t)
+	ctx := soon(t)
+	bin, err := files.Recycle(ctx, "Open/a.txt", version(t, files, "Open/a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The program starts again, and knows the number from its disk.
+	next := files.server.Files(docs, "/sites/finance")
+	next.Allow([]string{"Open"})
+	next.AllowDeleting([]string{"Open"})
+	if err := next.Restore(ctx, bin); !errors.Is(err, drive.ErrClosed) {
+		t.Errorf("without the number: %v", err)
+	}
+	next.Threw("*", "Open/a.txt")
+	if err := next.Restore(ctx, "*"); !errors.Is(err, drive.ErrClosed) {
+		t.Errorf("what is no number: %v", err)
+	}
+	next.Threw(bin, "Open/a.txt")
+	if err := next.Restore(ctx, bin); err != nil {
+		t.Error(err)
+	}
+	quiet(t, fake, 1, 0, 1)
 }
 
 func TestRestoreOnlyWhatWentFromHere(t *testing.T) {
@@ -568,7 +624,7 @@ func TestAnAnswerWithoutTheAnswer(t *testing.T) {
 		if n, err := files.ItemCount(ctx, "Open/Full"); err == nil {
 			t.Errorf("%q: %d are in it", text, n)
 		}
-		if id, _, err := files.ID(ctx, "Open/a.txt", false); err == nil {
+		if id, _, err := numberOf(ctx, files, "Open/a.txt", false); err == nil {
 			t.Errorf("%q: its number is %q", text, id)
 		}
 		// This is done, and only the way back is missing.
@@ -647,7 +703,7 @@ func TestOddNames(t *testing.T) {
 	fake.Put(docs+"/Open/100%.txt", fakepoint.File{Data: []byte("another")})
 	for i, name := range names {
 		p, there := "Open/"+name, fmt.Sprintf("Open/Empty/%d %s", i, name)
-		id, is, err := files.ID(ctx, p, false)
+		id, is, err := numberOf(ctx, files, p, false)
 		if err != nil || is != name || id != fake.ID(docs+"/"+p) {
 			t.Errorf("%s: %q, %q, %v", name, id, is, err)
 		}

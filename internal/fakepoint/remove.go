@@ -392,7 +392,7 @@ func (s *Server) about(w http.ResponseWriter, is []string, answer func(any)) {
 		answer(map[string]any{"Exists": true, "Name": path.Base(p), "UniqueId": s.number(p), "ItemCount": s.inside(p, true)})
 	default:
 		answer(map[string]any{"Exists": true, "Name": path.Base(p), "Length": strconv.FormatInt(f.Size, 10), "ETag": f.etag(), "UniqueId": s.number(p),
-			"TimeLastModified": f.Modified.UTC().Format(time.RFC3339)})
+			"UIVersionLabel": strconv.Itoa(len(f.older)+1) + ".0", "TimeLastModified": f.Modified.UTC().Format(time.RFC3339)})
 	}
 }
 

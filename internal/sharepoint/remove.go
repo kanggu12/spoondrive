@@ -11,6 +11,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -225,22 +226,36 @@ func (l *Files) closed(ctx context.Context, until time.Time, p string) error {
 	return nil
 }
 
-// ID returns the number of a file or a folder, which it keeps wherever it goes, and its name as the server has it.
-func (l *Files) ID(ctx context.Context, p string, folder bool) (id, name string, err error) {
+// Facts returns what the server says of a file or a folder at this moment. Of a folder that is its number and its name.
+func (l *Files) Facts(ctx context.Context, p string, folder bool) (drive.Facts, error) {
 	var is struct {
-		Exists         bool
-		Name, UniqueId string
+		Exists                               bool
+		Name, UniqueId, ETag, UIVersionLabel string
+		Length                               json.RawMessage
 	}
-	if err := l.facts(ctx, p, folder, "Name,UniqueId", &is); err != nil {
-		return "", "", err
+	what := "Name,UniqueId"
+	if !folder {
+		what += ",ETag,UIVersionLabel,Length"
+	}
+	if err := l.facts(ctx, p, folder, what, &is); err != nil {
+		return drive.Facts{}, err
 	}
 	if !is.Exists {
-		return "", "", drive.ErrNotFound
+		return drive.Facts{}, drive.ErrNotFound
 	}
-	if is.UniqueId == "" {
-		return "", "", errors.New("the server gave no number")
+	f := drive.Facts{ID: strings.ToLower(is.UniqueId), Name: is.Name, Tag: is.ETag, Label: is.UIVersionLabel}
+	if !aNumber.MatchString(f.ID) {
+		return drive.Facts{}, errors.New("the server gave no number")
 	}
-	return strings.ToLower(is.UniqueId), is.Name, nil
+	if !folder {
+		// It comes as a text, because JavaScript has no numbers that are so long.
+		size, err := strconv.ParseInt(strings.Trim(string(is.Length), `"`), 10, 64)
+		if err != nil || f.Tag == "" {
+			return drive.Facts{}, errors.New("the server does not say which version it has")
+		}
+		f.Size = size
+	}
+	return f, nil
 }
 
 // ItemCount returns how much is in a folder, also what this person does not see.
@@ -314,14 +329,29 @@ func (l *Files) recycle(ctx context.Context, p string, folder bool, only conditi
 	bin := strings.ToLower(is.Value)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.thrown == nil {
-		l.thrown = map[string]string{}
-	}
-	l.thrown[bin] = p
+	l.throw(bin, p)
 	return bin, nil
 }
 
 var aNumber = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+// Threw says that something went into the recycle bin from here in an earlier run of the program, under this number.
+func (l *Files) Threw(bin, p string) {
+	if !aNumber.MatchString(bin) {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.throw(bin, p)
+}
+
+// throw notes what went into the recycle bin. mu is held.
+func (l *Files) throw(bin, p string) {
+	if l.thrown == nil {
+		l.thrown = map[string]string{}
+	}
+	l.thrown[bin] = p
+}
 
 // Restore takes something out of the recycle bin again that went there from here.
 func (l *Files) Restore(ctx context.Context, bin string) error {
