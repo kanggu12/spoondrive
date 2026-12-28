@@ -219,8 +219,9 @@ one of them does not arrive within 20 seconds, nothing is deleted.
 **No answer.** Such a request goes out once. If no answer comes back, the drive looks whether the file is still there, and
 says that it was deleted only if it is not. For a move, a note is on the disk before the request, with the number that
 the file or folder has on SharePoint. The drive looks for that number in both places until it knows, also after a
-restart. Meanwhile, what programs save there waits on this computer. The note serves only for looking: no move goes out
-because of it.
+restart, and takes it for not moved only minutes after the connection broke off. Until then, what a program saves in a
+file that it has open waits on this computer, and other programs hear that the place is busy. The note serves only for
+looking: no move goes out because of it.
 
 **Programs that have it open.** What a program writes to a file that was deleted goes nowhere, as on any disk. If the file
 stays after all, because somebody has it open for example, what was written to it meanwhile counts.
