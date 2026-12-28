@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -520,6 +521,40 @@ func TestDeletingWithoutASignIn(t *testing.T) {
 	}
 	if _, there := fake.Has(docs + "/Open/a.txt"); !there {
 		t.Error("it is gone")
+	}
+}
+
+// says answers every question with the same text, but for the one about a token.
+type says struct {
+	http.RoundTripper
+	text string
+}
+
+func (s says) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/contextinfo") {
+		return s.RoundTripper.RoundTrip(r)
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(s.text)), Request: r}, nil
+}
+
+// TestAnAnswerWithoutTheAnswer leaves out what was asked for. That a folder is empty is not to be read out of it.
+func TestAnAnswerWithoutTheAnswer(t *testing.T) {
+	_, files := deletable(t)
+	ctx := soon(t)
+	tag := version(t, files, "Open/a.txt")
+	real := files.server.http.Transport
+	for _, text := range []string{`{}`, `{"Exists":true}`, `{"Exists":true,"ItemCount":null,"UniqueId":null}`, `[]`, `null`, ``, `<html>`} {
+		files.server.http.Transport = says{real, text}
+		if n, err := files.ItemCount(ctx, "Open/Full"); err == nil {
+			t.Errorf("%q: %d are in it", text, n)
+		}
+		if id, _, err := files.ID(ctx, "Open/a.txt", false); err == nil {
+			t.Errorf("%q: its number is %q", text, id)
+		}
+		// This is done, and only the way back is missing.
+		if bin, err := files.Recycle(ctx, "Open/a.txt", tag); err != nil || bin != "" {
+			t.Errorf("%q: %q, %v", text, bin, err)
+		}
 	}
 }
 
