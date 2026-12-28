@@ -274,7 +274,9 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	a := o.aways[f.here().path]
-	if a != nil && !a.d.dead && a.there.ETag != "" && a.there.ETag == f.here().entry.ETag {
+	// The listing that the file was opened from need not have had a tag.
+	same := a != nil && (a.verdict != nil && a.verdict.files[f] || a.there.ETag != "" && a.there.ETag == f.here().entry.ETag)
+	if same && !a.d.dead {
 		// A program put it out of the way in the meantime, and what is written now goes with it.
 		f.aside.Store(a.d)
 	}
