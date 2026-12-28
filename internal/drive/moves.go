@@ -125,14 +125,18 @@ type voyage struct {
 	backup *absent
 	// watched is whether somebody finds out about it.
 	watched bool
+	// broke is when the connection broke off on which the answer was to come, or nothing after a restart.
+	broke time.Time
 }
 
 // errStayed is said of a move that did not take place.
 var errStayed = errors.New("SharePoint did not move it")
 
 const (
-	// arrives is how long a request that nobody answered may still come to something.
-	arrives = 2 * time.Minute
+	// arrives is how long a request may still come to something after nobody answered it. A large folder takes the server longer, and
+	// arrivesAll is for those.
+	arrives    = 2 * time.Minute
+	arrivesAll = 5 * time.Minute
 	// puzzled is after how long a person hears that nobody knows what became of a move.
 	puzzled = 10 * time.Minute
 	// rarely is how often somebody asks then.
@@ -170,7 +174,7 @@ func (o *outbox) transfer(ctx context.Context, until time.Time, from, to string,
 		return err
 	}
 	o.mu.Lock()
-	o.voyages[v] = true
+	o.voyages[v], v.broke = true, time.Now()
 	o.watch(v)
 	defer o.mu.Unlock()
 	if backup != nil {
@@ -580,7 +584,15 @@ func (o *outbox) where(ctx context.Context, v *voyage) (moved, known, lost bool)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return false, false, false
 	}
-	early := time.Since(v.At) < arrives
+	// The server was at it for as long as the connection was there, and may be still.
+	since, long := v.At, arrives
+	if v.broke.After(since) {
+		since = v.broke
+	}
+	if v.Folder {
+		long = arrivesAll
+	}
+	early := time.Since(since) < long
 	if err == nil && here.ID == v.ID {
 		// The request can still be on its way.
 		return false, !early, false
