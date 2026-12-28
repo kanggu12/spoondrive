@@ -153,7 +153,7 @@ func New(folder string, who Who, trouble Trouble) (*Mount, error) {
 	}
 	m := &Mount{letter: letter, tree: &tree{trouble: trouble, started: time.Now()}, over: make(chan struct{})}
 	ctx, end := context.WithCancel(context.Background())
-	l := &letters{tree: m.tree, ctx: ctx, end: end, open: map[uint64]*handle{}, up: make(chan struct{})}
+	l := &letters{tree: m.tree, letter: letter, ctx: ctx, end: end, open: map[uint64]*handle{}, up: make(chan struct{})}
 	m.letters, m.host = l, fuse.NewFileSystemHost(l)
 	// A listing brings the sizes and the times with it, and Windows need not ask for each file.
 	m.host.SetCapReaddirPlus(true)
@@ -261,7 +261,20 @@ func undress(letter, share string) {
 func (m *Mount) Folder() string { return m.letter + `\` }
 
 // Set says which libraries are on the drive.
-func (m *Mount) Set(all []Library) { m.tree.set(all) }
+func (m *Mount) Set(all []Library) {
+	before := m.letters.sites()
+	m.tree.set(all)
+	m.letters.others(before, m.letters.sites())
+}
+
+// sites returns the names of the libraries by those of their sites.
+func (l *letters) sites() map[string][]string {
+	all := map[string][]string{}
+	for _, site := range l.tree.names("") {
+		all[site] = l.tree.names(site)
+	}
+	return all
+}
 
 // Wait returns when the letter is gone, whoever took it.
 func (m *Mount) Wait() { <-m.over }
@@ -274,6 +287,7 @@ func (m *Mount) Close(now bool) error {
 	m.tree.ending.Store(true)
 	// A read that waits for the server would hold it up.
 	m.letters.end()
+	m.letters.leaveViews()
 	if !m.host.Unmount() {
 		return errors.New("the letter was not given back")
 	}
@@ -311,6 +325,10 @@ func Free() (all []string) {
 type letters struct {
 	fuse.FileSystemBase
 	tree *tree
+	// letter is that of the drive, such as "S:".
+	letter string
+	// views are the folders that somebody has on the screen.
+	views views
 	// ctx ends when the drive does, and then nobody goes on waiting.
 	ctx context.Context
 	end context.CancelFunc
@@ -346,8 +364,12 @@ func (h *handle) now() drive.Entry {
 	return h.library.Drive.Now(h.path, h.entry)
 }
 
-func (l *letters) Init()    { close(l.up) }
-func (l *letters) Destroy() { l.end() }
+func (l *letters) Init() { close(l.up) }
+func (l *letters) Destroy() {
+	l.end()
+	// Also when somebody else took the letter.
+	l.leaveViews()
+}
 
 func (l *letters) busy() bool {
 	l.mu.Lock()
@@ -562,7 +584,7 @@ func (l *letters) fill(s *fuse.Stat_t, e drive.Entry, number uint64) {
 	s.Atim, s.Mtim, s.Ctim, s.Birthtim = t, t, t, t
 }
 
-func (l *letters) Readdir(p string, put func(string, *fuse.Stat_t, int64) bool, _ int64, _ uint64) int {
+func (l *letters) Readdir(p string, put func(string, *fuse.Stat_t, int64) bool, _ int64, fh uint64) int {
 	lib, rest, ours, no := l.find(p)
 	if no != 0 {
 		return no
@@ -579,7 +601,7 @@ func (l *letters) Readdir(p string, put func(string, *fuse.Stat_t, int64) bool, 
 			return no
 		}
 		var err error
-		if all, err = lib.Drive.List(l.ctx, rest); err != nil {
+		if all, err = l.list(lib, rest, fh); err != nil {
 			return l.failed(lib, rest, err)
 		}
 	}
@@ -906,5 +928,9 @@ func programOf(pid uint32) string {
 		return ""
 	}
 	name := path.Base(strings.ReplaceAll(windows.UTF16ToString(buf[:n]), `\`, "/"))
-	return strings.TrimSuffix(name, ".exe")
+	if end := len(name) - len(".exe"); end > 0 && strings.EqualFold(name[end:], ".exe") {
+		// The Explorer that Windows starts itself is Explorer.EXE.
+		name = name[:end]
+	}
+	return name
 }
