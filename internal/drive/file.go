@@ -328,6 +328,26 @@ type File struct {
 	// quiet is a file that is read for its words. Nothing follows from it for the files beside it, and little
 	// for what comes next in it.
 	quiet bool
+	// plain is a file that is read as the server has it, whatever is here.
+	plain bool
+	// draft is what is here in its place, or nil, and number finds that. wrote is whether anything was changed through this
+	// one. mu guards all three.
+	draft  *draft
+	number uint64
+	wrote  bool
+	// who is the program that has it open, or 0, and heard the last draft that is known to have been read through this one. mu guards
+	// them.
+	who   int
+	heard *draft
+	// opened is when somebody opened it, view is the version as one that is known here, and read is whether something of it was read
+	// through this one. failed is why something that a program wrote is not in the draft. mu guards these too.
+	opened time.Time
+	view   *view
+	read   bool
+	failed error
+	// aside is what the file became when a program here put it out of the way, and gone is whether one put another in its place.
+	aside atomic.Pointer[draft]
+	gone  atomic.Bool
 
 	// mu guards last, since a system reads ahead with several threads.
 	mu sync.Mutex
@@ -357,6 +377,13 @@ func (s *Seen) same(etag string) bool {
 	return s.etag == etag
 }
 
+// name is what the server called the version that was read, or "".
+func (s *Seen) name() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.etag
+}
+
 // Open opens a file at the version that its listing shows.
 func (d *Drive) Open(ctx context.Context, p string) (*File, error) {
 	e, err := d.Lookup(ctx, p)
@@ -372,11 +399,21 @@ func (d *Drive) Open(ctx context.Context, p string) (*File, error) {
 // OpenAt opens the version of a file that was seen before. When the server has another one by
 // now, reading fails with ErrChanged.
 func (d *Drive) OpenAt(p string, e Entry, seen *Seen) *File {
-	return &File{drive: d, path: p, entry: e, seen: seen, last: -1}
+	f := &File{drive: d, path: p, entry: e, seen: seen, last: -1, opened: time.Now()}
+	if e.draft != nil {
+		o := e.draft.out
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if f.number = e.draft.number; !e.draft.dead {
+			f.join(e.draft)
+		}
+	}
+	return f
 }
 
 // Done says that nobody reads this file any more.
 func (f *File) Done() {
+	f.leave()
 	f.mu.Lock()
 	left := f.coming
 	f.coming = nil
@@ -390,8 +427,15 @@ func (f *File) Entry() Entry { return f.entry }
 // ReadAt fills buf from a place in the file and returns how much it filled. It ends early only at
 // the end of the file, and then with io.EOF.
 func (f *File) ReadAt(ctx context.Context, buf []byte, off int64) (int, error) {
+	if d := f.local(); d != nil {
+		n, err := d.readAt(ctx, buf, off)
+		if err == nil || errors.Is(err, io.EOF) {
+			f.lookedAt(d)
+		}
+		return n, err
+	}
 	f.mu.Lock()
-	first := !f.begun
+	first, known := !f.begun, f.view != nil && f.read
 	f.begun = true
 	f.mu.Unlock()
 	if first && !f.quiet {
@@ -415,6 +459,9 @@ func (f *File) ReadAt(ctx context.Context, buf []byte, off int64) (int, error) {
 		got := copy(buf[n:], b.data[off-index*blockSize:])
 		n += got
 		off += int64(got)
+	}
+	if !known {
+		f.looked()
 	}
 	if n < len(buf) {
 		return n, io.EOF

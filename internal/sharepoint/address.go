@@ -43,10 +43,16 @@ func ParseLibrary(raw string) (Library, error) {
 	// The folder that was open is in the query, as a path from the server's root. Newer pages call it
 	// id and older ones RootFolder, and the own OneDrive is at /my.
 	if isPage || strings.TrimSuffix(root, "/") == "/my" {
-		for name, values := range u.Query() {
+		query, err := url.ParseQuery(u.RawQuery)
+		found := false
+		for name, values := range query {
 			if name = strings.ToLower(name); (name == "id" || name == "rootfolder") && strings.HasPrefix(values[0], "/") {
-				root = values[0]
+				root, found = values[0], true
 			}
+		}
+		if err != nil && !found {
+			// The folder may be in the part that is damaged, and without it this would mean the whole library.
+			return Library{}, fmt.Errorf("the address cannot be read: %w", err)
 		}
 	}
 	// Clean also drops the slash at the end and any "..", so that Root compares as text.

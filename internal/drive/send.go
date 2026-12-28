@@ -1,0 +1,645 @@
+package drive
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/system"
+)
+
+// kick has the sender look for what is to be sent. It needs no lock.
+func (o *outbox) kick() {
+	select {
+	case o.wake <- struct{}{}:
+	default:
+	}
+	if o.running.CompareAndSwap(false, true) {
+		go o.run()
+	}
+}
+
+// job is something to be sent, as it was when that was decided.
+type job struct {
+	d    *draft
+	to   *target
+	path string
+}
+
+// run sends what is due, and ends when nothing is left.
+func (o *outbox) run() {
+	for {
+		o.mu.Lock()
+		jobs, next, more := o.choose(time.Now())
+		for _, j := range jobs {
+			j.to.busy, j.d.going = true, true
+			o.busy++
+			go o.send(j)
+		}
+		o.mu.Unlock()
+		if !more {
+			o.running.Store(false)
+			select {
+			case <-o.wake:
+				// Something came between the look and this. Whoever brought it may have found the sender still there.
+				if o.running.CompareAndSwap(false, true) {
+					continue
+				}
+			default:
+			}
+			return
+		}
+		var late <-chan time.Time
+		var t *time.Timer
+		if !next.IsZero() {
+			t = time.NewTimer(time.Until(next))
+			late = t.C
+		}
+		select {
+		case <-o.wake:
+		case <-late:
+		}
+		if t != nil {
+			t.Stop()
+		}
+	}
+}
+
+// choose returns what is to be sent now, when to look again at the latest, and whether anything is left at all. mu is held.
+func (o *outbox) choose(now time.Time) (jobs []job, next time.Time, more bool) {
+	var due []*draft
+	for _, all := range o.in {
+		for _, d := range all {
+			at, waits := o.due(d, now)
+			if !waits {
+				continue
+			}
+			more = true
+			switch {
+			case at.IsZero():
+				// It waits for another one, and is looked at again when that is through.
+			case !at.After(now):
+				due = append(due, d)
+			case next.IsZero() || at.Before(next):
+				next = at
+			}
+		}
+	}
+	slices.SortFunc(due, func(a, b *draft) int { return cmp.Or(a.made.Compare(b.made), strings.Compare(a.path, b.path)) })
+	for _, d := range due {
+		if o.busy+len(jobs) >= sendingAtOnce {
+			break
+		}
+		if slices.ContainsFunc(jobs, func(j job) bool { return j.to == d.to }) {
+			continue
+		}
+		jobs = append(jobs, job{d, d.to, d.path})
+	}
+	return jobs, next, more || o.busy > 0
+}
+
+// due says when a draft is to be sent, and whether it is to be sent at all. The time is zero while it waits for another one.
+// mu is held.
+func (o *outbox) due(d *draft, now time.Time) (at time.Time, waits bool) {
+	d.mu.Lock()
+	if d.to == nil && !d.folder && doubtful(path.Base(d.path)) && o.may(d.path) == nil {
+		at = d.touched.Add(stays)
+		if o.hurry > 0 {
+			// Somebody waits for it. No program needs such a file for so long.
+			at = d.touched.Add(aside)
+		}
+		if d.users > 0 {
+			at = now.Add(stays)
+		}
+		if at.After(now) {
+			d.mu.Unlock()
+			return at, true
+		}
+		// Excel would have given it another name long ago.
+		d.to = &target{}
+	}
+	settled, ready, touched, size := d.settled, d.ready, d.touched, d.size
+	d.mu.Unlock()
+	if d.to == nil {
+		return at, false
+	}
+	if settled {
+		return at, false
+	}
+	if o.may(d.path) != nil {
+		// Somebody closed the folder again. It stays here until it is open.
+		d.why, d.refused = ErrClosed, true
+		return at, false
+	}
+	if d.to.busy || d.going {
+		return at, true
+	}
+	if up := o.at(parent(d.path)); up != nil && up.folder && up.to != nil && up.to.now() == "" {
+		return at, true
+	}
+	isNew := d.to.now() == ""
+	switch {
+	case d.folder && (d.urgent || o.hurry > 0):
+		at = d.made
+	case d.folder:
+		at = d.made.Add(naming)
+	case ready && o.hurry > 0:
+		at = touched
+	case ready && size == 0 && isNew:
+		at = touched.Add(naming)
+	case ready:
+		at = touched.Add(quiet)
+	case isNew:
+		at = touched.Add(heldNew)
+	default:
+		at = touched.Add(held)
+	}
+	if d.next.After(at) {
+		at = d.next
+	}
+	return at, true
+}
+
+var (
+	// errAgain means that the way is free now and that the next try can follow at once.
+	errAgain = errors.New("once more")
+	// errHole means that a program could not write all that it wanted to.
+	errHole = errors.New("not all of it could be saved on this computer")
+	// errContrary means that it was so many times, and that it is not free.
+	errContrary = fmt.Errorf("%w: its answers about this file do not fit together", ErrRefused)
+)
+
+// send sends one draft and notes what came of it.
+func (o *outbox) send(j job) {
+	d := j.d
+	var e Entry
+	var err error
+	if d.folder {
+		e, err = o.make(j)
+	} else {
+		e, err = o.deliver(j)
+	}
+	if err == nil {
+		o.drive.patch(j.path, e)
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	j.to.busy, d.going = false, false
+	o.busy--
+	if err != nil && d.to != j.to {
+		// It has another name by now. That the old place did not take it says nothing about the new one.
+		d.fails, d.again, d.why, d.refused, d.next = 0, 0, nil, false, time.Time{}
+		close(o.moved)
+		o.moved = make(chan struct{})
+		o.kick()
+		return
+	}
+	if errors.Is(err, errAgain) {
+		if d.again++; d.again > mostAgain {
+			err = errContrary
+		}
+	}
+	switch {
+	case err == nil:
+		d.fails, d.again, d.why, d.refused, d.next = 0, 0, nil, false, time.Time{}
+	case errors.Is(err, errAgain):
+		d.fails, d.why, d.refused, d.next = 0, nil, false, time.Now().Add(time.Second)
+	default:
+		if d.why == nil || d.why.Error() != err.Error() {
+			o.tell("%s was not sent: %v", j.path, err)
+			// One that was on its way while somebody closed its folder is taken care of by them.
+			if refused(err) && !errors.Is(err, ErrClosed) {
+				o.trouble(Trouble{Path: j.path, Why: err.Error(), Hole: errors.Is(err, errHole)})
+			}
+		}
+		wait := min(soonest<<min(d.fails, 10), latest)
+		d.why, d.refused = err, false
+		d.fails++
+		switch {
+		case errors.Is(err, ErrLocked):
+			if wait = occupied; d.fails == longOccupied {
+				o.trouble(Trouble{Path: j.path, Why: err.Error()})
+			}
+		case refused(err):
+			wait, d.refused = stubborn, true
+		}
+		d.next = time.Now().Add(wait)
+	}
+	close(o.moved)
+	o.moved = make(chan struct{})
+	o.kick()
+}
+
+// refused says whether trying again soon would change nothing.
+func refused(err error) bool {
+	return !errors.Is(err, ErrLocked) && !errors.Is(err, ErrSignedOut) && !errors.Is(err, ErrOffline)
+}
+
+// make sends a folder.
+func (o *outbox) make(j job) (Entry, error) {
+	// When it is there already, somebody else made it, or the answer to the last try got lost. A folder is a folder.
+	switch err := o.remote.MakeFolder(context.Background(), j.path); {
+	case errors.Is(err, ErrNotFound):
+		return Entry{}, o.above(j.path)
+	case err != nil && !errors.Is(err, ErrExists):
+		return Entry{}, err
+	}
+	j.to.set(folderTag, "")
+	j.d.io.Lock()
+	defer j.d.io.Unlock()
+	j.d.settle()
+	return Entry{Name: path.Base(j.path), Folder: true, Modified: time.Now().UTC().Truncate(time.Second)}, nil
+}
+
+// settle notes that the server has all of it. io is held.
+func (d *draft) settle() {
+	d.mu.Lock()
+	d.settled, d.settledAt = true, time.Now()
+	d.mu.Unlock()
+	d.erase()
+}
+
+// counted reads for an upload, and notes how far that is.
+type counted struct {
+	io.ReaderAt
+	n *atomic.Int64
+}
+
+func (c counted) ReadAt(buf []byte, off int64) (int, error) {
+	n, err := c.ReaderAt.ReadAt(buf, off)
+	c.n.Store(off + int64(n))
+	return n, err
+}
+
+// deliver sends the contents of a file, and returns how the server has it then.
+func (o *outbox) deliver(j job) (e Entry, err error) {
+	d := j.d
+	// A program that keeps the file open for long never says that it is whole.
+	d.io.Lock()
+	err = d.opened()
+	d.io.Unlock()
+	d.mu.Lock()
+	ready, broken := d.ready, d.broken
+	d.mu.Unlock()
+	switch {
+	case ready:
+	case broken != nil:
+		// Trying again does not bring it, whatever the reason was. The program has heard of it and can save the file once more.
+		err = fmt.Errorf("%w: %v", errHole, broken)
+	case err == nil:
+		err = d.whole()
+	}
+	defer d.unused()
+	if err != nil {
+		return e, err
+	}
+	d.io.Lock()
+	d.mu.Lock()
+	if !d.ready {
+		// Somebody writes again.
+		d.mu.Unlock()
+		d.io.Unlock()
+		return e, errAgain
+	}
+	d.sealed = true
+	writes := d.writes
+	e = Entry{Name: path.Base(j.path), Size: d.size, Modified: d.modified}
+	d.mu.Unlock()
+	if d.partTo != j.to {
+		// It was on its way to another place.
+		d.part, d.partTo = Part{}, j.to
+	}
+	id, part, had, base := d.id, d.part, d.part, j.to.now()
+	if known := (summed{id, writes, d.summed.of}); d.summed != known {
+		d.summed = summed{id: id, writes: writes}
+	}
+	of := d.summed.of
+	d.io.Unlock()
+
+	tag, err := o.upload(j, id, e.Size, &part, &of)
+
+	d.io.Lock()
+	defer d.io.Unlock()
+	if d.summed.id == id && d.summed.writes == writes {
+		d.summed.of = of
+	}
+	if d.id != id {
+		// Somebody wrote to it meanwhile, and that is a file of its own, which follows.
+		_ = system.Remove(o.file(id))
+	} else {
+		d.mu.Lock()
+		d.sealed = false
+		mine, dead := d.to == j.to, d.dead
+		d.mu.Unlock()
+		switch {
+		case dead:
+			o.mu.Lock()
+			users := d.users
+			o.mu.Unlock()
+			if users == 0 {
+				d.empty()
+			}
+		case err != nil:
+			d.part, d.partTo = part, j.to
+		case mine:
+			d.part = Part{}
+			d.settle()
+			o.mu.Lock()
+			// Some may have read it while the last of it was on its way.
+			d.known()
+			o.mu.Unlock()
+			e.ETag = tag
+			return e, nil
+		default:
+			// A program put it out of the way while it was being sent. The server has it now all the same.
+			d.part = Part{}
+			o.mu.Lock()
+			if d.origin == j.path {
+				d.savedAt("")
+			}
+			o.mu.Unlock()
+		}
+	}
+	if err != nil && !errors.Is(err, errAgain) && d.id == id && d.part == had && j.to.now() == base {
+		// Nothing came of it. The record still says that this version may have arrived, and that matters only if the server has
+		// another one than it should.
+		return e, err
+	}
+	// If this fails, the next run of the program finds out by itself what the server has.
+	_ = d.note()
+	e.ETag = tag
+	return e, err
+}
+
+// unused closes the file with the contents when nobody has it open.
+func (d *draft) unused() {
+	d.io.Lock()
+	defer d.io.Unlock()
+	d.out.mu.Lock()
+	users := d.users
+	d.out.mu.Unlock()
+	if users == 0 {
+		d.shut()
+	}
+}
+
+// oneRequest is more than what goes out with one request.
+const oneRequest = 64 << 20
+
+// upload sends a file that nobody writes to. part is how far it is, and changes with that. of is the sum of what is in it, and is
+// looked up when that is not known.
+func (o *outbox) upload(j job, id string, size int64, part *Part, of *string) (string, error) {
+	d := j.d
+	// Its own, since whoever has the draft open can close that at any time.
+	data, err := os.Open(o.file(id))
+	if err != nil {
+		return "", err
+	}
+	defer data.Close()
+	d.gone.Store(part.Sent)
+	keep := func() {
+		d.io.Lock()
+		defer d.io.Unlock()
+		if d.id == id {
+			d.part, d.partTo = *part, j.to
+			// If this fails, the next run of the program begins at the start.
+			_ = d.note()
+		}
+	}
+	if *of == "" {
+		// If this fails, the version is as one that nobody has looked at.
+		*of, _ = sum(data, size)
+	}
+	tried := j.to.try(*of)
+	if tried {
+		// The computer can go off while the file arrives. What the server has then came from here, and the next version, which may
+		// wait already, has to know that.
+		d.io.Lock()
+		_ = d.note()
+		d.io.Unlock()
+	}
+	o.alike(j.path, j.to)
+	base := j.to.now()
+	tag, err := "", ErrConflict
+	if base != outdated {
+		tag, err = o.remote.Put(context.Background(), j.path, counted{data, &d.gone}, size, base, part, keep)
+	}
+	if errors.Is(err, ErrConflict) {
+		tag, err = o.disputed(j, data, size, base, part)
+	}
+	switch {
+	case err == nil:
+		j.to.set(tag, *of)
+		o.mu.Lock()
+		o.sent(d, j.path, base, tag, *of)
+		o.mu.Unlock()
+		return tag, nil
+	case base == "" && part.Tag != "" && j.to.now() == "":
+		// The name is taken, by the empty file that goes before a large one.
+		j.to.set(part.Tag, "")
+	}
+	if tried && !(errors.Is(err, ErrOffline) && size-part.Sent <= oneRequest) {
+		// It did not arrive. Without an answer, all of it may have.
+		j.to.failed(*of)
+	}
+	return tag, err
+}
+
+// disputed is what follows when something else is on the server than what a file here began with.
+func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *Part) (tag string, err error) {
+	ctx := context.Background()
+	now, err := o.remote.Stat(ctx, j.path)
+	switch {
+	case errors.Is(err, ErrNotFound) && base == "" && part.Tag == "":
+		return "", o.above(j.path)
+	case errors.Is(err, ErrNotFound):
+		// Somebody deleted it. What was written here since then is all there is, and it comes back.
+		*part = Part{}
+		j.to.set("", "")
+		return "", errAgain
+	case err != nil:
+		return "", err
+	}
+	if base == "" && !now.Folder && now.Size == 0 && size > 0 && now.ETag != "" {
+		// There is nothing in it that could get lost. Most likely it went before a large file from here, and what followed it
+		// already still counts.
+		part.Tag = now.ETag
+		j.to.set(now.ETag, "")
+		return "", errAgain
+	}
+	if was := j.to.before(); !now.Folder && was.ETag != "" && was.Size == now.Size && was.Modified.Equal(now.Modified) {
+		// Nobody has saved it since the listing. The next try takes the place of the version as it is called now.
+		part.Tag = now.ETag
+		j.to.renamed(now)
+		o.mu.Lock()
+		o.called(j.path, base, now, "")
+		o.mu.Unlock()
+		return "", errAgain
+	}
+	if !now.Folder {
+		same, err := o.same(ctx, j.path, now, data, size)
+		if err != nil {
+			return "", err
+		}
+		if same {
+			// The last try did reach the server, and its answer did not come back.
+			return now.ETag, nil
+		}
+		sums := append(j.to.unanswered(), j.to.contents())
+		if was := j.to.before(); was.ETag != "" {
+			// A program here has read that version, and all of it may still be on this disk.
+			sums = append(sums, o.drive.blocks.held(j.path, was))
+		}
+		was, err := o.fromHere(ctx, j.path, now, slices.DeleteFunc(sums, func(of string) bool { return of == "" })...)
+		if err != nil {
+			return "", err
+		}
+		if was != "" {
+			// Nobody else changed what is in it. The next try takes the place of the version as it is called now.
+			part.Tag = now.ETag
+			j.to.set(now.ETag, was)
+			o.mu.Lock()
+			o.called(j.path, base, now, was)
+			o.mu.Unlock()
+			return "", errAgain
+		}
+	}
+	*part = Part{}
+	was := j.to.contents()
+	// So that whoever looks sees what is there now, and not the version that this began with.
+	o.drive.patch(j.path, now)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if j.d.to != j.to {
+		// A program has put it out of the way meanwhile. What takes its place finds out by itself.
+		return "", errAgain
+	}
+	o.apart(j.d, j.path, o.began(j.d, j.path, base, was))
+	return "", errAgain
+}
+
+// above has a folder be made again that is not there any more, because something from here belongs into it.
+func (o *outbox) above(p string) error {
+	up := parent(p)
+	switch e, err := o.remote.Stat(context.Background(), up); {
+	case up == "" || err == nil && e.Folder:
+		// The folder is there after all, and the server does not say what is in the way.
+		return fmt.Errorf("%w: something has this name there that you cannot see", ErrRefused)
+	case err != nil && !errors.Is(err, ErrNotFound):
+		return err
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.may(up) != nil {
+		return fmt.Errorf("%w: its folder is not there any more", ErrRefused)
+	}
+	if d := o.at(up); d != nil {
+		switch {
+		case !d.folder:
+			// A file has its name.
+			return fmt.Errorf("%w: its folder is not there any more", ErrRefused)
+		case d.to.now() == "":
+			// It is on its way.
+			return errAgain
+		}
+		o.drop(d)
+	}
+	d := o.newDraft(up)
+	d.folder, d.to = true, &target{}
+	o.put(d)
+	d.urgent = true
+	return errAgain
+}
+
+// same says whether a file on the server is the one that went out from here, to the last byte. A document of Office in which
+// SharePoint has written something is not: then this one goes out again, and nothing in it depends on what the two are compared by.
+func (o *outbox) same(ctx context.Context, p string, e Entry, data *os.File, size int64) (bool, error) {
+	f := o.drive.OpenAt(p, e, new(Seen))
+	f.plain = true
+	defer f.Done()
+	if e.Size != size {
+		return false, nil
+	}
+	theirs := during{ctx, f}
+	a, b := make([]byte, blockSize), make([]byte, blockSize)
+	for off := int64(0); off < size; off += blockSize {
+		n := int(min(blockSize, size-off))
+		if _, err := theirs.ReadAt(a[:n], off); err != nil && !errors.Is(err, io.EOF) {
+			return false, err
+		}
+		if _, err := data.ReadAt(b[:n], off); err != nil && !errors.Is(err, io.EOF) {
+			return false, err
+		}
+		if !bytes.Equal(a[:n], b[:n]) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// Settle sends what is whole at once, also what failed before, and returns how much the server does not have when ctx ends or
+// nothing more can go.
+func (d *Drive) Settle(ctx context.Context) int {
+	o := d.out.Load()
+	if o == nil {
+		return 0
+	}
+	o.mu.Lock()
+	o.hurry++
+	for _, all := range o.in {
+		for _, d := range all {
+			// Each gets one more try.
+			d.next, d.why, d.refused = time.Time{}, nil, false
+		}
+	}
+	o.mu.Unlock()
+	o.kick()
+	for {
+		o.mu.Lock()
+		moved, left := o.moved, 0
+		for _, all := range o.in {
+			for _, d := range all {
+				if err := o.may(d.path); err != nil && (d.to == nil || !d.to.busy) {
+					// It could not be taken out of its folder when that was closed, and does not go anywhere.
+					d.why, d.refused = err, true
+					continue
+				}
+				d.mu.Lock()
+				// What failed since is not tried again and again, and a file that is being written is not whole.
+				switch {
+				case d.settled:
+				case d.to == nil:
+					if d.ready && d.users == 0 && doubtful(path.Base(d.path)) {
+						left++
+					}
+				case d.to.busy, d.going, d.why == nil && (d.ready || d.folder):
+					left++
+				}
+				d.mu.Unlock()
+			}
+		}
+		o.mu.Unlock()
+		if left == 0 {
+			break
+		}
+		select {
+		case <-moved:
+			continue
+		case <-ctx.Done():
+		}
+		break
+	}
+	o.mu.Lock()
+	o.hurry--
+	o.mu.Unlock()
+	return len(d.Changes())
+}

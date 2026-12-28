@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -34,6 +35,8 @@ type Entry struct {
 	Modified time.Time
 	// ETag names the version. The server gives a file a new one with every change.
 	ETag string
+	// draft is what is here in the place of what the server has, or nil.
+	draft *draft
 }
 
 // Version is what the server said about a file when it sent a part of it.
@@ -72,6 +75,8 @@ type Drive struct {
 	blocks *blocks
 	// Activity is what is being read.
 	*Activity
+	// Trouble hears of changes that a person should know about, and may be nil. It is set before Allow, and must not wait.
+	Trouble func(Trouble)
 
 	// mu guards folders and coming.
 	mu      sync.Mutex
@@ -82,6 +87,8 @@ type Drive struct {
 	walk walk
 	// index names everything there is, or is nil where the remote cannot say that.
 	index *indexer
+	// out has what the server does not have yet, or is nil for a library that is there for reading only.
+	out atomic.Pointer[outbox]
 }
 
 // folder is one listing, or the request for it that is under way.
@@ -92,6 +99,8 @@ type folder struct {
 	byName  map[string]Entry
 	err     error
 	at      time.Time
+	// asked is when the server was asked for it. What changed there after that is not in it.
+	asked time.Time
 	// began is when the request went out.
 	began time.Time
 	// kept is how old the listing on the disk is that says the same, or zero.
@@ -123,6 +132,7 @@ func New(r Remote, memory *Memory, copies *Copies, id string) *Drive {
 // Rest lets go of what was fetched ahead for a program that is gone. It is called now and then.
 func (d *Drive) Rest() {
 	d.index.rest()
+	d.out.Load().rest()
 	d.walk.mu.Lock()
 	defer d.walk.mu.Unlock()
 	// What was fetched ahead for a program that went on elsewhere. The walk would hold on to it.
@@ -153,18 +163,29 @@ func (d *Drive) Reopen() { d.blocks.closed.Store(false) }
 
 // List returns what is in a folder.
 func (d *Drive) List(ctx context.Context, p string) ([]Entry, error) {
-	f, err := d.folder(ctx, p, recent)
-	if err != nil {
-		return nil, err
+	all, _, err := d.shown(ctx, p, recent)
+	if err == nil {
+		d.step(p, true)
 	}
-	d.step(p, true)
-	return f.entries, nil
+	return all, err
+}
+
+// shown returns what is in a folder for whoever looks at it: what the server has, and over that what is only here.
+func (d *Drive) shown(ctx context.Context, p string, old time.Duration) ([]Entry, *folder, error) {
+	f, err := d.folder(ctx, p, old)
+	if err != nil {
+		return nil, nil, err
+	}
+	if o := d.out.Load(); o != nil {
+		return o.over(p, f), f, nil
+	}
+	return f.entries, f, nil
 }
 
 // Latest returns what is in a folder now, as far as can be found out: for somebody who asks once and does not come
 // back a moment later for what is newer. If it is from before, old says why, and at when it was so.
 func (d *Drive) Latest(ctx context.Context, p string) (all []Entry, at time.Time, old, err error) {
-	f, err := d.folder(ctx, p, fresh)
+	all, f, err := d.shown(ctx, p, fresh)
 	if err != nil {
 		return nil, at, nil, err
 	}
@@ -175,7 +196,7 @@ func (d *Drive) Latest(ctx context.Context, p string) (all []Entry, at time.Time
 			old = ErrNoAnswer
 		}
 	}
-	return f.entries, f.at, old, nil
+	return all, f.at, old, nil
 }
 
 // Lookup returns one entry. It comes out of the listing of its folder, so that a program that
@@ -194,15 +215,31 @@ func (d *Drive) Current(ctx context.Context, p string, e Entry) bool {
 	if errors.Is(err, ErrNotFound) {
 		return false
 	}
-	return err != nil || now.ETag == e.ETag && now.Size == e.Size && now.Modified.Equal(e.Modified)
+	if err != nil {
+		return true
+	}
+	if now.draft != nil || e.draft != nil {
+		// The file goes on under its number while somebody writes to it.
+		return now.draft == e.draft || now.draft != nil && d.Number(p, now) == d.Number(p, e)
+	}
+	return now.ETag == e.ETag && now.Size == e.Size && now.Modified.Equal(e.Modified)
 }
 
 func (d *Drive) entry(ctx context.Context, p string, shown time.Duration) (Entry, error) {
+	o := d.out.Load()
+	if o != nil {
+		if e, err, known := o.quick(p); known {
+			return e, err
+		}
+	}
 	f, err := d.folder(ctx, parent(p), shown)
 	if err != nil {
 		return Entry{}, err
 	}
 	e, found := f.byName[path.Base(p)]
+	if o != nil {
+		e, found = o.find(p, f)
+	}
 	if !found {
 		return Entry{}, ErrNotFound
 	}
@@ -213,6 +250,11 @@ func (d *Drive) entry(ctx context.Context, p string, shown time.Duration) (Entry
 // good enough too, and asked for again behind the scenes. Callers that want the same one at the
 // same time share a request.
 func (d *Drive) folder(ctx context.Context, p string, shown time.Duration) (*folder, error) {
+	if o := d.out.Load(); o != nil && o.unborn(p) {
+		// Made here, and the server knows nothing of it yet.
+		now := time.Now()
+		return &folder{at: now, asked: now, byName: map[string]Entry{}}, nil
+	}
 	d.mu.Lock()
 	have := d.remembered(p)
 	var age time.Duration
@@ -289,8 +331,10 @@ func (d *Drive) expect(p string) *folder {
 // have joined.
 func (d *Drive) fetch(p string, f *folder) {
 	entries, at, indexed := d.index.listing(p)
+	asked := at
 	var err error
 	if !indexed {
+		asked = time.Now()
 		entries, err = d.remote.List(context.Background(), p)
 		at = time.Now().Round(0)
 	}
@@ -314,8 +358,9 @@ func (d *Drive) fetch(p string, f *folder) {
 			}
 		}
 		f.fill(old)
-		err, at = nil, since
+		err, at, asked = nil, since, since
 	}
+	f.asked = asked
 	f.err, f.at = err, at
 	if d.coming[p] != f {
 		// The library was closed meanwhile. Whoever waits gets the answer, and nobody else.
@@ -458,6 +503,23 @@ func (d *Drive) forget(p string) {
 	d.mu.Unlock()
 	d.index.doubt(p)
 	d.blocks.copies.Drop(d.listing(p))
+}
+
+// patch puts what the server has just got into what is known of its folder, so that it need not be asked for that.
+func (d *Drive) patch(p string, e Entry) {
+	above := parent(p)
+	d.index.doubt(above)
+	d.mu.Lock()
+	if have := d.folders[above]; have != nil {
+		next := &folder{done: have.done, at: have.at, asked: have.asked, began: have.began, missed: have.missed, why: have.why, byName: maps.Clone(have.byName)}
+		next.entries = slices.DeleteFunc(slices.Clone(have.entries), func(o Entry) bool { return o.Name == e.Name })
+		next.entries = append(next.entries, e)
+		next.byName[e.Name] = e
+		d.folders[above] = next
+	}
+	d.mu.Unlock()
+	// The one on the disk has the version before, and would show that after a restart.
+	d.blocks.copies.Drop(d.listing(above))
 }
 
 // parent returns the folder that a path is in, with "" for the root.

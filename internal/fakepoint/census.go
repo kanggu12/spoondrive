@@ -51,8 +51,9 @@ func (s *Server) census(w http.ResponseWriter, r *http.Request, what string, ans
 		}
 	}
 	for p, id := range s.ids {
-		// A folder whose last file left is still there on the real one. Here a folder is what files are in.
-		if strings.HasPrefix(p, root+"/") && slices.ContainsFunc(all, func(o one) bool { return strings.HasPrefix(o.path, p+"/") }) {
+		// A folder whose last file left is still there on the real one. Here a folder is what files are in, or what somebody
+		// made as one.
+		if strings.HasPrefix(p, root+"/") && (s.made[p] || slices.ContainsFunc(all, func(o one) bool { return strings.HasPrefix(o.path, p+"/") })) {
 			all = append(all, one{id, p, true, nil})
 		}
 	}

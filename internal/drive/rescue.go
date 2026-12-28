@@ -1,0 +1,205 @@
+package drive
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/system"
+)
+
+// Unsent returns what is in the folder of an outbox while no drive is there that has it open. What is not in one of the folders that are
+// open for changes cannot go to the server.
+func Unsent(dir string, open []string) (all []Change, err error) {
+	records, _, err := recorded(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range records {
+		if !r.scratch() || theirs(r.Path, r.Origin) {
+			c := Change{Path: r.Path, Folder: r.Folder, Size: r.Size, State: Waiting, Since: r.Touched.UTC().Truncate(time.Second)}
+			if !Inside(open, r.Path) {
+				c.State, c.Why = Refused, ErrClosed.Error()
+			}
+			all = append(all, c)
+		}
+	}
+	return sorted(all), nil
+}
+
+// scratch says whether a record is about something that never goes to the server.
+func (r record) scratch() bool { return !r.Folder && scratch(path.Base(r.Path)) }
+
+// theirs says whether there is something of a person in a file that has a name for a program: with origin, it was saved under
+// that path before.
+func theirs(p, origin string) bool { return origin != "" || doubtful(path.Base(p)) }
+
+// Rescue takes what is not on the server out of the folder of an outbox, apart from what may still go there, and puts it into the
+// folder to. It is for the time while no drive has the outbox open. It returns where the files are now.
+func Rescue(dir string, open []string, to string) (saved []string, err error) {
+	records, contents, err := recorded(dir)
+	if err != nil {
+		return nil, err
+	}
+	var errs []error
+	stays := map[string]bool{}
+	for key, r := range records {
+		if Inside(open, r.Path) {
+			stays[r.Data] = true
+			continue
+		}
+		if !r.Folder && (!r.scratch() || theirs(r.Path, r.Origin)) {
+			p := r.Path
+			if i, err := os.Stat(filepath.Join(dir, r.Data)); !r.Ready || err == nil && i.Size() != r.Size {
+				p = beside(p, "recovered", r.Touched)
+			}
+			at, err := keep(filepath.Join(dir, r.Data), to, p, r.Modified)
+			if errors.Is(err, errGone) {
+				// The program ended while it deleted this.
+				err = nil
+			}
+			if err != nil {
+				stays[r.Data] = true
+				errs = append(errs, err)
+				continue
+			}
+			if at != "" {
+				saved = append(saved, at)
+			}
+		}
+		// The record goes first. Contents without one are nobody's.
+		if err := system.Remove(filepath.Join(dir, key)); err != nil {
+			stays[r.Data] = true
+			errs = append(errs, err)
+		}
+	}
+	for _, name := range contents {
+		if !stays[name] {
+			_ = system.Remove(filepath.Join(dir, name))
+		}
+	}
+	return saved, errors.Join(errs...)
+}
+
+// Rescue does the same for a library that is in use, after Allow has closed some of its folders.
+func (d *Drive) Rescue(to string) (saved []string, err error) {
+	o := d.out.Load()
+	if o == nil {
+		return nil, nil
+	}
+	o.mu.Lock()
+	var out []*draft
+	for _, all := range o.in {
+		for _, d := range all {
+			if !Inside(o.open, d.path) {
+				out = append(out, d)
+			}
+		}
+	}
+	o.mu.Unlock()
+	var errs []error
+	for _, d := range out {
+		at, err := d.rescue(to)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		o.mu.Lock()
+		if o.may(d.path) == nil {
+			// Somebody opened the folder again meanwhile, and it goes out after all.
+			o.mu.Unlock()
+			if at != "" {
+				_ = system.Remove(at)
+			}
+			continue
+		}
+		ours, users := o.at(d.path) == d, d.users
+		// Whoever still has it open hears that nothing can be written there any more.
+		d.closed = true
+		if ours && !d.folder && d.to != nil && at != "" {
+			// It never got to the server. Whoever has read it goes on from the version that it began with, and not from any newer one.
+			o.began(d, d.path, d.to.now(), d.to.contents())
+		}
+		if ours {
+			o.drop(d)
+		}
+		o.mu.Unlock()
+		if at != "" {
+			saved = append(saved, at)
+		}
+		if ours {
+			// If this program ended now, the next one would put a second copy there.
+			d.clear(users == 0)
+		}
+	}
+	return saved, errors.Join(errs...)
+}
+
+// rescue keeps a copy of a draft, if there is anything in it that is only here.
+func (d *draft) rescue(to string) (at string, err error) {
+	d.out.mu.Lock()
+	p, stays := d.path, d.to == nil && !theirs(d.path, d.origin)
+	d.out.mu.Unlock()
+	// Nobody writes to it any more, since its folder is closed.
+	d.io.RLock()
+	defer d.io.RUnlock()
+	d.mu.Lock()
+	settled, ready, modified, touched := d.settled, d.ready, d.modified, d.touched
+	d.mu.Unlock()
+	if d.folder || stays || settled || d.id == "" {
+		return "", nil
+	}
+	if !ready {
+		// Half a file under the right name would pass for all of it.
+		p = beside(p, "recovered", touched)
+	}
+	return keep(d.out.file(d.id), to, p, modified)
+}
+
+// errGone means that there is nothing to copy. It has to be told from a folder that cannot be made, for which Windows has the same
+// error.
+var errGone = errors.New("its contents are not there")
+
+// keep copies a file to a path below a folder, under a name that is free there. An empty file is nothing to keep.
+func keep(from, to, p string, modified time.Time) (at string, err error) {
+	in, err := os.Open(from)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", errGone
+	}
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	if i, err := in.Stat(); err != nil || i.Size() == 0 {
+		return "", err
+	}
+	at = filepath.Join(to, filepath.FromSlash(path.Clean("/"+p)))
+	if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+		return "", err
+	}
+	end := filepath.Ext(at)
+	start := strings.TrimSuffix(at, end)
+	var out *os.File
+	for n := 2; ; n++ {
+		if out, err = os.OpenFile(at, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); !errors.Is(err, os.ErrExist) {
+			break
+		}
+		at = fmt.Sprintf("%s (%d)%s", start, n, end)
+	}
+	if err != nil {
+		return "", err
+	}
+	_, err = io.Copy(out, in)
+	if err = errors.Join(err, out.Sync(), out.Close()); err != nil {
+		// Half a file under the right name would pass for all of it.
+		_ = system.Remove(at)
+		return "", err
+	}
+	_ = os.Chtimes(at, modified, modified)
+	return at, nil
+}

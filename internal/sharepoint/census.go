@@ -29,7 +29,7 @@ const ofItems = "Id,FileRef,FSObjType,FileSizeDisplay,Last_x0020_Modified,owshid
 func (l *Files) about(ctx context.Context, what string, into any) (time.Time, error) {
 	list := "@l=" + url.QueryEscape("'"+strings.ReplaceAll(l.root, "'", "''")+"'")
 	ask := func() (time.Time, error) {
-		got, err := l.server.ask(ctx, http.MethodGet, l.web+"/_api/web/GetList(@l)"+what+"&"+list, map[string]string{"Accept": asJSON}, "", nil)
+		got, err := l.server.ask(ctx, request{method: http.MethodGet, target: l.web + "/_api/web/GetList(@l)" + what + "&" + list, header: map[string]string{"Accept": asJSON}})
 		if err != nil {
 			return time.Time{}, err
 		}

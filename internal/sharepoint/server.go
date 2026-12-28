@@ -52,8 +52,8 @@ const (
 var Patience = 2 * time.Minute
 
 // Server is one SharePoint server. All requests to it pass through here, those of every library on
-// it too, because the server counts them for the person and not for the library. It knows no
-// request that changes anything.
+// it too, because the server counts them for the person and not for the library. None of them changes
+// anything outside the folders that somebody opened for that.
 type Server struct {
 	// Host is the scheme and the server, such as https://contoso.sharepoint.com.
 	Host     string
@@ -68,6 +68,8 @@ type Server struct {
 	// slots has room for atOnce requests, reads for those of them that are for files, and larges for those of
 	// these that bring much.
 	slots, reads, larges chan struct{}
+	// writes has room for those that change something. The other places stay for people who read meanwhile.
+	writes chan struct{}
 	// lists has room for requests that ask for all names in a library. Each takes seconds, and with many libraries
 	// they come together. Two places are left for files, and one for a folder.
 	lists chan struct{}
@@ -141,6 +143,7 @@ func NewServer(host string, s *Sessions, version string) *Server {
 		reads:   make(chan struct{}, reading),
 		larges:  make(chan struct{}, reading-1),
 		lists:   make(chan struct{}, reading-2),
+		writes:  make(chan struct{}, reading-2),
 		asking:  make(chan struct{}, 1),
 		silence: silence,
 		anew:    anew,
@@ -227,19 +230,50 @@ type answer struct {
 // span is the part of a file that is wanted.
 type span struct{ off, n int64 }
 
+// request is what goes to the server.
+type request struct {
+	method, target string
+	header         map[string]string
+	// body is what is sent with it, or nil. Each try reads it anew.
+	body io.ReaderAt
+	size int64
+	// want is the part of a file that is wanted, for a request that reads one.
+	want *span
+	// may lets a request through that changes something. Only a library makes one, for a place in it that is
+	// open for changes.
+	may *permit
+	// first is asked when nothing is left to wait for, right before this goes out, and only once: such a request does not go out a
+	// second time by itself. It asks the server something, and may take a place of its own for that.
+	first func() error
+}
+
+// permit is good for one method on one address, for as long as open says nothing against it.
+type permit struct {
+	method, target string
+	open           func() error
+}
+
+// errBusy means that the server did nothing, because it has too much to do.
+var errBusy = errors.New("the server is busy")
+
+// text is the body of a request that is short.
+func text(s string) (io.ReaderAt, int64) { return strings.NewReader(s), int64(len(s)) }
+
 // ask sends one request and repeats it while that can help.
-func (c *Server) ask(ctx context.Context, method, target string, header map[string]string, body string, want *span) (*answer, error) {
-	// The promise to change nothing is kept here, where every request passes.
-	if method != http.MethodGet && method != "PROPFIND" {
-		return nil, fmt.Errorf("%s is not a reading request", method)
+func (c *Server) ask(ctx context.Context, r request) (*answer, error) {
+	// The promise to change nothing but what somebody opened for it is kept here, where every request passes.
+	if r.method != http.MethodGet && r.method != "PROPFIND" && (r.may == nil || r.may.method != r.method || r.may.target != r.target) {
+		return nil, fmt.Errorf("%s is not a reading request", r.method)
 	}
 	// First the narrower door, so that nobody holds a place in the wide one while waiting here.
 	doors := []chan struct{}{c.slots}
-	if want != nil {
+	switch {
+	case r.may != nil:
+		doors = []chan struct{}{c.writes, c.reads, c.slots}
+	case r.want != nil && r.want.n > large:
+		doors = []chan struct{}{c.larges, c.reads, c.slots}
+	case r.want != nil:
 		doors = []chan struct{}{c.reads, c.slots}
-		if want.n > large {
-			doors = []chan struct{}{c.larges, c.reads, c.slots}
-		}
 	}
 	for _, door := range doors {
 		select {
@@ -249,7 +283,7 @@ func (c *Server) ask(ctx context.Context, method, target string, header map[stri
 			return nil, ctx.Err()
 		}
 	}
-	got, err := c.repeat(ctx, method, target, header, body, want)
+	got, err := c.repeat(ctx, r)
 	if ctx.Err() == nil {
 		c.note(got, err)
 	}
@@ -257,7 +291,7 @@ func (c *Server) ask(ctx context.Context, method, target string, header map[stri
 }
 
 // repeat is ask without the waiting for a place.
-func (c *Server) repeat(ctx context.Context, method, target string, header map[string]string, body string, want *span) (*answer, error) {
+func (c *Server) repeat(ctx context.Context, r request) (*answer, error) {
 	if err := c.mayAsk(ctx); err != nil {
 		return nil, err
 	}
@@ -266,15 +300,29 @@ func (c *Server) repeat(ctx context.Context, method, target string, header map[s
 		// It has been away for long. One request finds out as well as four whether it is back.
 		most = 1
 	}
+	if r.first != nil {
+		most = 1
+	}
 	var last error
 	var pause time.Duration
 	for try := range most {
-		if err := errors.Join(sleep(ctx, pause), c.pace.turn(ctx, want != nil), c.waitForQuiet(ctx)); err != nil {
+		if err := errors.Join(sleep(ctx, pause), c.pace.turn(ctx, r.want != nil || r.may != nil), c.waitForQuiet(ctx)); err != nil {
 			return nil, err
 		}
 		// The connection may be good again. Half a second, then a second, and so on.
 		pause = time.Duration(try+1) * 500 * time.Millisecond
-		got, err := c.once(ctx, method, target, header, body, want)
+		if r.first != nil {
+			if err := r.first(); err != nil {
+				return nil, err
+			}
+		}
+		if r.may != nil {
+			// Somebody can have closed the folder during all this waiting.
+			if err := r.may.open(); err != nil {
+				return nil, err
+			}
+		}
+		got, err := c.once(ctx, r)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -294,7 +342,7 @@ func (c *Server) repeat(ctx context.Context, method, target string, header map[s
 			last = err
 			continue
 		case got.status == http.StatusTooManyRequests || got.status == http.StatusServiceUnavailable:
-			last = fmt.Errorf("the server is busy (HTTP %d)", got.status)
+			last = fmt.Errorf("%w (HTTP %d)", errBusy, got.status)
 			c.beQuiet(got.header.Get("Retry-After"), try)
 			pause = 0
 			continue
@@ -304,6 +352,9 @@ func (c *Server) repeat(ctx context.Context, method, target string, header map[s
 			continue
 		case got.status == http.StatusInternalServerError && try == most-1:
 			// This is about what was asked for, and waiting does not help.
+			return got, nil
+		case got.status == http.StatusInsufficientStorage || r.may != nil && lostUpload(got):
+			// Neither does it for these.
 			return got, nil
 		case got.status >= 500 || got.status == http.StatusRequestTimeout:
 			last = fmt.Errorf("the server answered HTTP %d", got.status)
@@ -402,7 +453,7 @@ func (c *Server) heard(answered bool) {
 }
 
 // once sends a request a single time.
-func (c *Server) once(ctx context.Context, method, target string, header map[string]string, body string, want *span) (_ *answer, err error) {
+func (c *Server) once(ctx context.Context, r request) (_ *answer, err error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	quiet := time.AfterFunc(c.silence, func() { cancel(errSilent) })
@@ -413,9 +464,18 @@ func (c *Server) once(ctx context.Context, method, target string, header map[str
 			err = errSilent
 		}
 	}()
-	req, err := http.NewRequestWithContext(ctx, method, c.Host+target, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, r.method, c.Host+r.target, nil)
 	if err != nil {
 		return nil, err
+	}
+	if r.size > 0 {
+		req.ContentLength = r.size
+		// A connection can turn out to be dead before anything went over it, and then this is asked for again.
+		req.GetBody = func() (io.ReadCloser, error) {
+			// What goes out is a sign of life as well.
+			return io.NopCloser(&noticed{io.NewSectionReader(r.body, 0, r.size), func() { quiet.Reset(c.silence) }}), nil
+		}
+		req.Body, _ = req.GetBody()
 	}
 	cookie, err := c.sessions.Cookie(c.Host)
 	if err != nil {
@@ -425,7 +485,7 @@ func (c *Server) once(ctx context.Context, method, target string, header map[str
 	req.Header.Set("User-Agent", c.agent)
 	// Asks for the file itself. Without it the server may run a page instead of sending it.
 	req.Header.Set("Translate", "f")
-	for k, v := range header {
+	for k, v := range r.header {
 		req.Header.Set(k, v)
 	}
 	resp, err := c.http.Do(req)
@@ -443,12 +503,12 @@ func (c *Server) once(ctx context.Context, method, target string, header map[str
 	// Whoever asked for a part of a file gets that much. Of anything else, more than this is no
 	// answer: a folder with 100,000 files in it takes about a third.
 	most := int64(largest)
-	if want != nil {
-		most = want.n
+	if r.want != nil {
+		most = r.want.n
 		// A server may ignore the range and send the whole file. The part is cut out of it then,
 		// and the rest is left unread.
 		if resp.StatusCode == http.StatusOK {
-			_, err := io.CopyN(io.Discard, data, want.off)
+			_, err := io.CopyN(io.Discard, data, r.want.off)
 			if errors.Is(err, io.EOF) {
 				// The file ends before the part. A server that knows ranges says it like this.
 				return &answer{http.StatusRequestedRangeNotSatisfiable, resp.Header, nil, cookie}, nil
@@ -465,7 +525,7 @@ func (c *Server) once(ctx context.Context, method, target string, header map[str
 	}
 	all := room.Bytes()
 	if int64(len(all)) > most {
-		if want == nil {
+		if r.want == nil {
 			return nil, errTooLong
 		}
 		all = all[:most]
@@ -624,7 +684,7 @@ func (c *Server) signedIn(ctx context.Context, web string) (bool, error) {
 		if err := errors.Join(c.pace.turn(ctx, false), c.waitForQuiet(ctx)); err != nil {
 			return false, err
 		}
-		got, err := c.once(ctx, http.MethodGet, q, map[string]string{"Accept": asJSON}, "", nil)
+		got, err := c.once(ctx, request{method: http.MethodGet, target: q, header: map[string]string{"Accept": asJSON}})
 		if err != nil {
 			return false, errors.Join(drive.ErrOffline, err)
 		}
@@ -659,6 +719,12 @@ type Files struct {
 	// stuck are the files with a read that failed and is tried again, and why.
 	mu    sync.Mutex
 	stuck map[string]*stuck
+	// open are the folders in which something may be changed. mu guards it too.
+	open []string
+	// digest is the token of the REST interface, and digestAt is when it was made. tokens guards both.
+	tokens   sync.Mutex
+	digest   string
+	digestAt time.Time
 }
 
 // stuck is a file that waits for the server. of is how many reads do.
@@ -704,18 +770,41 @@ const hidden = 0x2
 
 // multistatus is the part of a WebDAV listing that is used.
 type multistatus struct {
-	Responses []struct {
-		Href  string `xml:"DAV: href"`
-		Props []struct {
-			Folder   *struct{} `xml:"DAV: prop>resourcetype>collection"`
-			Size     int64     `xml:"DAV: prop>getcontentlength"`
-			Modified string    `xml:"DAV: prop>getlastmodified"`
-			ETag     string    `xml:"DAV: prop>getetag"`
-			// Attributes is a number in hexadecimal digits. It has a namespace of its own, which a
-			// path like this one cannot say, so none is asked for.
-			Attributes string `xml:"prop>Win32FileAttributes"`
-		} `xml:"DAV: propstat"`
-	} `xml:"DAV: response"`
+	Responses []described `xml:"DAV: response"`
+}
+
+// described is a file or a folder in one.
+type described struct {
+	Href  string `xml:"DAV: href"`
+	Props []struct {
+		Folder   *struct{} `xml:"DAV: prop>resourcetype>collection"`
+		Size     int64     `xml:"DAV: prop>getcontentlength"`
+		Modified string    `xml:"DAV: prop>getlastmodified"`
+		ETag     string    `xml:"DAV: prop>getetag"`
+		// Attributes is a number in hexadecimal digits. It has a namespace of its own, which a
+		// path like this one cannot say, so none is asked for.
+		Attributes string `xml:"prop>Win32FileAttributes"`
+	} `xml:"DAV: propstat"`
+}
+
+// entry returns what is said about it, and its attributes.
+func (r described) entry(p string) (e drive.Entry, attributes uint64) {
+	e.Name = path.Base(p)
+	// Found and missing properties come in blocks of their own, and the missing ones are empty.
+	for _, props := range r.Props {
+		e.Folder = e.Folder || props.Folder != nil
+		e.Size = max(e.Size, props.Size)
+		if t, err := http.ParseTime(props.Modified); err == nil {
+			e.Modified = t
+		}
+		if props.ETag != "" {
+			e.ETag = props.ETag
+		}
+		if n, err := strconv.ParseUint(props.Attributes, 16, 32); err == nil {
+			attributes |= n
+		}
+	}
+	return e, attributes
 }
 
 // List returns what is in a folder. The path is from the library's root, and "" is the root.
@@ -727,18 +816,28 @@ func (l *Files) List(ctx context.Context, folder string) ([]drive.Entry, error) 
 	return all, err
 }
 
-func (l *Files) list(ctx context.Context, folder string) ([]drive.Entry, error) {
-	at := path.Join(l.root, folder)
-	got, err := l.server.ask(ctx, "PROPFIND", escape(at), map[string]string{"Depth": "1", "Content-Type": "text/xml; charset=utf-8"}, question, nil)
+// propfind asks for what a path leads to, and with depth 1 for what is in that folder.
+func (l *Files) propfind(ctx context.Context, at, depth string) (list multistatus, err error) {
+	r := request{method: "PROPFIND", target: escape(at), header: map[string]string{"Depth": depth, "Content-Type": "text/xml; charset=utf-8"}}
+	r.body, r.size = text(question)
+	got, err := l.server.ask(ctx, r)
 	if err != nil {
-		return nil, err
+		return list, err
 	}
 	if got.status != http.StatusMultiStatus {
-		return nil, l.server.failure(ctx, got, l.web)
+		return list, l.server.failure(ctx, got, l.web)
 	}
-	var list multistatus
 	if err := xml.NewDecoder(bytes.NewReader(got.body)).Decode(&list); err != nil {
-		return nil, fmt.Errorf("the listing cannot be read: %w", err)
+		return list, fmt.Errorf("the listing cannot be read: %w", err)
+	}
+	return list, nil
+}
+
+func (l *Files) list(ctx context.Context, folder string) ([]drive.Entry, error) {
+	at := path.Join(l.root, folder)
+	list, err := l.propfind(ctx, at, "1")
+	if err != nil {
+		return nil, err
 	}
 	entries := make([]drive.Entry, 0, len(list.Responses))
 	for _, r := range list.Responses {
@@ -758,21 +857,7 @@ func (l *Files) list(ctx context.Context, folder string) ([]drive.Entry, error) 
 			}
 			continue
 		}
-		e, attributes := drive.Entry{Name: path.Base(p)}, uint64(0)
-		// Found and missing properties come in blocks of their own, and the missing ones are empty.
-		for _, props := range r.Props {
-			e.Folder = e.Folder || props.Folder != nil
-			e.Size = max(e.Size, props.Size)
-			if t, err := http.ParseTime(props.Modified); err == nil {
-				e.Modified = t
-			}
-			if props.ETag != "" {
-				e.ETag = props.ETag
-			}
-			if n, err := strconv.ParseUint(props.Attributes, 16, 32); err == nil {
-				attributes |= n
-			}
-		}
+		e, attributes := r.entry(p)
 		// Every library has a folder "Forms" with its own pages, marked like this. The web does not
 		// show it, and most of what is in it cannot be read.
 		if e.Folder && attributes&hidden != 0 || e.Size > largestFile {
@@ -850,8 +935,8 @@ func (l *Files) Read(ctx context.Context, file string, off, n int64) ([]byte, dr
 }
 
 func (l *Files) read(ctx context.Context, file string, off, n int64) ([]byte, drive.Version, error) {
-	got, err := l.server.ask(ctx, http.MethodGet, escape(path.Join(l.root, file)),
-		map[string]string{"Range": fmt.Sprintf("bytes=%d-%d", off, off+n-1)}, "", &span{off, n})
+	got, err := l.server.ask(ctx, request{method: http.MethodGet, target: escape(path.Join(l.root, file)),
+		header: map[string]string{"Range": fmt.Sprintf("bytes=%d-%d", off, off+n-1)}, want: &span{off, n}})
 	if err != nil {
 		return nil, drive.Version{}, err
 	}

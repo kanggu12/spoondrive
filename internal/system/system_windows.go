@@ -43,6 +43,16 @@ func TryLock(f *os.File, shared bool) error {
 // and that never takes long.
 func Replace(from, to string) error { return patient(func() error { return os.Rename(from, to) }) }
 
+// Settle returns when a power cut does not take back any more that a file got its name. Windows writes that down together with
+// what is in the file.
+func Settle(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
+}
+
 // Unnamed returns a file that goes when nobody has it open any more.
 func Unnamed() (*os.File, error) {
 	at := filepath.Join(os.TempDir(), "spoondrive-"+strconv.Itoa(os.Getpid())+"-"+strconv.FormatInt(time.Now().UnixNano(), 36))
@@ -139,6 +149,17 @@ func Kill(pid int) error {
 		return fmt.Errorf("the process %d does not end", pid)
 	}
 	return nil
+}
+
+// Runs says whether there is a process with this number, whoever it belongs to.
+func Runs(pid int) bool {
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return !errors.Is(err, windows.ERROR_INVALID_PARAMETER)
+	}
+	defer windows.CloseHandle(h)
+	what, err := windows.WaitForSingleObject(h, 0)
+	return err != nil || what != windows.WAIT_OBJECT_0
 }
 
 // Ended waits until a process is gone, which need not be a child of this one, and says whether it is.

@@ -3,6 +3,8 @@
 package place
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -62,6 +64,25 @@ func (p Places) Renewal() string { return filepath.Join(p.State, "renewal.json")
 
 // Requests is how many requests may still go out at once.
 func (p Places) Requests() string { return filepath.Join(p.State, "requests.json") }
+
+// Outbox is the folder with what was changed in a library and is not on the server yet.
+func (p Places) Outbox(library string) string {
+	sum := sha256.Sum256([]byte(library))
+	return filepath.Join(p.Outboxes(), hex.EncodeToString(sum[:8]))
+}
+
+// Outboxes is the folder that these are in.
+func (p Places) Outboxes() string { return filepath.Join(p.State, "outbox") }
+
+// Unsent is where files go that cannot be sent any more, because somebody closed their folder or signed out. People look for
+// them, and so it is no hidden place.
+func (p Places) Unsent() string {
+	if filepath.Dir(p.Home) == p.Home {
+		// A container, where the only place that stays is this one.
+		return filepath.Join(p.State, "unsent")
+	}
+	return filepath.Join(p.Home, "spoondrive-unsent")
+}
 
 // Window is locked by whoever has the browser of the sign-in open, because its profile serves one at a time.
 func (p Places) Window() string { return filepath.Join(p.State, "window.lock") }
@@ -129,28 +150,59 @@ func Locked(path string, f func() error) error {
 // Write replaces a file in one step, so that a reader finds the old one or the new one. Only its
 // owner can read it.
 func Write(path string, data []byte) error {
+	p, err := Prepare(path, data)
+	if err != nil {
+		return err
+	}
+	return p.Commit()
+}
+
+// Pending is what a file is to have in it, on the disk already and not in its place yet.
+type Pending struct{ from, to string }
+
+// Prepare does the slow part of Write. What it returns ends with Commit or with Drop.
+func Prepare(path string, data []byte) (*Pending, error) { return prepare(path, data, true) }
+
+// Jot is Write for what a power cut may take away or leave empty. It does not wait for the disk.
+func Jot(path string, data []byte) error {
+	p, err := prepare(path, data, false)
+	if err != nil {
+		return err
+	}
+	return p.Commit()
+}
+
+func prepare(path string, data []byte, sure bool) (*Pending, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return nil, err
 	}
 	// CreateTemp makes the file for its owner alone, from its first byte on.
 	f, err := os.CreateTemp(dir, unfinished+"*")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	// After the rename nothing is left under this name, and the error says only that.
-	defer os.Remove(f.Name())
-	if _, err = f.Write(data); err != nil {
-		f.Close()
-		return err
+	p := &Pending{f.Name(), path}
+	_, err = f.Write(data)
+	if err == nil && sure {
+		// Without this a power cut can leave the new name with nothing in it.
+		err = f.Sync()
 	}
-	// Without this a power cut can leave the new name with nothing in it.
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
+	if err = errors.Join(err, f.Close()); err != nil {
+		p.Drop()
+		return nil, err
 	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return system.Replace(f.Name(), path)
+	return p, nil
 }
+
+// Commit puts it in its place.
+func (p *Pending) Commit() error {
+	err := system.Replace(p.from, p.to)
+	if err != nil {
+		p.Drop()
+	}
+	return err
+}
+
+// Drop deletes it. The file in its place stays as it was.
+func (p *Pending) Drop() { _ = os.Remove(p.from) }

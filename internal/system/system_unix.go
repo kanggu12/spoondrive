@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,6 +37,20 @@ func TryLock(f *os.File, shared bool) error {
 
 // Replace puts a file in the place of another one, in one step.
 func Replace(from, to string) error { return os.Rename(from, to) }
+
+// Settle returns when a power cut does not take back any more that a file got its name.
+func Settle(path string) error {
+	folder, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	if err := folder.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
+		return err
+	}
+	// Some file systems in a network have no such thing for a folder.
+	return nil
+}
 
 // Apart keeps the Ctrl-C of a terminal from a program that is about to start.
 func Apart(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
@@ -72,6 +87,9 @@ func Ended(p *os.Process, within time.Duration) bool {
 	}
 	return true
 }
+
+// Runs says whether there is a process with this number, whoever it belongs to.
+func Runs(pid int) bool { return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }
 
 // dead says whether a process has ended and only waits until its parent asks how. Some never do, such as the first one
 // of a container.

@@ -252,7 +252,7 @@ func TestFormsStaysHidden(t *testing.T) {
 func TestNothingIsEverChanged(t *testing.T) {
 	fake, c, _ := start(t)
 	for _, method := range []string{"PUT", "DELETE", "MOVE", "POST", "MKCOL", "PROPPATCH", "LOCK"} {
-		if _, err := c.ask(context.Background(), method, escape(docs+"/Notes.txt"), nil, "", nil); err == nil {
+		if _, err := c.ask(context.Background(), request{method: method, target: escape(docs + "/Notes.txt")}); err == nil {
 			t.Errorf("%s went out", method)
 		}
 	}
@@ -392,6 +392,10 @@ func TestAddresses(t *testing.T) {
 		"https://contoso.sharepoint.com/sites/a/../b/Docs":                                                     "/sites/b/Docs",
 		"https://contoso.sharepoint.com/":                                                                      "",
 		"https://contoso.sharepoint.com’;calc;’/sites/a/Docs":                                                  "",
+		// Without its folder, this would mean the whole library.
+		"https://contoso.sharepoint.com/sites/a/Docs/Forms/AllItems.aspx?id=/sites/a/Docs/100% done":   "",
+		"https://contoso.sharepoint.com/sites/a/Docs/Forms/AllItems.aspx?id=/sites/a/Docs/old;%20new":  "",
+		"https://contoso.sharepoint.com/sites/a/Docs/Forms/AllItems.aspx?view=100%&id=/sites/a/Docs/x": "/sites/a/Docs/x",
 	} {
 		l, err := ParseLibrary(raw)
 		if l.Root != want || (err == nil) != (want != "") {

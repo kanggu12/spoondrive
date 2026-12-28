@@ -7,6 +7,7 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -76,6 +77,15 @@ func Number(parts ...string) uint64 {
 // Number returns the inode number of an entry. A file that changed on the server gets another one,
 // as if it had been replaced.
 func (d *Drive) Number(p string, e Entry) uint64 {
+	if e.draft != nil {
+		// It stays while somebody writes to a file, and also when that or a folder gets another name. Another folder can have
+		// the old one a moment later.
+		e.draft.mu.Lock()
+		defer e.draft.mu.Unlock()
+		return e.draft.number
+	}
+	// SharePoint makes no difference between large and small letters, and Windows writes a path as it likes.
+	p = strings.ToLower(p)
 	if e.Folder {
 		return Number("folder", d.blocks.id, p)
 	}

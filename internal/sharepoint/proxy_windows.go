@@ -137,7 +137,7 @@ func system(host string) *url.URL {
 		}
 	}
 	if s.list != nil {
-		return choose(windows.UTF16PtrToString(s.list), text(s.past), to)
+		return choose(windows.UTF16PtrToString(s.list), wide(s.past), to)
 	}
 	if s.detect != 0 {
 		by, _ := asked(host, proxyOptions{flags: byDetect, how: dhcpAndDNS, logon: 1}, to)
@@ -166,7 +166,7 @@ func asked(host string, how proxyOptions, to *url.URL) (*url.URL, bool) {
 	if a.list == nil {
 		return nil, true
 	}
-	return choose(windows.UTF16PtrToString(a.list), text(a.past), to), true
+	return choose(windows.UTF16PtrToString(a.list), wide(a.past), to), true
 }
 
 // choose takes the proxy for a server out of what Windows writes: "proxy:8080", or "http=one:80;https=two:80", with those
@@ -204,7 +204,7 @@ func choose(list, past string, to *url.URL) *url.URL {
 	return nil
 }
 
-func text(p *uint16) string {
+func wide(p *uint16) string {
 	if p == nil {
 		return ""
 	}

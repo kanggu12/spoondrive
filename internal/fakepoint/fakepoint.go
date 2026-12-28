@@ -48,6 +48,10 @@ type Faults struct {
 	Drop int
 	// WholeFile ignores the range and sends everything, as servers may.
 	WholeFile bool
+	// Lost breaks this many connections after a change was made, before anybody hears of it.
+	Lost int
+	// Full says that there is no room for anything new.
+	Full bool
 	// PageForAll sends the sign-in page with a 200 to requests that are not signed in.
 	PageForAll bool
 }
@@ -63,6 +67,7 @@ type Server struct {
 	sites   map[string]string // path to title
 	libs    map[string]string // path to title
 	closed  map[string]bool   // sites and folders that this person may not open
+	shared  string            // where links made for sharing lead, or ""
 	valid   map[string]bool   // values of FedAuth that work
 	counts  map[string]int
 	refused int
@@ -73,6 +78,12 @@ type Server struct {
 	last int
 	// changed and deleted are when something was put into a library last, and when something left it.
 	changed, deleted map[string]time.Time
+	// made are the folders that were made as such, locked the files that somebody has open, and uploads what has not come
+	// whole. token is the number of the one that the REST interface takes, and touched is what was changed over the network.
+	made, locked map[string]bool
+	uploads      map[string]*upload
+	token        int
+	touched      []string
 	// name and email are those of the person.
 	name, email string
 	// busy and most count the requests that run at the same time.
@@ -89,7 +100,8 @@ const (
 func New() *Server {
 	return &Server{files: map[string]*File{}, sites: map[string]string{}, libs: map[string]string{},
 		closed: map[string]bool{}, valid: map[string]bool{}, counts: map[string]int{}, name: Person, email: Email,
-		ids: map[string]int{}, changed: map[string]time.Time{}, deleted: map[string]time.Time{}}
+		ids: map[string]int{}, changed: map[string]time.Time{}, deleted: map[string]time.Time{},
+		made: map[string]bool{}, locked: map[string]bool{}, uploads: map[string]*upload{}}
 }
 
 // Sample puts something on the server to look at.
@@ -136,6 +148,11 @@ func (s *Server) Library(web, site, root, title string) {
 func (s *Server) Put(p string, f File) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.place(p, f)
+}
+
+// place is Put with the lock held.
+func (s *Server) place(p string, f File) {
 	if f.Data != nil {
 		f.Size = int64(len(f.Data))
 	}
@@ -275,7 +292,8 @@ func (f *File) bytes(p string, off, n int64) []byte {
 }
 
 func (f *File) etag(p string) string {
-	sum := sha256.Sum256([]byte(p))
+	// Another file under the same name is another one.
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s %d", p, f.id))
 	return fmt.Sprintf(`"{%X},%d"`, sum[:16], f.version)
 }
 
@@ -337,7 +355,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/_layouts/15/sharepoint.aspx":
 		fmt.Fprint(w, "<title>SharePoint</title><h1>SharePoint</h1>")
 	case r.Method != http.MethodGet && r.Method != "PROPFIND":
-		w.WriteHeader(http.StatusInternalServerError)
+		if s.isClosed(p) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		s.change(w, r, p, f)
 	case strings.HasPrefix(p, "/:"):
 		s.follow(w, r, p)
 	case strings.Contains(p, "/_api/"):
@@ -388,15 +410,25 @@ func (s *Server) signInPage(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, r.URL.Query().Get("back"), http.StatusFound)
 }
 
-// follow answers a link made for sharing: /:f:/s/finance/CODE leads to the first library of the site.
+// Share says where all links made for sharing lead from now on.
+func (s *Server) Share(p string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shared = p
+}
+
+// follow answers a link made for sharing: /:f:/s/finance/CODE leads to the first library of the site, or where Share says.
 func (s *Server) follow(w http.ResponseWriter, r *http.Request, p string) {
 	parts := strings.Split(p, "/")
 	if len(parts) < 5 {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	to := "/sites/" + parts[3] + "/Shared Documents"
-	http.Redirect(w, r, escaped(to+"/Forms/AllItems.aspx")+"?id="+url.QueryEscape(to), http.StatusFound)
+	library := "/sites/" + parts[3] + "/Shared Documents"
+	s.mu.Lock()
+	to := cmpOr(s.shared, library)
+	s.mu.Unlock()
+	http.Redirect(w, r, escaped(library+"/Forms/AllItems.aspx")+"?id="+url.QueryEscape(to), http.StatusFound)
 }
 
 func (s *Server) isClosed(p string) bool {
@@ -496,7 +528,8 @@ func cmpOr(a, b string) string {
 func (s *Server) list(w http.ResponseWriter, r *http.Request, p string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if r.Header.Get("Depth") != "1" {
+	depth := r.Header.Get("Depth")
+	if depth != "1" && depth != "0" {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -512,8 +545,13 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, p string) {
 			files = append(files, f)
 		}
 	}
+	for f := range s.made {
+		if path.Dir(f) == p {
+			folders[f] = true
+		}
+	}
 	file := s.files[p]
-	if _, is := s.libs[p]; !is && file == nil && len(folders)+len(files) == 0 {
+	if file == nil && !s.isFolder(p) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -536,7 +574,9 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, p string) {
 	}
 	// A file is alone in its own listing.
 	one(p, file == nil, file)
-	if _, is := s.libs[p]; is {
+	if depth == "0" {
+		folders, files = map[string]bool{}, nil
+	} else if _, is := s.libs[p]; is {
 		folders[p+"/Forms"] = true
 	}
 	for f := range folders {

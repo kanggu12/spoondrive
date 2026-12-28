@@ -40,7 +40,7 @@ type Found struct {
 
 // get asks the server's REST interface. at is an escaped path with its query.
 func (c *Server) get(ctx context.Context, web, at string, into any) error {
-	got, err := c.ask(ctx, http.MethodGet, web+at, map[string]string{"Accept": asJSON}, "", nil)
+	got, err := c.ask(ctx, request{method: http.MethodGet, target: web + at, header: map[string]string{"Accept": asJSON}})
 	if err != nil {
 		return err
 	}
@@ -217,7 +217,7 @@ func (c *Server) Discover(ctx context.Context, progress func(done, of int)) ([]F
 
 // Resolve turns a link that SharePoint made for sharing into the address of what it opens.
 func (c *Server) Resolve(ctx context.Context, link *url.URL) (string, error) {
-	got, err := c.ask(ctx, http.MethodGet, link.RequestURI(), nil, "", nil)
+	got, err := c.ask(ctx, request{method: http.MethodGet, target: link.RequestURI()})
 	if err != nil {
 		return "", err
 	}
