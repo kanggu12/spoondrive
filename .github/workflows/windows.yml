@@ -52,6 +52,9 @@ jobs:
           go test -count=1 -v -run TestWindow ./internal/signin
       - name: the letter
         if: always()
+        env:
+          # One of the tests opens a window of Explorer and looks at it.
+          SPOONDRIVE_TEST_EXPLORER: 1
         run: go test -count=1 -v ./internal/mount
 
   package:
