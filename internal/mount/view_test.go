@@ -200,8 +200,23 @@ func TestInView(t *testing.T) {
 	put("새 폴더/안.txt", "one")
 	w.until(t, 30*time.Second, "came From somebody.txt 3", "folder came 새 폴더")
 	w.forget()
+	// Another program looks at the file all the time, and so the kernel always has something about it that is not a second old.
+	looks, over := make(chan bool), make(chan bool)
+	go func() {
+		defer close(over)
+		for {
+			select {
+			case <-looks:
+				return
+			case <-time.After(5 * time.Millisecond):
+				_, _ = os.Lstat(filepath.Join(at, "There.txt"))
+			}
+		}
+	}()
 	put("There.txt", "two and more")
 	w.until(t, 30*time.Second, "changed There.txt", "closed There.txt 12")
+	close(looks)
+	<-over
 	w.forget()
 	fake.Remove(docs + "/Quarter 3/From somebody.txt")
 	fake.Remove(docs + "/Quarter 3/Old folder")
@@ -493,6 +508,131 @@ func TestLibrariesInView(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if got := append(top.said(), site.said()...); len(got) > 0 {
 		t.Errorf("nothing is another, and they heard %q", got)
+	}
+}
+
+// TestCloseWhileItTells takes the drive off in the middle of a lot of news, and with a window on it.
+func TestCloseWhileItTells(t *testing.T) {
+	folder, m, fake, _ := setup(t)
+	at := filepath.Join(folder, "Finance", "Documents", "Quarter 3")
+	w := windowOn(t, at, "nautilus")
+	listensNow(t, m, "Quarter 3", true)
+	for i := range 3000 {
+		fake.Put(docs+fmt.Sprintf("/Quarter 3/many %d.txt", i), fakepoint.File{Data: []byte("x"), Modified: time.Now()})
+	}
+	for until := time.Now().Add(30 * time.Second); len(w.said()) < 50 && time.Now().Before(until); {
+		time.Sleep(time.Millisecond)
+	}
+	began := time.Now()
+	if err := m.Close(false); err != nil {
+		t.Errorf("no program has a file open: %v", err)
+	}
+	took, told := time.Since(began), len(w.said())
+	t.Logf("it took %s, after %d news", took.Round(time.Millisecond), told)
+	if took > 3*time.Second || told < 50 || told >= 3000 {
+		t.Error("it took too long, or this shows nothing")
+	}
+	if On(folder) != "" {
+		t.Error("the folder is there still")
+	}
+}
+
+// holdAndTell has the herald do one thing after the other, and writes down the number of its process.
+func holdAndTell(m *Mount) {
+	h := &m.tree.herald
+	say := make(chan bool)
+	go func() {
+		for first := true; ; first = false {
+			if err := h.tell(errand{order: order{Deed: meets, In: h.folder}}); err != nil {
+				panic(err)
+			}
+			if first {
+				close(say)
+			}
+		}
+	}()
+	<-say
+	fmt.Println(h.runs.c.Process.Pid)
+}
+
+// TestKilledWhileItTells kills the service while the herald is on its way into the folder. Neither the folder nor the herald may hang then,
+// and the next service takes over.
+func TestKilledWhileItTells(t *testing.T) {
+	folder, m, _, _ := setup(t)
+	if err := m.Close(false); err != nil {
+		t.Fatal(err)
+	}
+	for range 10 {
+		c := exec.Command(os.Args[0])
+		c.Env = append(os.Environ(), "SPOONDRIVE_TEST_HOLD="+folder, "SPOONDRIVE_TEST_TELLS=1")
+		out, _ := c.StdoutPipe()
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		var herald int
+		if _, err := fmt.Fscan(out, &herald); err != nil {
+			t.Fatal(err)
+		}
+		files, err := os.ReadDir(fmt.Sprintf("/proc/%d/fd", herald))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			if to, _ := os.Readlink(fmt.Sprintf("/proc/%d/fd/%s", herald, f.Name())); strings.Contains(to, "fuse") {
+				t.Errorf("the herald holds the drive itself: %s", to)
+			}
+		}
+		_ = c.Process.Kill()
+		began := time.Now()
+		_ = c.Wait()
+		done := make(chan error, 1)
+		go func() { _, err := os.ReadDir(folder); done <- err }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("the service lives, and this shows nothing")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("whoever looks into the folder hangs")
+		}
+		for syscall.Kill(herald, 0) == nil && programOf(herald) == ourName {
+			if time.Since(began) > 5*time.Second {
+				t.Fatal("the herald lives on")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		again, err := New(folder, Who{}, func(string, string, error) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := again.Close(false); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestHeraldThatDied kills the herald itself. The drive forgets its number, and has another one for the next news.
+func TestHeraldThatDied(t *testing.T) {
+	folder, m, _, _ := setup(t)
+	h := &m.tree.herald
+	meet := errand{order: order{Deed: meets, In: folder}}
+	if err := h.tell(meet); err != nil {
+		t.Fatal(err)
+	}
+	first := h.thread.Load()
+	h.mu.Lock()
+	err := h.runs.c.Process.Kill()
+	h.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for until := time.Now().Add(5 * time.Second); h.thread.Load() != 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("its number still counts")
+		}
+	}
+	if err := h.tell(meet); err != nil || h.thread.Load() == first {
+		t.Errorf("there is no other one: %v", err)
 	}
 }
 

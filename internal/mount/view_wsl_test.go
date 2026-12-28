@@ -172,6 +172,9 @@ func TestNoHelper(t *testing.T) {
 	})
 	l := &m.tree.lookers
 	l.mu.Lock()
+	if time.Until(l.windows.later) < notNow/2 {
+		t.Errorf("after one that did not start, the next try is in %s", time.Until(l.windows.later))
+	}
 	l.windows.later = time.Time{}
 	l.windows.listed = time.Now()
 	l.mu.Unlock()

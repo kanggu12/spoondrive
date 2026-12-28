@@ -56,8 +56,12 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if folder := os.Getenv("SPOONDRIVE_TEST_HOLD"); folder != "" {
-		if _, err := New(folder, Who{}, func(string, string, error) {}); err != nil {
+		m, err := New(folder, Who{}, func(string, string, error) {})
+		if err != nil {
 			panic(err)
+		}
+		if os.Getenv("SPOONDRIVE_TEST_TELLS") != "" {
+			holdAndTell(m)
 		}
 		os.Stdout.WriteString("on\n")
 		select {}

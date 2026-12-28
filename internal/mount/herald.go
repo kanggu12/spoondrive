@@ -284,13 +284,19 @@ func (h *herald) start() error {
 		}
 	})
 	go func() {
-		defer close(r.replies)
 		for d := json.NewDecoder(answers); ; {
 			var one reply
 			if d.Decode(&one) != nil {
-				return
+				break
 			}
 			r.replies <- one
+		}
+		close(r.replies)
+		// It has ended by itself, or somebody did that. Another program can get its number.
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.runs == r {
+			h.stop()
 		}
 	}()
 	h.runs = r
