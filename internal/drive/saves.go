@@ -158,6 +158,8 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 	case o.aways[p] != a:
 	case err == nil || errors.Is(err, ErrNotFound):
 		delete(o.aways, p)
+		// Whoever deletes the folder waits for this.
+		o.stir()
 	default:
 		o.unhide(p, a, err)
 	}
@@ -166,6 +168,7 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 // unhide shows a file again that was not deleted or moved after all, and has a person hear why, if there is a reason. mu is held.
 func (o *outbox) unhide(p string, a *absent, why error) {
 	delete(o.aways, p)
+	defer o.stir()
 	if why == nil {
 		return
 	}
