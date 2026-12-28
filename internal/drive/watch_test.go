@@ -332,7 +332,7 @@ func TestPicture(t *testing.T) {
 		w.put("a/two", 1)
 		w.put("a/one", 2)
 		gave()
-		d.renew(t.Context(), "a")
+		d.renew("a")
 		x.Look()
 		time.Sleep(100 * time.Millisecond)
 		x.Look()
@@ -351,7 +351,7 @@ func TestPicture(t *testing.T) {
 
 		// Another window of the same program gets the new listing, and this one has to hear of it all the same.
 		w.put("a/two", 5)
-		d.renew(t.Context(), "a")
+		d.renew("a")
 		inView = true
 		gave()
 		x.Look()

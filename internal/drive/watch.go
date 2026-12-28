@@ -241,7 +241,7 @@ func (d *Drive) look() error {
 	}
 	for _, p := range folders[:min(len(folders), mostWatched)] {
 		began := time.Now()
-		changed, err := d.renew(ctx, p)
+		changed, err := d.renew(p)
 		took := time.Since(began)
 		if errors.Is(err, ErrSignedOut) || errors.Is(err, ErrOffline) {
 			return err
@@ -277,7 +277,7 @@ func (d *Drive) look() error {
 }
 
 // renew asks the server for a folder, whatever is known of it, and says whether there is something else in it than before.
-func (d *Drive) renew(ctx context.Context, p string) (changed bool, err error) {
+func (d *Drive) renew(p string) (changed bool, err error) {
 	if o := d.out.Load(); o != nil && o.unborn(p) {
 		// The server knows nothing of it yet, and that does not mean that it is gone.
 		return false, nil
@@ -302,6 +302,11 @@ func (d *Drive) renew(ctx context.Context, p string) (changed bool, err error) {
 	if next.err == nil && next.asked.Before(began) {
 		// That one was on its way before the change, or came out of the index.
 		d.mu.Lock()
+		if next.missed.After(began) {
+			// The index had to do, because the server gave no answer. It would give none now either.
+			defer d.mu.Unlock()
+			return false, next.why
+		}
 		if next = d.coming[p]; next == nil && d.blocks.closed.Load() {
 			d.mu.Unlock()
 			return false, nil

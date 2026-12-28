@@ -379,7 +379,84 @@ func (d *Drive) Lookup(ctx context.Context, p string) (Entry, error) {
 	if p == "" {
 		return Entry{Folder: true}, nil
 	}
-	return d.entry(ctx, p, recent)
+	if d.maybeNew(p) {
+		d.newest(ctx, parent(p))
+	}
+	e, err := d.entry(ctx, p, recent)
+	if errors.Is(err, ErrNotFound) && d.maybeNew(p) {
+		// The listing has just come out of the index, and that is from a while ago too.
+		d.newest(ctx, parent(p))
+		return d.entry(ctx, p, recent)
+	}
+	return e, err
+}
+
+// maybeNew says whether somebody may have made a file or a folder since its folder was listed. What a listing does have can be shown at
+// once, and a newer one comes behind the scenes. That something is not there is an answer that a program does not ask for again.
+func (d *Drive) maybeNew(p string) bool {
+	name := path.Base(p)
+	if habitual(name) {
+		return false
+	}
+	if o := d.out.Load(); o != nil {
+		if _, _, known := o.quick(p); known || o.unborn(parent(p)) {
+			return false
+		}
+	}
+	now := time.Now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	f := d.remembered(parent(p))
+	if f == nil || f.age() < fresh || time.Since(f.missed) < again || now.Before(d.slow) {
+		// It is asked for anyway, or there is nothing newer to be had.
+		return false
+	}
+	if _, there := f.byName[name]; there {
+		return false
+	}
+	if slices.ContainsFunc(f.entries, func(e Entry) bool { return strings.EqualFold(e.Name, name) }) {
+		// Windows takes this name for that one, and SharePoint does too.
+		return false
+	}
+	// A program that asks for a name in one folder after the other does not wait in all of them.
+	d.waited = slices.DeleteFunc(d.waited, func(at time.Time) bool { return now.Sub(at) > waits })
+	if len(d.waited) >= mostWait {
+		return false
+	}
+	d.waited = append(d.waited, now)
+	return true
+}
+
+// newest has the server list a folder, and waits a moment for that.
+func (d *Drive) newest(ctx context.Context, p string) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// Whether that worked is seen in the listing.
+		_, _ = d.renew(p)
+	}()
+	t := time.NewTimer(enough)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-t.C:
+		// The server takes its time, and nobody should wait like that for one name after the other.
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.slow = time.Now().Add(fresh)
+	}
+}
+
+// habitual says whether programs ask for a name in every folder they come to. It is hardly ever there, and nobody has just made it for them.
+func habitual(whole string) bool {
+	name := strings.ToLower(whole)
+	switch name {
+	case "desktop.ini", "thumbs.db", "ehthumbs.db", "ehthumbs_vista.db", "folder.jpg", "folder.gif", "autorun.inf", "system volume information", "$recycle.bin":
+		return true
+	}
+	// Those of Unix, as .git and .hidden, and what programs make for themselves while they save. That never goes to the server.
+	return strings.HasPrefix(name, ".") || scratch(whole)
 }
 
 // Current says whether an entry is still what the server has, as far as can be found out. Somebody
