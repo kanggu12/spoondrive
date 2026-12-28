@@ -128,6 +128,9 @@ func (d *Drive) Rescue(to string) (saved []string, err error) {
 		if ours && !d.folder && d.to != nil && at != "" {
 			// It never got to the server. Whoever has read it goes on from the version that it began with, and not from any newer one.
 			o.began(d, d.path, d.to.now(), d.to.contents())
+		} else if ours {
+			// The server has all of it, and whoever has read it goes on from that.
+			d.known()
 		}
 		if ours {
 			if p, a := o.backupOf(d); a != nil {
