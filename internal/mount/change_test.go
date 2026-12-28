@@ -58,6 +58,54 @@ func onServer(fake *fakepoint.Server, name string) string {
 	return string(data)
 }
 
+// Programs that lock a file keep out others on this computer, as on any disk. SharePoint hears nothing of it.
+func TestLocksAmongPrograms(t *testing.T) {
+	work, d, fake := opened(t)
+	file := work + "/Plan.txt"
+	open := func() *os.File {
+		f, err := os.OpenFile(file, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close() })
+		return f
+	}
+	one, other := open(), open()
+	flock := func(f *os.File, how int) error { return syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB) }
+	// This is the lock of fcntl. It goes with the open file, or one process could not try it.
+	part := func(f *os.File, kind int16, from int64) error {
+		return syscall.FcntlFlock(f.Fd(), 37, &syscall.Flock_t{Type: kind, Start: from, Len: 4}) // F_OFD_SETLK
+	}
+	for _, c := range []struct {
+		what string
+		err  error
+		want error
+	}{
+		{"the first takes the whole file", flock(one, syscall.LOCK_EX), nil},
+		{"the second has to wait", flock(other, syscall.LOCK_EX), syscall.EWOULDBLOCK},
+		{"also to read", flock(other, syscall.LOCK_SH), syscall.EWOULDBLOCK},
+		{"the first lets go", flock(one, syscall.LOCK_UN), nil},
+		{"now the second has it", flock(other, syscall.LOCK_EX), nil},
+		{"the first takes a part", part(one, syscall.F_WRLCK, 0), nil},
+		{"that part is taken", part(other, syscall.F_WRLCK, 0), syscall.EAGAIN},
+		{"the next part is free", part(other, syscall.F_WRLCK, 4), nil},
+	} {
+		if !errors.Is(c.err, c.want) {
+			t.Errorf("%s: %v, want %v", c.what, c.err, c.want)
+		}
+	}
+	// A lock is no reason for a file not to go out.
+	if _, err := one.WriteAt([]byte("THE"), 0); err != nil {
+		t.Fatal(err)
+	}
+	one.Close()
+	other.Close()
+	sent(t, d)
+	if is := onServer(fake, "Plan.txt"); is != "THE old plan" {
+		t.Errorf("the server has %q", is)
+	}
+}
+
 func shell(t *testing.T, in, script string) string {
 	t.Helper()
 	// It goes into the folder by itself: see TestCloseWaitsForPrograms.
