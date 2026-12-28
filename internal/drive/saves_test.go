@@ -39,7 +39,8 @@ func (p *played) start(dir string) {
 		defer p.mu.Unlock()
 		p.heard = append(p.heard, t)
 	}
-	p.d.names(p.T, "open")
+	// Without an answer from the server there is nothing to look at.
+	_, _ = p.d.List(p.Context(), "open")
 }
 
 func (p *played) by(program int) context.Context { return By(p.Context(), program) }

@@ -603,11 +603,17 @@ func (d *Drive) Settle(ctx context.Context) int {
 			d.next, d.why, d.refused = time.Time{}, nil, false
 		}
 	}
+	o.stir()
 	o.mu.Unlock()
-	o.kick()
 	for {
 		o.mu.Lock()
 		moved, left := o.moved, 0
+		for _, a := range o.aways {
+			if a.backup {
+				// It is about to move.
+				left++
+			}
+		}
 		for _, all := range o.in {
 			for _, d := range all {
 				if err := o.may(d.path); err != nil && (d.to == nil || !d.to.busy) {

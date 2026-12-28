@@ -2,10 +2,21 @@ package drive
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/place"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // spot is where an open file is, and which version it is. moves is how many moves that takes account of.
@@ -76,12 +87,599 @@ func (f *File) elsewhere(ctx context.Context, was *spot, why error) bool {
 		h := o.movingAt(was.path)
 		o.mu.Unlock()
 		if h != nil {
+			late := time.NewTimer(awaited)
+			defer late.Stop()
 			select {
 			case <-h.over:
+			case <-late.C:
+				return false
 			case <-ctx.Done():
 				return false
 			}
 		}
 	}
 	return f.here() != was
+}
+
+// note is what the disk has of a move from before it is asked for until its end is known. It serves to find out what became of it, and
+// nothing is ever moved because of one.
+type note struct {
+	From, To string
+	Folder   bool   `json:",omitempty"`
+	ID       string // The number of what is moved.
+	Tag      string `json:",omitempty"`
+	Label    string `json:",omitempty"`
+	Size     int64  `json:",omitempty"`
+	At       time.Time
+}
+
+// voyage is a move whose end is not known yet. The lock of the outbox guards what is below key.
+type voyage struct {
+	note
+	key string
+
+	grip *grip
+	over chan struct{}
+	err  error
+	// backup is set when a program has given a file the name of a backup.
+	backup *absent
+	// watched is whether somebody finds out about it.
+	watched bool
+}
+
+// errStayed is said of a move that did not take place.
+var errStayed = errors.New("SharePoint did not move it")
+
+const (
+	// arrives is how long a request that nobody answered may still come to something.
+	arrives = 2 * time.Minute
+	// puzzled is after how long a person hears that nobody knows what became of a move.
+	puzzled = 10 * time.Minute
+	// rarely is how often somebody asks then.
+	rarely = 30 * time.Second
+	// sails is the end of the names of the notes.
+	sails = ".moving"
+)
+
+// renames says whether only the letters of the name are other ones, large or small. Both names are the same place then.
+func (n note) renames() bool { return strings.EqualFold(n.From, n.To) }
+
+// transfer moves something on the server that has the name to itself, and all that is known of it here. With a backup it is what a
+// program gave such a name, and it waits as long as that takes.
+func (o *outbox) transfer(ctx context.Context, until time.Time, from, to string, have Entry, backup *absent) error {
+	if below(from, to) && !strings.EqualFold(from, to) {
+		return ErrStays
+	}
+	// What it goes into has to be there.
+	if err := o.push(ctx, until, func(d *draft) bool { return d.folder && d.path != to && below(d.path, to) }); err != nil {
+		return err
+	}
+	v := &voyage{note: note{From: from, To: to, Folder: have.Folder}, backup: backup, over: make(chan struct{})}
+	for v.grip == nil {
+		// What was saved here goes first, so that it is in the history under both names.
+		if err := o.push(ctx, until, func(d *draft) bool { return below(from, d.path) }); err != nil {
+			return err
+		}
+		if err := o.embark(ctx, until, v, have); err != nil {
+			return err
+		}
+	}
+	err := o.sail(ctx, v, have)
+	if !errors.Is(err, ErrUnsure) {
+		o.land(ctx, v, err)
+		return err
+	}
+	o.mu.Lock()
+	o.voyages[v] = true
+	o.watch(v)
+	defer o.mu.Unlock()
+	if backup != nil {
+		until = time.Now().Add(entombed)
+	}
+	if err := o.pause(ctx, until, v.over, errMoving); err != nil {
+		return err
+	}
+	return v.err
+}
+
+// embark holds both places once nothing happens there any more. Without an error and without a grip, there is something to send first.
+func (o *outbox) embark(ctx context.Context, until time.Time, v *voyage, have Entry) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err := o.clears(ctx, until, v.From, v.To); err != nil {
+		return err
+	}
+	if err := o.mayTake(v.From); err != nil {
+		return err
+	}
+	if err := o.may(v.To); err != nil {
+		return err
+	}
+	if v.backup != nil && o.aways[v.From] != v.backup || v.backup == nil && (o.at(v.From) != have.draft || o.at(v.To) != nil || o.aways[v.To] != nil) {
+		return errAgain
+	}
+	for _, s := range o.starting {
+		if below(v.From, s.path) {
+			return errWriting
+		}
+	}
+	for p, a := range o.aways {
+		if a == v.backup || !below(v.From, p) {
+			continue
+		}
+		switch {
+		case a.backup:
+			// A person gave it that name, and that need not wait for a minute.
+			a.at = time.Time{}
+			o.stir()
+			return o.pause(ctx, until, o.moved, errMoving)
+		case a.verdict != nil:
+			return errMoving
+		}
+	}
+	for in, some := range o.in {
+		for _, d := range some {
+			if !below(v.From, in) && d.path != v.From || d.to == nil {
+				continue
+			}
+			d.mu.Lock()
+			settled := d.settled
+			d.mu.Unlock()
+			if d.to.busy || d.going {
+				return o.pause(ctx, until, o.moved, errUnsent)
+			}
+			if !settled {
+				return nil
+			}
+		}
+	}
+	v.grip = o.hold(true, v.From, v.To)
+	return nil
+}
+
+// sail has the server move it, and writes down before that what is about to happen.
+func (o *outbox) sail(ctx context.Context, v *voyage, have Entry) error {
+	is, err := o.remover.Facts(ctx, v.From, v.Folder)
+	if err != nil {
+		return err
+	}
+	v.ID, v.Tag, v.Label, v.Size, v.At = is.ID, is.Tag, is.Label, is.Size, time.Now()
+	if tag := have.ETag; !v.Folder {
+		if v.backup != nil {
+			tag = v.backup.to.now()
+		} else if have.draft != nil {
+			tag = have.draft.to.now()
+		}
+		if tag != "" && tag != outdated && guid(tag) != strings.ToLower(is.ID) {
+			// Another file has the name by now.
+			return errNewer
+		}
+	}
+	o.mu.Lock()
+	o.last++
+	v.key = strconv.FormatInt(v.At.UnixNano(), 16) + "-" + strconv.Itoa(o.last) + sails
+	out := !Inside(o.deleting, v.To)
+	o.mu.Unlock()
+	if out {
+		// Nobody can move it back from there, and so it counts like something that was deleted.
+		if err := o.brake(); err != nil {
+			return err
+		}
+	}
+	data, err := json.Marshal(v.note)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(o.dir, 0o700); err != nil {
+		return err
+	}
+	if err := place.Write(o.file(v.key), data); err != nil {
+		return err
+	}
+	if v.Folder {
+		return o.remover.MoveFolder(ctx, v.From, v.To)
+	}
+	return o.remover.MoveFile(ctx, v.From, v.To)
+}
+
+// land notes how a move ended, and lets go of both places.
+func (o *outbox) land(ctx context.Context, v *voyage, err error) {
+	var drafts []*draft
+	if err == nil {
+		// Whoever asked may be gone, and what is known here has to be right all the same.
+		ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), awaited)
+		now, sure := o.landed(ctx, v)
+		stop()
+		drafts = o.relocate(v, now, sure)
+		o.drive.unlist(v.From, v.Folder)
+		if v.Folder {
+			o.drive.unlist(v.To, true)
+		}
+		o.drive.patch(v.To, now)
+		o.tell("%s is now %s%s", v.From, v.To, called(ctx))
+	} else if v.key != "" {
+		o.drive.forget(v.From)
+		o.drive.forget(v.To)
+	}
+	for _, d := range drafts {
+		d.io.Lock()
+		if err := d.note(); err != nil {
+			o.tell("%s could not be written down again: %v", d.entry().Name, err)
+		}
+		d.io.Unlock()
+	}
+	if v.key != "" {
+		_ = system.Remove(o.file(v.key))
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.voyages, v)
+	v.err = err
+	close(v.over)
+	if v.grip != nil {
+		o.letGo(v.grip)
+	}
+}
+
+// landed asks how the server has a file after it was moved. sure is whether that is the same version as before: another folder gives
+// it another tag and another time, and somebody else can have saved it in the same moment.
+func (o *outbox) landed(ctx context.Context, v *voyage) (now Entry, sure bool) {
+	if v.Folder {
+		return Entry{Name: path.Base(v.To), Folder: true, Modified: time.Now().UTC().Truncate(time.Second)}, true
+	}
+	now, err := o.remote.Stat(ctx, v.To)
+	if err != nil {
+		return Entry{Name: path.Base(v.To), Size: v.Size, Modified: v.At.UTC().Truncate(time.Second)}, false
+	}
+	is, err := o.remover.Facts(ctx, v.To, false)
+	if err != nil || is.ID != v.ID || is.Tag != now.ETag || is.Size != v.Size || is.Label != v.Label {
+		return now, false
+	}
+	switch turn(is.Tag) - turn(v.Tag) {
+	case 0:
+		return now, true
+	case 1:
+		// A library that keeps no versions calls all of them 1.0. A new name in the same folder is no reason for another tag, and so
+		// this may be the work of somebody else.
+		return now, parent(v.From) != parent(v.To) || v.Label != "1.0"
+	}
+	return now, false
+}
+
+// turn is the count in an ETag, which goes up with each change.
+func turn(etag string) int {
+	_, n, _ := strings.Cut(strings.Trim(etag, `"`), ",")
+	is, err := strconv.Atoi(n)
+	if err != nil {
+		return -1 << 31
+	}
+	return is
+}
+
+// relocate gives all that is known of something here its new place, in one step. It returns the drafts whose records say another place.
+func (o *outbox) relocate(v *voyage, now Entry, sure bool) (drafts []*draft) {
+	at := func(p string) string { return v.To + p[len(v.From):] }
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	d := o.drive
+	r := relocation{from: v.From, to: v.To}
+	if sure && !v.Folder {
+		r.was, r.now = Entry{Size: v.Size, ETag: v.Tag}, now
+	}
+
+	// Files that are open keep their number, by which others find them.
+	type opened struct {
+		number uint64
+		file   *File
+	}
+	var open []opened
+	for number, files := range o.files {
+		for f := range files {
+			if below(v.From, f.here().path) {
+				open = append(open, opened{number, f})
+			}
+		}
+	}
+	d.trail.add(r)
+	for _, one := range open {
+		s := one.file.here()
+		d.kept.Store(d.raw(s.path, s.entry), one.number)
+	}
+
+	if a := v.backup; a != nil {
+		drafts = append(drafts, a.d)
+		delete(o.aways, v.From)
+		a.d.was = nil
+		a.d.savedAt("")
+		a.to.moved(v.Tag, now, sure)
+		a.d.mu.Lock()
+		a.d.to = a.to
+		a.d.mu.Unlock()
+	}
+	for in, some := range o.in {
+		for _, d := range some {
+			if d.path == v.From || below(v.From, in) {
+				drafts = append(drafts, d)
+			}
+		}
+	}
+	for _, one := range drafts {
+		if v.backup != nil && one == v.backup.d {
+			// It has the name already.
+			continue
+		}
+		o.take(one)
+		one.mu.Lock()
+		one.path = at(one.path)
+		one.mu.Unlock()
+		if one.to != nil && !v.Folder {
+			one.to.moved(v.Tag, now, sure)
+		}
+	}
+	for _, one := range drafts {
+		if one.dead {
+			continue
+		}
+		o.put(one)
+	}
+	// All other places that something of this knows by name.
+	for _, some := range o.in {
+		for _, one := range some {
+			if one.home != "" && below(v.From, one.home) {
+				one.home = at(one.home)
+			}
+			if one.origin != "" && below(v.From, one.origin) {
+				one.savedAt(at(one.origin))
+			}
+		}
+	}
+	rekey(o.views, v.From, at)
+	rekey(o.aways, v.From, at)
+	rekey(o.fromUs, v.From, at)
+	for _, all := range o.views {
+		for _, one := range all {
+			if one.beside != "" && below(v.From, one.beside) {
+				one.beside = at(one.beside)
+			}
+		}
+	}
+	if sure && !v.Folder {
+		if i := slices.IndexFunc(o.views[v.To], func(one *view) bool { return one.ETag == v.Tag }); i >= 0 {
+			o.turns(v.To, i, now, o.views[v.To][i].of)
+		}
+	}
+	maps.DeleteFunc(o.tombs, func(p string, _ tomb) bool { return below(v.To, p) })
+	maps.DeleteFunc(o.thrown, func(p string, _ thrown) bool { return below(v.To, p) })
+	o.tombs[v.From] = tomb{guid: guid(v.Tag), folder: v.Folder, at: time.Now()}
+	return drafts
+}
+
+// rekey gives all below a folder their new paths.
+func rekey[T any](all map[string]T, from string, at func(string) string) {
+	some := map[string]T{}
+	for p, one := range all {
+		if below(from, p) {
+			some[at(p)] = one
+			delete(all, p)
+		}
+	}
+	maps.Copy(all, some)
+}
+
+// moved notes how the version there is called since it is somewhere else, if it is still the same one.
+func (t *target) moved(was string, now Entry, sure bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if sure && t.tag == was {
+		if t.tag = now.ETag; t.was.ETag != "" {
+			t.was = now
+		}
+	}
+}
+
+// watch has somebody find out about a move. mu is held.
+func (o *outbox) watch(v *voyage) {
+	if !v.watched {
+		v.watched = true
+		go o.findOut(v)
+	}
+}
+
+// findOut asks the server again and again where something is, until that says what became of its move.
+func (o *outbox) findOut(v *voyage) {
+	told := false
+	for wait := time.Second; ; wait = min(2*wait, rarely) {
+		ctx, stop := context.WithTimeout(context.Background(), awaited)
+		moved, known, lost := o.where(ctx, v)
+		stop()
+		o.mu.Lock()
+		waits := slices.ContainsFunc(slices.Collect(maps.Values(o.in)), func(some map[string]*draft) bool {
+			for _, d := range some {
+				d.mu.Lock()
+				unsent := !d.settled && d.to != nil && (below(v.From, d.path) || below(v.To, d.path))
+				d.mu.Unlock()
+				if unsent {
+					return true
+				}
+			}
+			return false
+		})
+		v.grip.lost = lost
+		if lost && !waits {
+			// Nothing here depends on it.
+			known = true
+		}
+		closed := len(o.open) == 0
+		v.watched = !closed || known
+		o.mu.Unlock()
+		switch {
+		case known && moved:
+			o.land(context.Background(), v, nil)
+			return
+		case known:
+			o.land(context.Background(), v, errStayed)
+			return
+		case closed:
+			// Whoever opens the folder again goes on with this.
+			return
+		case !told && (lost || time.Since(v.At) > puzzled):
+			told = true
+			why := "SharePoint has not said yet whether it was moved to " + v.To
+			if lost {
+				why = "it was moved to " + v.To + ", and is not there any more. What was saved in it since then waits on this computer"
+			}
+			o.trouble(Trouble{Path: v.From, Stays: why})
+		}
+		o.mu.Lock()
+		for next := time.Now().Add(wait); len(o.open) > 0 && time.Now().Before(next); {
+			_ = o.pause(context.Background(), next, o.moved, nil)
+		}
+		o.mu.Unlock()
+	}
+}
+
+// where asks in which of the two places something is.
+func (o *outbox) where(ctx context.Context, v *voyage) (moved, known, lost bool) {
+	there, err := o.remover.Facts(ctx, v.To, v.Folder)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return false, false, false
+	}
+	isThere := err == nil && there.ID == v.ID
+	if isThere && (!v.renames() || there.Name == path.Base(v.To)) {
+		return true, true, false
+	}
+	here, err := o.remover.Facts(ctx, v.From, v.Folder)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return false, false, false
+	}
+	early := time.Since(v.At) < arrives
+	if err == nil && here.ID == v.ID {
+		// The request can still be on its way.
+		return false, !early, false
+	}
+	return false, false, !early
+}
+
+// resume takes up the moves that the last run did not see the end of. mu is held.
+func (o *outbox) resume() error {
+	all, err := os.ReadDir(o.dir)
+	if errors.Is(err, os.ErrNotExist) || o.remover == nil {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range all {
+		if !strings.HasSuffix(e.Name(), sails) {
+			continue
+		}
+		data, err := os.ReadFile(o.file(e.Name()))
+		if err != nil {
+			return err
+		}
+		v := &voyage{key: e.Name(), over: make(chan struct{})}
+		if json.Unmarshal(data, &v.note) != nil || v.From == "" || v.To == "" || v.ID == "" {
+			return fmt.Errorf("%s, which describes something that was being moved, cannot be read", o.file(e.Name()))
+		}
+		if v.At.After(time.Now()) {
+			v.At = time.Now()
+		}
+		v.grip = o.hold(true, v.From, v.To)
+		o.voyages[v] = true
+	}
+	return nil
+}
+
+// spareName says whether a program or a person gives a file the name of a backup: Plan.docx.bak or Plan.bak.
+func backupName(from, to string) bool {
+	if parent(from) != parent(to) {
+		return false
+	}
+	name, now := path.Base(from), path.Base(to)
+	for _, end := range []string{".bak", ".old", ".orig", ".backup", ".xlk"} {
+		if strings.EqualFold(now, name+end) || strings.EqualFold(now, strings.TrimSuffix(name, path.Ext(name))+end) {
+			return true
+		}
+	}
+	return false
+}
+
+// backs has a file have the name of a backup, at first only here. If a new version takes its place within a minute, the server gets
+// this one as a new file. Otherwise it moves there.
+func (o *outbox) backs(ctx context.Context, p string, a *absent) {
+	have := a.there
+	have.draft = nil
+	o.mu.Lock()
+	for o.aways[p] == a && !a.d.dead && time.Since(a.at) < aside && o.hurry == 0 && len(o.open) > 0 {
+		_ = o.pause(ctx, a.at.Add(aside), o.moved, nil)
+	}
+	d, stays := a.d, o.aways[p] == a
+	o.mu.Unlock()
+	if stays {
+		if d.dead {
+			// It was deleted, and the file with it.
+			return
+		}
+		err := o.transfer(ctx, time.Now().Add(awaited), p, d.path, have, a)
+		if err == nil {
+			return
+		}
+		o.mu.Lock()
+		if o.aways[p] == a {
+			o.unhide(p, a, err)
+		}
+		d.was = nil
+		if d.asThere() {
+			if d.here {
+				o.drop(d)
+			}
+			o.mu.Unlock()
+			return
+		}
+		o.mu.Unlock()
+	}
+	// It becomes a file of its own. What is in it has to be here before the new version is there.
+	for wait := time.Second; ; wait = min(2*wait, rarely) {
+		err := d.bring(ctx)
+		o.mu.Lock()
+		over := !d.here || len(o.open) == 0
+		if err != nil && !over && !refused(err) {
+			_ = o.pause(ctx, time.Now().Add(wait), o.moved, nil)
+			o.mu.Unlock()
+			continue
+		}
+		d.was, d.home = nil, ""
+		switch {
+		case over:
+		case err != nil:
+			o.trouble(Trouble{Path: d.path, Stays: err.Error()})
+			o.drop(d)
+		default:
+			d.savedAt("")
+			d.mu.Lock()
+			d.to, d.settled, d.ready, d.touched = &target{}, false, true, time.Now()
+			d.mu.Unlock()
+		}
+		if a.grip != nil {
+			o.letGo(a.grip)
+		}
+		o.mu.Unlock()
+		if !over && err == nil {
+			d.io.Lock()
+			_ = d.note()
+			d.io.Unlock()
+			o.kick()
+		}
+		return
+	}
+}
+
+// backupOf finds the file that has the name of a backup here, and is still there on the server under its own. mu is held.
+func (o *outbox) backupOf(d *draft) (p string, a *absent) {
+	for p, a := range o.aways {
+		if a.backup && a.d == d {
+			return p, a
+		}
+	}
+	return "", nil
 }

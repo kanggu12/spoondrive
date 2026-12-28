@@ -84,6 +84,16 @@ func (d *Drive) Number(p string, e Entry) uint64 {
 		defer e.draft.mu.Unlock()
 		return e.draft.number
 	}
+	number := d.raw(p, e)
+	if is, moved := d.kept.Load(number); moved {
+		// It had this one before it was moved, and is open since then.
+		return is.(uint64)
+	}
+	return number
+}
+
+// raw is the number that a path and a version make.
+func (d *Drive) raw(p string, e Entry) uint64 {
 	// SharePoint makes no difference between large and small letters, and Windows writes a path as it likes.
 	p = strings.ToLower(p)
 	if e.Folder {

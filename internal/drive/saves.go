@@ -145,10 +145,13 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 	}
 }
 
-// unhide shows a file again that was not deleted after all, and has a person hear why. mu is held.
+// unhide shows a file again that was not deleted or moved after all, and has a person hear why, if there is a reason. mu is held.
 func (o *outbox) unhide(p string, a *absent, why error) {
 	delete(o.aways, p)
-	if v := a.verdict; len(v.files) > 0 {
+	if why == nil {
+		return
+	}
+	if v := a.verdict; v != nil && len(v.files) > 0 {
 		number := o.drive.Number(p, v.have)
 		if o.files[number] == nil {
 			o.files[number] = map[*File]bool{}

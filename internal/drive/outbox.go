@@ -382,6 +382,10 @@ type absent struct {
 	there Entry
 	// verdict is set when the program did not move it, but deleted it.
 	verdict *verdict
+	// backup is whether it has the name of a backup now, which people give files too, and grip keeps the new version from going out
+	// until this one is here.
+	backup bool
+	grip   *grip
 }
 
 // outbox has the changes of a library that the server does not have yet. They are on the disk before a program hears that
@@ -420,6 +424,8 @@ type outbox struct {
 	tombs map[string]tomb
 	// fromUs has what went to the server from here, so that nobody takes it for what somebody else saved.
 	fromUs map[string]ours
+	// voyages are the moves whose end is not known yet.
+	voyages map[*voyage]bool
 	// thrown has what programs have just deleted.
 	thrown map[string]thrown
 	// busy counts what is on its way, and moved is closed whenever something was sent or failed.
@@ -483,9 +489,15 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 	if begins {
 		// Also when nothing is open. An editor can have a file on the screen before somebody opens its folder, and saves it after that.
 		o = &outbox{drive: d, remote: remote, dir: dir, tell: tell, sync: (*os.File).Sync, runs: system.Runs, in: map[string]map[string]*draft{}, numbers: map[uint64]*draft{},
-			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]*starting{}, tombs: map[string]tomb{}, fromUs: map[string]ours{}, thrown: map[string]thrown{}, wake: make(chan struct{}, 1), moved: make(chan struct{})}
+			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]*starting{}, tombs: map[string]tomb{}, fromUs: map[string]ours{}, thrown: map[string]thrown{}, voyages: map[*voyage]bool{}, wake: make(chan struct{}, 1), moved: make(chan struct{})}
 		o.remover, _ = remote.(Remover)
 		if err := o.load(); err != nil {
+			return err
+		}
+		o.mu.Lock()
+		err := o.resume()
+		o.mu.Unlock()
+		if err != nil {
 			return err
 		}
 		d.out.Store(o)
@@ -496,6 +508,11 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 		// Otherwise nothing has changed for what waits, and somebody would hear of the same refusal once more.
 		o.open = slices.Clone(folders)
 		o.again()
+		if len(folders) > 0 {
+			for v := range o.voyages {
+				o.watch(v)
+			}
+		}
 		// What waits for something else has to look whether it still may.
 		o.stir()
 	}
@@ -612,6 +629,20 @@ func (d *draft) savedAt(p string) {
 	d.mu.Lock()
 	d.origin = p
 	d.mu.Unlock()
+}
+
+// rested says whether the server has all of it.
+func (d *draft) rested() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.settled
+}
+
+// asThere says whether nobody has written to it here, and its contents are those on the server.
+func (d *draft) asThere() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.from != nil || d.settled && d.writes == 0
 }
 
 // anew forgets what went wrong until now. The lock of the outbox is held.
@@ -1132,7 +1163,7 @@ func (o *outbox) over(p string, f *folder) []Entry {
 // expire puts back what a program moved out of the way and did not replace. mu is held.
 func (o *outbox) expire() {
 	for p, a := range o.aways {
-		if a.verdict == nil && time.Since(a.at) > aside {
+		if a.verdict == nil && !a.backup && time.Since(a.at) > aside {
 			delete(o.aways, p)
 		}
 	}

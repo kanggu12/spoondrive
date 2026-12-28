@@ -168,19 +168,18 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 	}
 	o.mu.Lock()
 	for {
-		var wait chan struct{}
-		if other := o.starting[number]; other != nil {
-			// Another program is at it.
-			wait = other.done
-		} else if h := o.movingAt(f.here().path); h != nil {
-			wait = h.over
+		if err := o.still(ctx, f.here().path); err != nil {
+			o.mu.Unlock()
+			return nil, err
 		}
-		if wait == nil {
+		other := o.starting[number]
+		if other == nil {
 			break
 		}
+		// Another program is at it.
 		o.mu.Unlock()
 		select {
-		case <-wait:
+		case <-other.done:
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -839,6 +838,7 @@ func (d *Drive) Create(ctx context.Context, p string, only bool) (*File, error) 
 		return nil, err
 	}
 	for {
+		moves := d.trail.length()
 		e, err := d.Lookup(ctx, p)
 		switch {
 		case err == nil && only:
@@ -861,15 +861,22 @@ func (d *Drive) Create(ctx context.Context, p string, only bool) (*File, error) 
 		if err := o.agree(ctx, p, asks(ctx)); err != nil {
 			return nil, err
 		}
-		if f, err := o.create(p, asks(ctx)); f != nil || err != nil {
+		o.mu.Lock()
+		err = o.still(ctx, p)
+		o.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		if f, err := o.create(p, asks(ctx), moves); f != nil || err != nil {
 			return f, err
 		}
 		// Somebody was faster.
 	}
 }
 
-// create makes an empty file, unless there is something at its path by now.
-func (o *outbox) create(p string, program int) (*File, error) {
+// create makes an empty file, unless there is something at its path by now, or the path may be another one: moves is how many there
+// were when somebody looked.
+func (o *outbox) create(p string, program, moves int) (*File, error) {
 	o.mu.Lock()
 	n := o.newDraft(p)
 	o.mu.Unlock()
@@ -883,7 +890,7 @@ func (o *outbox) create(p string, program int) (*File, error) {
 	f := o.drive.file(p, n.entry(), new(Seen))
 	f.number, f.wrote = n.number, true
 	o.mu.Lock()
-	if o.at(p) != nil {
+	if o.at(p) != nil || o.drive.trail.length() != moves || o.movingAt(p) != nil {
 		o.mu.Unlock()
 		n.empty()
 		return nil, nil
@@ -929,6 +936,7 @@ func (d *Drive) Mkdir(ctx context.Context, p string) (Entry, error) {
 		// File managers want a place for what they delete, and there is none.
 		return Entry{}, ErrClosed
 	}
+	moves := d.trail.length()
 	if _, err := d.Lookup(ctx, p); err == nil {
 		return Entry{}, ErrExists
 	} else if !errors.Is(err, ErrNotFound) {
@@ -956,6 +964,11 @@ func (d *Drive) Mkdir(ctx context.Context, p string) (Entry, error) {
 	if o.at(p) != nil {
 		o.bury(n)
 		return Entry{}, ErrExists
+	}
+	if d.trail.length() != moves || o.movingAt(p) != nil {
+		// What it was to go into may be somewhere else.
+		o.bury(n)
+		return Entry{}, errMoving
 	}
 	o.put(n)
 	return n.entry(), nil
@@ -1017,6 +1030,7 @@ func (d *Drive) rename(ctx context.Context, from, to string, replace bool) error
 	if from == to {
 		return nil
 	}
+	moves := d.trail.length()
 	have, err := d.Lookup(ctx, from)
 	if err != nil {
 		return err
@@ -1066,22 +1080,34 @@ func (d *Drive) rename(ctx context.Context, from, to string, replace bool) error
 	if err = o.may(from); err == nil {
 		err = o.calm(ctx, from)
 	}
+	if err == nil {
+		err = o.still(ctx, from, to)
+	}
 	if err != nil {
 		o.mu.Unlock()
 		return err
 	}
 	one, program := o.at(from), asks(ctx)
+	if at, a := o.backupOf(one); a != nil && one.asThere() {
+		// The file still has its own name on the server, and that is where it goes from.
+		o.unhide(at, a, nil)
+		o.drop(one)
+		o.mu.Unlock()
+		return d.rename(ctx, at, to, replace)
+	}
 	// away is whether this puts a file out of the way for a new one. What has that name already must be only here. The file itself can
 	// be only here too. Somebody else may have made one with its name meanwhile, and the new one does not go by that.
 	var with map[*File]bool
 	// older is what had this name before, and is only a backup from now on. kept had the name of the backup, and is more than that.
 	var older, kept *draft
+	var backup *absent
 	if a := o.aways[to]; a != nil && a.d != one && a.d.origin != "" {
 		older = a.d
 	}
-	away := !have.Folder && scratch(path.Base(to)) && parent(from) == parent(to) && (!exists || there.draft != nil && !there.draft.onServer())
+	spare := !exists && !have.Folder && (have.draft == nil || have.draft.onServer()) && backupName(from, to) && o.mayTake(from) == nil
+	away := !have.Folder && (scratch(path.Base(to)) && parent(from) == parent(to) || spare) && (!exists || there.draft != nil && !there.draft.onServer())
 	switch {
-	case one != have.draft || o.at(to) != there.draft:
+	case one != have.draft || o.at(to) != there.draft || d.trail.length() != moves:
 		// Something happened since the look above.
 		err = errAgain
 	case one != nil && !one.onServer() && one.folder:
@@ -1095,6 +1121,13 @@ func (d *Drive) rename(ctx context.Context, from, to string, replace bool) error
 		one.by(program, true)
 		kept = o.keeps(there.draft)
 		err = o.replace(one, to, there, exists && kept == nil)
+	case away && spare && one != nil && !one.rested():
+		// What was saved last goes into the history first.
+		o.mu.Unlock()
+		if err := o.push(ctx, time.Now().Add(awaited), func(d *draft) bool { return d == one }); err != nil {
+			return err
+		}
+		return errAgain
 	case away:
 		if one == nil {
 			with = o.opened(from, was)
@@ -1106,14 +1139,37 @@ func (d *Drive) rename(ctx context.Context, from, to string, replace bool) error
 			o.gives(there.draft, one)
 		}
 		o.move(one, to, nil)
+		if spare {
+			a := o.aways[from]
+			a.backup = true
+			backup = a
+		}
 	default:
-		err = ErrStays
+		if err = o.mayTake(from); err != nil {
+			break
+		}
+		switch {
+		case exists:
+			err = ErrExists
+		case scratch(path.Base(to)):
+			// The server never hears of such a name.
+			err = ErrStays
+		case o.aways[to] != nil:
+			err = errMoving
+		default:
+			o.mu.Unlock()
+			return o.transfer(ctx, time.Now().Add(awaited), from, to, have, nil)
+		}
 	}
 	o.mu.Unlock()
 	if err != nil || one == nil {
 		return err
 	}
 	o.follow(with, one)
+	if backup != nil {
+		go o.backs(context.WithoutCancel(ctx), from, backup)
+		return nil
+	}
 	if kept != nil {
 		// Before the other one takes the name on the disk too.
 		if err := o.noteAll(kept, ""); err != nil {

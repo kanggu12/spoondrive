@@ -94,8 +94,9 @@ type Drive struct {
 	index *indexer
 	// out has what the server does not have yet, or is nil for a library that is there for reading only.
 	out atomic.Pointer[outbox]
-	// trail are the moves that were made from here.
+	// trail are the moves that were made from here, and kept the numbers of files that were open then.
 	trail trail
+	kept  sync.Map
 }
 
 // folder is one listing, or the request for it that is under way.

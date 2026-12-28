@@ -619,6 +619,10 @@ func (o *outbox) takes(p string, now Entry, programs ...int) *target {
 // one wrote the new version is known. mu is held.
 func (o *outbox) instead(p string, a *absent, programs ...int) *target {
 	delete(o.aways, p)
+	if a.backup {
+		a.grip = o.hold(false, p)
+		o.stir()
+	}
 	if a.there.ETag != "" {
 		if o.own(p, programs) != nil {
 			return o.takes(p, a.there, programs...)

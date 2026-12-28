@@ -119,6 +119,9 @@ type grip struct {
 	// moves is whether it can be somewhere else afterwards. Nobody begins to change a file there then.
 	moves bool
 	over  chan struct{}
+	since time.Time
+	// lost is whether nobody knows any more where that is. Then it holds back only what would go to the server.
+	lost bool
 }
 
 func (h *grip) covers(p string) bool {
@@ -127,7 +130,7 @@ func (h *grip) covers(p string) bool {
 
 // hold begins to hold places. mu is held.
 func (o *outbox) hold(moves bool, paths ...string) *grip {
-	h := &grip{paths: paths, moves: moves, over: make(chan struct{})}
+	h := &grip{paths: paths, moves: moves, over: make(chan struct{}), since: time.Now()}
 	o.holds = append(o.holds, h)
 	return h
 }
@@ -148,7 +151,7 @@ func (o *outbox) waits(p string) bool {
 
 // movingAt returns what may be moving a path away, or nil. mu is held.
 func (o *outbox) movingAt(p string) *grip {
-	if i := slices.IndexFunc(o.holds, func(h *grip) bool { return h.moves && h.covers(p) }); i >= 0 {
+	if i := slices.IndexFunc(o.holds, func(h *grip) bool { return h.moves && !h.lost && h.covers(p) }); i >= 0 {
 		return o.holds[i]
 	}
 	return nil
@@ -158,17 +161,41 @@ func (o *outbox) movingAt(p string) *grip {
 func (o *outbox) clears(ctx context.Context, until time.Time, paths ...string) error {
 	for {
 		i := slices.IndexFunc(o.holds, func(h *grip) bool {
-			return slices.ContainsFunc(paths, func(p string) bool {
+			return !h.lost && slices.ContainsFunc(paths, func(p string) bool {
 				return h.covers(p) || slices.ContainsFunc(h.paths, func(at string) bool { return below(p, at) })
 			})
 		})
 		if i < 0 {
 			return nil
 		}
-		if err := o.pause(ctx, until, o.holds[i].over, errMoving); err != nil {
+		if err := o.released(ctx, until, o.holds[i]); err != nil {
 			return err
 		}
 	}
+}
+
+// released waits for the end of a hold. One that is there for long already takes longer still. mu is held, and free meanwhile.
+func (o *outbox) released(ctx context.Context, until time.Time, h *grip) error {
+	if by := h.since.Add(awaited); by.Before(until) {
+		until = by
+	}
+	if !time.Now().Before(until) {
+		return errMoving
+	}
+	return o.pause(ctx, until, h.over, errMoving)
+}
+
+// still waits until none of these paths is on its way to another place. mu is held, and free meanwhile.
+func (o *outbox) still(ctx context.Context, paths ...string) error {
+	until := time.Now().Add(awaited)
+	for _, p := range paths {
+		for h := o.movingAt(p); h != nil; h = o.movingAt(p) {
+			if err := o.released(ctx, until, h); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // pause waits for a channel to be closed, and fails with late when that takes too long. mu is held, and free meanwhile.
@@ -313,6 +340,11 @@ func (o *outbox) remove(ctx context.Context, until time.Time, p string, shown *E
 	case one != nil && !one.onServer() && len(o.in[p]) > 0:
 		err = ErrNotEmpty
 	case one != nil && !one.onServer():
+		if at, a := o.backupOf(one); a != nil {
+			// It is still the only version of a file that has another name on the server, and that is what goes.
+			o.mu.Unlock()
+			return have, o.removeBackup(ctx, until, at, a, really)
+		}
 		if really && !o.goesHome(one) {
 			o.drop(one)
 		}
@@ -363,6 +395,30 @@ func (o *outbox) removeFile(ctx context.Context, until time.Time, p string, have
 	}
 	_, err := o.recycle(ctx, until, p, have, tag)
 	return err
+}
+
+// removeBackup deletes a file that has the name of a backup here, and its own on the server.
+func (o *outbox) removeBackup(ctx context.Context, until time.Time, p string, a *absent, really bool) error {
+	o.mu.Lock()
+	err := o.mayTake(p)
+	o.mu.Unlock()
+	if err != nil || !really {
+		return err
+	}
+	have := a.there
+	have.draft = nil
+	if _, err := o.recycle(ctx, until, p, have, a.to.now()); err != nil {
+		return err
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.aways[p] == a {
+		delete(o.aways, p)
+	}
+	if a.d.here && a.d.to == nil {
+		o.drop(a.d)
+	}
+	return nil
 }
 
 // meant returns the tag of the version that a program wants to delete. It fails if that is one which nobody can have seen.
