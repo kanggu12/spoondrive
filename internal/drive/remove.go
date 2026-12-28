@@ -3,6 +3,11 @@ package drive
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"time"
 )
 
 // Remover is a remote in which something can be deleted and moved as well. All that it deletes can be brought back by a person.
@@ -39,3 +44,639 @@ type Facts struct {
 
 // ErrBusy means that something cannot be deleted or moved at this moment. Nothing has happened, and it can be tried again.
 var ErrBusy = errors.New("it is in use")
+
+// Brake counts what is deleted.
+type Brake interface {
+	// Take is asked before each request that deletes something, and an error means that it must not go out.
+	Take() error
+	// Give takes one back that is there again.
+	Give()
+}
+
+// The reasons for which something is in use.
+var (
+	errNewer   = fmt.Errorf("%w: somebody else has just saved it", ErrBusy)
+	errUnsent  = fmt.Errorf("%w: what was saved here is not on SharePoint yet", ErrBusy)
+	errWriting = fmt.Errorf("%w: a program is writing to it", ErrBusy)
+	errMoving  = fmt.Errorf("%w: it is being moved or deleted", ErrBusy)
+)
+
+const (
+	// awaited is how long a program waits for something to be deleted or moved, with all that has to come before.
+	awaited = 20 * time.Second
+	// justNow is how long a version is new. The system looks a name up when a program wants to delete it, and what comes with that is
+	// nothing that anybody has seen.
+	justNow = 5 * time.Second
+	// buried is how long something that was deleted stays hidden, whatever a listing says.
+	buried = 30 * time.Second
+	// entombed is how long it stays hidden from listings that were asked for before.
+	entombed = 12 * time.Hour
+)
+
+// AllowDeleting says in which of the folders that are open for changes something can also be deleted, moved and renamed.
+func (d *Drive) AllowDeleting(folders []string) {
+	o := d.out.Load()
+	if o == nil || o.remover == nil {
+		return
+	}
+	o.remover.AllowDeleting(folders)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.deleting = slices.Clone(folders)
+	// Whoever waits looks at this again.
+	o.stir()
+}
+
+// mayTake says whether something on the server may be deleted or moved away, and why not. mu is held.
+func (o *outbox) mayTake(p string) error {
+	if o.remover == nil || !Inside(o.deleting, p) || o.may(p) != nil {
+		return ErrStays
+	}
+	for _, f := range slices.Concat(o.open, o.deleting) {
+		if below(p, f) {
+			return fmt.Errorf("%w: %s is open for changes", ErrStays, f)
+		}
+	}
+	if d := o.drive; d.Elsewhere != nil {
+		if at := d.Elsewhere(p); at != "" {
+			return fmt.Errorf("%w: it is on this drive as %s too", ErrStays, at)
+		}
+	}
+	return nil
+}
+
+// stir calls all who wait for something to change here. mu is held.
+func (o *outbox) stir() {
+	close(o.moved)
+	o.moved = make(chan struct{})
+	o.kick()
+}
+
+// grip is on places to which nothing goes for now, because something is being deleted or moved there. What programs save meanwhile
+// waits here.
+type grip struct {
+	paths []string
+	// moves is whether it can be somewhere else afterwards. Nobody begins to change a file there then.
+	moves bool
+	over  chan struct{}
+}
+
+func (h *grip) covers(p string) bool {
+	return slices.ContainsFunc(h.paths, func(at string) bool { return below(at, p) })
+}
+
+// hold begins to hold places. mu is held.
+func (o *outbox) hold(moves bool, paths ...string) *grip {
+	h := &grip{paths: paths, moves: moves, over: make(chan struct{})}
+	o.holds = append(o.holds, h)
+	return h
+}
+
+// letGo ends that. mu is held.
+func (o *outbox) letGo(h *grip) {
+	if i := slices.Index(o.holds, h); i >= 0 {
+		o.holds = slices.Delete(o.holds, i, i+1)
+		close(h.over)
+		o.stir()
+	}
+}
+
+// waits says whether nothing may go to a path now. mu is held.
+func (o *outbox) waits(p string) bool {
+	return slices.ContainsFunc(o.holds, func(h *grip) bool { return h.covers(p) })
+}
+
+// movingAt returns what may be moving a path away, or nil. mu is held.
+func (o *outbox) movingAt(p string) *grip {
+	if i := slices.IndexFunc(o.holds, func(h *grip) bool { return h.moves && h.covers(p) }); i >= 0 {
+		return o.holds[i]
+	}
+	return nil
+}
+
+// clears waits until nothing at these paths, below or above them is being deleted or moved. mu is held, and free meanwhile.
+func (o *outbox) clears(ctx context.Context, until time.Time, paths ...string) error {
+	for {
+		i := slices.IndexFunc(o.holds, func(h *grip) bool {
+			return slices.ContainsFunc(paths, func(p string) bool {
+				return h.covers(p) || slices.ContainsFunc(h.paths, func(at string) bool { return below(p, at) })
+			})
+		})
+		if i < 0 {
+			return nil
+		}
+		if err := o.pause(ctx, until, o.holds[i].over, errMoving); err != nil {
+			return err
+		}
+	}
+}
+
+// pause waits for a channel to be closed, and fails with late when that takes too long. mu is held, and free meanwhile.
+func (o *outbox) pause(ctx context.Context, until time.Time, over <-chan struct{}, late error) error {
+	o.mu.Unlock()
+	defer o.mu.Lock()
+	t := time.NewTimer(time.Until(until))
+	defer t.Stop()
+	select {
+	case <-over:
+		return nil
+	case <-t.C:
+		return late
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// push sends what is wanted at once, and returns when the server has it. It fails when a program still writes to some of that, or
+// when it cannot go out.
+func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) bool) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	// before is how often each had failed when this began.
+	before := map[*draft]int{}
+	defer func() {
+		for d := range before {
+			d.rush = false
+		}
+	}()
+	for {
+		left := false
+		for _, some := range o.in {
+			for _, d := range some {
+				if d.to == nil || !wanted(d) {
+					continue
+				}
+				d.mu.Lock()
+				settled, ready := d.settled, d.ready || d.folder
+				d.mu.Unlock()
+				if settled {
+					continue
+				}
+				left = true
+				fails, asked := before[d]
+				switch {
+				case !ready:
+					return errWriting
+				case o.may(d.path) != nil:
+					return errUnsent
+				case asked && d.why != nil && d.fails != fails:
+					return fmt.Errorf("%w (%v)", errUnsent, d.why)
+				case asked:
+					continue
+				}
+				before[d], d.rush, d.next = d.fails, true, time.Time{}
+				for up := o.at(parent(d.path)); up != nil; up = o.at(parent(up.path)) {
+					if up.to != nil && up.to.now() == "" {
+						up.urgent, up.next = true, time.Time{}
+					}
+				}
+				o.kick()
+			}
+		}
+		if !left {
+			return nil
+		}
+		if err := o.pause(ctx, until, o.moved, errUnsent); err != nil {
+			return err
+		}
+	}
+}
+
+// tomb is what was deleted or moved away.
+type tomb struct {
+	// guid is its number, or "" for a folder, of which a listing says none.
+	guid   string
+	folder bool
+	at     time.Time
+}
+
+// ours is what went to the server from here: the number of the file, the sum of what was in it, and when.
+type ours struct {
+	guid, of string
+	at       time.Time
+}
+
+// hidden says whether something in a listing is not there any more. asked is when somebody asked the server for that. mu is held.
+func (o *outbox) hidden(p string, e Entry, asked time.Time) bool {
+	t, there := o.tombs[p]
+	if !there || t.folder != e.Folder || !e.Folder && e.ETag != "" && guid(e.ETag) != t.guid {
+		// Another one has the name.
+		return false
+	}
+	return asked.Before(t.at) || time.Since(t.at) < buried
+}
+
+// Remove deletes a file or an empty folder. What is only here goes for good, as on any disk, and what the server has goes into its
+// recycle bin. shown is what the program had before it when it asked, or nil for what is there now.
+func (d *Drive) Remove(ctx context.Context, p string, shown *Entry) error {
+	_, err := d.remove(ctx, p, shown, true)
+	return err
+}
+
+// MayRemove says what Remove would say as far as that can be known before, and changes nothing. What it returns is for Remove, when
+// a system asks twice.
+func (d *Drive) MayRemove(ctx context.Context, p string) (Entry, error) {
+	return d.remove(ctx, p, nil, false)
+}
+
+func (d *Drive) remove(ctx context.Context, p string, shown *Entry, really bool) (have Entry, err error) {
+	o := d.out.Load()
+	if o == nil {
+		return have, ErrClosed
+	}
+	until := time.Now().Add(awaited)
+	for {
+		if have, err = o.remove(ctx, until, p, shown, really); !errors.Is(err, errAgain) {
+			return have, err
+		}
+	}
+}
+
+func (o *outbox) remove(ctx context.Context, until time.Time, p string, shown *Entry, really bool) (have Entry, err error) {
+	moves := o.drive.trail.length()
+	if have, err = o.drive.Lookup(ctx, p); err != nil {
+		return have, err
+	}
+	o.mu.Lock()
+	one := o.at(p)
+	if err = o.may(p); err == nil {
+		err = o.clears(ctx, until, p)
+	}
+	if err == nil {
+		err = o.calm(ctx, p)
+	}
+	switch {
+	case err != nil:
+	case o.at(p) != one || one != have.draft || o.drive.trail.length() != moves:
+		// Something happened since the look above.
+		err = errAgain
+	case one != nil && !one.onServer() && len(o.in[p]) > 0:
+		err = ErrNotEmpty
+	case one != nil && !one.onServer():
+		if really && !o.goesHome(one) {
+			o.drop(one)
+		}
+		o.mu.Unlock()
+		return have, nil
+	default:
+		err = o.mayTake(p)
+	}
+	o.mu.Unlock()
+	switch {
+	case err != nil:
+		return have, err
+	case have.Folder:
+		return have, o.removeFolder(ctx, until, p, one, really)
+	case really:
+		return have, o.removeFile(ctx, until, p, have, shown)
+	}
+	return have, nil
+}
+
+func (o *outbox) removeFile(ctx context.Context, until time.Time, p string, have Entry, shown *Entry) error {
+	one, tag := have.draft, ""
+	if one != nil {
+		// What was saved here is a version of the file too, and a person may want it back.
+		if err := o.push(ctx, until, func(d *draft) bool { return d == one }); err != nil {
+			return err
+		}
+		o.mu.Lock()
+		if one.here && one.path == p && one.to != nil {
+			tag = one.to.now()
+		}
+		o.mu.Unlock()
+		if tag == "" || tag == outdated {
+			// It has got a name of its own, because of what somebody else saved.
+			return errNewer
+		}
+	} else {
+		var err error
+		if tag, err = o.meant(ctx, p, have, shown); err != nil {
+			return err
+		}
+	}
+	if err := o.copies(ctx, until, path.Base(p), asks(ctx)); err != nil {
+		return err
+	}
+	_, err := o.recycle(ctx, until, p, have, tag)
+	return err
+}
+
+// meant returns the tag of the version that a program wants to delete. It fails if that is one which nobody can have seen.
+func (o *outbox) meant(ctx context.Context, p string, have Entry, shown *Entry) (string, error) {
+	was, newer := have, false
+	if n, there := o.drive.latest(p); there {
+		was, newer = n.was, true
+	}
+	if shown != nil && (shown.draft != nil || !alike(*shown, have)) {
+		was, newer = *shown, true
+	}
+	if newer {
+		if same, err := o.untouched(ctx, p, have, was); err != nil {
+			return "", err
+		} else if !same {
+			return "", errNewer
+		}
+	}
+	if have.ETag != "" {
+		return have.ETag, nil
+	}
+	tag, err := o.named(ctx, p, have)
+	if err == nil && tag == outdated {
+		o.drive.forget(p)
+		err = errNewer
+	}
+	return tag, err
+}
+
+// latest says what a file was before somebody else saved it a moment ago.
+func (d *Drive) latest(p string) (n news, there bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	f := d.folders[parent(p)]
+	if f == nil {
+		return n, false
+	}
+	n, there = f.news[path.Base(p)]
+	return n, there && time.Since(n.at) < justNow
+}
+
+// untouched says whether a version is the same as an older one but for its tag: nobody has saved it since, or it is what went there
+// from here. The server gives files other tags by itself, and those from here another time.
+func (o *outbox) untouched(ctx context.Context, p string, now, was Entry) (bool, error) {
+	if was.draft == nil {
+		if alike(now, was) {
+			return true, nil
+		}
+		if was.ETag != "" && now.ETag != "" && guid(was.ETag) != guid(now.ETag) {
+			return false, nil
+		}
+	}
+	var sums []string
+	o.mu.Lock()
+	if v, there := o.fromUs[p]; there && (now.ETag == "" || v.guid == guid(now.ETag)) {
+		sums = append(sums, v.of)
+	}
+	for _, v := range o.views[p] {
+		if v.of != "" && (v.ETag == "" || now.ETag == "" || guid(v.ETag) == guid(now.ETag)) {
+			sums = append(sums, v.of)
+		}
+	}
+	o.mu.Unlock()
+	of, err := o.fromHere(ctx, p, now, sums...)
+	return of != "", err
+}
+
+// copies sends new files that may be what a program has made of the one that it deletes now: it moves something to another library,
+// or packs it. If one of them could not be sent after all, the last one would be gone. Those that are still open do not count.
+func (o *outbox) copies(ctx context.Context, until time.Time, name string, program int) error {
+	all := []*Drive{o.drive}
+	if o.drive.Others != nil {
+		all = o.drive.Others()
+	}
+	for _, d := range all {
+		other := d.out.Load()
+		if other == nil {
+			continue
+		}
+		if err := other.push(ctx, until, func(d *draft) bool {
+			if d.folder || d.to.now() != "" {
+				return false
+			}
+			d.mu.Lock()
+			closed, lately := d.ready, time.Since(d.touched) < aside
+			d.mu.Unlock()
+			_, by := d.programs[program]
+			return closed && (strings.EqualFold(path.Base(d.path), name) || lately && (by || program == 0))
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// recycle deletes a version of a file. If it was there as have, all that programs save there from now on is a new file.
+func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have Entry, tag string) (bin string, err error) {
+	one, writes := have.draft, 0
+	o.mu.Lock()
+	if err = o.clears(ctx, until, p); err == nil {
+		err = o.mayTake(p)
+	}
+	switch {
+	case err != nil:
+	case o.at(p) != one:
+		err = errAgain
+	case one != nil:
+		one.mu.Lock()
+		if writes = one.writes; !one.settled {
+			// Somebody has saved it once more.
+			err = errAgain
+		}
+		one.mu.Unlock()
+	case o.starting[o.drive.Number(p, have)] != nil:
+		err = errWriting
+	}
+	if err != nil {
+		o.mu.Unlock()
+		return "", err
+	}
+	h := o.hold(false, p)
+	o.mu.Unlock()
+	defer func() {
+		o.mu.Lock()
+		o.letGo(h)
+		o.mu.Unlock()
+	}()
+
+	if err := o.brake(); err != nil {
+		return "", err
+	}
+	bin, err = o.remover.Recycle(ctx, p, tag)
+	if errors.Is(err, ErrConflict) {
+		// Once more only if nothing but the tag is new.
+		now, e := o.remote.Stat(ctx, p)
+		same := false
+		if e == nil && !now.Folder && now.ETag != tag && guid(now.ETag) == guid(tag) {
+			same, _ = o.untouched(ctx, p, now, have)
+		}
+		if same {
+			tag = now.ETag
+			bin, err = o.remover.Recycle(ctx, p, tag)
+		}
+		if errors.Is(err, ErrConflict) {
+			o.drive.forget(p)
+			err = errNewer
+		}
+	}
+	if errors.Is(err, ErrUnsure) {
+		err = o.wentAway(ctx, p, tag, err)
+	}
+	if errors.Is(err, ErrNotFound) {
+		// Somebody else was faster.
+		o.drive.forget(p)
+	}
+	if err != nil {
+		return "", err
+	}
+
+	o.mu.Lock()
+	o.tombs[p] = tomb{guid: guid(tag), at: time.Now()}
+	switch d := o.at(p); {
+	case d == nil:
+		if o.starting[o.drive.Number(p, have)] == nil {
+			// Whoever has it open keeps it, and nobody else sees what is written there.
+			for f := range o.opened(p, have) {
+				f.gone.Store(true)
+			}
+		}
+	default:
+		d.mu.Lock()
+		saved := d != one || !d.settled || d.writes != writes
+		if saved {
+			// Somebody saved it since the request went out, and this is all there is of that.
+			d.to = &target{}
+		}
+		d.mu.Unlock()
+		if !saved {
+			o.drop(d)
+		}
+	}
+	o.mu.Unlock()
+	o.drive.unlist(p, false)
+	o.tell("%s was deleted%s", p, called(ctx))
+	return bin, nil
+}
+
+// brake counts one more, and says whether that is too many.
+func (o *outbox) brake() error {
+	if o.drive.Brake == nil {
+		return ErrBraked
+	}
+	return o.drive.Brake.Take()
+}
+
+// wentAway finds out what became of a request to delete a version when nobody has said so. why is what is known until then.
+func (o *outbox) wentAway(ctx context.Context, p, tag string, why error) error {
+	// The program may be gone, and what is known here has to be right all the same.
+	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), awaited)
+	defer stop()
+	now, err := o.remote.Stat(ctx, p)
+	switch {
+	case errors.Is(err, ErrNotFound), err == nil && guid(now.ETag) != guid(tag):
+		return nil
+	case err == nil && now.ETag != tag:
+		o.drive.forget(p)
+		return errNewer
+	}
+	// It is there, or nobody knows. The request can still arrive, and then a listing tells.
+	o.drive.forget(p)
+	return why
+}
+
+func (o *outbox) removeFolder(ctx context.Context, until time.Time, p string, one *draft, really bool) error {
+	all, _, err := o.drive.shown(ctx, p, fresh)
+	if err != nil {
+		return err
+	}
+	if len(all) > 0 {
+		return ErrNotEmpty
+	}
+	if !really {
+		return nil
+	}
+	o.mu.Lock()
+	if err = o.clears(ctx, until, p); err == nil {
+		err = o.mayTake(p)
+	}
+	switch {
+	case err != nil:
+	case o.at(p) != one:
+		err = errAgain
+	case len(o.in[p]) > 0:
+		err = ErrNotEmpty
+	}
+	if err != nil {
+		o.mu.Unlock()
+		return err
+	}
+	h := o.hold(false, p)
+	o.mu.Unlock()
+	defer func() {
+		o.mu.Lock()
+		o.letGo(h)
+		o.mu.Unlock()
+	}()
+
+	n, err := o.itemCount(ctx, p)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		o.tell("%s was not deleted: there is something in it that you cannot see", p)
+		o.drive.forget(path.Join(p, "x"))
+		return ErrNotEmpty
+	}
+	if err := o.brake(); err != nil {
+		return err
+	}
+	_, err = o.remover.RecycleFolder(ctx, p)
+	if errors.Is(err, ErrUnsure) {
+		late, stop := context.WithTimeout(context.WithoutCancel(ctx), awaited)
+		defer stop()
+		if _, e := o.remover.Facts(late, p, true); errors.Is(e, ErrNotFound) {
+			err = nil
+		}
+	}
+	if err != nil {
+		// What is in it, and whether it is there, has to be asked again.
+		o.drive.forget(path.Join(p, "x"))
+		o.drive.forget(p)
+		return err
+	}
+	o.mu.Lock()
+	o.tombs[p] = tomb{folder: true, at: time.Now()}
+	if d := o.at(p); d != nil && d == one {
+		// What came into it meanwhile has it made again.
+		o.drop(d)
+	}
+	o.mu.Unlock()
+	o.drive.unlist(p, true)
+	o.tell("%s was deleted%s", p, called(ctx))
+	return nil
+}
+
+// itemCount asks how much is in a folder. What was just deleted there may still be counted for a moment.
+func (o *outbox) itemCount(ctx context.Context, p string) (n int, err error) {
+	o.mu.Lock()
+	lately := false
+	for at, t := range o.tombs {
+		lately = lately || parent(at) == p && time.Since(t.at) < buried
+	}
+	o.mu.Unlock()
+	for range 3 {
+		if n, err = o.remover.ItemCount(ctx, p); err != nil || n == 0 || !lately {
+			break
+		}
+		select {
+		case <-time.After(time.Second):
+		case <-ctx.Done():
+			return n, ctx.Err()
+		}
+	}
+	return n, err
+}
+
+// name is where a context has the name of the program that asks for something.
+type name struct{}
+
+// Called says how the program is called that asks for something. The log has it.
+func Called(ctx context.Context, program string) context.Context {
+	return context.WithValue(ctx, name{}, program)
+}
+
+func called(ctx context.Context) string {
+	if program, _ := ctx.Value(name{}).(string); program != "" {
+		return " (" + program + ")"
+	}
+	return ""
+}

@@ -140,7 +140,7 @@ func (o *outbox) due(d *draft, now time.Time) (at time.Time, waits bool) {
 		d.why, d.refused = ErrClosed, true
 		return at, false
 	}
-	if d.to.busy || d.going {
+	if d.to.busy || d.going || o.waits(d.path) {
 		return at, true
 	}
 	if up := o.at(parent(d.path)); up != nil && up.folder && up.to != nil && up.to.now() == "" {
@@ -148,11 +148,11 @@ func (o *outbox) due(d *draft, now time.Time) (at time.Time, waits bool) {
 	}
 	isNew := d.to.now() == ""
 	switch {
-	case d.folder && (d.urgent || o.hurry > 0):
+	case d.folder && (d.urgent || d.rush || o.hurry > 0):
 		at = d.made
 	case d.folder:
 		at = d.made.Add(naming)
-	case ready && o.hurry > 0:
+	case ready && (d.rush || o.hurry > 0):
 		at = touched
 	case ready && size == 0 && isNew:
 		at = touched.Add(naming)
@@ -198,9 +198,7 @@ func (o *outbox) send(j job) {
 	if err != nil && d.to != j.to {
 		// It has another name by now. That the old place did not take it says nothing about the new one.
 		d.fails, d.again, d.why, d.refused, d.next = 0, 0, nil, false, time.Time{}
-		close(o.moved)
-		o.moved = make(chan struct{})
-		o.kick()
+		o.stir()
 		return
 	}
 	if errors.Is(err, errAgain) {
@@ -211,6 +209,9 @@ func (o *outbox) send(j job) {
 	switch {
 	case err == nil:
 		d.fails, d.again, d.why, d.refused, d.next = 0, 0, nil, false, time.Time{}
+		if of := j.to.contents(); of != "" {
+			o.fromUs[j.path] = ours{guid(e.ETag), of, time.Now()}
+		}
 	case errors.Is(err, errAgain):
 		d.fails, d.why, d.refused, d.next = 0, nil, false, time.Now().Add(time.Second)
 	default:
@@ -234,9 +235,7 @@ func (o *outbox) send(j job) {
 		}
 		d.next = time.Now().Add(wait)
 	}
-	close(o.moved)
-	o.moved = make(chan struct{})
-	o.kick()
+	o.stir()
 }
 
 // refused says whether trying again soon would change nothing.

@@ -1038,7 +1038,7 @@ func programsAtOnce(t *testing.T, seed int) {
 						_ = d.Rename(ctx, p, old, true)
 					}
 					_ = d.Rename(ctx, fresh, p, true)
-					_ = d.Remove(ctx, old)
+					_ = d.Remove(ctx, old, nil)
 				case what == 8 && who == 1:
 					// Somebody closes the folder, and opens it again.
 					_ = d.Allow(nil, dir, t.Logf)

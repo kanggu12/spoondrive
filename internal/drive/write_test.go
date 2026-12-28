@@ -42,12 +42,15 @@ type cabinet struct {
 	reads   int
 	// sent are the contents of all versions that came from here.
 	sent map[string]bool
+	shredder
 }
 
 type paper struct {
 	data        []byte
 	id, version int
 	modified    time.Time
+	// older are the versions before this one.
+	older []string
 }
 
 func (f *paper) etag() string { return fmt.Sprintf(`"{%d},%d"`, f.id, f.version) }
@@ -72,6 +75,9 @@ func (c *cabinet) store(p string, data []byte) *paper {
 		c.last++
 		f = &paper{id: c.last}
 		c.files[p] = f
+	}
+	if f.version > 0 {
+		f.older = append(f.older, string(f.data))
 	}
 	f.data, f.version, f.modified = bytes.Clone(data), f.version+1, time.Now().UTC().Truncate(time.Second)
 	if strings.HasSuffix(p, ".docx") {
@@ -164,7 +170,7 @@ func (c *cabinet) List(_ context.Context, folder string) ([]Entry, error) {
 	}
 	var all []Entry
 	for p, f := range c.files {
-		if parent(p) == folder {
+		if parent(p) == folder && !c.unseen[p] {
 			all = append(all, Entry{Name: path.Base(p), Size: int64(len(f.data)), Modified: f.modified, ETag: f.etag()})
 		}
 	}
@@ -356,14 +362,14 @@ func create(t *testing.T, d *Drive, p, data string) *File {
 func put(t *testing.T, f *File, data string) {
 	t.Helper()
 	if n, err := f.WriteAt(t.Context(), []byte(data), 0); err != nil || n != len(data) {
-		t.Fatalf("%s: %d %v", f.path, n, err)
+		t.Fatalf("%s: %d %v", f.here().path, n, err)
 	}
 }
 
 func shut(t *testing.T, f *File) {
 	t.Helper()
 	if err := f.Flush(); err != nil {
-		t.Errorf("%s: %v", f.path, err)
+		t.Errorf("%s: %v", f.here().path, err)
 	}
 	f.Done()
 }
@@ -373,6 +379,9 @@ func (d *Drive) make(t *testing.T, p, data string) {
 	t.Helper()
 	shut(t, create(t, d, p, data))
 }
+
+// asked is the error of a question.
+func asked(_ Entry, err error) error { return err }
 
 // again writes over a file that is there.
 func (d *Drive) over(t *testing.T, p, data string) {
@@ -397,7 +406,7 @@ func (d *Drive) move(t *testing.T, from, to string) {
 
 func (d *Drive) delete(t *testing.T, p string) {
 	t.Helper()
-	if err := d.Remove(t.Context(), p); err != nil {
+	if err := d.Remove(t.Context(), p, nil); err != nil {
 		t.Fatalf("%s: %v", p, err)
 	}
 }
@@ -410,7 +419,7 @@ func (d *Drive) has(t *testing.T, p string) string {
 		return err.Error()
 	}
 	defer f.Done()
-	e := d.Now(p, f.entry)
+	e := d.Now(p, f.here().entry)
 	buf := make([]byte, e.Size+10)
 	n, err := f.ReadAt(t.Context(), buf, 0)
 	if !errors.Is(err, io.EOF) {
@@ -529,7 +538,7 @@ func TestAFileOfTheServerIsChangedInItsPlace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		number := d.Number("open/Plan.txt", f.entry)
+		number := d.Number("open/Plan.txt", f.here().entry)
 		if _, err := f.WriteAt(t.Context(), []byte("new"), 4); err != nil {
 			t.Fatal(err)
 		}
@@ -592,9 +601,9 @@ func TestOnlyWhatIsOpenCanBeChanged(t *testing.T) {
 		refused("writing", err)
 		refused("cutting off", f.Truncate(ctx, 0))
 		f.Done()
-		refused("deleting", d.Remove(ctx, "shut/Theirs.txt"))
+		refused("deleting", d.Remove(ctx, "shut/Theirs.txt", nil))
 		refused("moving away", d.Rename(ctx, "shut/Theirs.txt", "open/Theirs.txt", true))
-		refused("deleting the folder", d.Remove(ctx, "open"))
+		refused("deleting the folder", d.Remove(ctx, "open", nil))
 		expect(t, "the folder and what is in it", []bool{d.Holds("open"), d.Holds("open/in"), d.Holds(""), d.Holds("shut")}, []bool{true, true, false, false})
 		time.Sleep(time.Hour)
 		expect(t, "changes", len(c.changes()), 0)
@@ -612,7 +621,7 @@ func TestWhatIsOnTheServerIsNeitherDeletedNorMoved(t *testing.T) {
 		d.make(t, "open/New.txt", "new")
 		time.Sleep(3 * time.Second)
 		for _, p := range []string{"open/Plan.txt", "open/New.txt", "open/in", "open/in/Deep.txt"} {
-			for what, err := range map[string]error{"deleting": d.Remove(t.Context(), p), "asking": d.MayRemove(t.Context(), p),
+			for what, err := range map[string]error{"deleting": d.Remove(t.Context(), p, nil), "asking": asked(d.MayRemove(t.Context(), p)),
 				"moving": d.Rename(t.Context(), p, "open/Other", true), "moving down": d.Rename(t.Context(), p, "open/in/Other", true)} {
 				if !errors.Is(err, ErrStays) {
 					t.Errorf("%s %s: %v", what, p, err)
@@ -1044,7 +1053,7 @@ func TestAFolderGoesOutBeforeWhatIsInIt(t *testing.T) {
 		done = c.changes()
 		slices.Sort(done)
 		expect(t, "the server", done, []string{"folder open/Minutes", "folder open/Photos"})
-		if err := d.Remove(t.Context(), "open/Minutes"); !errors.Is(err, ErrStays) {
+		if err := d.Remove(t.Context(), "open/Minutes", nil); !errors.Is(err, ErrStays) {
 			t.Errorf("deleting one that is there: %v", err)
 		}
 
@@ -1053,7 +1062,7 @@ func TestAFolderGoesOutBeforeWhatIsInIt(t *testing.T) {
 		mkdir("open/c")
 		mkdir("open/c/d")
 		d.make(t, "open/c/d/z", "z")
-		if err := d.Remove(t.Context(), "open/c"); !errors.Is(err, ErrNotEmpty) {
+		if err := d.Remove(t.Context(), "open/c", nil); !errors.Is(err, ErrNotEmpty) {
 			t.Errorf("deleting one that is not empty: %v", err)
 		}
 		d.move(t, "open/c", "open/e")
@@ -1370,7 +1379,7 @@ func anyOrder(t *testing.T, seed int) {
 			}
 		case 2, 3:
 			tmp := path.Join(path.Dir(p), "x.tmp")
-			d.Remove(t.Context(), tmp)
+			d.Remove(t.Context(), tmp, nil)
 			f, err := d.Create(t.Context(), tmp, true)
 			if err != nil {
 				note("scratch: %v", err)
@@ -1401,7 +1410,7 @@ func anyOrder(t *testing.T, seed int) {
 			note("in its place %s: %v", data, err)
 			if err == nil {
 				mine[name] = data
-				d.Remove(t.Context(), p+"~")
+				d.Remove(t.Context(), p+"~", nil)
 			} else {
 				// So do programs that could not save.
 				note("back: %v", d.Rename(t.Context(), p+"~", p, true))

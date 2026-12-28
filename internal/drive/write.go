@@ -27,7 +27,7 @@ func (f *File) join(d *draft) {
 // numbered returns the number of the file, by which its draft is found. The lock of the file is held.
 func (f *File) numbered() uint64 {
 	if f.number == 0 {
-		f.number = f.drive.Number(f.path, f.entry)
+		f.number = f.drive.Number(f.here().path, f.here().entry)
 	}
 	return f.number
 }
@@ -132,7 +132,7 @@ func (f *File) edits(ctx context.Context, keep bool, from int64) (*draft, error)
 func (f *File) edit(ctx context.Context, keep bool, from int64) (*draft, error) {
 	if d := f.local(); d != nil {
 		f.mu.Lock()
-		who, wrote, p := f.who, f.wrote, f.path
+		who, wrote, p := f.who, f.wrote, f.here().path
 		f.mu.Unlock()
 		if wrote || keep && from >= d.entry().Size {
 			// All that is in it stays, whoever has seen that.
@@ -167,9 +167,17 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 		return nil, ErrClosed
 	}
 	o.mu.Lock()
-	for o.starting[number] != nil {
-		// Another program is at it.
-		wait := o.starting[number]
+	for {
+		var wait chan struct{}
+		if other := o.starting[number]; other != nil {
+			// Another program is at it.
+			wait = other.done
+		} else if h := o.movingAt(f.here().path); h != nil {
+			wait = h.over
+		}
+		if wait == nil {
+			break
+		}
 		o.mu.Unlock()
 		select {
 		case <-wait:
@@ -182,29 +190,29 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 		o.mu.Unlock()
 		return f.edit(ctx, keep, from)
 	}
-	if err := o.may(f.path); err != nil {
+	if err := o.may(f.here().path); err != nil {
 		o.mu.Unlock()
 		return nil, err
 	}
 	done := make(chan struct{})
-	o.starting[number] = done
-	d := o.newDraft(f.path)
+	o.starting[number] = &starting{f.here().path, done}
+	d := o.newDraft(f.here().path)
 	d.number, d.ofServer = number, true
 	switch {
 	case view != nil:
-		d.to = &target{tag: f.entry.ETag, was: f.entry}
-		if v := view.last(); v.is(f.entry) {
+		d.to = &target{tag: f.here().entry.ETag, was: f.here().entry}
+		if v := view.last(); v.is(f.here().entry) {
 			// Otherwise something from here has taken its place since then, and this does not go on from that.
 			d.to.of = v.of
 		}
-	case keep && (from >= f.entry.Size || o.own(f.path, []int{who}) == nil):
+	case keep && (from >= f.here().entry.Size || o.own(f.here().path, []int{who}) == nil):
 		// What is there now stays in it, whoever has seen that.
-		d.to = &target{tag: f.entry.ETag, was: f.entry}
+		d.to = &target{tag: f.here().entry.ETag, was: f.here().entry}
 	default:
 		// Some programs write all of a file before they cut off the rest of the old one.
-		d.to = o.takes(f.path, f.entry, who)
+		d.to = o.takes(f.here().path, f.here().entry, who)
 	}
-	fits := d.to.tag == f.entry.ETag
+	fits := d.to.tag == f.here().entry.ETag
 	o.mu.Unlock()
 	defer func() {
 		o.mu.Lock()
@@ -214,12 +222,12 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 	}()
 
 	if d.to.tag == "" {
-		tag, err := o.named(ctx, f.path, f.entry)
+		tag, err := o.named(ctx, f.here().path, f.here().entry)
 		if err != nil {
 			return nil, err
 		}
 		if tag == outdated && keep {
-			f.drive.forget(f.path)
+			f.drive.forget(f.here().path)
 			return nil, ErrChanged
 		}
 		d.to.tag = tag
@@ -233,19 +241,19 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 	d.data, d.id = data, id
 	if keep {
 		var name string
-		tag := f.entry.ETag
+		tag := f.here().entry.ETag
 		if fits {
 			tag = d.to.tag
 		}
-		if name, err = o.fetch(ctx, data, f.path, f.entry); err == nil && name != "" && name != tag {
+		if name, err = o.fetch(ctx, data, f.here().path, f.here().entry); err == nil && name != "" && name != tag {
 			// What came is another version than the one that was opened. It can have the same size.
-			if tag, err = o.named(ctx, f.path, f.entry); err == nil && tag == outdated {
-				f.drive.forget(f.path)
+			if tag, err = o.named(ctx, f.here().path, f.here().entry); err == nil && tag == outdated {
+				f.drive.forget(f.here().path)
 				err = ErrChanged
 			}
 		}
 		if err == nil {
-			d.size = f.entry.Size
+			d.size = f.here().entry.Size
 			if fits {
 				of, _ := sum(data, d.size)
 				d.to.set(tag, of)
@@ -264,8 +272,8 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 	defer f.mu.Unlock()
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	a := o.aways[f.path]
-	if a != nil && !a.d.dead && a.there.ETag != "" && a.there.ETag == f.entry.ETag {
+	a := o.aways[f.here().path]
+	if a != nil && !a.d.dead && a.there.ETag != "" && a.there.ETag == f.here().entry.ETag {
 		// A program put it out of the way in the meantime, and what is written now goes with it.
 		f.aside.Store(a.d)
 	}
@@ -278,7 +286,7 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 		return f.draft, nil
 	}
 	switch {
-	case o.at(f.path) == nil && a == nil:
+	case o.at(f.here().path) == nil && a == nil:
 		o.put(d)
 	case f.gone.Load() || a != nil:
 		// A program here has put another file in its place, and this one is only there for whoever has it open.
@@ -289,9 +297,9 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 		// back to this version, so the number stays.
 		d.ofServer = false
 		if d.by(who, true); view != nil {
-			o.apart(d, f.path, view.last())
+			o.apart(d, f.here().path, view.last())
 		} else {
-			o.differs(d, f.path)
+			o.differs(d, f.here().path)
 		}
 	}
 	f.join(d)
@@ -493,7 +501,7 @@ func (d *draft) bring(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, err = d.out.fetch(ctx, data, from.path, from.entry)
+	_, err = d.out.fetch(ctx, data, from.here().path, from.here().entry)
 	d.io.Lock()
 	defer d.io.Unlock()
 	if err != nil || d.from == nil {
@@ -623,7 +631,7 @@ func (f *File) changes() {
 	if d := f.draft; !f.wrote && d != nil {
 		d.out.mu.Lock()
 		d.by(f.who, true)
-		if d.to != nil && d.to.copied && f.path == d.path {
+		if d.to != nil && d.to.copied && f.here().path == d.path {
 			// The program has opened the copy, and not the file that this was to be. Perhaps somebody brings the two together there.
 			d.to.mixed = true
 		}
@@ -756,7 +764,7 @@ func (f *File) Now() (e Entry, changed bool) {
 	if d := f.local(); d != nil {
 		return d.entry(), true
 	}
-	return f.entry, false
+	return f.here().entry, false
 }
 
 // Now returns an entry as it is at this moment. Programs write to the file that it is about.
@@ -867,8 +875,8 @@ func (o *outbox) create(p string, program int) (*File, error) {
 		return nil, err
 	}
 	n.data, n.id = data, id
-	f := &File{drive: o.drive, path: p, seen: new(Seen), last: -1, number: n.number, wrote: true}
-	f.entry = n.entry()
+	f := o.drive.file(p, n.entry(), new(Seen))
+	f.number, f.wrote = n.number, true
 	o.mu.Lock()
 	if o.at(p) != nil {
 		o.mu.Unlock()
@@ -974,43 +982,6 @@ func (o *outbox) calm(ctx context.Context, p string) error {
 }
 
 const longestCalm = 20 * time.Second
-
-// Remove deletes a file or an empty folder that is only here. What is on the server stays.
-func (d *Drive) Remove(ctx context.Context, p string) error {
-	return d.remove(ctx, p, true)
-}
-
-// MayRemove says what Remove would say, and changes nothing.
-func (d *Drive) MayRemove(ctx context.Context, p string) error { return d.remove(ctx, p, false) }
-
-func (d *Drive) remove(ctx context.Context, p string, really bool) error {
-	o := d.out.Load()
-	if o == nil {
-		return ErrClosed
-	}
-	if _, err := d.Lookup(ctx, p); err != nil {
-		return err
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if err := o.may(p); err != nil {
-		return err
-	}
-	if err := o.calm(ctx, p); err != nil {
-		return err
-	}
-	switch one := o.at(p); {
-	case one == nil || one.onServer():
-		return ErrStays
-	case len(o.in[p]) > 0:
-		return ErrNotEmpty
-	case !really:
-	case o.goesHome(one):
-	default:
-		o.drop(one)
-	}
-	return nil
-}
 
 // Rename gives a file or a folder that is only here another name. Programs save like this: they write a file with a name of
 // its own, and give it the name of the old one. That makes it the next version of the old one, on the server too. Some put the

@@ -6,6 +6,7 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -413,7 +414,8 @@ func (x *indexer) run(c *check, begun int, mark *Mark) {
 			made.keepTags(x.have)
 		}
 		x.have, x.took, x.saved = made, spent, false
-		clear(x.doubts)
+		// What was not as it said since the census began can be missing in the new one too.
+		maps.DeleteFunc(x.doubts, func(_ string, since time.Time) bool { return since.Before(began) })
 	}
 	if err == nil && began.Round(0).After(x.checked) {
 		x.checked = began.Round(0)
@@ -597,7 +599,7 @@ func (x *indexer) listing(p string) (entries []Entry, at time.Time, found bool) 
 		}
 		return nil, at, false
 	}
-	if since, there := x.doubts[p]; there && since.After(x.have.swept) {
+	if x.doubted(p) {
 		return nil, at, false
 	}
 	entries, found = x.have.list(p)
@@ -616,7 +618,7 @@ func (x *indexer) before(p string) (entries []Entry, at time.Time, found bool) {
 	if x.have == nil {
 		return nil, at, false
 	}
-	if since, there := x.doubts[p]; there && since.After(x.have.swept) {
+	if x.doubted(p) {
 		return nil, at, false
 	}
 	entries, found = x.have.list(p)
@@ -633,6 +635,26 @@ func (x *indexer) doubt(p string) {
 	if x.have != nil {
 		x.doubts[p] = time.Now().Round(0)
 	}
+}
+
+// doubtBelow notes that a folder is not there any more, or somewhere else, with all that is in it.
+func (x *indexer) doubtBelow(p string) { x.doubt(p + "/") }
+
+// doubted says whether the index has to be left aside for a folder. mu is held.
+func (x *indexer) doubted(p string) bool {
+	is := func(p string) bool {
+		since, there := x.doubts[p]
+		return there && since.After(x.have.swept)
+	}
+	if is(p) {
+		return true
+	}
+	for at := p; at != ""; at = parent(at) {
+		if is(at + "/") {
+			return true
+		}
+	}
+	return false
 }
 
 // tag asks for the tags that are missing in an index, a few hundred at a time, and rests as long after each

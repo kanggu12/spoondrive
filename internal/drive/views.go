@@ -158,17 +158,17 @@ func (f *File) goesBy(o *outbox) {
 	if f.view != nil || f.plain || f.quiet || f.draft != nil {
 		return
 	}
-	o.tagged(f.path, f.entry)
-	i := slices.IndexFunc(o.views[f.path], func(v *view) bool { return v.is(f.entry) })
+	o.tagged(f.here().path, f.here().entry)
+	i := slices.IndexFunc(o.views[f.here().path], func(v *view) bool { return v.is(f.here().entry) })
 	if i < 0 {
 		// Who opens an empty file has read all of it, and no system asks for that.
-		o.views[f.path] = append(o.views[f.path], &view{Entry: f.entry, read: f.entry.Size == 0})
-		i = len(o.views[f.path]) - 1
+		o.views[f.here().path] = append(o.views[f.here().path], &view{Entry: f.here().entry, read: f.here().entry.Size == 0})
+		i = len(o.views[f.here().path]) - 1
 	}
-	f.view = o.views[f.path][i]
+	f.view = o.views[f.here().path][i]
 	f.view.users++
 	if f.who != 0 {
-		o.goes(f.path, f.who, f.view)
+		o.goes(f.here().path, f.who, f.view)
 		f.view.by[f.who]++
 	} else {
 		f.view.unknown = true
@@ -176,7 +176,7 @@ func (f *File) goesBy(o *outbox) {
 	if f.opened.After(f.view.at) {
 		f.view.at = f.opened
 	}
-	o.tidy(f.path)
+	o.tidy(f.here().path)
 }
 
 // lookedAt notes that a program has read something of what is here in the place of the file.
@@ -228,8 +228,8 @@ func (f *File) Begins(only bool) (anew bool) {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	is := func(v *view) bool { return v.is(f.entry) }
-	knows, first := false, o.own(f.path, []int{f.who}) == nil
+	is := func(v *view) bool { return v.is(f.here().entry) }
+	knows, first := false, o.own(f.here().path, []int{f.who}) == nil
 	if d := f.draft; d != nil {
 		if _, knows = d.programs[f.who]; !knows && first {
 			d.by(f.who, false)
@@ -237,12 +237,12 @@ func (f *File) Begins(only bool) (anew bool) {
 		}
 		return !knows && !first
 	}
-	if first && (only || !slices.ContainsFunc(o.views[f.path], func(v *view) bool { return !is(v) })) {
+	if first && (only || !slices.ContainsFunc(o.views[f.here().path], func(v *view) bool { return !is(v) })) {
 		// One that can also write may be about to do that for a program that has read an older one.
 		f.goesBy(o)
 		return false
 	}
-	return !slices.ContainsFunc(o.views[f.path], func(v *view) bool { _, goes := v.by[f.who]; return goes && is(v) })
+	return !slices.ContainsFunc(o.views[f.here().path], func(v *view) bool { _, goes := v.by[f.who]; return goes && is(v) })
 }
 
 // Of says whether a program has the file open.
@@ -260,7 +260,7 @@ func (o *outbox) overlooked(f *File) {
 			v.by[f.who]--
 		}
 		v.left = time.Now()
-		o.tidy(f.path)
+		o.tidy(f.here().path)
 	}
 }
 

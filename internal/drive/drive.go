@@ -77,6 +77,11 @@ type Drive struct {
 	*Activity
 	// Trouble hears of changes that a person should know about, and may be nil. It is set before Allow, and must not wait.
 	Trouble func(Trouble)
+	// These are set before Allow too, where something may be deleted. The brake is asked before each time, and without one nothing is.
+	// Others are all drives of this computer, with this one. Elsewhere returns where a place is on another drive, or "".
+	Brake     Brake
+	Others    func() []*Drive
+	Elsewhere func(p string) string
 
 	// mu guards folders and coming.
 	mu      sync.Mutex
@@ -89,6 +94,8 @@ type Drive struct {
 	index *indexer
 	// out has what the server does not have yet, or is nil for a library that is there for reading only.
 	out atomic.Pointer[outbox]
+	// trail are the moves that were made from here.
+	trail trail
 }
 
 // folder is one listing, or the request for it that is under way.
@@ -110,6 +117,14 @@ type folder struct {
 	why    error
 	// rows is the listing in the orders of the walk, which guards them.
 	rows [orders]*row
+	// news are the files that somebody else has just saved, as far as the listing before this one says that.
+	news map[string]news
+}
+
+// news is what a file was before somebody saved it, and when that was seen.
+type news struct {
+	was Entry
+	at  time.Time
 }
 
 // age is how old a listing is by the clock on the wall, which goes on while the computer sleeps.
@@ -376,6 +391,7 @@ func (d *Drive) fetch(p string, f *folder) {
 			have.missed, have.why = time.Now(), err
 		}
 	case err == nil:
+		f.compare(d.folders[p])
 		if have := d.folders[p]; have != nil && f.at.Sub(have.kept) < recent/2 && d.blocks.copies.Has(d.listing(p)) && slices.EqualFunc(have.entries, f.entries, same) {
 			// What is on the disk says the same.
 			f.kept = have.kept
@@ -511,7 +527,8 @@ func (d *Drive) patch(p string, e Entry) {
 	d.index.doubt(above)
 	d.mu.Lock()
 	if have := d.folders[above]; have != nil {
-		next := &folder{done: have.done, at: have.at, asked: have.asked, began: have.began, missed: have.missed, why: have.why, byName: maps.Clone(have.byName)}
+		next := &folder{done: have.done, at: have.at, asked: have.asked, began: have.began, missed: have.missed, why: have.why, byName: maps.Clone(have.byName), news: maps.Clone(have.news)}
+		delete(next.news, e.Name)
 		next.entries = slices.DeleteFunc(slices.Clone(have.entries), func(o Entry) bool { return o.Name == e.Name })
 		next.entries = append(next.entries, e)
 		next.byName[e.Name] = e
@@ -520,6 +537,86 @@ func (d *Drive) patch(p string, e Entry) {
 	d.mu.Unlock()
 	// The one on the disk has the version before, and would show that after a restart.
 	d.blocks.copies.Drop(d.listing(above))
+}
+
+// compare notes what is new in a listing after the one before.
+func (f *folder) compare(before *folder) {
+	if before == nil {
+		return
+	}
+	for _, e := range f.entries {
+		if was, there := before.byName[e.Name]; there && !e.Folder && !was.Folder && !alike(was, e) {
+			if f.news == nil {
+				f.news = map[string]news{}
+			}
+			f.news[e.Name] = news{was, time.Now()}
+		}
+	}
+	for name, n := range before.news {
+		if _, newer := f.news[name]; !newer && time.Since(n.at) < justNow {
+			if f.news == nil {
+				f.news = map[string]news{}
+			}
+			f.news[name] = n
+		}
+	}
+}
+
+// alike says whether nobody has saved a file between two listings. The server gives it another tag by itself now and then, and keeps
+// its time and its size then.
+func alike(a, b Entry) bool {
+	if a.ETag != "" && a.ETag == b.ETag {
+		// What went out from here had the time of this computer until the first listing with it.
+		return true
+	}
+	return a.Size == b.Size && a.Modified.Equal(b.Modified) && (a.ETag == "" || b.ETag == "" || guid(a.ETag) == guid(b.ETag))
+}
+
+// unlist takes something out of all that is known of its folder, because it is not there any more. What is on its way was asked for
+// before that, and whoever waits for it gets it alone.
+func (d *Drive) unlist(p string, isFolder bool) {
+	above := parent(p)
+	d.index.doubt(above)
+	d.mu.Lock()
+	delete(d.coming, above)
+	if have := d.folders[above]; have != nil {
+		next := &folder{done: have.done, at: have.at, asked: have.asked, began: have.began, missed: have.missed, why: have.why, byName: maps.Clone(have.byName), news: maps.Clone(have.news)}
+		next.entries = slices.DeleteFunc(slices.Clone(have.entries), func(o Entry) bool { return o.Name == path.Base(p) })
+		delete(next.byName, path.Base(p))
+		delete(next.news, path.Base(p))
+		d.folders[above] = next
+	}
+	var gone []string
+	if isFolder {
+		for _, all := range []map[string]*folder{d.folders, d.coming} {
+			for at := range all {
+				if below(p, at) {
+					gone = append(gone, at)
+					delete(all, at)
+				}
+			}
+		}
+	}
+	d.mu.Unlock()
+	d.blocks.copies.Drop(d.listing(above))
+	if isFolder {
+		d.index.doubtBelow(p)
+	}
+	for _, at := range gone {
+		d.blocks.copies.Drop(d.listing(at))
+	}
+}
+
+// below says whether a path is a folder or something below it.
+func below(folder, p string) bool {
+	return p == folder || folder == "" || strings.HasPrefix(p, folder) && p[len(folder)] == '/'
+}
+
+// guid is the number in an ETag, which a file keeps as long as it is there, wherever it goes.
+func guid(etag string) string {
+	_, rest, _ := strings.Cut(etag, "{")
+	id, _, _ := strings.Cut(rest, "}")
+	return strings.ToLower(id)
 }
 
 // parent returns the folder that a path is in, with "" for the root.

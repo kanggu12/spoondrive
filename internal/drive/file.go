@@ -321,8 +321,8 @@ func (b *blocks) ask(some []*block) {
 // File is an open file. All that is read through it comes from the version it was opened at.
 type File struct {
 	drive *Drive
-	path  string
-	entry Entry
+	// at is where it is, and which version. here returns that as it is now.
+	at atomic.Pointer[spot]
 
 	seen *Seen
 	// quiet is a file that is read for its words. Nothing follows from it for the files beside it, and little
@@ -365,6 +365,8 @@ type File struct {
 type Seen struct {
 	mu   sync.Mutex
 	etag string
+	// also are what the server called the same version after it was moved.
+	also []string
 }
 
 // same says whether a part belongs to the others. The first part decides what they are.
@@ -374,7 +376,16 @@ func (s *Seen) same(etag string) bool {
 	if s.etag == "" {
 		s.etag = etag
 	}
-	return s.etag == etag
+	return s.etag == etag || slices.Contains(s.also, etag)
+}
+
+// moved notes that a version has another name since it is somewhere else.
+func (s *Seen) moved(from, to string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.etag != "" && (s.etag == from || slices.Contains(s.also, from)) && !slices.Contains(s.also, to) {
+		s.also = append(s.also, to)
+	}
 }
 
 // name is what the server called the version that was read, or "".
@@ -396,10 +407,18 @@ func (d *Drive) Open(ctx context.Context, p string) (*File, error) {
 	return d.OpenAt(p, e, new(Seen)), nil
 }
 
+// file makes an open file.
+func (d *Drive) file(p string, e Entry, seen *Seen) *File {
+	f := &File{drive: d, seen: seen, last: -1}
+	f.at.Store(&spot{path: p, entry: e, moves: d.trail.length()})
+	return f
+}
+
 // OpenAt opens the version of a file that was seen before. When the server has another one by
 // now, reading fails with ErrChanged.
 func (d *Drive) OpenAt(p string, e Entry, seen *Seen) *File {
-	f := &File{drive: d, path: p, entry: e, seen: seen, last: -1, opened: time.Now()}
+	f := d.file(p, e, seen)
+	f.opened = time.Now()
 	if e.draft != nil {
 		o := e.draft.out
 		o.mu.Lock()
@@ -422,7 +441,7 @@ func (f *File) Done() {
 }
 
 // Entry returns the version that the file was opened at.
-func (f *File) Entry() Entry { return f.entry }
+func (f *File) Entry() Entry { return f.here().entry }
 
 // ReadAt fills buf from a place in the file and returns how much it filled. It ends early only at
 // the end of the file, and then with io.EOF.
@@ -439,13 +458,13 @@ func (f *File) ReadAt(ctx context.Context, buf []byte, off int64) (int, error) {
 	f.begun = true
 	f.mu.Unlock()
 	if first && !f.quiet {
-		f.drive.step(f.path, false)
+		f.drive.step(f.here().path, false)
 	}
 	n := 0
 	// to is the last block that this is about.
 	to := (off + int64(len(buf)) - 1) / blockSize
-	for n < len(buf) && off < f.entry.Size {
-		index := off / blockSize
+	for n < len(buf) && off < f.here().entry.Size {
+		index, at := off/blockSize, f.here()
 		b := f.drive.blocks.get(f.key(index), true)
 		f.readAhead(index, to)
 		select {
@@ -454,6 +473,9 @@ func (f *File) ReadAt(ctx context.Context, buf []byte, off int64) (int, error) {
 			return n, ctx.Err()
 		}
 		if err := f.check(b); err != nil {
+			if f.elsewhere(ctx, at, err) {
+				continue
+			}
 			return n, err
 		}
 		got := copy(buf[n:], b.data[off-index*blockSize:])
@@ -469,7 +491,9 @@ func (f *File) ReadAt(ctx context.Context, buf []byte, off int64) (int, error) {
 	return n, nil
 }
 
-func (f *File) key(index int64) blockKey { return f.drive.blocks.key(f.path, f.entry, index) }
+func (f *File) key(index int64) blockKey {
+	return f.drive.blocks.key(f.here().path, f.here().entry, index)
+}
 
 func (b *blocks) key(p string, e Entry, index int64) blockKey {
 	return blockKey{b.id, p, e.ETag, e.Size, e.Modified.UnixNano(), index}
@@ -485,7 +509,7 @@ func (f *File) check(b *block) error {
 	if errors.Is(err, ErrChanged) || errors.Is(err, ErrNotFound) {
 		// The listing is out of date. Without this, opening the file again would fail for as long
 		// as the listing is kept.
-		f.drive.forget(f.path)
+		f.drive.forget(f.here().path)
 	}
 	return err
 }
@@ -522,7 +546,7 @@ func (f *File) readAhead(index, to int64) {
 		next := (index/together + 1) * together
 		for from, end := index+1, next; from < next+2*together; from, end = end, end+together {
 			var keys []blockKey
-			for i := from; i < end && i*blockSize < f.entry.Size; i++ {
+			for i := from; i < end && i*blockSize < f.here().entry.Size; i++ {
 				keys = append(keys, f.key(i))
 			}
 			most := room
@@ -539,7 +563,7 @@ func (f *File) readAhead(index, to int64) {
 	case inOrder:
 		to = max(to, index+ahead)
 	}
-	for i := index + 1; i <= min(to, index+ahead) && i*blockSize < f.entry.Size; i++ {
+	for i := index + 1; i <= min(to, index+ahead) && i*blockSize < f.here().entry.Size; i++ {
 		if n := f.drive.blocks.expect(f.key(i), f.drive.blocks.room); n != nil {
 			more = append(more, n)
 		}

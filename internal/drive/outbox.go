@@ -298,8 +298,8 @@ type draft struct {
 	again   int
 	why     error
 	refused bool
-	// urgent is set for a folder once something is in it.
-	urgent bool
+	// urgent is set for a folder once something is in it, and rush while somebody waits for a draft to be on the server.
+	urgent, rush bool
 
 	// io guards what it has in it: from is the version on the server whose contents it still has, and otherwise they are in
 	// the file id. data is that file while somebody uses it. part is how far they are on their way to the place partTo, and says
@@ -363,6 +363,12 @@ type version struct {
 	Modified time.Time
 }
 
+// starting is somebody who fetches a file to change it.
+type starting struct {
+	path string
+	done chan struct{}
+}
+
 // absent is a file on the server that a program put out of the way here.
 type absent struct {
 	to *target
@@ -378,15 +384,17 @@ type absent struct {
 type outbox struct {
 	drive  *Drive
 	remote Taker
-	dir    string
+	// remover is the same when it can delete and move, or nil.
+	remover Remover
+	dir     string
 	// tell writes a line into the log.
 	tell func(format string, args ...any)
 	// sync has the disk take what is in a file. Tests make it slow.
 	sync func(f *os.File) error
 
 	mu sync.Mutex
-	// open are the folders in which something may be changed.
-	open []string
+	// open are the folders in which something may be changed, and deleting those in which that is also deleting and moving.
+	open, deleting []string
 	// in finds the drafts by their folder and their name.
 	in map[string]map[string]*draft
 	// numbers finds the files among them by their number, for those who opened one before it was changed.
@@ -401,7 +409,12 @@ type outbox struct {
 	tidied time.Time
 	aways  map[string]*absent
 	// starting are the files that are being fetched to be changed.
-	starting map[uint64]chan struct{}
+	starting map[uint64]*starting
+	// holds are the places to which nothing goes for now, and tombs has what was deleted or moved from here.
+	holds []*grip
+	tombs map[string]tomb
+	// fromUs has what went to the server from here, so that nobody takes it for what somebody else saved.
+	fromUs map[string]ours
 	// busy counts what is on its way, and moved is closed whenever something was sent or failed.
 	busy  int
 	moved chan struct{}
@@ -461,7 +474,8 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 	if begins {
 		// Also when nothing is open. An editor can have a file on the screen before somebody opens its folder, and saves it after that.
 		o = &outbox{drive: d, remote: remote, dir: dir, tell: tell, sync: (*os.File).Sync, runs: system.Runs, in: map[string]map[string]*draft{}, numbers: map[uint64]*draft{},
-			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]chan struct{}{}, wake: make(chan struct{}, 1), moved: make(chan struct{})}
+			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]*starting{}, tombs: map[string]tomb{}, fromUs: map[string]ours{}, wake: make(chan struct{}, 1), moved: make(chan struct{})}
+		o.remover, _ = remote.(Remover)
 		if err := o.load(); err != nil {
 			return err
 		}
@@ -624,6 +638,7 @@ func (o *outbox) drop(d *draft) {
 	d.mu.Unlock()
 	d.was = nil
 	o.bury(d)
+	o.stir()
 }
 
 // gives has a draft give its name to another one. It stays on the disk until that is written down: if this program ended in
@@ -1060,7 +1075,7 @@ func (o *outbox) find(p string, f *folder) (Entry, bool) {
 		return Entry{}, false
 	}
 	e, there := f.byName[path.Base(p)]
-	return e, there
+	return e, there && !o.hidden(p, e, f.asked)
 }
 
 // over puts what is here over all of a listing.
@@ -1075,12 +1090,15 @@ func (o *outbox) over(p string, f *folder) []Entry {
 	for at := range o.aways {
 		hides = hides || parent(at) == p
 	}
+	for at := range o.tombs {
+		hides = hides || parent(at) == p
+	}
 	if len(here) == 0 && !hides {
 		return f.entries
 	}
 	all := make([]Entry, 0, len(f.entries)+len(here))
 	for _, e := range f.entries {
-		if here[e.Name] == nil && o.aways[path.Join(p, e.Name)] == nil {
+		if at := path.Join(p, e.Name); here[e.Name] == nil && o.aways[at] == nil && !o.hidden(at, e, f.asked) {
 			all = append(all, e)
 		}
 	}
@@ -1107,6 +1125,8 @@ func (o *outbox) rest() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.expire()
+	maps.DeleteFunc(o.tombs, func(_ string, t tomb) bool { return time.Since(t.at) > entombed })
+	maps.DeleteFunc(o.fromUs, func(_ string, v ours) bool { return time.Since(v.at) > knownFor })
 	if now := time.Now(); now.Sub(o.tidied) > time.Minute {
 		o.tidied = now
 		o.tidyAll()

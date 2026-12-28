@@ -766,7 +766,7 @@ func TestClosedWhileItIsOpen(t *testing.T) {
 			}
 			for _, f := range all {
 				if _, err := f.WriteAt(t.Context(), []byte("and more"), 6); !errors.Is(err, ErrClosed) {
-					t.Errorf("%s: written, and nowhere: %v", f.path, err)
+					t.Errorf("%s: written, and nowhere: %v", f.here().path, err)
 				}
 			}
 			// They are not written to either when the folder is open again: what was in them is elsewhere.
@@ -774,7 +774,7 @@ func TestClosedWhileItIsOpen(t *testing.T) {
 		}
 		for _, f := range all {
 			if _, err := f.WriteAt(t.Context(), []byte("and more"), 6); !errors.Is(err, ErrClosed) {
-				t.Errorf("%s: written, and nowhere: %v", f.path, err)
+				t.Errorf("%s: written, and nowhere: %v", f.here().path, err)
 			}
 			f.Done()
 		}
@@ -1047,7 +1047,7 @@ func saves(t *testing.T, d *Drive, p, text string, how, program int) error {
 		if err := write(p); err != nil {
 			return errors.Join(err, d.Rename(ctx, p+"~", p, true))
 		}
-		return d.Remove(ctx, p+"~")
+		return d.Remove(ctx, p+"~", nil)
 	}
 	if err := write(fresh); err != nil {
 		return err
@@ -1066,5 +1066,5 @@ func saves(t *testing.T, d *Drive, p, text string, how, program int) error {
 	if err := d.Rename(mover, fresh, p, true); err != nil {
 		return errors.Join(err, d.Rename(mover, old, p, true))
 	}
-	return d.Remove(ctx, old)
+	return d.Remove(ctx, old, nil)
 }
