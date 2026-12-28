@@ -58,6 +58,8 @@ var (
 	errNewer   = fmt.Errorf("%w: somebody else has just saved it", ErrBusy)
 	errUnsent  = fmt.Errorf("%w: what was saved here is not on SharePoint yet", ErrBusy)
 	errWriting = fmt.Errorf("%w: a program is writing to it", ErrBusy)
+	// errUnread is said of a large one whose contents say whether somebody has saved it.
+	errUnread = fmt.Errorf("%w: it takes long to find out whether somebody else has just saved it", ErrBusy)
 	// errOff is said of a folder in which files can be saved only.
 	errOff    = fmt.Errorf("%w: deleting is not on for this folder", ErrStays)
 	errMoving = fmt.Errorf("%w: it is being moved or deleted", ErrBusy)
@@ -428,7 +430,7 @@ func (o *outbox) removeFile(ctx context.Context, until time.Time, p string, have
 		}
 	} else {
 		var err error
-		if tag, err = o.meant(ctx, p, have, shown); err != nil {
+		if tag, err = o.meant(ctx, until, p, have, shown); err != nil {
 			return err
 		}
 	}
@@ -467,7 +469,7 @@ func (o *outbox) removeBackup(ctx context.Context, until time.Time, p string, a 
 }
 
 // meant returns the tag of the version that a program wants to delete. It fails if that is one which nobody can have seen.
-func (o *outbox) meant(ctx context.Context, p string, have Entry, shown *Entry) (string, error) {
+func (o *outbox) meant(ctx context.Context, until time.Time, p string, have Entry, shown *Entry) (string, error) {
 	was, newer := have, false
 	if n, there := o.drive.latest(p); there {
 		was, newer = n.was, true
@@ -476,7 +478,7 @@ func (o *outbox) meant(ctx context.Context, p string, have Entry, shown *Entry) 
 		was, newer = *shown, true
 	}
 	if newer {
-		if same, err := o.untouched(ctx, p, have, was); err != nil {
+		if same, err := o.untouched(ctx, until, p, have, was); err != nil {
 			return "", err
 		} else if !same {
 			return "", errNewer
@@ -506,8 +508,9 @@ func (d *Drive) latest(p string) (n news, there bool) {
 }
 
 // untouched says whether a version is the same as an older one but for its tag: nobody has saved it since, or it is what went there
-// from here. The server gives files other tags by itself, and those from here another time.
-func (o *outbox) untouched(ctx context.Context, p string, now, was Entry) (bool, error) {
+// from here. The server gives files other tags by itself, and those from here another time. A large one may have to be read for that,
+// and then it can take longer than anybody waits.
+func (o *outbox) untouched(ctx context.Context, until time.Time, p string, now, was Entry) (bool, error) {
 	if was.draft == nil {
 		if alike(now, was) {
 			return true, nil
@@ -527,7 +530,12 @@ func (o *outbox) untouched(ctx context.Context, p string, now, was Entry) (bool,
 		}
 	}
 	o.mu.Unlock()
-	of, err := o.fromHere(ctx, p, now, sums...)
+	in, stop := context.WithDeadline(ctx, until)
+	defer stop()
+	of, err := o.fromHere(in, p, now, sums...)
+	if err != nil && in.Err() != nil && ctx.Err() == nil {
+		err = errUnread
+	}
 	return of != "", err
 }
 
@@ -623,7 +631,10 @@ func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have En
 		now, e := o.remote.Stat(ctx, p)
 		same := false
 		if e == nil && !now.Folder && now.ETag != tag && guid(now.ETag) == guid(tag) {
-			same, _ = o.untouched(ctx, p, now, have)
+			if same, e = o.untouched(ctx, until, p, now, have); errors.Is(e, errUnread) {
+				o.spared(errUnread)
+				return "", errUnread
+			}
 		}
 		if same {
 			tag = now.ETag
