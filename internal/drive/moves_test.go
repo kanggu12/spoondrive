@@ -80,6 +80,27 @@ func TestMoves(t *testing.T) {
 			time.Sleep(time.Minute)
 			p.plan("open/in/Plan.txt", "written after that", old)
 		}, []string{"in/", "in/Plan.txt"}, 0},
+		{"another folder, and it is too large to keep all of it here", func(p *played) {
+			// Then only the move says that the version with the other tag is still the one that this program has read.
+			large := strings.Repeat("a large plan", 400_000)
+			p.c.save("open/Plan.txt", large)
+			looks(p.T, p.d)
+			f, _ := p.opens(saver, "open/Plan.txt")
+			shut(p.T, f)
+			p.renames(another, "open/Plan.txt", "open/in/Plan.txt")
+			looks(p.T, p.d)
+			reads := 0
+			p.c.with(func() { reads = p.c.reads })
+			f, err := p.d.Open(p.by(saver), "open/in/Plan.txt")
+			if err != nil {
+				p.Fatal(err)
+			}
+			p.overwrites(f.By(saver).Shared(), "written after that")
+			shut(p.T, f)
+			time.Sleep(time.Minute)
+			p.plan("open/in/Plan.txt", "written after that", old, large)
+			p.c.with(func() { expect(p.T, "how often it was read again", p.c.reads-reads, 0) })
+		}, []string{"in/", "in/Plan.txt"}, 0},
 		{"a colleague saves it in the same moment", func(p *played) {
 			f, _ := p.opens(saver, "open/Plan.txt")
 			time.Sleep(5 * time.Second)
@@ -472,7 +493,7 @@ func TestAProgramBeginsToWrite(t *testing.T) {
 					t.Fatal(err)
 				}
 				f = f.By(saver).Shared()
-				p.c.with(func() { p.c.slow = 5 * time.Second })
+				p.c.with(func() { p.c.slowRead = 5 * time.Second })
 				wrote := make(chan error)
 				go func() { _, err := f.WriteAt(p.Context(), []byte("The"), 0); wrote <- err }()
 				time.Sleep(time.Second)

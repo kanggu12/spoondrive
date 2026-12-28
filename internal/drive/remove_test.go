@@ -851,8 +851,16 @@ func TestOldListingsDoNotBringItBack(t *testing.T) {
 			expect(t, "the folder", d.names(t, "open"), []string{"Other.txt"})
 			time.Sleep(time.Second)
 		}
-		// Somebody puts another one there, or brings it back.
 		c.with(func() { c.late = 0 })
+		// A listing from before that comes even later is no news either, and one from after it is.
+		time.Sleep(buried)
+		o := d.out.Load()
+		o.mu.Lock()
+		at := o.tombs["open/Plan.txt"].at
+		expect(t, "in a listing from before", o.hidden("open/Plan.txt", Entry{Name: "Plan.txt"}, at.Add(-time.Second)), true)
+		expect(t, "in a listing from after it", o.hidden("open/Plan.txt", Entry{Name: "Plan.txt"}, at.Add(time.Second)), false)
+		o.mu.Unlock()
+		// Somebody puts another one there, or brings it back.
 		c.save("open/Plan.txt", "another")
 		time.Sleep(time.Minute)
 		d.names(t, "open")
@@ -933,6 +941,75 @@ func TestAFolderThatFillsMeanwhile(t *testing.T) {
 		expect(t, "requests", len(c.requests()), 1)
 		time.Sleep(time.Hour)
 		expect(t, "the server", c.names(), []string{"Plan.txt", "in/", "in/New.txt"})
+		finish(t, d)
+	})
+}
+
+// TestTheServerShowsItALittleLonger has listings that go on with a file for some seconds after it was deleted.
+func TestTheServerShowsItALittleLonger(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newCabinet()
+		d, _ := bench(t, c, t.TempDir())
+		looks(t, d)
+		was := *c.files["open/Plan.txt"]
+		d.delete(t, "open/Plan.txt")
+		c.with(func() { c.files["open/Plan.txt"] = &was })
+		for range 5 {
+			time.Sleep(5 * time.Second)
+			expect(t, "the folder", d.names(t, "open"), []string(nil))
+			if _, err := d.Lookup(t.Context(), "open/Plan.txt"); !errors.Is(err, ErrNotFound) {
+				t.Errorf("the file: %v", err)
+			}
+		}
+		// When it stays, somebody has brought it back.
+		time.Sleep(buried)
+		looks(t, d)
+		expect(t, "the folder", d.names(t, "open"), []string{"Plan.txt"})
+		finish(t, d)
+	})
+}
+
+// TestAnotherFileThanTheOneShown has a program delete a file that it saw. A colleague has deleted that, and somebody here has made another
+// one with its name.
+func TestAnotherFileThanTheOneShown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newCabinet()
+		d, _ := bench(t, c, t.TempDir())
+		looks(t, d)
+		shown, err := d.Lookup(t.Context(), "open/Plan.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.remove("open/Plan.txt")
+		looks(t, d)
+		d.make(t, "open/Plan.txt", "another plan")
+		time.Sleep(time.Minute)
+		// With another tag, it is what the server has, and no longer what is saved here.
+		c.touch("open/Plan.txt")
+		time.Sleep(12 * time.Minute)
+		looks(t, d)
+		cannot(t, "the one that it saw", d.Remove(t.Context(), "open/Plan.txt", &shown), errNewer)
+		expect(t, "requests", len(c.requests()), 0)
+		d.delete(t, "open/Plan.txt")
+		expect(t, "the server", c.names(), []string(nil))
+		finish(t, d)
+	})
+}
+
+// TestAskingAboutAFolder is what Windows does before it deletes one. A folder with something in it stays, and nobody hears of a request.
+func TestAskingAboutAFolder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newCabinet()
+		c.folders["open/empty"] = true
+		c.save("open/full/a.txt", "a")
+		c.folders["open/full"] = true
+		d, _ := bench(t, c, t.TempDir())
+		cannot(t, "with a file in it", asked(d.MayRemove(t.Context(), "open/full")), ErrNotEmpty)
+		cannot(t, "an empty one", asked(d.MayRemove(t.Context(), "open/empty")), nil)
+		d.make(t, "open/empty/New.txt", "new")
+		cannot(t, "with a file in it that is only here", asked(d.MayRemove(t.Context(), "open/empty")), ErrNotEmpty)
+		expect(t, "requests", len(c.requests()), 0)
+		time.Sleep(time.Minute)
 		finish(t, d)
 	})
 }

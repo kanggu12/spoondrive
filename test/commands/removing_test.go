@@ -282,3 +282,47 @@ func TestDeletingWithoutAConnection(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// TestMovingToAnotherLibrary is a copy that is deleted where it came from, after it is on SharePoint in the other place.
+func TestMovingToAnotherLibrary(t *testing.T) {
+	const assets = "/sites/design/Assets/in"
+	p := newPerson(t)
+	p.fake.Folder(plans)
+	p.fake.Folder(assets)
+	for _, name := range []string{"/a.txt", "/b.txt"} {
+		p.fake.Put(plans+name, fakepoint.File{Data: []byte("theirs\n")})
+	}
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc", "design/assets")
+	p.want(0, "", "write", "on", "--delete", "finance/documents/plans")
+	p.want(0, "", "write", "on", "design/assets/in")
+	p.does("mv a.txt ../../../Design/Assets/in/")
+	if data, there := p.fake.Has(assets + "/a.txt"); !there || string(data) != "theirs\n" {
+		t.Errorf("it was deleted, and the copy is not there yet: %q, %v", data, there)
+	}
+	p.left("moved", "b.txt")
+	// The copy cannot get there, and so the file stays.
+	p.fake.Close(assets, true)
+	if out, err := p.sh("mv b.txt ../../../Design/Assets/in/"); err == nil {
+		t.Errorf("without a copy on SharePoint: %s", out)
+	}
+	p.left("not moved", "b.txt")
+	p.fake.Close(assets, false)
+}
+
+// TestAFolderThatIsOnTwice has a library on, and a folder of it as another one. What is in both is not deleted by way of the larger one.
+func TestAFolderThatIsOnTwice(t *testing.T) {
+	p := newPerson(t)
+	p.fake.Folder(plans)
+	p.fake.Folder(plans + "/2027")
+	p.fake.Put(plans+"/2027/May.txt", fakepoint.File{Data: []byte("theirs\n")})
+	p.fake.Put(plans+"/old.txt", fakepoint.File{Data: []byte("theirs\n")})
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	p.want(0, "is on", "on", p.host+"/sites/finance/Shared%20Documents/Plans/2027")
+	p.want(0, "", "write", "on", "--delete", "finance/documents/plans")
+	p.refuses("Permission denied", "rm 2027/May.txt")
+	p.refuses("Permission denied", "mv 2027 2028")
+	p.does("rm old.txt")
+	p.left("in both", "2027/May.txt")
+}

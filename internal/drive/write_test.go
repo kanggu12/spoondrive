@@ -32,6 +32,8 @@ type cabinet struct {
 	slow time.Duration
 	// late is how long a listing is on its way after it was made.
 	late time.Duration
+	// slowRead is how long what is in a file is on its way.
+	slowRead time.Duration
 	// fail says what goes wrong with a request, before anything happens, and lose whether its answer gets lost.
 	fail func(what, p string) error
 	lose func(what, p string) bool
@@ -186,6 +188,10 @@ func (c *cabinet) Read(_ context.Context, p string, off, n int64) ([]byte, Versi
 	if err := c.trouble("read", p); err != nil {
 		return nil, Version{}, err
 	}
+	c.mu.Lock()
+	by := c.slowRead
+	c.mu.Unlock()
+	time.Sleep(by)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reads++
