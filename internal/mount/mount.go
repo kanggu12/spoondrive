@@ -105,6 +105,7 @@ func New(folder string, who Who, trouble Trouble) (*Mount, error) {
 	if err != nil {
 		return nil, explain(err)
 	}
+	toOurselves()
 	m.server, m.root = server, root.EmbeddedInode()
 	return m, nil
 }
@@ -148,6 +149,21 @@ func ForOthers() error {
 
 // Folder returns where it is.
 func (m *Mount) Folder() string { return m.folder }
+
+// toOurselves keeps the way to the kernel from the programs that are started here. As root the library opens it so that they all get it.
+// The folder of a service that crashed would then hang for as long as one of them runs, and with it whoever looks into it.
+func toOurselves() {
+	const all = "/proc/self/fd"
+	files, _ := os.ReadDir(all)
+	for _, f := range files {
+		if to, _ := os.Readlink(filepath.Join(all, f.Name())); to != "/dev/fuse" {
+			continue
+		}
+		if n, err := strconv.Atoi(f.Name()); err == nil {
+			syscall.CloseOnExec(n)
+		}
+	}
+}
 
 // Set says which libraries are in the folder.
 func (m *Mount) Set(all []Library) {

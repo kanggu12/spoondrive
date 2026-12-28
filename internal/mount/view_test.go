@@ -579,7 +579,9 @@ func TestKilledWhileItTells(t *testing.T) {
 		}
 		for _, f := range files {
 			if to, _ := os.Readlink(fmt.Sprintf("/proc/%d/fd/%s", herald, f.Name())); strings.Contains(to, "fuse") {
-				t.Errorf("the herald holds the drive itself: %s", to)
+				// Without this end the folder hangs, and the test with it.
+				_ = syscall.Kill(herald, syscall.SIGKILL)
+				t.Fatalf("the herald holds the drive itself: %s", to)
 			}
 		}
 		_ = c.Process.Kill()
@@ -595,7 +597,7 @@ func TestKilledWhileItTells(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("whoever looks into the folder hangs")
 		}
-		for syscall.Kill(herald, 0) == nil && programOf(herald) == ourName {
+		for lives(herald) && programOf(herald) == ourName {
 			if time.Since(began) > 5*time.Second {
 				t.Fatal("the herald lives on")
 			}
@@ -609,6 +611,13 @@ func TestKilledWhileItTells(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// lives says whether a process goes on. One that has ended keeps its name until its parent has heard of that, and in a container nobody
+// may listen.
+func lives(pid int) bool {
+	is, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	return err == nil && !strings.Contains(string(is), "State:\tZ")
 }
 
 // TestHeraldThatDied kills the herald itself. The drive forgets its number, and has another one for the next news.
