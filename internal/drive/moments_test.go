@@ -1290,3 +1290,48 @@ func TestAFolderOverAFileThatWaits(t *testing.T) {
 		}
 	}
 }
+
+// TestToldOnceThatItIsNewer deletes a file that somebody else has saved since it was listed. Whoever was told so and tries again a moment
+// later means that version, and is not told the same a second time.
+func TestToldOnceThatItIsNewer(t *testing.T) {
+	for _, before := range []time.Duration{2 * time.Second, 2 * time.Minute} {
+		for _, looked := range []bool{false, true} {
+			// With a slow answer to the request the new listing is here before it, and otherwise after it.
+			for _, slow := range []time.Duration{0, time.Second} {
+				t.Run(fmt.Sprintf("listed %v before, and again after that: %v, an answer after %v", before, looked, slow), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						p := play(t, t.TempDir())
+						p.c.with(func() {
+							p.c.arrives = func(what, _ string) {
+								if what == "recycle" {
+									time.Sleep(slow)
+								}
+							}
+						})
+						time.Sleep(before)
+						p.c.save("open/Plan.txt", "of a colleague")
+						del := func() error { return p.d.Remove(p.by(saver), "open/Plan.txt", nil) }
+						cannot(t, "the first time", del(), ErrBusy)
+						cannot(t, "at once again", del(), ErrBusy)
+						time.Sleep(justNow - 2*time.Second)
+						cannot(t, "too early", del(), ErrBusy)
+						expect(t, "the bin", p.c.thrown(), []string{})
+						time.Sleep(2 * time.Second)
+						if looked {
+							expect(t, "what is in it", p.d.has(t, "open/Plan.txt"), "of a colleague")
+						}
+						// Another one that nobody has heard of is as new as the first.
+						p.c.save("open/Plan.txt", "once more of a colleague")
+						cannot(t, "one more", del(), ErrBusy)
+						time.Sleep(justNow)
+						if err := del(); err != nil {
+							t.Errorf("a moment later: %v", err)
+						}
+						expect(t, "the bin after that", p.c.thrown(), []string{"open/Plan.txt: once more of a colleague"})
+						finish(t, p.d)
+					})
+				})
+			}
+		}
+	}
+}

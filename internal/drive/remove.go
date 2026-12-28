@@ -641,7 +641,12 @@ func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have En
 			bin, err = o.remover.Recycle(ctx, p, tag)
 		}
 		if errors.Is(err, ErrConflict) {
-			o.drive.forget(p)
+			if e == nil && !now.Folder && !same {
+				// Whoever is told of it now and tries again a moment later means this one.
+				o.drive.patch(p, now, false)
+			} else {
+				o.drive.forget(p)
+			}
 			err = errNewer
 		}
 	}

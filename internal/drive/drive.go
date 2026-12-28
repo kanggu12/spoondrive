@@ -566,11 +566,12 @@ func (d *Drive) patch(p string, e Entry, ours bool) {
 		next := &folder{done: have.done, at: have.at, asked: have.asked, began: have.began, missed: have.missed, why: have.why, byName: maps.Clone(have.byName), news: maps.Clone(have.news)}
 		if ours {
 			delete(next.news, e.Name)
-		} else {
+		} else if was, there := have.byName[e.Name]; !there || !alike(was, e) {
+			// Otherwise a listing with it has come meanwhile, and that has noted what was there before.
 			if next.news == nil {
 				next.news = map[string]news{}
 			}
-			next.news[e.Name] = news{have.byName[e.Name], time.Now()}
+			next.news[e.Name] = news{was, time.Now()}
 		}
 		next.entries = slices.DeleteFunc(slices.Clone(have.entries), func(o Entry) bool { return o.Name == e.Name })
 		next.entries = append(next.entries, e)
