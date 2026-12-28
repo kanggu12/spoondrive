@@ -890,3 +890,48 @@ func TestTheNextFileThere(t *testing.T) {
 		finish(t, d)
 	})
 }
+
+// TestAnOldVersionMovesToo has a program keep a file open that somebody else saves, and the file or its folder gets another name after
+// that. What the program writes then belongs beside the file, and not under a name that is no more.
+func TestAnOldVersionMovesToo(t *testing.T) {
+	for _, m := range []struct{ from, to, file string }{{"open/in", "open/on", "open/on/c.txt"}, {"open/in/c.txt", "open/in/d.txt", "open/in/d.txt"}} {
+		t.Run(m.to, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := &played{T: t, c: newCabinet()}
+				p.c.folders["open/in"] = true
+				p.c.save("open/in/c.txt", "one")
+				p.start(t.TempDir())
+				f, _ := p.opens(saver, "open/in/c.txt")
+				put(t, f, "two")
+				if err := f.Flush(); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Minute)
+				expect(t, "what went out", p.c.has("open/in/c.txt"), "two")
+				p.c.save("open/in/c.txt", "of somebody else")
+				time.Sleep(time.Minute)
+				// The first one can be the old listing.
+				for range 2 {
+					_, _ = p.d.List(t.Context(), "open/in")
+					time.Sleep(10 * time.Second)
+				}
+				p.renames(another, m.from, m.to)
+				put(t, f, "three")
+				shut(t, f)
+				time.Sleep(time.Minute)
+				expect(t, "the file", p.c.has(m.file), "of somebody else")
+				var beside []string
+				for _, name := range p.c.names() {
+					switch at := "open/" + name; {
+					case strings.HasPrefix(at, strings.TrimSuffix(m.file, ".txt")+" (conflict"):
+						beside = append(beside, p.c.has(at))
+					case at != m.file && at != parent(m.file)+"/" && at != "open/Plan.txt":
+						t.Errorf("there is %s: %q", at, p.c.has(at))
+					}
+				}
+				expect(t, "what is beside it", beside, []string{"three"})
+				finish(t, p.d)
+			})
+		})
+	}
+}

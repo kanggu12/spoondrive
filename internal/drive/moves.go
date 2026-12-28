@@ -479,6 +479,14 @@ func (o *outbox) relocate(v *voyage, now Entry, sure bool) (drafts []*draft) {
 			}
 		}
 	}
+	for one := range o.loose {
+		if below(v.From, one.path) {
+			// A program has it open still, and what it writes from now on belongs beside the file.
+			one.mu.Lock()
+			one.path = at(one.path)
+			one.mu.Unlock()
+		}
+	}
 	o.takeAlong(v.From, at)
 	rekey(o.aways, v.From, at)
 	rekey(o.fromUs, v.From, at)

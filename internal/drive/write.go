@@ -20,7 +20,9 @@ import (
 // join has an open file be about a draft from now on. The lock of the file and that of the outbox are held.
 func (f *File) join(d *draft) {
 	f.draft = d
-	d.users++
+	if d.users++; !d.here {
+		d.out.loose[d] = true
+	}
 	if f.wrote {
 		d.by(f.who, true)
 	}
@@ -688,6 +690,7 @@ func (o *outbox) lets(d *draft) {
 	if d.users--; d.users > 0 {
 		return
 	}
+	delete(o.loose, d)
 	d.mu.Lock()
 	if d.ready || d.settled {
 		// Nothing came after what could not be written, and the version before that is whole.

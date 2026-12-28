@@ -408,6 +408,8 @@ type outbox struct {
 	in map[string]map[string]*draft
 	// numbers finds the files among them by their number, for those who opened one before it was changed.
 	numbers map[uint64]*draft
+	// loose are the drafts that programs have open and that no name leads to any more, as when somebody else saved the file.
+	loose map[*draft]bool
 	// files are the files that are open and not changed yet, by their number.
 	files map[uint64]map[*File]bool
 	// runs says whether a process has not ended yet.
@@ -496,7 +498,7 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 	begins := o == nil
 	if begins {
 		// Also when nothing is open. An editor can have a file on the screen before somebody opens its folder, and saves it after that.
-		o = &outbox{drive: d, remote: remote, dir: dir, tell: tell, sync: (*os.File).Sync, runs: system.Runs, in: map[string]map[string]*draft{}, numbers: map[uint64]*draft{},
+		o = &outbox{drive: d, remote: remote, dir: dir, tell: tell, sync: (*os.File).Sync, runs: system.Runs, in: map[string]map[string]*draft{}, numbers: map[uint64]*draft{}, loose: map[*draft]bool{},
 			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]*starting{}, tombs: map[string]tomb{}, fromUs: map[string]ours{}, thrown: map[string]thrown{}, voyages: map[*voyage]bool{}, offs: map[string]time.Time{}, wake: make(chan struct{}, 1), moved: make(chan struct{})}
 		o.remover, _ = remote.(Remover)
 		if err := o.load(); err != nil {
@@ -607,6 +609,7 @@ func (o *outbox) put(d *draft) {
 		o.in[above] = map[string]*draft{}
 	}
 	o.in[above][path.Base(d.path)], d.here = d, true
+	delete(o.loose, d)
 	if !d.folder {
 		o.numbers[d.number] = d
 	}
@@ -666,6 +669,9 @@ func (o *outbox) take(d *draft) {
 		}
 	}
 	d.here = false
+	if d.users > 0 {
+		o.loose[d] = true
+	}
 	if o.numbers[d.number] == d {
 		delete(o.numbers, d.number)
 	}
