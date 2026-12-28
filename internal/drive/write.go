@@ -930,6 +930,14 @@ func (o *outbox) create(p string, program, moves int) (*File, error) {
 
 // Mkdir makes a folder. It goes to the server as soon as something is in it, or after a moment.
 func (d *Drive) Mkdir(ctx context.Context, p string) (Entry, error) {
+	for {
+		if e, err := d.mkdir(ctx, p); !errors.Is(err, errAgain) {
+			return e, err
+		}
+	}
+}
+
+func (d *Drive) mkdir(ctx context.Context, p string) (Entry, error) {
 	o, err := d.allowed(p)
 	if err != nil {
 		return Entry{}, err
@@ -967,8 +975,12 @@ func (d *Drive) Mkdir(ctx context.Context, p string) (Entry, error) {
 		o.bury(n)
 		return Entry{}, ErrExists
 	}
-	if d.trail.length() != moves || o.movingAt(p) != nil {
+	if d.trail.length() != moves {
 		// What it was to go into may be somewhere else.
+		o.bury(n)
+		return Entry{}, errAgain
+	}
+	if o.movingAt(p) != nil {
 		o.bury(n)
 		return Entry{}, errMoving
 	}

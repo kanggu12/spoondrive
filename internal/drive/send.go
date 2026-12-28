@@ -195,6 +195,10 @@ func (o *outbox) send(j job) {
 	defer o.mu.Unlock()
 	j.to.busy, d.going = false, false
 	o.busy--
+	if err == nil && d.folder && o.tombs[j.path].folder {
+		// There was one with this name, and what a listing has now is the new one.
+		delete(o.tombs, j.path)
+	}
 	if err != nil && d.to != j.to {
 		// It has another name by now. That the old place did not take it says nothing about the new one.
 		d.fails, d.again, d.why, d.refused, d.next = 0, 0, nil, false, time.Time{}
