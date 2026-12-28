@@ -393,8 +393,9 @@ func (s *story) deletes(p string, who int) error {
 	}
 	s.shows(p, e)
 	isNew, ctx, beside := s.onlyHere(e), s.Context(), ""
-	if isNew && strings.Contains(p, "(conflict") {
-		// It has got this name because somebody else had saved the file too, and what is in it is nowhere else.
+	if to := s.goes(e.draft); to != nil && to.now() == "" && strings.Contains(p, "(conflict") {
+		// It has got this name because somebody else had saved the file too, and what is in it is nowhere else, also when an attempt to
+		// send it got no answer.
 		e.draft.io.RLock()
 		data, _ := os.ReadFile(e.draft.out.file(e.draft.id))
 		e.draft.io.RUnlock()
