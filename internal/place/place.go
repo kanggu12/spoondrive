@@ -65,6 +65,9 @@ func (p Places) Renewal() string { return filepath.Join(p.State, "renewal.json")
 // Requests is how many requests may still go out at once.
 func (p Places) Requests() string { return filepath.Join(p.State, "requests.json") }
 
+// Deleted has when something was deleted on SharePoint lately.
+func (p Places) Deleted() string { return filepath.Join(p.State, "deleted.json") }
+
 // Outbox is the folder with what was changed in a library and is not on the server yet.
 func (p Places) Outbox(library string) string {
 	sum := sha256.Sum256([]byte(library))

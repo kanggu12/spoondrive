@@ -249,11 +249,17 @@ func TestBrakeAndRestart(t *testing.T) {
 	p.soon("its folder is open for deleting", func() bool { return p.can() == its+" delete" })
 	p.stop(r, said, ends)
 	p.settings(func(all map[string]any) { all["braked"] = "2026-12-28T09:00:00Z" })
+	// Also while it is down.
+	p.want(0, "off, because too much was deleted at once", "status")
 
 	r, said, ends = p.begin(file, "--write", its, "--delete", "finance/doc")
 	p.soon("its folder is open", func() bool { return p.open() == its })
 	p.soon("the log says why", func() bool { return strings.Contains(said.String(), "too much was deleted") })
 	p.is("after a restart", its+" save")
+	p.want(0, "Next: spoondrive write on --delete FOLDER", "status")
+	if st := p.status(); st.Braked.IsZero() {
+		t.Error("the status does not say so")
+	}
 	p.want(0, "", "logout")
 	p.signIn()
 	p.soon("its folder is open after the sign-in", func() bool { return p.open() == its })

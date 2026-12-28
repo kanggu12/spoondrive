@@ -42,6 +42,8 @@ type Status struct {
 	Foreground bool `json:"foreground,omitempty"`
 	// NeverDelete is whether it was started so that nobody can turn deleting on.
 	NeverDelete bool `json:"never_delete,omitempty"`
+	// Braked is when so much was deleted that it was stopped. Nothing can be deleted until a person turns it on again.
+	Braked time.Time `json:"braked,omitzero"`
 	// Missing are the names that the service was started with and that are not on yet.
 	Missing []string `json:"missing,omitempty"`
 	// Stuck are files that could not be taken out of libraries when these were turned off, with paths as in Unsent.

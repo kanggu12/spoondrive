@@ -326,6 +326,10 @@ folder and in the folders below it. `write on` without it takes that away again:
 | `write off Plans/Drafts` | `Plans` for saving, `Plans/Drafts` for deleting too | nothing changes, and it says why. `write on Plans/Drafts` ends the deleting |
 | `write off Plans` | the same | both are closed |
 
+After 100 files and folders in 10 minutes, in all libraries together, deleting stops: that is mostly a slip, such as `rm`
+in the wrong folder. The recycle bin of SharePoint has them. It stays off, also after a restart, until you type
+`write on --delete` with a folder again. Then it is on in that folder only.
+
 `write off` closes a folder, and without a name all of them. A program that still has a file open there can read it, and
 gets "permission denied" when it goes on writing.
 

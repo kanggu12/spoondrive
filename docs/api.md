@@ -132,6 +132,7 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 | `stuck` | files of libraries that are off, or were, and that could not be moved to `~/spoondrive-unsent`, in the same form as `changes`. A `path` begins with the name of the library here |
 | `renew` | what happens when a sign-in ends: [`auto`, `ask` or `off`](commands.md#spoondrive-renew) |
 | `never_delete` | `true` if the drive was started with `--never-delete`. Otherwise it is not there |
+| `braked` | when deleting was turned off because [too much was deleted at once](commands.md#spoondrive-write). Otherwise it is not there |
 | `missing` | the libraries that `spoondrive run` was started with and that are not on yet, and its folder for changes if that is not open |
 
 ### Files

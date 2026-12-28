@@ -194,6 +194,12 @@ func (a *app) tell(st service.Status) (next string) {
 		}
 		a.line(name, plain, one.Path+can)
 	}
+	if !st.Braked.IsZero() {
+		a.line("Deleting", yellow, "off, because too much was deleted at once")
+		if next == "" {
+			next = "spoondrive write on --delete FOLDER"
+		}
+	}
 	if st.Older() {
 		runs := st.Version
 		if runs == version.Version {
@@ -228,7 +234,7 @@ func (a *app) resting() (service.Status, error) {
 		return service.Status{}, err
 	}
 	st := service.Status{Version: version.Version, Commit: version.Commit, Folder: c.Folder, Accounts: []service.Account{}, Libraries: []service.Library{},
-		Copies: service.Copies{Folder: a.places.Copies, Limit: c.Copies}, Renew: c.Again()}
+		Copies: service.Copies{Folder: a.places.Copies, Limit: c.Copies}, Renew: c.Again(), Braked: c.Braked}
 	if copies, err := drive.OpenCopies(a.places.Copies, c.Copies); err == nil {
 		st.Copies.Bytes, _ = copies.Size()
 	}

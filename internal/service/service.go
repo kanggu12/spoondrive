@@ -55,6 +55,8 @@ type service struct {
 	missing  func() []string
 	routes   func(*http.ServeMux)
 	settings func(*config.Config) error
+	// brake is asked before something is deleted.
+	brake *brake
 	// neverDelete takes all folders for deleting out of the settings that are read.
 	neverDelete bool
 
@@ -203,6 +205,7 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 	s := &service{places: p, log: log, missing: o.Missing, routes: o.Routes, settings: o.Settings, neverDelete: o.NeverDelete, ask: o.Ask, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, memory: drive.NewMemory(memory), stop: stop,
 		servers: map[string]*sharepoint.Server{}, drives: map[string]*drive.Drive{}, gone: map[string]config.Library{}, states: map[string]string{}, probed: map[string]time.Time{},
 		again: o.Again, agains: map[string]*again{}, ctx: ctx}
+	s.brake = newBrake(p.Deleted(), time.Now, s.braked)
 	defer func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -341,6 +344,7 @@ func (s *service) apply(c config.Config) (moved Moved) {
 	if s.neverDelete {
 		c.Delete = nil
 	}
+	s.unbrake(c)
 	s.mu.Lock()
 	before := s.config
 	was := before.On
@@ -571,7 +575,7 @@ func (s *service) status() Status {
 	st := Status{Version: version.Version, Commit: version.Commit, Running: true, Since: seconds(s.since), Folder: folder,
 		Socket: s.places.Socket, Renew: s.config.Again(),
 		Copies: Copies{Folder: s.places.Copies, Bytes: has, Limit: limit}, Accounts: []Account{}, Libraries: []Library{}}
-	st.NeverDelete = s.neverDelete
+	st.NeverDelete, st.Braked = s.neverDelete, s.config.Braked
 	if s.missing != nil {
 		st.Foreground, st.Missing = true, s.missing()
 	}

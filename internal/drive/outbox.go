@@ -36,6 +36,8 @@ var (
 	ErrNotEmpty = errors.New("the folder is not empty")
 	ErrName     = errors.New("SharePoint does not take this name")
 	ErrLong     = errors.New("the name is too long for SharePoint")
+	// ErrBraked means that so much was deleted that nothing is until a person turns it on again.
+	ErrBraked = errors.New("too many files were deleted")
 	// ErrStays is about what the server has already.
 	ErrStays = errors.New("what is on SharePoint cannot be renamed or deleted here")
 )
