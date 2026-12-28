@@ -193,3 +193,21 @@ func TestNoHelper(t *testing.T) {
 		t.Errorf("the next try is in %s", time.Until(l.windows.later))
 	}
 }
+
+// TestExplorerOfWSL has a real window of Explorer open on a folder of a real WSL while somebody else changes that on the server. Nobody
+// touches the window.
+func TestExplorerOfWSL(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_TEST_EXPLORER") == "" {
+		t.Skip("this opens a window")
+	}
+	folder, _, fake, _ := setup(t)
+	put := func(name, data string) {
+		fake.Put(docs+"/Quarter 3/"+name, fakepoint.File{Data: []byte(data), Modified: time.Now()})
+	}
+	// Two that are there have no place in the count of the test.
+	for _, name := range []string{"보고서 최종.pdf", "[draft] plan #2 100%.docx"} {
+		fake.Remove(docs + "/Quarter 3/" + name)
+	}
+	// Windows says nothing of a folder of Linux by itself, and so nobody knows what it does there while a name is being changed.
+	inExplorer(t, filepath.Join(folder, "Finance", "Documents", "Quarter 3"), &habits{}, put, func(name string) { fake.Remove(docs + "/Quarter 3/" + name) })
+}

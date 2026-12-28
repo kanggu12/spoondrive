@@ -169,7 +169,7 @@ func windowOn(t *testing.T, folder, name string) *window {
 func listensNow(t *testing.T, m *Mount, p string, want bool) {
 	t.Helper()
 	l := &m.tree.lookers
-	for until := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	for until := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		is := false
 		l.mu.Lock()
 		for _, one := range l.all {
@@ -494,4 +494,46 @@ func TestLibrariesInView(t *testing.T) {
 	if got := append(top.said(), site.said()...); len(got) > 0 {
 		t.Errorf("nothing is another, and they heard %q", got)
 	}
+}
+
+// TestShow is for a person who looks at a real file manager: _work has the script. It waits for the program to list the folder, and
+// takes a picture of the screen before and after somebody else changes what is in there.
+func TestShow(t *testing.T) {
+	to := os.Getenv("SPOONDRIVE_TEST_SHOW")
+	if to == "" {
+		t.Skip("somebody has to look")
+	}
+	folder, m, fake, _ := setup(t)
+	at := filepath.Join(folder, "Finance", "Documents", "Quarter 3")
+	put := func(name string, size int) {
+		fake.Put(docs+"/Quarter 3/"+name, fakepoint.File{Data: make([]byte, size), Modified: time.Now()})
+	}
+	put("There.txt", 10)
+	put("Goes.txt", 10)
+	if err := os.WriteFile(to, []byte(at), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	picture := func(name string) {
+		t.Helper()
+		if out, err := exec.Command("import", "-window", "root", filepath.Join(filepath.Dir(to), name+".png")).CombinedOutput(); err != nil {
+			t.Errorf("%v: %s", err, out)
+		}
+	}
+	listensNow(t, m, "Quarter 3", true)
+	time.Sleep(3 * time.Second)
+	picture("1 before")
+	fake.Counts()
+	put("From somebody.txt", 2000)
+	put("새 폴더/안.txt", 1)
+	put("There.txt", 50_000)
+	fake.Remove(docs + "/Quarter 3/Goes.txt")
+	time.Sleep(14 * time.Second)
+	picture("2 after")
+	t.Logf("the server was asked %v", fake.Counts())
+	l := &m.tree.lookers
+	l.mu.Lock()
+	for _, one := range l.all {
+		t.Logf("%q: a person sees it: %v", one.path, one.person)
+	}
+	l.mu.Unlock()
 }

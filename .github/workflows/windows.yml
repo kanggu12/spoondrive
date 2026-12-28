@@ -57,6 +57,26 @@ jobs:
           SPOONDRIVE_TEST_EXPLORER: 1
         run: go test -count=1 -v ./internal/mount
 
+  # A folder of Linux in a window of Explorer.
+  wsl:
+    name: a window on WSL
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+      - name: Linux
+        run: wsl --install -d Ubuntu-24.04 --no-launch
+      - name: the test, for Linux
+        shell: bash
+        run: CGO_ENABLED=0 GOOS=linux go test -c -o mount.test ./internal/mount
+      - run: wsl -d Ubuntu-24.04 -u root -- env SPOONDRIVE_THROWAWAY=1 SPOONDRIVE_TEST_EXPLORER=1 ./mount.test '-test.v' '-test.run' 'TestExplorerOfWSL'
+
   package:
     name: the archives of a release
     runs-on: ubuntu-latest

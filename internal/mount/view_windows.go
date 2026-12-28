@@ -40,6 +40,8 @@ const (
 )
 
 // own is empty here: the drive letter has what is only of Windows.
+//
+//lint:ignore U1000 the drive has it on both systems
 type own struct{}
 
 // changeNotify tells all windows of Explorer that something is another now. The driver has a way too, which said that all went well

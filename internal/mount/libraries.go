@@ -61,6 +61,7 @@ type tree struct {
 	ending atomic.Bool
 
 	// own is what only the drive of this system has.
+	//lint:ignore U1000 on Windows that is nothing
 	own
 
 	// mu guards sites.
