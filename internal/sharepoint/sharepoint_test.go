@@ -604,6 +604,50 @@ func TestRefusalThatPasses(t *testing.T) {
 	}
 }
 
+// TestAWindowWhileSignedOut has the sign-in end while nothing but a window asks. Nobody is asked for a new one because of that, and the
+// refused one is tried again more rarely than for somebody who waits.
+func TestAWindowWhileSignedOut(t *testing.T) {
+	fake, c, s := start(t)
+	hurry(t, time.Second)
+	c.anew = 200 * time.Millisecond
+	c.Help = func() <-chan struct{} { t.Error("it asks for help"); return nil }
+	files, ctx := c.Files(docs, "/sites/finance"), drive.Unattended(t.Context())
+	cookie, err := s.Cookie(c.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.SignOut()
+	asks := func() {
+		t.Helper()
+		if _, err := files.List(ctx, ""); !errors.Is(err, drive.ErrSignedOut) {
+			t.Errorf("a listing: %v", err)
+		}
+		if _, err := files.Mark(ctx); !errors.Is(err, drive.ErrSignedOut) {
+			t.Errorf("a mark: %v", err)
+		}
+	}
+	asks()
+	time.Sleep(2 * c.anew)
+	fake.Counts()
+	asks()
+	if n := total(fake.Counts()); n != 0 {
+		t.Errorf("%d requests went out with the sign-in that was refused", n)
+	}
+	// It can be good again, as in the network of the company, and a window is enough to find that out.
+	fake.Allow(cookie)
+	time.Sleep(alone * c.anew)
+	if _, err := files.List(ctx, ""); err != nil {
+		t.Error(err)
+	}
+}
+
+func total(counts map[string]int) (n int) {
+	for _, some := range counts {
+		n += some
+	}
+	return n
+}
+
 func TestOnePatienceForAll(t *testing.T) {
 	fake, c, _ := start(t)
 	hurry(t, 1500*time.Millisecond)

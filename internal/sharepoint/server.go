@@ -40,6 +40,8 @@ const (
 	// anew is how long a sign-in that was refused is not tried again. Some companies let people in
 	// from their own network only, and then the same one works again there.
 	anew = time.Minute
+	// alone is how many times as long that is when nobody waits for the answer.
+	alone = 5
 	// spare is how long a server that has been away for longer than anybody waits is left alone after
 	// each request. Otherwise every file of a folder would wait for it.
 	spare = 5 * time.Second
@@ -180,7 +182,8 @@ func (c *Server) helped(ctx context.Context) bool {
 	if !c.SignedOut() {
 		return true
 	}
-	if c.Help == nil {
+	if c.Help == nil || drive.IsUnattended(ctx) {
+		// A window that stands open overnight is no reason to sign in.
 		return false
 	}
 	over := c.Help()
@@ -399,7 +402,12 @@ func (c *Server) mayAsk(ctx context.Context) error {
 	refused := cookie == c.refused
 	// Asking again with a cookie that was refused brings the same answer, and many refusals look
 	// like an attack to the server.
-	again := refused && now.Sub(c.refusedAt) >= c.anew
+	pause := c.anew
+	if drive.IsUnattended(ctx) {
+		// A window can stand open overnight.
+		pause *= alone
+	}
+	again := refused && now.Sub(c.refusedAt) >= pause
 	if again {
 		c.refusedAt = now
 	}

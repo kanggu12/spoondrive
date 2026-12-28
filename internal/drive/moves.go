@@ -466,6 +466,12 @@ func (o *outbox) relocate(v *voyage, now Entry, sure bool) (drafts []*draft) {
 		if one.dead {
 			continue
 		}
+		if sure && !v.Folder {
+			// A listing that was asked for before this has nothing under the new name, and says nothing about it.
+			one.mu.Lock()
+			one.settledAt = time.Now()
+			one.mu.Unlock()
+		}
 		o.put(one)
 	}
 	// All other places that something of this knows by name.

@@ -1,0 +1,532 @@
+package drive
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+// ear hears what is said about a folder.
+type ear struct {
+	mu   sync.Mutex
+	at   []time.Time
+	gone int
+}
+
+func (e *ear) hear(gone bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if gone {
+		e.gone++
+		return
+	}
+	e.at = append(e.at, time.Now())
+}
+
+// heard returns how often it heard something since the last call, and how often that a folder is gone.
+func (e *ear) heard() (times, gone int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	times, gone = len(e.at), e.gone
+	e.at, e.gone = nil, 0
+	return times, gone
+}
+
+// over stops looking, and waits for what is under way.
+func over(all ...*Watched) {
+	for _, v := range all {
+		v.Stop()
+	}
+	time.Sleep(10 * time.Second)
+}
+
+func shownIn(t *testing.T, d *Drive, p string) (names []string) {
+	t.Helper()
+	all, there := d.Shown(p)
+	if !there {
+		return []string{"(unknown)"}
+	}
+	for _, e := range all {
+		names = append(names, e.Name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// TestWatch has a folder in view while others change the library.
+func TestWatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		w.put("a/one", 1)
+		w.put("b/two", 2)
+		time.Sleep(time.Hour)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		if _, err := d.List(t.Context(), "a"); err != nil {
+			t.Fatal(err)
+		}
+		var e ear
+		v := d.Watch("a", e.hear)
+		time.Sleep(time.Minute)
+		// How the library stood when the folder was listed is not known, and so it is listed once more.
+		if got := w.counts(); got != [4]int{2, 5, 0, 0} {
+			t.Errorf("in the first minute it asked %v", got)
+		}
+		e.heard()
+
+		w.put("a/three", 3)
+		began := time.Now()
+		time.Sleep(12 * time.Second)
+		if got := shownIn(t, d, "a"); !slices.Equal(got, []string{"one", "three"}) {
+			t.Errorf("after 12 seconds there is %q", got)
+		}
+		e.mu.Lock()
+		if len(e.at) == 0 || e.at[0].Sub(began) > 12*time.Second {
+			t.Errorf("heard at %v", e.at)
+		}
+		e.mu.Unlock()
+		w.remove("a/one")
+		time.Sleep(12 * time.Second)
+		if got := shownIn(t, d, "a"); !slices.Equal(got, []string{"three"}) {
+			t.Errorf("after it was deleted there is %q", got)
+		}
+		time.Sleep(time.Minute)
+		e.heard()
+		w.counts()
+
+		// While nothing changes nobody lists anything, and nobody ever reads the names of the whole library.
+		time.Sleep(5 * time.Minute)
+		if got := w.counts(); got[0] != 0 || got[1] < 25 || got[1] > 31 || got[2] != 0 || got[3] != 0 {
+			t.Errorf("in five quiet minutes it asked %v", got)
+		}
+		if times, gone := e.heard(); times != 0 || gone != 0 {
+			t.Errorf("nothing changed, and it said so %d times, and %d times that it is gone", times, gone)
+		}
+		v.Stop()
+		time.Sleep(time.Minute)
+		if got := w.counts(); got != [4]int{} {
+			t.Errorf("nobody looks, and it asked %v", got)
+		}
+	})
+}
+
+// TestWatchSoon has somebody else save files at any moment after a folder was opened. All of them are there soon.
+func TestWatchSoon(t *testing.T) {
+	for after := range 45 {
+		synctest.Test(t, func(t *testing.T) {
+			w := newTown()
+			w.put("a/one", 1)
+			time.Sleep(time.Hour)
+			d := New(w, NewMemory(1<<20), nil, "x")
+			_, _ = d.List(t.Context(), "a")
+			var e ear
+			v := d.Watch("a", e.hear)
+			defer over(v)
+			time.Sleep(time.Duration(after)*time.Second + 300*time.Millisecond)
+			w.put("a/two", 1)
+			for began := time.Now(); !slices.Contains(shownIn(t, d, "a"), "two"); time.Sleep(100 * time.Millisecond) {
+				if time.Since(began) > 21*time.Second {
+					t.Fatalf("saved after %d seconds, and 21 seconds later it is not there", after)
+				}
+			}
+		})
+	}
+}
+
+// TestWatchCalm leaves a window open for a day.
+func TestWatchCalm(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		w.put("a/one", 1)
+		time.Sleep(time.Hour)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		var e ear
+		v := d.Watch("a", e.hear)
+		defer over(v)
+		time.Sleep(4 * time.Hour)
+		w.counts()
+		time.Sleep(20 * time.Hour)
+		if got := w.counts(); got[0] != 0 || got[1] > 20*13 {
+			t.Errorf("in the 20 hours after that it asked %v", got)
+		}
+		// Somebody comes back, and need not wait for five minutes.
+		w.put("a/new", 1)
+		v.Touch()
+		time.Sleep(3 * time.Second)
+		if got := shownIn(t, d, "a"); !slices.Equal(got, []string{"new", "one"}) {
+			t.Errorf("3 seconds after somebody came back there is %q", got)
+		}
+	})
+}
+
+// TestWatchBusy has a library in which somebody always changes something, but not in the folder.
+func TestWatchBusy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		w.put("a/one", 1)
+		time.Sleep(time.Hour)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		var e ear
+		var all []*Watched
+		for i := range 20 {
+			w.put(fmt.Sprintf("many/%02d/file", i), 1)
+			all = append(all, d.Watch(fmt.Sprintf("many/%02d", i), e.hear))
+		}
+		v := d.Watch("a", e.hear)
+		stop := make(chan struct{})
+		go func() {
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return
+				case <-time.After(3 * time.Second):
+					w.put("elsewhere/x", int64(i))
+				}
+			}
+		}()
+		time.Sleep(5 * time.Minute)
+		w.counts()
+		time.Sleep(5 * time.Minute)
+		// Each folder every 80 seconds at the most, and not more than 8 of them at a time.
+		if got := w.counts(); got[0] > 21*5 || got[2] != 0 {
+			t.Errorf("in five busy minutes it asked %v", got)
+		}
+		w.put("a/two", 1)
+		time.Sleep(130 * time.Second)
+		if got := shownIn(t, d, "a"); !slices.Equal(got, []string{"one", "two"}) {
+			t.Errorf("there is %q", got)
+		}
+		// The one in front does not wait for its turn.
+		w.put("a/three", 1)
+		v.Touch()
+		time.Sleep(20 * time.Second)
+		if got := shownIn(t, d, "a"); !slices.Equal(got, []string{"one", "three", "two"}) {
+			t.Errorf("in the folder in front there is %q", got)
+		}
+		close(stop)
+		over(append(all, v)...)
+	})
+}
+
+// TestWatchSignedOut leaves a window open while nobody is signed in, or the server is away.
+func TestWatchSignedOut(t *testing.T) {
+	for _, why := range []error{ErrSignedOut, ErrOffline} {
+		synctest.Test(t, func(t *testing.T) {
+			w := newTown()
+			w.put("a/one", 1)
+			time.Sleep(time.Hour)
+			d := New(w, NewMemory(1<<20), nil, "x")
+			var e ear
+			v := d.Watch("a", e.hear)
+			defer over(v)
+			time.Sleep(time.Minute)
+			w.counts()
+			e.heard()
+			w.broken(why)
+			w.put("a/two", 1)
+			time.Sleep(5 * time.Minute)
+			if got := w.counts(); got[0] != 0 || got[1] > 11 {
+				t.Errorf("%v: in five minutes it asked %v", why, got)
+			}
+			if times, gone := e.heard(); times != 0 || gone != 0 {
+				t.Errorf("%v: it said %d times that something is new, and %d times that it is gone", why, times, gone)
+			}
+			w.broken(nil)
+			time.Sleep(35 * time.Second)
+			if got := shownIn(t, d, "a"); !slices.Equal(got, []string{"one", "two"}) {
+				t.Errorf("%v: half a minute after it came back there is %q", why, got)
+			}
+		})
+	}
+}
+
+// TestWatchGone deletes the folder that somebody has in view.
+func TestWatchGone(t *testing.T) {
+	// A program finds the folder at any moment between two rounds.
+	for after := range 12 {
+		t.Run(fmt.Sprint(after), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { goneTwice(t, time.Duration(after)*7*time.Second) })
+		})
+	}
+}
+
+func goneTwice(t *testing.T, after time.Duration) {
+	w := newTown()
+	w.put("a/one", 1)
+	time.Sleep(time.Hour)
+	d := New(w, NewMemory(1<<20), nil, "x")
+	var e ear
+	v := d.Watch("a", e.hear)
+	defer over(v)
+	time.Sleep(time.Minute)
+	e.heard()
+	w.remove("a/one")
+	w.remove("a")
+	time.Sleep(12 * time.Second)
+	if _, gone := e.heard(); gone != 0 {
+		t.Error("it was missing once, and that can be a mistake")
+	}
+	time.Sleep(5*time.Minute + after)
+	if _, gone := e.heard(); gone != 1 {
+		t.Errorf("it said %d times that the folder is gone", gone)
+	}
+	// A program finds it again before the next round does, and a little later it is gone once more.
+	w.put("a/one", 1)
+	if all, err := d.List(t.Context(), "a"); err != nil || len(all) != 1 {
+		t.Errorf("there is %v %v again", all, err)
+	}
+	w.remove("a/one")
+	w.remove("a")
+	time.Sleep(5 * time.Minute)
+	if _, gone := e.heard(); gone != 1 {
+		t.Errorf("the second time it said %d times that the folder is gone", gone)
+	}
+}
+
+// TestWatchOld opens a folder that was listed some minutes ago. The old listing comes at once, and the news of the new one after it,
+// with no question more than without anybody who looks.
+func TestWatchOld(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		w.put("a/one", 1)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		_, _ = d.List(t.Context(), "a")
+		time.Sleep(5 * time.Minute)
+		w.put("a/two", 1)
+		var e ear
+		v := d.Watch("a", e.hear)
+		defer over(v)
+		w.counts()
+		if all, err := d.List(t.Context(), "a"); err != nil || len(all) != 1 {
+			t.Errorf("at once there is %v %v", all, err)
+		}
+		time.Sleep(2 * time.Second)
+		if got := shownIn(t, d, "a"); !slices.Equal(got, []string{"one", "two"}) {
+			t.Errorf("2 seconds later there is %q", got)
+		}
+		if times, _ := e.heard(); times != 1 {
+			t.Errorf("it was told %d times", times)
+		}
+		if got := w.counts(); got != [4]int{1, 0, 0, 0} {
+			t.Errorf("it asked %v", got)
+		}
+	})
+}
+
+// TestUnattended is what tells the server's side that nobody waits.
+func TestUnattended(t *testing.T) {
+	if IsUnattended(t.Context()) || !IsUnattended(Unattended(context.Background())) {
+		t.Error("it is not told apart")
+	}
+}
+
+// TestDifference compares two listings as a person does.
+func TestDifference(t *testing.T) {
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	was := []Entry{{Name: "stays", Size: 1, Modified: at, ETag: "1"}, {Name: "goes"}, {Name: "grows", Size: 1, Modified: at}, {Name: "turns"}, {Name: "sub", Folder: true, Modified: at}, {Name: "case.txt"}}
+	now := []Entry{{Name: "stays", Size: 1, Modified: at.In(time.FixedZone("", 3600)), ETag: "2"}, {Name: "grows", Size: 2, Modified: at}, {Name: "turns", Folder: true}, {Name: "sub", Folder: true}, {Name: "Case.txt"}, {Name: "new"}}
+	gone, came, changed := Difference(was, now)
+	names := func(all []Entry) (n []string) {
+		for _, e := range all {
+			n = append(n, e.Name)
+		}
+		slices.Sort(n)
+		return n
+	}
+	if got := names(gone); !slices.Equal(got, []string{"case.txt", "goes", "turns"}) {
+		t.Errorf("gone: %q", got)
+	}
+	if got := names(came); !slices.Equal(got, []string{"Case.txt", "new", "turns"}) {
+		t.Errorf("came: %q", got)
+	}
+	if got := names(changed); !slices.Equal(got, []string{"grows"}) {
+		t.Errorf("changed: %q", got)
+	}
+	if a, b, c := Difference(now, now); a != nil || b != nil || c != nil {
+		t.Errorf("the same twice: %v %v %v", a, b, c)
+	}
+}
+
+// TestWatchFails looks at a folder that the server does not show any more.
+func TestWatchFails(t *testing.T) {
+	for _, why := range []error{ErrDenied, ErrNotFound, errors.New("the server answered HTTP 500")} {
+		t.Run(why.Error(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := &closedTown{town: newTown()}
+				w.put("a/one", 1)
+				time.Sleep(time.Hour)
+				d := New(w, NewMemory(1<<20), nil, "x")
+				_, _ = d.List(t.Context(), "a")
+				v := d.Watch("a", func(bool) {})
+				time.Sleep(time.Minute)
+				w.why.Store(&why)
+				w.put("elsewhere/x", 1)
+				time.Sleep(8 * time.Minute)
+				if n := w.refused.Load(); n < 2 || n > 10 {
+					t.Errorf("in 8 minutes it asked %d times", n)
+				}
+				over(v)
+			})
+		})
+	}
+}
+
+// closedTown refuses all listings once why is set.
+type closedTown struct {
+	*town
+	why     atomic.Pointer[error]
+	refused atomic.Int32
+}
+
+func (w *closedTown) List(ctx context.Context, p string) ([]Entry, error) {
+	if why := w.why.Load(); why != nil {
+		w.refused.Add(1)
+		return nil, *why
+	}
+	return w.town.List(ctx, p)
+}
+
+// TestWatchClosed turns a library off while its folders are being listed. Nothing of it stays here.
+func TestWatchClosed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		var all []*Watched
+		for i := range 6 {
+			w.put(fmt.Sprintf("many/%02d/file", i), 1)
+		}
+		time.Sleep(time.Hour)
+		copies, err := OpenCopies(t.TempDir(), 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := New(w, NewMemory(1<<20), copies, "x")
+		for i := range 6 {
+			all = append(all, d.Watch(fmt.Sprintf("many/%02d", i), func(bool) {}))
+		}
+		// In the middle of the first round.
+		time.Sleep(often + 1500*time.Millisecond)
+		d.Close()
+		copies.Clear()
+		w.counts()
+		time.Sleep(20 * time.Second)
+		// One was on its way.
+		if got := w.counts(); got[0] > 1 {
+			t.Errorf("it asked for %d listings after that", got[0])
+		}
+		for i := range 6 {
+			if p := fmt.Sprintf("many/%02d", i); copies.Has(d.listing(p)) || d.known(p) != nil {
+				t.Errorf("%s is still here", p)
+			}
+		}
+		over(all...)
+	})
+}
+
+// TestWatchJoined has a program want the listing that was asked for only because of a window. The sign-in has ended.
+func TestWatchJoined(t *testing.T) {
+	for _, after := range []time.Duration{100 * time.Millisecond, 590 * time.Millisecond, 690 * time.Millisecond, time.Second} {
+		t.Run(after.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := &signedOutTown{town: newTown()}
+				w.put("a/one", 1)
+				time.Sleep(time.Hour)
+				d := New(w, NewMemory(1<<20), nil, "x")
+				w.out.Store(true)
+				v := d.Watch("a", func(bool) {})
+				// The first question takes 0.2 seconds, and the listing 0.5 after that.
+				time.Sleep(often + 200*time.Millisecond + after)
+				if all, err := d.List(t.Context(), "a"); err != nil || len(all) != 1 {
+					t.Errorf("a program that waits gets %v %v", all, err)
+				}
+				over(v)
+			})
+		})
+	}
+}
+
+// signedOutTown has a sign-in that has ended, and gets a new one when somebody waits.
+type signedOutTown struct {
+	*town
+	out atomic.Bool
+}
+
+func (w *signedOutTown) List(ctx context.Context, p string) ([]Entry, error) {
+	time.Sleep(500 * time.Millisecond)
+	if w.out.Load() {
+		if IsUnattended(ctx) {
+			// It is over, and the answer is still on its way.
+			time.Sleep(200 * time.Millisecond)
+			return nil, ErrSignedOut
+		}
+		w.out.Store(false)
+	}
+	return w.town.List(ctx, p)
+}
+
+// TestWatchIsNoAttempt has a question that went out because of a window end without an answer, as the sign-in is over. A program that
+// comes a moment later is asked for a new one all the same.
+func TestWatchIsNoAttempt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := &signedOutTown{town: newTown()}
+		w.put("a/one", 1)
+		time.Sleep(time.Hour)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		_, _ = d.List(t.Context(), "a")
+		time.Sleep(recent + time.Minute)
+		w.out.Store(true)
+		v := d.Watch("a", func(bool) {})
+		time.Sleep(often + 2*time.Second)
+		if !w.out.Load() {
+			t.Error("somebody was asked to sign in because of a window")
+		}
+		if _, err := d.List(t.Context(), "a"); err != nil || w.out.Load() {
+			t.Errorf("the program gets %v, and the sign-in is over: %v", err, w.out.Load())
+		}
+		over(v)
+	})
+}
+
+// TestNewsInTheMiddleOfAMove saves as an editor does, and looks at the folder at each piece of news. The clock is the real one, since
+// what counts here is what happens at the same time.
+func TestNewsInTheMiddleOfAMove(t *testing.T) {
+	const p, old = "open/Plan.txt", "open/Plan.old"
+	for n := range 150 {
+		c := newCabinet()
+		copies, err := OpenCopies(t.TempDir(), 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := New(c, NewMemory(1<<20), copies, "x")
+		if err := d.Allow([]string{"open"}, t.TempDir(), func(string, ...any) {}); err != nil {
+			t.Fatal(err)
+		}
+		d.AllowDeleting([]string{"open"})
+		_, _ = d.List(t.Context(), "open")
+		w := d.Watch("open", func(bool) { go d.Shown("open") })
+		if err := d.Rename(By(t.Context(), another), p, old, true); err != nil {
+			t.Fatal(err)
+		}
+		// The next listing, as it comes for a window.
+		d.mu.Lock()
+		next := d.start("open")
+		d.mu.Unlock()
+		<-next.done
+		f, err := d.Create(By(t.Context(), saver), "open/~WRD0000.tmp", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		put(t, f, "edited")
+		shut(t, f)
+		err = d.Rename(By(t.Context(), saver), old, "open/~WRL0001.tmp", true)
+		w.Stop()
+		_ = d.Allow(nil, "", t.Logf)
+		if err != nil {
+			t.Fatalf("round %d: the backup cannot be put away: %v", n, err)
+		}
+	}
+}

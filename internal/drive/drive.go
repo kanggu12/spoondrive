@@ -84,7 +84,7 @@ type Drive struct {
 	Others    func() []*Drive
 	Elsewhere func(p string) string
 
-	// mu guards folders and coming.
+	// mu guards what is known of the folders.
 	mu      sync.Mutex
 	folders map[string]*folder
 	// coming are the requests for listings that are under way.
@@ -100,6 +100,8 @@ type Drive struct {
 	// trail are the moves that were made from here, and kept the numbers of files that were open then.
 	trail trail
 	kept  sync.Map
+	// lookout asks the server about the folders that somebody has in view.
+	lookout lookout
 }
 
 // folder is one listing, or the request for it that is under way.
@@ -114,6 +116,9 @@ type folder struct {
 	asked time.Time
 	// began is when the request went out.
 	began time.Time
+	// direct is whether the server itself has to say what is in the folder, because the index is behind. It is asked for because of a
+	// window, and so nobody is asked for a new sign-in.
+	direct bool
 	// kept is how old the listing on the disk is that says the same, or zero.
 	kept time.Time
 	// missed is when a newer listing was wanted last and the server did not give one, and why it did not.
@@ -306,6 +311,10 @@ func (d *Drive) folder(ctx context.Context, p string, shown time.Duration) (*fol
 	}
 	select {
 	case <-next.done:
+		if next.direct && errors.Is(next.err, ErrSignedOut) {
+			// Nobody was asked for a new sign-in when it went out. Now somebody waits.
+			return d.folder(ctx, p, shown)
+		}
 		// Signed out or offline: what was there is still there. Any other failure is about the
 		// folder itself and has to be told.
 		if have != nil && (errors.Is(next.err, ErrSignedOut) || errors.Is(next.err, ErrOffline)) {
@@ -352,12 +361,21 @@ func (d *Drive) expect(p string) *folder {
 // fetch fills a listing. It does not end with the caller that started it, because others may
 // have joined.
 func (d *Drive) fetch(p string, f *folder) {
-	entries, at, indexed := d.index.listing(p)
+	ctx := context.Background()
+	var entries []Entry
+	var at time.Time
+	indexed := false
+	if f.direct {
+		// The library has just changed, and the index does not know that yet.
+		ctx = Unattended(ctx)
+	} else {
+		entries, at, indexed = d.index.listing(p)
+	}
 	asked := at
 	var err error
 	if !indexed {
 		asked = time.Now()
-		entries, err = d.remote.List(context.Background(), p)
+		entries, err = d.remote.List(ctx, p)
 		at = time.Now().Round(0)
 	}
 	// What was there when the server was asked last is there still, as far as anybody knows.
@@ -397,7 +415,7 @@ func (d *Drive) fetch(p string, f *folder) {
 	gone := false
 	switch {
 	case errors.Is(err, ErrSignedOut) || errors.Is(err, ErrOffline):
-		if have := d.folders[p]; have != nil {
+		if have := d.folders[p]; have != nil && !(f.direct && errors.Is(err, ErrSignedOut)) {
 			have.missed, have.why = time.Now(), err
 		}
 	case err == nil:
@@ -432,6 +450,10 @@ func (d *Drive) fetch(p string, f *folder) {
 		d.blocks.copies.Drop(d.listing(p))
 	} else if err == nil && f.kept.IsZero() {
 		d.copy(p, f)
+	}
+	if err == nil {
+		// Somebody may have the one before on the screen.
+		d.tell(p, false)
 	}
 }
 
@@ -581,6 +603,7 @@ func (d *Drive) patch(p string, e Entry, ours bool) {
 	d.mu.Unlock()
 	// The one on the disk has the version before, and would show that after a restart.
 	d.blocks.copies.Drop(d.listing(above))
+	d.tell(above, false)
 }
 
 // compare notes what is new in a listing after the one before.
@@ -642,6 +665,7 @@ func (d *Drive) unlist(p string, isFolder bool) {
 		}
 	}
 	d.mu.Unlock()
+	d.tell(above, false)
 	d.blocks.copies.Drop(d.listing(above))
 	if isFolder {
 		d.index.doubtBelow(p)
