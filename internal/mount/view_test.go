@@ -407,7 +407,7 @@ func TestTheHeraldChangesNothing(t *testing.T) {
 func TestAHeraldOfAnotherDrive(t *testing.T) {
 	at, _, fake, _, _ := deletable(t)
 	major, minor, _ := number(filepath.Dir(filepath.Dir(filepath.Dir(at))))
-	c := heraldIs()
+	c := itself()
 	in, _ := c.StdinPipe()
 	out, _ := c.StdoutPipe()
 	if err := c.Start(); err != nil {
@@ -457,9 +457,7 @@ func TestAHeraldOfAnotherDrive(t *testing.T) {
 func TestAHeraldThatHangs(t *testing.T) {
 	at, m, fake, _, in := deletable(t)
 	h := &m.tree.herald
-	was := quick
-	quick = 500 * time.Millisecond
-	t.Cleanup(func() { quick = was })
+	h.another(500*time.Millisecond, nil)
 	if err := h.tell(errand{order{Deed: came, In: at, Name: "Not there.txt"}, in, drive.Entry{}}); !isNumber(err) {
 		t.Fatal(err)
 	}

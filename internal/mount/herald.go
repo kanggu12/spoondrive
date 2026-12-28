@@ -3,6 +3,7 @@
 package mount
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -151,13 +152,13 @@ func either(is bool, one, other int) int {
 }
 
 // quick is how long the herald may take for one thing. It answers in much less, and waits only where a program holds the folder.
-var quick = 10 * time.Second
+const quick = 10 * time.Second
 
 // idle is after how long without news it ends.
 const idle = time.Minute
 
-// heraldIs starts the process. It is this program, also after another version of it was installed.
-var heraldIs = func() *exec.Cmd { return exec.Command("/proc/self/exe", "herald") }
+// itself is the process: this program, also after another version of it was installed.
+func itself() *exec.Cmd { return exec.Command("/proc/self/exe", "herald") }
 
 // herald is what the drive has of it.
 type herald struct {
@@ -178,6 +179,9 @@ type herald struct {
 	minor uint32
 	// never is set when it is of no use here.
 	never bool
+	// waits and is are something else than quick and itself only in tests.
+	waits time.Duration
+	is    func() *exec.Cmd
 	// ended is whether the drive goes. It has no lock.
 	ended atomic.Bool
 }
@@ -228,7 +232,7 @@ func (h *herald) order(e errand) error {
 		h.stop()
 		return err
 	}
-	late := time.NewTimer(quick)
+	late := time.NewTimer(cmp.Or(h.waits, quick))
 	defer late.Stop()
 	select {
 	case got, is := <-r.replies:
@@ -263,7 +267,10 @@ func (h *herald) start() error {
 	if h.major, h.minor, is = number(h.folder); !is {
 		return os.ErrNotExist
 	}
-	c := heraldIs()
+	c := itself()
+	if h.is != nil {
+		c = h.is()
+	}
 	// Of the drive it needs only the way to its folder. Ctrl-C is not for it.
 	c.Dir, c.SysProcAttr = "/", &syscall.SysProcAttr{Setpgid: true}
 	orders, err := c.StdinPipe()
@@ -302,7 +309,7 @@ func (h *herald) start() error {
 		}
 	}()
 	h.runs = r
-	late := time.NewTimer(quick)
+	late := time.NewTimer(cmp.Or(h.waits, quick))
 	defer late.Stop()
 	select {
 	case hello, is := <-r.replies:

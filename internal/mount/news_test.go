@@ -33,15 +33,20 @@ func (w *window) hears(t *testing.T, most time.Duration, want ...string) {
 	}
 }
 
+// another has the drive start something else as its herald, or wait for it another time.
+func (h *herald) another(waits time.Duration, is func() *exec.Cmd) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.waits, h.is = waits, is
+}
+
 // TestNewsThatNobodyHears has somebody else save a file while the window of a person hears nothing. A program may not delete that version then.
 func TestNewsThatNobodyHears(t *testing.T) {
 	for _, why := range []string{"it is heard", "there is no herald", "the window is closed"} {
 		t.Run(why, func(t *testing.T) {
 			at, m, fake, lib, _ := deletable(t)
 			if why == "there is no herald" {
-				was := heraldIs
-				t.Cleanup(func() { heraldIs = was })
-				heraldIs = func() *exec.Cmd { return exec.Command("/nonexistent/spoondrive", "herald") }
+				m.tree.herald.another(0, func() *exec.Cmd { return exec.Command("/nonexistent/spoondrive", "herald") })
 			}
 			w := windowOn(t, at, "nautilus")
 			listensNow(t, m, "Quarter 3", true)
@@ -102,17 +107,14 @@ func TestSizeOfAFileThatIsBack(t *testing.T) {
 // TestAHeraldThatIsLate has one end only after the next one has begun. The drive still knows that one.
 func TestAHeraldThatIsLate(t *testing.T) {
 	_, m, _, _, _ := deletable(t)
-	was, most := heraldIs, quick
-	t.Cleanup(func() { heraldIs, quick = was, most })
-	quick = time.Second
-	// What it has started holds its output for 3 seconds.
-	heraldIs = func() *exec.Cmd { return exec.Command("sh", "-c", "sleep 3 & wait") }
 	h := &m.tree.herald
+	// What it has started holds its output for 3 seconds.
+	h.another(time.Second, func() *exec.Cmd { return exec.Command("sh", "-c", "sleep 3 & wait") })
 	meet := errand{order: order{Deed: meets, In: h.folder}}
 	if err := h.tell(meet); err == nil {
 		t.Fatal("it said its number")
 	}
-	heraldIs = was
+	h.another(time.Second, nil)
 	if err := h.tell(meet); err != nil {
 		t.Fatal(err)
 	}
@@ -126,9 +128,7 @@ func TestAHeraldThatIsLate(t *testing.T) {
 // TestNewsWait has a program hold a folder for longer than the herald waits, while there are news in it.
 func TestNewsWait(t *testing.T) {
 	at, m, fake, lib, _ := deletable(t)
-	most := quick
-	t.Cleanup(func() { quick = most })
-	quick = time.Second
+	m.tree.herald.another(time.Second, nil)
 	w := windowOn(t, at, "nautilus")
 	listensNow(t, m, "Quarter 3", true)
 	fake.Break(fakepoint.Faults{Slow: 6 * time.Second})
