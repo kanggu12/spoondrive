@@ -352,6 +352,94 @@ func TestDifference(t *testing.T) {
 	}
 }
 
+// TestLook lists a folder that was listed some minutes ago, for a program that hears no news.
+func TestLook(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		w.put("a/one", 1)
+		for i := range 20 {
+			w.put(fmt.Sprintf("many/%02d/file", i), 1)
+		}
+		d := New(w, NewMemory(1<<20), nil, "x")
+		all := func(d *Drive) {
+			_, _ = d.Look(t.Context(), "a")
+			for i := range 20 {
+				_, _ = d.Look(t.Context(), fmt.Sprintf("many/%02d", i))
+			}
+		}
+		all(d)
+		time.Sleep(5 * time.Minute)
+		w.put("a/two", 1)
+		began := time.Now()
+		if got, err := d.Look(t.Context(), "a"); err != nil || len(got) != 2 {
+			t.Errorf("there is %v %v", got, err)
+		}
+		if took := time.Since(began); took > time.Second {
+			t.Errorf("it took %s", took)
+		}
+		time.Sleep(3 * time.Minute)
+		// Whoever goes through all of them waits once.
+		began = time.Now()
+		all(d)
+		if took := time.Since(began); took > time.Second {
+			t.Errorf("21 folders took %s", took)
+		}
+		time.Sleep(time.Minute)
+		// Without a server the old one does, and nobody waits for long.
+		w.broken(ErrOffline)
+		began = time.Now()
+		if got, err := d.Look(t.Context(), "a"); err != nil || len(got) != 2 {
+			t.Errorf("with the server away there is %v %v", got, err)
+		}
+		if took := time.Since(began); took > enough {
+			t.Errorf("with the server away it took %s", took)
+		}
+		time.Sleep(10 * time.Second)
+	})
+}
+
+// TestLookIsSlow goes through many folders on a server that takes its time.
+func TestLookIsSlow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := &slowTown{town: newTown()}
+		for i := range 60 {
+			w.put(fmt.Sprintf("many/%02d/file", i), 1)
+		}
+		d := New(w, NewMemory(1<<20), nil, "x")
+		const work = lone + 100*time.Millisecond
+		all := func() time.Duration {
+			began := time.Now()
+			for i := range 60 {
+				if _, err := d.Look(t.Context(), fmt.Sprintf("many/%02d", i)); err != nil {
+					t.Error(err)
+				}
+				// The program does something with what is in there.
+				time.Sleep(work)
+			}
+			return time.Since(began) - 60*work
+		}
+		all()
+		time.Sleep(3 * time.Minute)
+		w.takes = time.Minute
+		// It tries again now and then on this way of more than a minute.
+		if took := all(); took > 4*enough {
+			t.Errorf("60 folders took %s", took)
+		}
+		time.Sleep(5 * time.Minute)
+	})
+}
+
+// slowTown answers a listing after a while.
+type slowTown struct {
+	*town
+	takes time.Duration
+}
+
+func (w *slowTown) List(ctx context.Context, p string) ([]Entry, error) {
+	time.Sleep(w.takes)
+	return w.town.List(ctx, p)
+}
+
 // TestWatchFails looks at a folder that the server does not show any more.
 func TestWatchFails(t *testing.T) {
 	for _, why := range []error{ErrDenied, ErrNotFound, errors.New("the server answered HTTP 500")} {

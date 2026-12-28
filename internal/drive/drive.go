@@ -62,6 +62,11 @@ const (
 	// enough is how long all looks at an older listing together wait for the new one. After that the
 	// old one has to do, so that a folder that was seen before opens also without a network.
 	enough = 2 * time.Second
+	// lone is how long after another folder a program lists one for its own sake, and not on its way through many.
+	lone = time.Second
+	// mostWait is how many programs can wait for the newest listing within the time of waits. More are a script that starts one after
+	// the other.
+	mostWait, waits = 4, 10 * time.Second
 	// again is how long nothing newer is asked for after the server gave no answer.
 	again = 15 * time.Second
 	// manyFolders is how many listings are kept before the old ones are thrown out, and manyEntries how
@@ -87,6 +92,11 @@ type Drive struct {
 	// mu guards what is known of the folders.
 	mu      sync.Mutex
 	folders map[string]*folder
+	// rushes says until when a program that lists a folder gets an old listing at once, because it is probably on its way through many.
+	// slow is until when all of them do, and waited is when some did not.
+	rushes map[int]time.Time
+	slow   time.Time
+	waited []time.Time
 	// coming are the requests for listings that are under way.
 	coming map[string]*folder
 	// forgotten are listings that count no more. The next one is held against them, to find what is new in it.
@@ -188,9 +198,37 @@ func (d *Drive) Close() {
 // it that lead here, so it has to be the same one.
 func (d *Drive) Reopen() { d.blocks.closed.Store(false) }
 
-// List returns what is in a folder.
-func (d *Drive) List(ctx context.Context, p string) ([]Entry, error) {
-	all, _, err := d.shown(ctx, p, recent)
+// List returns what is in a folder. A listing that is some minutes old comes at once, and Watch tells of the news in the one after it.
+func (d *Drive) List(ctx context.Context, p string) ([]Entry, error) { return d.list(ctx, p, recent) }
+
+// Look is List for a program that hears no news later. It waits a moment for the server when nothing newer is known, as the old
+// listing would be all that a person gets to see. A program that goes through many folders waits like that only for the first one.
+func (d *Drive) Look(ctx context.Context, p string) ([]Entry, error) {
+	old, began, who := recent, time.Now(), asks(ctx)
+	d.mu.Lock()
+	maps.DeleteFunc(d.rushes, func(_ int, until time.Time) bool { return began.After(until) })
+	// A script that runs ls for one folder after the other is another program each time.
+	d.waited = slices.DeleteFunc(d.waited, func(at time.Time) bool { return began.Sub(at) > waits })
+	if _, rushes := d.rushes[who]; !rushes && len(d.waited) < mostWait && began.After(d.slow) {
+		old, d.waited = fresh, append(d.waited, began)
+	}
+	d.mu.Unlock()
+	all, err := d.list(ctx, p, old)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.rushes == nil {
+		d.rushes = map[int]time.Time{}
+	}
+	d.rushes[who] = time.Now().Add(lone)
+	if time.Since(began) >= enough {
+		// The server takes its time, and nobody should wait like that for one folder after the other.
+		d.slow = time.Now().Add(fresh)
+	}
+	return all, err
+}
+
+func (d *Drive) list(ctx context.Context, p string, old time.Duration) ([]Entry, error) {
+	all, _, err := d.shown(ctx, p, old)
 	if err == nil {
 		d.step(p, true)
 	}

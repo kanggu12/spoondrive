@@ -202,7 +202,8 @@ func (n *node) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 	ctx, stop := n.tree.patient(ctx)
 	defer stop()
 	p := n.where("")
-	entries, err := n.library.Drive.List(ctx, p)
+	// Linux has no way to tell a program of what changes on the server, and so it gets the newest there is.
+	entries, err := n.library.Drive.Look(drive.By(ctx, processOf(ctx)), p)
 	if err != nil {
 		return nil, n.failed(ctx, p, err)
 	}

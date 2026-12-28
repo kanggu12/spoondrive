@@ -133,6 +133,36 @@ func (w *hastyTown) List(_ context.Context, p string) ([]Entry, error) {
 	return all, err
 }
 
+// TestAListingFromBefore has a listing on its way that was made before a change and takes its time. The round that finds the change
+// must not take that one for the new one.
+func TestAListingFromBefore(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := &busyTown{town: newTown()}
+		w.put("a/one", 1)
+		time.Sleep(time.Hour)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		_, _ = d.List(t.Context(), "a")
+		v := d.Watch("a", func(bool) {})
+		time.Sleep(time.Minute)
+		var once atomic.Bool
+		w.listed(func(context.Context, string) {
+			if once.CompareAndSwap(false, true) {
+				w.put("a/two", 1)
+				time.Sleep(often + 5*time.Second)
+			}
+		})
+		// A program wants the newest one, and does not wait for it that long.
+		if _, err := d.Look(t.Context(), "a"); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(3 * often)
+		if got := shownIn(t, d, "a"); !slices.Equal(got, []string{"one", "two"}) {
+			t.Errorf("there is %q", got)
+		}
+		over(v)
+	})
+}
+
 // TestManyWindows has more folders in view than one round lists again. The one that somebody has just touched comes first, and all have
 // their turn.
 func TestManyWindows(t *testing.T) {
@@ -294,5 +324,43 @@ func TestAFolderThatWaitsInView(t *testing.T) {
 		}
 		over(v)
 		finish(t, d)
+	})
+}
+
+// TestLookBesideAnotherProgram has a person list a folder while another program goes through many others.
+func TestLookBesideAnotherProgram(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const walker, person = 1, 2
+		w := newTown()
+		w.put("a/one", 1)
+		name := func(i int) string { return fmt.Sprintf("many/%02d", i) }
+		for i := range 60 {
+			w.put(name(i)+"/file", 1)
+		}
+		d := New(w, NewMemory(1<<20), nil, "x")
+		all := func(who func(i int) int) time.Duration {
+			began := time.Now()
+			for i := range 60 {
+				if _, err := d.Look(By(t.Context(), who(i)), name(i)); err != nil {
+					t.Error(err)
+				}
+			}
+			return time.Since(began)
+		}
+		_, _ = d.Look(t.Context(), "a")
+		all(func(int) int { return walker })
+		time.Sleep(5 * time.Minute)
+		w.put("a/two", 1)
+		time.Sleep(time.Second)
+		all(func(int) int { return walker })
+		if got, err := d.Look(By(t.Context(), person), "a"); err != nil || len(got) != 2 {
+			t.Errorf("there is %v %v", got, err)
+		}
+		time.Sleep(5 * time.Minute)
+		// A script that starts another program for each folder does not wait 60 times.
+		if took := all(func(i int) int { return 100 + i }); took > mostWait*time.Second {
+			t.Errorf("60 programs took %s", took)
+		}
+		time.Sleep(time.Minute)
 	})
 }
