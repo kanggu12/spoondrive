@@ -85,6 +85,9 @@ func Busy(err error) bool {
 	return errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 }
 
+// Stood says for how long the clock that programs measure time with has stood still. The one of Windows goes on while the computer sleeps.
+func Stood() time.Duration { return 0 }
+
 // Apart keeps the Ctrl-C of a terminal from a program that is about to start, and gives it no window of a terminal.
 func Apart(c *exec.Cmd) {
 	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW}

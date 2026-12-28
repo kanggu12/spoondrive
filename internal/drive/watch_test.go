@@ -794,3 +794,36 @@ func TestNewsInTheMiddleOfAMove(t *testing.T) {
 		}
 	}
 }
+
+// TestAwake has a window stand open overnight while the computer sleeps. The next question would come after minutes.
+func TestAwake(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		w.put("a/one", 1)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		if _, err := d.List(t.Context(), "a"); err != nil {
+			t.Fatal(err)
+		}
+		var e ear
+		v := d.Watch("a", e.hear)
+		// Nobody touches it, and the server is asked every 5 minutes by then. In the end it is away.
+		time.Sleep(4*time.Hour + time.Minute)
+		w.broken(ErrOffline)
+		time.Sleep(6 * time.Minute)
+		w.broken(nil)
+		w.put("a/two", 2)
+		d.Awake()
+		time.Sleep(3 * time.Second)
+		if got := shownIn(t, d, "a"); !slices.Equal(got, []string{"one", "two"}) {
+			t.Errorf("3 seconds after it woke there is %q", got)
+		}
+		over(v)
+		// With nobody looking there is nothing to do.
+		w.counts()
+		d.Awake()
+		time.Sleep(time.Minute)
+		if got := w.counts(); got != [4]int{} {
+			t.Errorf("nobody looks, and it asked %v", got)
+		}
+	})
+}

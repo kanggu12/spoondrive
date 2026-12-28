@@ -52,6 +52,15 @@ func Settle(path string) error {
 	return nil
 }
 
+// Stood says for how long the clock that programs measure time with has stood still since the computer started, because it slept.
+func Stood() time.Duration {
+	var all, awake unix.Timespec
+	if unix.ClockGettime(unix.CLOCK_BOOTTIME, &all) != nil || unix.ClockGettime(unix.CLOCK_MONOTONIC, &awake) != nil {
+		return 0
+	}
+	return time.Duration(all.Nano() - awake.Nano())
+}
+
 // Apart keeps the Ctrl-C of a terminal from a program that is about to start.
 func Apart(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
 

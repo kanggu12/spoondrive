@@ -89,6 +89,8 @@ type service struct {
 	states map[string]string
 	// probed is when a server that was away was asked last.
 	probed map[string]time.Time
+	// waking counts those who ask a server since the computer woke up.
+	waking map[string]int
 	// agains are the new sign-ins, by server.
 	agains map[string]*again
 	// troubles are for a notification, or nil where nobody would see one.
@@ -274,6 +276,7 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 	s.watch(ctx)
 	watch := time.NewTicker(2 * time.Second)
 	defer watch.Stop()
+	looked, still := time.Now(), system.Stood()
 	for {
 		select {
 		case <-ctx.Done():
@@ -303,6 +306,11 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 			log.Say("Down: the folder was taken off the system")
 			return nil
 		case <-watch.C:
+			at, stood := time.Now(), system.Stood()
+			if gap := slept(looked, at); gap > 0 {
+				s.woke(ctx, gap, stood-still)
+			}
+			looked, still = at, stood
 			s.watch(ctx)
 			// systemd starts the service anew when it hears nothing for a minute. This is said here,
 			// after the locks were taken, because a service that hangs hangs there.
@@ -513,11 +521,11 @@ func (s *service) open(l config.Library, d *drive.Drive, folders, deletes []stri
 	}
 }
 
-// retry sends what waits for a server at once, now that it is there again. mu is held.
+// retry has all drives of a server go on at once, now that it is there again. mu is held.
 func (s *service) retry(host string) {
 	for _, l := range s.config.On {
 		if d := s.drives[l.ID()]; d != nil && l.Host == host {
-			d.Retry()
+			d.Awake()
 		}
 	}
 }
@@ -590,6 +598,61 @@ func (s *service) server(host string) *sharepoint.Server {
 	return s.servers[host]
 }
 
+// nap is what counts as sleep between two looks at the clock that are 2 seconds apart.
+const nap = 30 * time.Second
+
+// slept says for how long the computer slept between two looks at the clock on the wall. A virtual machine that was stopped has no other
+// one that shows it. That somebody has set the clock ahead looks the same, and to ask the servers once more does no harm.
+func slept(before, now time.Time) time.Duration {
+	if gap := now.Round(0).Sub(before.Round(0)); gap >= nap {
+		return gap
+	}
+	return 0
+}
+
+// waits are the pauses between the tries to reach a server after the computer slept. A wireless network takes some seconds to come back.
+// After the last one the usual pace is good enough.
+var waits = []time.Duration{0, time.Second, 2 * time.Second, 3 * time.Second, 4 * time.Second, 5 * time.Second, 5 * time.Second, 10 * time.Second}
+
+// woke goes on after the computer slept. It does not wait for a server. stood is for how long the clock of this program stood still, which
+// is less than gap when somebody has set the other one.
+func (s *service) woke(ctx context.Context, gap, stood time.Duration) {
+	s.log.Say("Awake again after %s", gap.Round(time.Second))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for host, c := range s.servers {
+		c.Awake(stood)
+		// This does the asking for now, and until it has an answer nobody says that the server is back.
+		if s.waking == nil {
+			s.waking = map[string]int{}
+		}
+		s.waking[host]++
+		go func() {
+			back := s.reach(ctx, c)
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.waking[host]--
+			s.probed[host] = time.Now()
+			if back {
+				s.retry(host)
+			}
+		}()
+	}
+}
+
+// reach asks a server until it answers, or until the usual pace is good enough, and says whether it did.
+func (s *service) reach(ctx context.Context, c *sharepoint.Server) bool {
+	for _, wait := range waits {
+		if !linger(ctx, wait) {
+			return false
+		}
+		if _, _ = c.Me(ctx, ""); !c.Offline() {
+			return true
+		}
+	}
+	return false
+}
+
 // state says how it stands with a server. mu is held.
 func (s *service) state(host string) (string, time.Duration) {
 	switch c := s.server(host); {
@@ -615,6 +678,9 @@ func (s *service) watch(ctx context.Context) {
 	s.memory.Rest()
 	s.note(false)
 	for host, c := range s.servers {
+		if s.waking[host] > 0 {
+			continue
+		}
 		state, wait := s.state(host)
 		// Nobody may be reading, and then nothing else would find out that it is back, or that a sign-in
 		// was refused for a moment only.

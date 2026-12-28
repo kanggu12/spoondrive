@@ -166,6 +166,21 @@ func (c *Server) SignedOut() bool {
 	return err != nil || c.refused == cookie
 }
 
+// Awake is told that the computer has slept. The network can be another one by now, and nothing that was noted of the one before counts any
+// more. stood is for how long the clock of this program stood still meanwhile.
+func (c *Server) Awake(stood time.Duration) {
+	c.mu.Lock()
+	c.silent, c.away, c.failed = false, time.Time{}, time.Time{}
+	if !c.quietUntil.IsZero() {
+		// The server counted that time too.
+		c.quietUntil = c.quietUntil.Add(-stood)
+	}
+	c.last = time.Now()
+	c.mu.Unlock()
+	// All of them are dead, and to find that out on each takes a while.
+	c.http.CloseIdleConnections()
+}
+
 // SignedIn is told when somebody signed in. The server may have given out the same cookie again,
 // and what was noted about it no longer counts.
 func (c *Server) SignedIn() {

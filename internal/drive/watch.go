@@ -117,6 +117,28 @@ func (w *Watched) Stop() {
 	}
 }
 
+// Awake is told that the server can be reached again, after the computer slept or the network was away. Whoever has a folder in view sees
+// what is new in it at once, and what waits to be sent goes out.
+func (d *Drive) Awake() {
+	d.mu.Lock()
+	d.slow = time.Time{}
+	for _, f := range d.folders {
+		f.missed = time.Time{}
+	}
+	d.mu.Unlock()
+	l := &d.lookout
+	l.mu.Lock()
+	l.asked, l.failed = time.Time{}, false
+	if l.asks {
+		select {
+		case l.wake <- struct{}{}:
+		default:
+		}
+	}
+	l.mu.Unlock()
+	d.Retry()
+}
+
 // Shown returns what is in a folder as far as that is known here, without a question to the server.
 func (d *Drive) Shown(p string) ([]Entry, bool) {
 	o := d.out.Load()
