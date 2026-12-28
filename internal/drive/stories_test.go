@@ -662,14 +662,14 @@ func (s *story) again() {
 	for _, at := range left(s.T, s.dir) {
 		was[at], _ = os.ReadFile(at)
 	}
-	finish(s.T, s.d)
+	stops(s.T, s.d)
 	o := s.d.out.Load()
 	for {
 		o.mu.Lock()
 		busy, moved := o.busy > 0, o.moved
 		for _, a := range o.aways {
-			// What a program has deleted may be on its way too, and goes no further than that.
-			busy = busy || a.verdict != nil
+			// What a program has deleted, or has given the name of a backup, may be on its way too, and goes no further than that.
+			busy = busy || a.verdict != nil || a.backup
 		}
 		o.mu.Unlock()
 		if !busy {

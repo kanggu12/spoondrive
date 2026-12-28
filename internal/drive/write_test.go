@@ -353,14 +353,41 @@ func desk(t *testing.T, c *cabinet, dir string) *Drive {
 	return d
 }
 
-// finish makes sure that nothing goes on after the test.
-func finish(t *testing.T, d *Drive) {
+// stops closes all folders of a drive. What is on its way then still gets there.
+func stops(t *testing.T, d *Drive) {
 	t.Helper()
 	synctest.Wait()
 	if err := d.Allow(nil, "", t.Logf); err != nil {
 		t.Error(err)
 	}
 	synctest.Wait()
+}
+
+// finish makes sure that nothing goes on after the test, and that nothing is left over.
+func finish(t *testing.T, d *Drive) {
+	t.Helper()
+	stops(t, d)
+	o := d.out.Load()
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	// Contents that belong to nothing any more stay on the disk until the next start, and Windows cannot delete them while they are open.
+	known := map[string]bool{}
+	for _, all := range o.in {
+		for _, one := range all {
+			known[one.id] = true
+		}
+	}
+	for _, a := range o.aways {
+		known[a.d.id] = true
+	}
+	for _, at := range left(t, o.dir) {
+		if name := filepath.Base(at); strings.HasSuffix(name, ".data") && !known[name] {
+			t.Errorf("%s is left, and nobody knows of it", name)
+		}
+	}
 }
 
 func create(t *testing.T, d *Drive, p, data string) *File {
