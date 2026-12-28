@@ -209,6 +209,10 @@ func (c *cabinet) Restore(_ context.Context, bin string) error {
 			b.back = true
 			b.file.version++
 			c.files[b.path] = b.file
+			// The server makes a folder anew when it is not there any more.
+			for up := parent(b.path); up != ""; up = parent(up) {
+				c.folders[up] = true
+			}
 			return nil
 		}
 		return ErrNotFound

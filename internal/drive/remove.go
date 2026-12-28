@@ -628,7 +628,7 @@ func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have En
 	o.mu.Lock()
 	o.tombs[p] = tomb{guid: guid(tag), at: time.Now()}
 	if program := asks(ctx); program != 0 && bin != "" {
-		o.thrown[p] = thrown{recall{bin, guid(tag)}, program, time.Now()}
+		o.thrown[p] = thrown{recall{bin, tag, have.Size, have.Modified}, program, time.Now()}
 	}
 	switch d := o.at(p); {
 	case d == nil:

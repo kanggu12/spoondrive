@@ -279,6 +279,48 @@ func TestProgramsThatDeleteToSave(t *testing.T) {
 			time.Sleep(time.Minute)
 			p.plan("open/Plan.txt", fresh, old)
 		}, []string{"Plan.txt"}, nil, nil},
+		{"the answer to that gets lost, and somebody saves what came back", func(p *played) {
+			p.removes(saver, "open/Plan.txt")
+			p.c.with(func() {
+				p.c.lose = func(what, _ string) bool { return what == "restore" }
+				// The look that follows gets no answer either, and so nobody here knows yet that it is back.
+				p.c.fail = func(what, _ string) error {
+					if what == "stat" && p.c.bin[0].back {
+						return ErrOffline
+					}
+					return nil
+				}
+			})
+			p.writes(saver, "open/Plan.txt", fresh)
+			time.Sleep(3 * time.Second)
+			expect(p.T, "what came back", p.c.has("open/Plan.txt"), old)
+			p.c.save("open/Plan.txt", "of a colleague")
+			p.c.with(func() { p.c.fail = nil })
+			time.Sleep(10 * time.Minute)
+			expect(p.T, "the server", p.c.has("open/Plan.txt"), "of a colleague")
+			all := p.c.names()
+			if len(all) != 2 || p.c.has("open/"+all[0]) != fresh {
+				p.Errorf("on the server: %q", all)
+			}
+			p.c.remove("open/" + all[0])
+		}, []string{"Plan.txt"}, nil, []string{"open/Plan.txt: "}},
+		{"the answer to that gets lost, and it gets another tag", func(p *played) {
+			p.removes(saver, "open/Plan.txt")
+			p.c.with(func() {
+				p.c.fail = func(what, _ string) error {
+					if what == "stat" && p.c.bin[0].back {
+						return ErrOffline
+					}
+					return nil
+				}
+			})
+			p.writes(saver, "open/Plan.txt", fresh)
+			time.Sleep(3 * time.Second)
+			p.c.touch("open/Plan.txt")
+			p.c.with(func() { p.c.fail = nil })
+			time.Sleep(10 * time.Minute)
+			p.plan("open/Plan.txt", fresh, old)
+		}, []string{"Plan.txt"}, nil, nil},
 		{"the network is away for a while", func(p *played) {
 			p.removes(saver, "open/Plan.txt")
 			p.c.with(func() { p.c.fail = func(string, string) error { return ErrOffline } })

@@ -23,8 +23,20 @@ type verdict struct {
 	files map[*File]bool
 }
 
-// recall is what is needed to get something back out of the recycle bin. ID is the number that the file has.
-type recall struct{ Bin, ID string }
+// recall is what is needed to get something back out of the recycle bin, and to know it again.
+type recall struct {
+	Bin string
+	// Tag, Size and Modified are those of the version that was deleted.
+	Tag      string
+	Size     int64
+	Modified time.Time
+}
+
+// is says whether this is the version that was deleted, back in its place. That counts as one more change. If there were others, somebody
+// has saved it since, unless its size and its time say that nobody did.
+func (r *recall) is(e Entry) bool {
+	return turn(e.ETag) <= turn(r.Tag)+1 || e.Size == r.Size && e.Modified.Equal(r.Modified)
+}
 
 // thrown is a file that a program has just deleted.
 type thrown struct {
@@ -224,7 +236,7 @@ func (o *outbox) recall(j job) error {
 		return nil
 	}
 	ctx := context.Background()
-	is := func(e Entry) bool { return !e.Folder && guid(e.ETag) == back.ID }
+	is := func(e Entry) bool { return !e.Folder && guid(e.ETag) == guid(back.Tag) }
 	now, err := o.remote.Stat(ctx, j.path)
 	if errors.Is(err, ErrNotFound) && j.to.now() == "" && o.remover != nil {
 		why := o.remover.Restore(ctx, back.Bin)
@@ -247,7 +259,8 @@ func (o *outbox) recall(j job) error {
 		// What somebody else put there is dealt with like any other.
 		return nil
 	}
-	if j.to.now() == "" {
+	if j.to.now() == "" && back.is(now) {
+		// If somebody else has saved it already, both are kept.
 		j.to.set(now.ETag, "")
 	}
 	o.mu.Lock()
