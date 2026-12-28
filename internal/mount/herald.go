@@ -193,7 +193,9 @@ type errand struct {
 
 // running is one process.
 type running struct {
-	c       *exec.Cmd
+	c *exec.Cmd
+	// thread is its number, once it has said that.
+	thread  int64
 	orders  io.WriteCloser
 	replies chan reply
 	rest    *time.Timer
@@ -309,7 +311,8 @@ func (h *herald) start() error {
 			return io.ErrUnexpectedEOF
 		}
 		h.met.Store(false)
-		h.thread.Store(int64(hello.Thread))
+		r.thread = int64(hello.Thread)
+		h.thread.Store(r.thread)
 	case <-late.C:
 		h.stop()
 		return os.ErrDeadlineExceeded
@@ -339,8 +342,9 @@ func (h *herald) stop() {
 		for range r.replies {
 		}
 		_ = r.c.Wait()
-		// All that it asked for has an answer, and its number can be that of another program from here on.
-		h.thread.Store(0)
+		// All that it asked for has an answer, and its number can be that of another program from here on. One that never said its number was
+		// never known, and there can be another herald by now.
+		h.thread.CompareAndSwap(r.thread, 0)
 	}()
 }
 
@@ -371,16 +375,25 @@ func (h *herald) asks(ctx context.Context) (*errand, bool) {
 	return h.errand.Load(), true
 }
 
+// changes is asks for what would change something. A herald of a drive before this one is one too, and has no errand here.
+func (h *herald) changes(ctx context.Context) (*errand, bool) {
+	if e, is := h.asks(ctx); is {
+		return e, true
+	}
+	return nil, ours(ctx)
+}
+
 // ours says whether a program is a herald, of this drive or of one before it. No program of anybody else has that name.
 func ours(ctx context.Context) bool {
 	c, known := fuse.FromContext(ctx)
 	return known && c.Pid != 0 && programOf(int(c.Pid)) == ourName
 }
 
-// isNumber says whether an error is only the word of the kernel about one name, or none at all.
+// isNumber says whether an error is only the word of the kernel about one name, or none at all. One inside of another error is about the
+// herald itself, as when it cannot be started.
 func isNumber(err error) bool {
-	var number syscall.Errno
-	return err == nil || errors.As(err, &number)
+	_, is := err.(syscall.Errno)
+	return err == nil || is
 }
 
 // about says whether an errand is about a name in a folder.

@@ -39,7 +39,7 @@ func (t *tree) owner(ctx context.Context) bool {
 
 // may says whether whoever asks may change what is at a path.
 func (n *node) may(ctx context.Context, p string) bool {
-	if _, is := n.tree.herald.asks(ctx); is {
+	if _, is := n.tree.herald.changes(ctx); is {
 		// It never changes anything, and what it is there for is answered before anybody asks this.
 		return false
 	}
@@ -48,7 +48,7 @@ func (n *node) may(ctx context.Context, p string) bool {
 
 // Mknod is what the herald does. Programs make files in another way, and SharePoint has nothing else that this could make.
 func (n *node) Mknod(ctx context.Context, name string, mode, _ uint32, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
-	if e, is := n.tree.herald.asks(ctx); is && mode&syscall.S_IFMT == syscall.S_IFREG {
+	if e, is := n.tree.herald.changes(ctx); is && mode&syscall.S_IFMT == syscall.S_IFREG {
 		return n.heraldMakes(ctx, e, name, false, out)
 	}
 	return nil, no
@@ -77,7 +77,7 @@ func (n *node) Create(ctx context.Context, name string, how, _ uint32, out *fuse
 }
 
 func (n *node) Mkdir(ctx context.Context, name string, _ uint32, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
-	if e, is := n.tree.herald.asks(ctx); is {
+	if e, is := n.tree.herald.changes(ctx); is {
 		return n.heraldMakes(ctx, e, name, true, out)
 	}
 	p := n.where(name)
@@ -99,11 +99,11 @@ func (n *node) Unlink(ctx context.Context, name string) syscall.Errno { return n
 func (n *node) Rmdir(ctx context.Context, name string) syscall.Errno { return n.remove(ctx, name) }
 
 func (n *node) remove(ctx context.Context, name string) syscall.Errno {
-	if e, is := n.tree.herald.asks(ctx); is {
+	if e, is := n.tree.herald.changes(ctx); is {
 		return n.heraldDeletes(e, name)
 	}
 	p := n.where(name)
-	if !n.may(ctx, p) || ours(ctx) {
+	if !n.may(ctx, p) {
 		return no
 	}
 	wait, stop := n.tree.patient(ctx)
@@ -138,7 +138,7 @@ const keepOther = 1
 func (n *node) Rename(ctx context.Context, name string, into fs.InodeEmbedder, newName string, how uint32) syscall.Errno {
 	to, ok := into.(*node)
 	from := n.where(name)
-	if !ok || !n.may(ctx, from) || ours(ctx) {
+	if !ok || !n.may(ctx, from) {
 		return no
 	}
 	wait, stop := n.tree.patient(ctx)
@@ -219,7 +219,7 @@ func (n *node) unknown() syscall.Errno {
 }
 
 func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn, out *fuse.AttrOut) syscall.Errno {
-	if e, is := n.tree.herald.asks(ctx); is {
+	if e, is := n.tree.herald.changes(ctx); is {
 		if _, set := in.GetSize(); set {
 			return no
 		}

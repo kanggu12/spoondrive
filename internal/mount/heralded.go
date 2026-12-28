@@ -26,13 +26,22 @@ func (n *node) heraldLooks(ctx context.Context, e *errand, name string, out *fus
 		// Then the kernel asks for it to be made.
 		return nil, syscall.ENOENT
 	case e.about(n.EmbeddedInode(), name, gone):
-		if known == nil {
-			at := n.stable(e.was, p)
-			at.Gen = made.Add(1)
-			known = n.NewInode(ctx, &node{tree: n.tree, library: n.library, path: p, entry: e.was}, at)
+		if now, there := n.library.Drive.Here(p); there && now.Folder == e.Folder {
+			// It has come back, or a program has made another one. The kernel hears how that one is: with the size of the one before it would
+			// put what a program adds to it in the wrong place. Then it hears no.
+			return n.child(ctx, p, now, out), 0
 		}
+		if known != nil && known.IsDir() == e.Folder {
+			if c, ok := known.Operations().(*node); ok {
+				_, is := c.now()
+				n.tree.fill(&out.Attr, is)
+				return known, 0
+			}
+		}
+		at := n.stable(e.was, p)
+		at.Gen = made.Add(1)
 		n.tree.fill(&out.Attr, e.was)
-		return known, 0
+		return n.NewInode(ctx, &node{tree: n.tree, library: n.library, path: p, entry: e.was}, at), 0
 	}
 	if now, there := n.library.Drive.Here(p); there {
 		return n.child(ctx, p, now, out), 0
@@ -50,14 +59,14 @@ func (n *node) heraldLooks(ctx context.Context, e *errand, name string, out *fus
 
 // Mkdir and Rmdir are for the herald, when a library is on or off now. Nobody else can do that here.
 func (s *shelf) Mkdir(ctx context.Context, name string, _ uint32, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
-	if e, is := s.tree.herald.asks(ctx); is && e.about(s.EmbeddedInode(), name, came) {
+	if e, is := s.tree.herald.changes(ctx); is && e.about(s.EmbeddedInode(), name, came) {
 		return s.on(ctx, name, out)
 	}
 	return nil, no
 }
 
 func (s *shelf) Rmdir(ctx context.Context, name string) syscall.Errno {
-	if e, is := s.tree.herald.asks(ctx); is && e.about(s.EmbeddedInode(), name, gone) && !slices.Contains(s.tree.names(s.site), name) {
+	if e, is := s.tree.herald.changes(ctx); is && e.about(s.EmbeddedInode(), name, gone) && !slices.Contains(s.tree.names(s.site), name) {
 		s.tree.out(s.site, name)
 		return 0
 	}
@@ -72,13 +81,20 @@ func (n *node) heraldMakes(ctx context.Context, e *errand, name string, folder b
 	if !e.about(n.EmbeddedInode(), name, came) || !there || now.Folder != folder {
 		return nil, no
 	}
+	if now.Draft() {
+		// A program is writing to it, and the kernel takes the size from this answer. That one can be larger by then. It is told later.
+		return nil, syscall.EBUSY
+	}
 	return n.child(ctx, p, now, out), 0
 }
 
 // heraldDeletes answers when the herald deletes what is gone already.
 func (n *node) heraldDeletes(e *errand, name string) syscall.Errno {
-	if _, there := n.library.Drive.Here(n.where(name)); there || !e.about(n.EmbeddedInode(), name, gone) {
-		// It has come back, or a program has made another one.
+	if !e.about(n.EmbeddedInode(), name, gone) {
+		return no
+	}
+	if now, there := n.library.Drive.Here(n.where(name)); there && now.Folder == e.Folder {
+		// It has come back, or a program has made another one. A folder in the place of a file is told of after this.
 		return no
 	}
 	return 0

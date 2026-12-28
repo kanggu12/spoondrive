@@ -423,6 +423,12 @@ func TestAHeraldOfAnotherDrive(t *testing.T) {
 	if err := replies.Decode(&said); err != nil || said.Error == 0 {
 		t.Errorf("%+v %v", said, err)
 	}
+	if err := json.NewEncoder(in).Encode(order{Deed: came, Folder: true, In: at, Name: "Not there", Major: major, Minor: minor}); err != nil {
+		t.Fatal(err)
+	}
+	if err := replies.Decode(&said); err != nil || said.Error == 0 || slices.Contains(names(t, at), "Not there") {
+		t.Errorf("it made a folder: %+v %v", said, err)
+	}
 	// Nor does it do anything in a real folder, where the drive was before.
 	real := t.TempDir()
 	if err := os.WriteFile(filepath.Join(real, "Dear.txt"), nil, 0o600); err != nil {
