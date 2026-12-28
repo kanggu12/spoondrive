@@ -593,6 +593,28 @@ func same(a, b Entry) bool {
 // listing is the name of a listing among the copies. Those of files go on after the path, so the two never meet.
 func (d *Drive) listing(p string) string { return d.blocks.id + "\x00" + p + "\x00/" }
 
+// sent keeps the sum of what went to the server from here, by the number that the file has there. What SharePoint does to a file
+// afterwards is then no change of somebody else, also when the drive has started again meanwhile.
+func (d *Drive) sent(e Entry, of string) {
+	if of != "" {
+		d.blocks.copies.Replace(d.sentAs(e), "", []byte(of), func() bool { return !d.blocks.closed.Load() })
+	}
+}
+
+// sentLast returns the sum of what went into a file from here last, if that is still known.
+func (d *Drive) sentLast(e Entry) string {
+	of, _, _ := d.blocks.copies.Get(d.sentAs(e))
+	return string(of)
+}
+
+// sentAs is the name of such a sum among the copies.
+func (d *Drive) sentAs(e Entry) string {
+	if guid(e.ETag) == "" {
+		return ""
+	}
+	return d.blocks.id + "\x00" + guid(e.ETag) + "\x00sent"
+}
+
 // copy puts a listing on the disk.
 func (d *Drive) copy(p string, f *folder) {
 	if d.blocks.copies == nil {

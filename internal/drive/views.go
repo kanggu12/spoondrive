@@ -695,7 +695,7 @@ func (o *outbox) takes(p string, now Entry, since time.Time, programs ...int) *t
 			return &target{tag: now.ETag, was: now}
 		}
 		// Somebody else saved it, and nobody here knows that yet. The new version goes by the one before, and so beside the file.
-		t := &target{tag: cmp.Or(was.ETag, outdated), was: was}
+		t := &target{tag: cmp.Or(was.ETag, outdated), was: was, blind: true}
 		if u, there := o.fromUs[p]; there && u.guid == guid(cmp.Or(was.ETag, now.ETag)) {
 			// It can still be the one from here, in which SharePoint has written something.
 			t.of = u.of

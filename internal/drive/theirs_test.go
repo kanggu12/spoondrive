@@ -1124,3 +1124,157 @@ func TestOverAVersionThatNobodyHasSeen(t *testing.T) {
 		}
 	}
 }
+
+// TestAReportOverRestarts has a computer that is off at night. Each evening something changes about the document on SharePoint, and what
+// is in it stays: a column of the library is filled in, or SharePoint writes into it. The next day a program writes it anew.
+func TestAReportOverRestarts(t *testing.T) {
+	for _, p := range []string{"open/Report.csv", "open/Report.docx"} {
+		t.Run(p, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, disk, dir := newCabinet(), t.TempDir(), t.TempDir()
+				text := func(day int) string { return fmt.Sprintf("day %d", day) }
+				if strings.HasSuffix(p, ".docx") {
+					text = func(day int) string { return wordy(fmt.Sprintf("day %d", day)) }
+				}
+				today := func(day int) {
+					copies, err := OpenCopies(disk, 1<<24)
+					if err != nil {
+						t.Fatal(err)
+					}
+					d := New(c, NewMemory(1<<20), copies, "x")
+					if err := d.Allow([]string{"open"}, dir, t.Logf); err != nil {
+						t.Fatal(err)
+					}
+					if err := saves(t, d, p, text(day), day%2, 100+day); err != nil {
+						t.Fatal(err)
+					}
+					// The listing of this day is on the disk, with the file in it.
+					time.Sleep(12 * time.Minute)
+					d.names(t, "open")
+					time.Sleep(time.Minute)
+					finish(t, d)
+				}
+				for day := range 4 {
+					today(day)
+					time.Sleep(time.Hour)
+					c.with(func() {
+						f := c.files[p]
+						f.data, f.modified, f.version = stamped(f.data), f.modified.Add(time.Hour), f.version+1
+					})
+					time.Sleep(20 * time.Hour)
+					expect(t, "the files", c.names(), []string{"Plan.txt", path.Base(p)})
+				}
+				c.save(p, "of a colleague")
+				time.Sleep(time.Hour)
+				today(4)
+				if len(c.names()) != 3 || c.has(p) != "of a colleague" {
+					t.Errorf("there is %q, and it has %q", c.names(), c.has(p))
+				}
+			})
+		})
+	}
+}
+
+// TestAnOldVersionAfterWhatWentFromHere has a program save that has read an old version. Since then a colleague has saved the file, and
+// another program here on top of that. That one is known as ours on the disk, and it is still news for the first program.
+func TestAnOldVersionAfterWhatWentFromHere(t *testing.T) {
+	for how := range ways {
+		t.Run(fmt.Sprint(how), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const p = "open/Plan.txt"
+				c := newCabinet()
+				copies, err := OpenCopies(t.TempDir(), 1<<24)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d := New(c, NewMemory(1<<20), copies, "x")
+				if err := d.Allow([]string{"open"}, t.TempDir(), t.Logf); err != nil {
+					t.Fatal(err)
+				}
+				old := readBy(t, d, p, 2)
+				time.Sleep(time.Hour)
+				c.save(p, "of a colleague")
+				time.Sleep(time.Hour)
+				all := readBy(t, d, p, 3) + ", and more"
+				if err := saves(t, d, p, all, 0, 3); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Hour)
+				c.with(func() { c.files[p].version++ })
+				time.Sleep(time.Hour)
+				d.names(t, "open")
+				time.Sleep(time.Minute)
+				if err := saves(t, d, p, old+", mine", how, 2); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Hour)
+				if c.has(p) != all || !c.got(old+", mine") || len(c.names()) != 2 {
+					t.Errorf("there is %q, and the file has %q", c.names(), c.has(p))
+				}
+				finish(t, d)
+			})
+		})
+	}
+}
+
+// TestAReportOfEachDay has a program write the same document day after day, and it never looks at the one of the day before. SharePoint
+// writes something into each of them. That is no reason for a copy, and somebody else who works on one is.
+func TestAReportOfEachDay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const p = "open/Report.docx"
+		c := newCabinet()
+		d := desk(t, c, t.TempDir())
+		d.names(t, "open")
+		aDay := func() {
+			for range 24 {
+				time.Sleep(time.Hour)
+				// It forgets who has read what after some hours.
+				d.Rest()
+			}
+		}
+		for day := range 5 {
+			if err := saves(t, d, p, wordy(fmt.Sprintf("day %d", day)), []int{0, 1}[day%2], 100+day); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Hour)
+			c.with(func() {
+				f := c.files[p]
+				f.data, f.modified = []byte(wordy(fmt.Sprintf("day %d", day))), f.modified.Add(3*time.Second)
+				f.version++
+			})
+			aDay()
+			expect(t, "the files", c.names(), []string{"Plan.txt", "Report.docx"})
+		}
+		c.save(p, wordy("of a colleague"))
+		time.Sleep(time.Minute)
+		if err := saves(t, d, p, wordy("the last day"), 1, 200); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Hour)
+		if len(c.names()) != 3 || part(c.has(p), "word/document.xml") != "of a colleague" {
+			t.Errorf("there is %q", c.names())
+		}
+		aDay()
+		// A person has heard of that. There is no other copy for the same version on each day after that.
+		for day := range 3 {
+			if err := saves(t, d, p, wordy(fmt.Sprintf("another day %d", day)), []int{0, 1}[day%2], 300+day); err != nil {
+				t.Fatal(err)
+			}
+			aDay()
+			if got := part(c.has(p), "word/document.xml"); len(c.names()) != 3 || got != fmt.Sprintf("another day %d", day) {
+				t.Errorf("there is %q, and it has %q", c.names(), got)
+			}
+		}
+		// The next one of a colleague is another one.
+		c.save(p, wordy("of a colleague, again"))
+		time.Sleep(time.Minute)
+		if err := saves(t, d, p, wordy("the last day"), 1, 400); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Hour)
+		if len(c.names()) != 4 || part(c.has(p), "word/document.xml") != "of a colleague, again" {
+			t.Errorf("there is %q", c.names())
+		}
+		finish(t, d)
+	})
+}

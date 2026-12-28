@@ -190,6 +190,7 @@ func (o *outbox) send(j job) {
 	}
 	if err == nil {
 		o.drive.patch(j.path, e, true)
+		o.drive.sent(e, j.to.contents())
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -501,6 +502,10 @@ func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *P
 			return now.ETag, nil
 		}
 		sums := append(j.to.unanswered(), j.to.contents())
+		if j.to.blind {
+			// Only then. One that has read an older version may not know what somebody else did before the last one went out from here.
+			sums = append(sums, o.drive.sentLast(now))
+		}
 		if was := j.to.before(); was.ETag != "" {
 			// A program here has read that version, and all of it may still be on this disk.
 			sums = append(sums, o.drive.blocks.held(j.path, was))

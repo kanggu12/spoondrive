@@ -156,6 +156,8 @@ type target struct {
 	of string
 	// was is that version as a listing had it, while nothing went there yet.
 	was Entry
+	// blind is whether that goes for a program that has read none.
+	blind bool
 	// tried are the sums of what went out since then without an answer. The server may have one of them, and then it did not
 	// take those after it.
 	tried []string
@@ -348,6 +350,7 @@ type record struct {
 	Tag      string   `json:",omitempty"`
 	Of       string   `json:",omitempty"`
 	Tried    []string `json:",omitempty"`
+	Blind    bool     `json:",omitempty"`
 	Was      *version `json:",omitempty"`
 	Origin   string   `json:",omitempty"`
 	Data     string   `json:",omitempty"`
@@ -797,7 +800,7 @@ func (d *draft) record() (r record, needed bool) {
 		r.Part = d.part
 	}
 	if d.to != nil {
-		r.Tag, r.Of, r.Tried = d.to.now(), d.to.contents(), d.to.unanswered()
+		r.Tag, r.Of, r.Tried, r.Blind = d.to.now(), d.to.contents(), d.to.unanswered(), d.to.blind
 		if was := d.to.before(); was.ETag != "" && was.ETag == r.Tag {
 			r.Was = &version{was.Size, was.Modified}
 		}
@@ -1036,7 +1039,7 @@ func (o *outbox) revive(key string, r record) (d *draft, changed bool, err error
 		return nil, false, nil
 	}
 	if d.folder || ours {
-		d.to = &target{tag: r.Tag, of: r.Of, tried: r.Tried}
+		d.to = &target{tag: r.Tag, of: r.Of, tried: r.Tried, blind: r.Blind}
 		if r.Was != nil && r.Tag != "" {
 			d.to.was = Entry{Name: name, Size: r.Was.Size, Modified: r.Was.Modified, ETag: r.Tag}
 		}

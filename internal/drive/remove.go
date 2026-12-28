@@ -541,6 +541,9 @@ func (o *outbox) untouched(ctx context.Context, until time.Time, p string, now, 
 		}
 	}
 	o.mu.Unlock()
+	if last := o.drive.sentLast(now); last != "" {
+		sums = append(sums, last)
+	}
 	in, stop := context.WithDeadline(ctx, until)
 	defer stop()
 	of, err := o.fromHere(in, p, now, sums...)
@@ -702,6 +705,8 @@ func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have En
 	}
 	o.mu.Unlock()
 	o.drive.unlist(p, false)
+	// Nobody asks for that any more.
+	o.drive.blocks.copies.Drop(o.drive.sentAs(Entry{ETag: tag}))
 	o.tell("%s was deleted%s", p, called(ctx))
 	return bin, nil
 }
