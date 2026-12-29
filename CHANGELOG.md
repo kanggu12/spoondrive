@@ -6,6 +6,42 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 ## [Unreleased]
 
+The list of libraries is there in seconds, the status says more, and saved files are safer when the network or the computer
+fails.
+
+### Added
+
+- `spoondrive status` lists files that somebody else changed at the same time, with the name of your version, until one of
+  the two is gone. Before, only a notification and the log had them.
+- A library that you may not open any more, or that is gone, has the state `no access`, and `spoondrive doctor` names it.
+- In a folder of the drive, commands take names from there: `spoondrive read May.txt`, `spoondrive find --in Plans` and
+  `spoondrive write on Plans`.
+- `spoondrive find --newer yesterday`, and `today`.
+- `spoondrive log` says why a program could not save: which folder is not open for changes, and which program tried it.
+
+### Changed
+
+- `spoondrive on` and `ls` ask SharePoint a few requests for the list of libraries instead of hundreds. In a large
+  company that takes about 5 seconds instead of 15, and libraries of sites inside other sites are in it.
+- That list begins with the libraries where you or your colleagues have worked lately.
+- `spoondrive login contosoo` says at once that there is no such SharePoint, instead of opening a page that leads nowhere.
+- `spoondrive login` without an address signs in to the server that needs it.
+- Notifications about files of one kind no longer hold back those of another for 10 minutes.
+- When a folder is not found, the command to try is one that finds it, or that turns its library on.
+- After deleting has stopped because of too many files, `spoondrive status` names the folder in the command to go on.
+- Writing over a large file while its last version is being sent no longer copies it first.
+
+### Fixed
+
+- A saved file that was not on SharePoint yet could be lost if a program wrote over it and the drive was killed in the
+  middle. The version before now stays until the new one is complete.
+- A new file that was deleted or renamed right after the network had failed could come back under its old name, if
+  SharePoint had received it after all.
+- If something between this computer and SharePoint, such as a proxy, answered an upload with a page of its own, the file
+  could count as sent. It could also make a folder look empty.
+- One damaged file in the folder of waiting changes kept all others in that library from being sent.
+- A pause that SharePoint asks for ends after an hour at most, whatever number the answer has.
+
 ## [0.10.1] - 2026-12-29
 
 `spoondrive send` right after a save on Windows no longer gives up.

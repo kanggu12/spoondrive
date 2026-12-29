@@ -313,8 +313,8 @@ Everything is for reading only until you open a folder with `write on`. Then eve
 it and in the folders below it, and change the files that are there. All other folders stay for reading only. A program
 that wants to save there gets "permission denied", and `spoondrive log` has the folder and the name of the program.
 
-A folder is its whole path as [`find`](#spoondrive-find) prints it, the same path on this computer, `.` for the one that
-you are in, or an address copied from the browser, in quotes. Other commands take parts of names, and `write on` does
+A folder is its whole path as [`find`](#spoondrive-find) prints it, the same path on this computer, its name in the folder
+that you are in, `.` for that one itself, or an address copied from the browser, in quotes. Other commands take parts of names, and `write on` does
 not, so that it never opens more than you meant. The whole name of a library opens all of it. An address does not: one
 that names no folder is refused.
 
@@ -354,9 +354,9 @@ your copy too. Compare the two and keep what you need. The drive has to know whi
 are cases in which it cannot, such as after a restart of the drive: [Conflicts](internals.md#saving) names them. What
 was there before is then in the version history of SharePoint.
 
-A notification tells you when that happens, and when SharePoint does not take a file. Its button opens the folder. If you
-open a document in Office or LibreOffice that somebody else has open already, a notification says who, a few seconds
-later.
+A notification tells you when that happens, and another one when SharePoint does not take a file. The button opens the
+folder. `spoondrive status` lists both kinds of files. If you open a document in Office or LibreOffice that somebody else
+has open already, a notification says who, a few seconds later.
 
 A file can be as large as SharePoint takes them, 250 GB. One of more than 64 MB goes out in parts, and appears for
 others when all of it is there.
@@ -467,7 +467,7 @@ error: `50 of 120. More with -n 500`.
 |:---|:---|
 | `--in PLACE` | only in this library or folder: a name, a path as `find` prints it, a path on this computer, or an address |
 | `--type TYPES` | only these endings, such as `docx,pdf`. `folder` and `file` work too |
-| `--newer TIME`, `--older TIME` | changed since then, or not since then: a day such as `2026-12-19`, or `7d`, `2w`, `3m` and `1y` ago |
+| `--newer TIME`, `--older TIME` | changed since then, or not since then: a day such as `2026-12-19` or `yesterday`, or `7d`, `2w`, `3m` and `1y` ago |
 | `--larger SIZE`, `--smaller SIZE` | at least or at most so large, such as `10M` |
 | `--sort ORDER` | `best`, `newest`, `oldest`, `largest`, `smallest` or `name`. It is `best` with words, and `newest` without |
 | `-n COUNT`, `--offset COUNT` | show so many instead of the first 50, at most 5,000 at a time, and pass over so many |
@@ -497,7 +497,7 @@ $ spoondrive read Finance/Documents/Plan.docx --about 'dates and costs'
 ```
 
 Prints the text of a document: Word, Excel, PowerPoint, PDF, and every file that is text already. The file is a path as
-`find` prints it, or one on this computer.
+`find` prints it, or one on this computer. In a folder of the drive its name is enough.
 
 Only the parts of the file that have text in them are downloaded. A presentation of 325 MB took 8 requests, and a second
 `read` takes none, because the text stays on this disk until the file changes.
@@ -539,10 +539,12 @@ $ spoondrive status
 | `signed out` | the sign-in has ended. Files that you read before still open. The next program that reads something else [renews it](#spoondrive-renew), and so does `spoondrive login` |
 | `offline` | SharePoint does not answer. Files that you read before still open, and the rest continues when it is back |
 | `waiting` | SharePoint asked for a pause, and all requests wait until it is over |
+| `no access` | you may not open this library, or it is not there any more |
 | `down` | the drive is down. `spoondrive up` brings the library back |
 
 `Write` names the folders that are [open for changes](#spoondrive-write). If something that you saved there is not on
-SharePoint yet, [a third table](#files-that-are-not-on-sharepoint-yet) lists it.
+SharePoint yet, [a third table](#files-that-are-not-on-sharepoint-yet) lists it, and another one lists your versions of
+files that [somebody else changed too](#spoondrive-write), for 14 days or until one of the two is gone.
 
 The second table lists the files that are open or were read in the last minute. PARTS shows a file from its start to its
 end: `█` was read, `▒` was read in part, and `░` was not read. BY names the programs that have it open. In a narrow
