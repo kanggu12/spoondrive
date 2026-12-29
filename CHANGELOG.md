@@ -6,6 +6,17 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-29
+
+`spoondrive send` right after a save on Windows no longer gives up.
+
+### Fixed
+
+- `spoondrive send` could say "a program still has it open" about a file that a program had just saved and closed, mostly on
+  Windows, which can take a moment to close it. The file went out by itself some seconds later, but a script stopped there.
+  `send`, `send_changes` for agents and `POST /api/send` now wait up to 15 seconds for such a file. So do `write off`, `off`,
+  `logout` and `reset`.
+
 ## [0.10.0] - 2026-12-29
 
 The file managers of Linux show by themselves what others change, and you hear who has a document open.
@@ -383,6 +394,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.10.1]: https://github.com/kanggu12/spoondrive/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/kanggu12/spoondrive/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/kanggu12/spoondrive/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/kanggu12/spoondrive/compare/v0.7.1...v0.8.0
