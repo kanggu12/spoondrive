@@ -19,8 +19,13 @@ fi
 
 # Windows takes four numbers and nothing else.
 numbers=$(echo "$version" | sed 's/[^0-9.].*//').0
-for program in spoondrive spoondrivew; do
-  go run github.com/tc-hib/go-winres@v0.3.3 make --in packaging/windows/winres.json --out "cmd/$program/rsrc" \
+# The names of the icons in there count from the folder of the file.
+trap 'rm -f packaging/windows/.winres.json' EXIT
+for program in spoondrive spoondrivew spoondrive-setup; do
+  about=spoondrive
+  [ "$program" != spoondrive-setup ] || about='spoondrive setup'
+  sed "s/\"FileDescription\": \".*\"/\"FileDescription\": \"$about\"/" packaging/windows/winres.json >packaging/windows/.winres.json
+  go run github.com/tc-hib/go-winres@v0.3.3 make --in packaging/windows/.winres.json --out "cmd/$program/rsrc" \
     --arch amd64,arm64 --file-version "$numbers" --product-version "$version"
 done
 echo "windows-resources: version $numbers, $name"

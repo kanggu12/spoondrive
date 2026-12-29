@@ -25,7 +25,7 @@
       # The program may still be ending.
       for ($n = 0; [IO.File]::Exists($f); $n++) { try { [IO.File]::Delete($f) } catch { if ($n -ge 50) { throw }; Start-Sleep -Milliseconds 100 } }
     }
-    foreach ($f in [IO.Directory]::GetFiles($dir, 'spoondrive*.old')) { try { [IO.File]::Delete($f) } catch { } }
+    foreach ($f in [IO.Directory]::GetFiles($dir, 'spoondrive*')) { if ($f -match '\\spoondrivew?\.exe\.\d+\.(old|new)$') { try { [IO.File]::Delete($f) } catch { } } }
     # Only an empty folder goes. What somebody else put there stays.
     if (-not [IO.Directory]::GetFileSystemEntries($dir)) { try { [IO.Directory]::Delete($dir) } catch { } }
     $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'spoondrive.lnk'

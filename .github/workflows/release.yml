@@ -181,3 +181,9 @@ jobs:
           $said = & "$env:LOCALAPPDATA\Programs\spoondrive\spoondrive.exe" version | Out-String
           $said
           if ($said -notmatch [regex]::Escape("spoondrive $v ") -or $said -notmatch 'WinFsp') { throw 'it is not what was released' }
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -UseBasicParsing "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$v/spoondrive-$v-windows-setup.exe" -OutFile setup.exe
+          # The same programs are in it, so that it has nothing to do.
+          $said = & .\setup.exe --quiet | Out-String
+          $said
+          if ($LASTEXITCODE -or $said -notmatch [regex]::Escape("spoondrive $v is installed already")) { throw 'the setup file has other programs' }

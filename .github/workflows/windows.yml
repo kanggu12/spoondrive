@@ -118,7 +118,11 @@ jobs:
           mkdir -p "site/v$v"
           cp dist/*-windows-*.zip dist/*-checksums.txt "site/v$v/"
           cp build/installers/windows-installer.ps1 site/
-          for arch in amd64 arm64; do GOOS=windows GOARCH=$arch CGO_ENABLED=0 go build -o "site/fakepoint-$arch.exe" ./internal/fakepoint/run; done
+          cp build/setup/spoondrive-setup.exe site/setup.exe
+          for arch in amd64 arm64; do
+            GOOS=windows GOARCH=$arch CGO_ENABLED=0 go build -o "site/fakepoint-$arch.exe" ./internal/fakepoint/run
+            GOOS=windows GOARCH=$arch CGO_ENABLED=0 go test -c -o "site/setup-$arch.test.exe" ./internal/setup
+          done
           ls -l site "site/v$v"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -128,15 +132,17 @@ jobs:
 
   # The whole way as people go it, on a computer that has never seen the program or the driver.
   installed:
-    name: installed on ${{ matrix.os }}, ${{ matrix.shell }}
+    name: installed on ${{ matrix.os }}, ${{ matrix.with }}
     needs: package
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, shell: pwsh, arch: amd64 }
-          - { os: windows-2022, shell: powershell, arch: amd64 }
-          - { os: windows-11-arm, shell: pwsh, arch: arm64 }
+          - { os: windows-latest, with: setup file, shell: pwsh, arch: amd64 }
+          - { os: windows-11-arm, with: setup file, shell: pwsh, arch: arm64 }
+          - { os: windows-latest, with: pwsh, shell: pwsh, arch: amd64 }
+          - { os: windows-2022, with: powershell, shell: powershell, arch: amd64 }
+          - { os: windows-11-arm, with: pwsh, shell: pwsh, arch: arm64 }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -152,7 +158,34 @@ jobs:
         with:
           name: windows
           path: site
-      - name: install, and go the whole way
+      - name: the setup file, opened with a double-click
+        if: matrix.with == 'setup file'
+        shell: bash
+        env:
+          SPOONDRIVE_TEST_SETUP: ${{ github.workspace }}\site\setup.exe
+        run: ./site/setup-${{ matrix.arch }}.test.exe -test.v -test.timeout 10m
+      - name: the setup file and the script leave the same behind
+        if: matrix.with == 'setup file'
+        run: ./scripts/windows-same.ps1 -Setup site/setup.exe -Script site/windows-installer.ps1
+      - name: the setup file, and the whole way
+        if: matrix.with == 'setup file'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # It leaves a drive alone whose programs are the ones that it has, so one of them becomes another first.
+          $install = {
+            $ErrorActionPreference = 'Continue'
+            $old = "$env:LOCALAPPDATA\Programs\spoondrive\spoondrivew.exe"
+            if (Test-Path $old) { Add-Content $old 'old' }
+            $said = & "$PWD\site\setup.exe" --quiet 2>&1 | Out-String
+            $said
+            if ($LASTEXITCODE) { throw $said }
+          }
+          & $install
+          # What a new terminal gets. A program cannot change the variables of the window that it was started from.
+          $env:Path += ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          ./scripts/windows-test.ps1 -Bin "$env:LOCALAPPDATA\Programs\spoondrive" -Fake site/fakepoint-${{ matrix.arch }}.exe -Update $install
+      - name: the script, and the whole way
+        if: matrix.with != 'setup file'
         run: |
           $ErrorActionPreference = 'Stop'
           $server = Start-Process python '-m http.server 8901 --bind 127.0.0.1 --directory site' -PassThru -WindowStyle Hidden

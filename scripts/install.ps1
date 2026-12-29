@@ -9,7 +9,7 @@
 # Settings, all optional, as environment variables:
 #   SPOONDRIVE_VERSION   release to install (default: the one this script came with; this copy in the repository installs the
 #                        latest)
-#   SPOONDRIVE_BIN_DIR   where the program goes (default: %LOCALAPPDATA%\Programs\spoondrive)
+#   SPOONDRIVE_BIN_DIR   where the program goes (default: where it is, or else %LOCALAPPDATA%\Programs\spoondrive)
 #   SPOONDRIVE_BASE_URL  where releases are downloaded from (mirrors, tests)
 #   SPOONDRIVE_SETUP     "no" ends after the installation, and does not go on with the sign-in
 # Only .NET and core commands: a Windows PowerShell that another shell has started may find the modules of PowerShell 7.
@@ -30,6 +30,7 @@
     $split = [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System', 'EnableLUA', 1)
     if ($split -ne 0 -and -not $me.User.IsWellKnown([Security.Principal.WellKnownSidType]::AccountAdministratorSid)) { $kind = 2 }
   }
+  if ($me.IsSystem) { throw 'spoondrive install: it installs for one person, and this is the account of Windows itself. Run it as the person who will use the drive' }
   if ($kind -eq 2) { throw 'spoondrive install: this window runs as an administrator, and nothing was installed. Run the same line in an ordinary PowerShell window' }
   $repo = 'kanggu12/spoondrive'
   # Where somebody looks at it, the lines stand where those of the program do, and what is done has a mark. This file is
@@ -69,15 +70,20 @@
   $arch = switch ($machine) { 'AMD64' { 'x64' } 'ARM64' { 'arm64' } default { throw "spoondrive install: there is no release for $machine" } }
   $base = if ($env:SPOONDRIVE_BASE_URL) { $env:SPOONDRIVE_BASE_URL } else { "https://github.com/$repo/releases/download" }
   $name = "spoondrive-$version-windows-$arch"
-  $dir = if ($env:SPOONDRIVE_BIN_DIR) { $env:SPOONDRIVE_BIN_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\spoondrive' }
+  # An update goes where the program is.
+  $has = [string][Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\spoondrive', 'InstallLocation', '')
+  if ($has -and -not [IO.File]::Exists([IO.Path]::Combine($has, 'spoondrive.exe'))) { $has = '' }
+  $dir = if ($env:SPOONDRIVE_BIN_DIR) { $env:SPOONDRIVE_BIN_DIR } elseif ($has) { $has } else { Join-Path $env:LOCALAPPDATA 'Programs\spoondrive' }
   # .NET knows nothing of the folder of this window.
   $dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dir).TrimEnd('\')
+  # The first one would stay, and come first in Path.
+  if ($has -and $has -ne $dir) { throw "spoondrive install: it is installed in $has, and nothing was changed. Remove it in the settings of Windows first, or leave SPOONDRIVE_BIN_DIR out" }
   $exe = Join-Path $dir 'spoondrive.exe'
   $programs = 'spoondrive.exe', 'spoondrivew.exe'
   $work = Join-Path ([IO.Path]::GetTempPath()) "spoondrive-install-$([Guid]::NewGuid().ToString('N'))"
   $up = $false
   # Windows renames the file of a program that runs, but does not replace it. What earlier runs left goes when it can.
-  $sweep = { foreach ($f in [IO.Directory]::GetFiles($dir, 'spoondrive*.old')) { try { [IO.File]::Delete($f) } catch { } } }
+  $sweep = { foreach ($f in [IO.Directory]::GetFiles($dir, 'spoondrive*')) { if ($f -match '\\spoondrivew?\.exe\.\d+\.(old|new)$') { try { [IO.File]::Delete($f) } catch { } } } }
   # Runs the program and gives what it says. In Windows PowerShell a word on the other output would be an error.
   $run = { param($words) $ErrorActionPreference = 'Continue'; & $exe @words 2>&1 | ForEach-Object { "$_" } }
   try {
@@ -110,6 +116,12 @@
 
     [void][IO.Directory]::CreateDirectory($dir)
     & $sweep
+    # The new ones are there before anything ends, so that only their names are left to change.
+    $ready = @{}
+    foreach ($p in $programs) {
+      $ready[$p] = Join-Path $dir "$p.$([DateTime]::Now.Ticks).new"
+      [IO.File]::Copy((Join-Path $from $p), $ready[$p])
+    }
     # A drive that is up ends with the old program and comes back with the new one. While a program has a file open there,
     # it stays up and nothing changes.
     if ([IO.File]::Exists($exe)) {
@@ -117,7 +129,7 @@
       $up = "$said" -match '"running":\s*true'
       if ($up) {
         $said = & $run @('down')
-        if ($LASTEXITCODE -ne 0) { $up = $false; throw "spoondrive install: the drive is in use, and nothing was changed`n$($said -join "`n")" }
+        if ($LASTEXITCODE -ne 0) { $up = $false; & $sweep; throw "spoondrive install: the drive is in use, and nothing was changed`n$($said -join "`n")" }
       }
     }
     $moved = @()
@@ -129,7 +141,7 @@
           [IO.File]::Move($to, $old)
           $moved += , @($old, $to)
         }
-        [IO.File]::Copy((Join-Path $from $p), $to)
+        [IO.File]::Move($ready[$p], $to)
       }
     } catch {
       # Then the old ones go on.

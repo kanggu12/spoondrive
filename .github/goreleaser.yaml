@@ -16,6 +16,8 @@ before:
     - sh scripts/installers.sh v{{ .Version }} build/installers
     # The icon and the version that Windows shows, and the driver for it.
     - sh scripts/windows-resources.sh {{ .Version }}
+    # The setup file for Windows, with the same programs in it as in the archives below.
+    - sh scripts/setup.sh {{ .Version }} {{ .ShortCommit }} {{ slice .CommitDate 0 10 }} build/setup
     # The manual page and the completions, written by the program itself.
     - sh scripts/extras.sh {{ .Version }} {{ .CommitDate }} build/extras
 
@@ -180,12 +182,14 @@ dockers_v2:
 
 checksum:
   name_template: "{{ .ProjectName }}-{{ .Version }}-checksums.txt"
-  # The install scripts too: people pipe them into a shell.
+  # The install scripts too, which people pipe into a shell, and the setup file.
   extra_files:
     - glob: build/installers/linux-installer.sh
       name_template: "{{ .ProjectName }}-{{ .Version }}-linux-installer.sh"
     - glob: build/installers/windows-installer.ps1
       name_template: "{{ .ProjectName }}-{{ .Version }}-windows-installer.ps1"
+    - glob: build/setup/spoondrive-setup.exe
+      name_template: "{{ .ProjectName }}-{{ .Version }}-windows-setup.exe"
 
 # The release notes are the CHANGELOG.md section that the release workflow passes with
 # --release-notes.
@@ -203,3 +207,5 @@ release:
       name_template: "{{ .ProjectName }}-{{ .Version }}-linux-installer.sh"
     - glob: build/installers/windows-installer.ps1
       name_template: "{{ .ProjectName }}-{{ .Version }}-windows-installer.ps1"
+    - glob: build/setup/spoondrive-setup.exe
+      name_template: "{{ .ProjectName }}-{{ .Version }}-windows-setup.exe"
