@@ -158,6 +158,8 @@ type folder struct {
 	// direct is whether the server itself has to say what is in the folder, because the index is behind. It is asked for because of a
 	// window, and so nobody is asked for a new sign-in.
 	direct bool
+	// wanted is whether a program waits for it by now, whoever has asked for it.
+	wanted atomic.Bool
 	// kept is how old the listing on the disk is that says the same, or zero.
 	kept time.Time
 	// missed is when a newer listing was wanted last and the server did not give one, and why it did not.
@@ -602,6 +604,7 @@ func (d *Drive) folder(ctx context.Context, p string, shown time.Duration) (*fol
 		defer t.Stop()
 		tooLong = t.C
 	}
+	next.wanted.Store(true)
 	select {
 	case <-next.done:
 		if next.direct && errors.Is(next.err, ErrSignedOut) {
@@ -661,7 +664,7 @@ func (d *Drive) fetch(p string, f *folder) {
 	indexed, onDisk := false, false
 	if f.direct {
 		// The library has just changed, and the index does not know that yet.
-		ctx = Unattended(ctx)
+		ctx = Yielding(Unattended(ctx), func() bool { return !f.wanted.Load() })
 	} else {
 		entries, at, onDisk, indexed = d.index.listing(p)
 	}

@@ -521,3 +521,53 @@ func TestSavedAllTheTime(t *testing.T) {
 		})
 	}
 }
+
+// TestSomebodyWaitsForWhatIsOnItsWay has a program rename a new file while that goes out. It waits for the end of that.
+func TestSomebodyWaitsForWhatIsOnItsWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := waitsStill(t)
+		defer p.over()
+		p.c.with(func() { p.c.slow = 10 * time.Second })
+		p.writes(saver, "open/out/new.txt", "new")
+		time.Sleep(5 * time.Second)
+		began := time.Now()
+		p.renames(saver, "open/out/new.txt", "open/out/plan.txt")
+		t.Logf("the program waited for %v", time.Since(began))
+		p.c.with(func() {
+			if p.c.yields["open/out/new.txt"] {
+				t.Error("the upload lets others go first, and the program waits for it")
+			}
+		})
+	})
+}
+
+// seeing is a server that notes whether somebody waits for a listing when it is halfway.
+type seeing struct {
+	*cabinet
+	yields []bool
+	slowly time.Duration
+}
+
+func (c *seeing) List(ctx context.Context, p string) ([]Entry, error) {
+	time.Sleep(c.slowly)
+	c.yields = append(c.yields, Yields(ctx))
+	return c.cabinet.List(ctx, p)
+}
+
+// TestSomebodyWaitsForAListing has a program open a folder while the drive lists it by itself, because it is in view.
+func TestSomebodyWaitsForAListing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := &seeing{cabinet: newCabinet(), slowly: 10 * time.Second}
+		d := New(r, NewMemory(1<<20), nil, "x")
+		go d.renew("open")
+		time.Sleep(time.Second)
+		began := time.Now()
+		if _, err := d.List(t.Context(), "open"); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("the program waited for %v", time.Since(began))
+		if r.yields[0] {
+			t.Error("the listing lets others go first, and the program waits for it")
+		}
+	})
+}

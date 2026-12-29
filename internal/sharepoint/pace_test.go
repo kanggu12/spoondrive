@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -298,6 +299,50 @@ func TestADamagedShare(t *testing.T) {
 		c.Resume(Allowance{Left: 100, At: time.Now(), Share: share})
 		if _, most := c.Requests(); most < least*2400 || most > 2400 {
 			t.Errorf("with a share of %v there are %d requests in 5 minutes", share, most)
+		}
+	}
+}
+
+// TestTheMomentsStay sends the same requests twice, once with some that let others go first, and once without. They come at random moments, whoever
+// goes first. As many go out, at the same moments, and none waits for much longer than the others.
+func TestTheMomentsStay(t *testing.T) {
+	for seed := range uint64(100) {
+		var times [2][]time.Duration
+		var late [2]time.Duration
+		for i, polite := range []bool{false, true} {
+			synctest.Test(t, func(t *testing.T) {
+				r := rand.New(rand.NewPCG(seed, 1))
+				p := &pace{at: time.Now(), share: []float64{0.25, 1}[r.IntN(2)], most: burst, each: steady}
+				p.left = float64(r.IntN(250) - 20)
+				began := time.Now()
+				var mu sync.Mutex
+				var all sync.WaitGroup
+				for range 60 {
+					comes, file, behind := time.Duration(r.IntN(15000))*time.Millisecond, r.IntN(3) > 0, r.IntN(2) == 0
+					all.Go(func() {
+						time.Sleep(comes)
+						if err := p.turn(context.Background(), file, func() bool { return polite && behind }); err != nil {
+							t.Error(err)
+						}
+						mu.Lock()
+						defer mu.Unlock()
+						times[i] = append(times[i], time.Since(began).Round(time.Millisecond))
+						late[i] = max(late[i], time.Since(began)-comes)
+					})
+				}
+				all.Wait()
+				if len(p.line) > 0 {
+					t.Errorf("seed %d: %d still wait", seed, len(p.line))
+				}
+			})
+		}
+		slices.Sort(times[0])
+		slices.Sort(times[1])
+		if !slices.Equal(times[0], times[1]) {
+			t.Errorf("seed %d: other moments\n%v\n%v", seed, times[0], times[1])
+		}
+		if late[1] > 2*late[0]+30*time.Second {
+			t.Errorf("seed %d: the longest wait is %v, and %v without", seed, late[1], late[0])
 		}
 	}
 }

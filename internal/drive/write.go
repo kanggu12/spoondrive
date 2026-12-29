@@ -1141,6 +1141,10 @@ func (o *outbox) calm(ctx context.Context, p string) error {
 		if d == nil || d.to == nil || !d.to.busy || d.to.now() != "" {
 			return nil
 		}
+		if !d.rush.Swap(true) {
+			// It goes out as something that a program waits for, until this one does not any more.
+			defer d.rush.Store(false)
+		}
 		moved := o.moved
 		o.mu.Unlock()
 		var err error
