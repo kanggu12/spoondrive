@@ -2,6 +2,7 @@ package drive
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/gob"
 	"errors"
@@ -232,12 +233,12 @@ func (x *Index) keepTags(before *Index) {
 	}
 }
 
-// entry returns one of the entries as a listing has it.
-func (x *Index) entry(i int) Entry {
+// entry returns one of the entries as a listing has it, with the tag that belongs to it.
+func (x *Index) entry(i int, tag string) Entry {
 	e := Entry{Name: x.names[i], Folder: x.isFolder[i]}
 	// The server says neither of a folder.
 	if !e.Folder {
-		e.Size, e.ETag = x.sizes[i], strings.TrimPrefix(x.tags[i], nameless)
+		e.Size, e.ETag = x.sizes[i], strings.TrimPrefix(tag, nameless)
 		if x.modified[i] != 0 {
 			e.Modified = time.Unix(x.modified[i], 0).UTC()
 		}
@@ -245,17 +246,43 @@ func (x *Index) entry(i int) Entry {
 	return e
 }
 
-// list returns what is in a folder.
-func (x *Index) list(p string) ([]Entry, bool) {
+// list returns what is in a folder. The tags are those of all entries, and whole is whether each file in the folder has one.
+func (x *Index) list(p string, tags []string) (entries []Entry, whole, found bool) {
 	n, there := x.at[p]
 	if !there {
-		return nil, false
+		return nil, false, false
 	}
-	entries := make([]Entry, 0, x.first[n+1]-x.first[n])
+	entries, whole = make([]Entry, 0, x.first[n+1]-x.first[n]), true
 	for i := x.first[n]; i < x.first[n+1]; i++ {
-		entries = append(entries, x.entry(int(i)))
+		entries = append(entries, x.entry(int(i), tags[i]))
+		whole = whole && (tags[i] != "" || x.isFolder[i])
 	}
-	return entries, true
+	return entries, whole, true
+}
+
+// lacking returns the files that the next request for tags is about, as places in an order by number: the most without a tag that fit into
+// one, and the newest of those. A program that goes through all folders comes to the others meanwhile, and their listings have tags too.
+func (x *Index) lacking(order []int, tags []string) (some []int) {
+	most := 0
+	for end := len(order); end > 0; {
+		if i := order[end-1]; x.isFolder[i] || tags[i] != "" {
+			end--
+			continue
+		}
+		// The first and the last one have none, and so the request is not longer than it has to be.
+		from, count := end-1, 0
+		for at := end - 1; at >= max(0, end-tagged); at-- {
+			if i := order[at]; !x.isFolder[i] && tags[i] == "" {
+				from = at
+				count++
+			}
+		}
+		if count > most {
+			some, most = order[from:end], count
+		}
+		end = from
+	}
+	return some
 }
 
 func (x *Index) encode(checked time.Time, took time.Duration) ([]byte, error) {
@@ -311,6 +338,8 @@ type indexer struct {
 	// failed is why the last check brought nothing, and again is before when nobody asks the server once more.
 	failed error
 	again  time.Time
+	// came are the tags of the index with those that came since it was made, in the order of its entries. It is nil when none did.
+	came []string
 	// tagging is whether tags are on their way. After fails failures in a row nobody asks for more before tags.
 	tagging bool
 	fails   int
@@ -409,7 +438,7 @@ func (x *indexer) run(c *check, begun int, mark *Mark) {
 		x.failed, x.again = err, next
 	}
 	if made != nil {
-		if x.have != have {
+		if x.settle(); x.have != have {
 			// Tags came meanwhile.
 			made.keepTags(x.have)
 		}
@@ -601,18 +630,73 @@ func (x *indexer) listing(p string) (entries []Entry, at time.Time, found bool) 
 	if x.have == nil || age(x.checked) >= fresh {
 		return nil, at, false
 	}
-	if x.have.untagged > 0 {
-		if !x.tagging && !time.Now().Before(x.tags) {
-			x.tagging = true
-			go x.tag(x.have)
-		}
-		return nil, at, false
+	if x.have.untagged > 0 && !x.tagging && !time.Now().Before(x.tags) {
+		x.tagging = true
+		go x.tag(x.have)
 	}
 	if x.doubted(p) {
 		return nil, at, false
 	}
-	entries, found = x.have.list(p)
-	return entries, x.checked, found
+	// The tags of a large library take minutes. A folder does not wait for those of the others.
+	entries, whole, found := x.have.list(p, x.known())
+	if !found || !whole {
+		return nil, at, false
+	}
+	return entries, x.checked, true
+}
+
+// known are the tags of the index as far as they are here. mu is held.
+func (x *indexer) known() []string {
+	if x.came != nil {
+		return x.came
+	}
+	return x.have.tags
+}
+
+// learn takes over the tag of an entry when it has none yet. mu is held.
+func (x *indexer) learn(i int, tag string) {
+	if x.have.isFolder[i] || tag == "" || x.known()[i] != "" {
+		return
+	}
+	if x.came == nil {
+		// The index itself never changes.
+		x.came = slices.Clone(x.have.tags)
+	}
+	x.came[i] = tag
+}
+
+// settle makes the tags that came a part of the index. mu is held.
+func (x *indexer) settle() {
+	if x.have != nil && x.came != nil {
+		next := *x.have
+		next.tags = x.came
+		next.count()
+		x.have = &next
+	}
+	x.came = nil
+}
+
+// listed is told what the server says of a folder. The index has the tags of the files from that, and does not ask for them once more.
+func (x *indexer) listed(p string, entries []Entry) {
+	if x == nil {
+		return
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.have == nil || x.have.untagged == 0 {
+		return
+	}
+	n, there := x.have.at[p]
+	if !there {
+		return
+	}
+	from, to := int(x.have.first[n]), int(x.have.first[n+1])
+	for _, e := range entries {
+		// One that has changed since the census is another one.
+		if i, there := slices.BinarySearch(x.have.names[from:to], e.Name); there && !e.Folder && x.have.sizes[from+i] == e.Size && x.have.modified[from+i] == e.Modified.Unix() {
+			x.learn(from+i, e.ETag)
+		}
+	}
 }
 
 // before returns a folder out of the index however old that is, for when the server cannot be asked, and since
@@ -630,7 +714,7 @@ func (x *indexer) before(p string) (entries []Entry, at time.Time, found bool) {
 	if x.doubted(p) {
 		return nil, at, false
 	}
-	entries, found = x.have.list(p)
+	entries, _, found = x.have.list(p, x.known())
 	return entries, x.checked, found
 }
 
@@ -666,11 +750,10 @@ func (x *indexer) doubted(p string) bool {
 	return false
 }
 
-// tag asks for the tags that are missing in an index, a few hundred at a time, and rests as long after each
-// request as it took.
+// tag asks for the tags that are missing in an index, a few hundred at a time and one request after the other, with a short
+// rest between them. Folders use them as they come.
 func (x *indexer) tag(old *Index) {
 	var err error
-	came := false
 	defer func() {
 		x.mu.Lock()
 		defer x.mu.Unlock()
@@ -687,61 +770,48 @@ func (x *indexer) tag(old *Index) {
 		order[i] = i
 	}
 	slices.SortFunc(order, func(a, b int) int { return int(old.ids[a] - old.ids[b]) })
-	tags := slices.Clone(old.tags)
 	pause := time.Duration(0)
-	for len(order) > 0 {
-		// From the first one without a tag, as many as go into a request.
-		from := slices.IndexFunc(order, func(i int) bool { return !old.isFolder[i] && tags[i] == "" })
-		if from < 0 {
+	for {
+		var some []int
+		x.mu.Lock()
+		if x.have == old && time.Since(x.used) <= inMemory {
+			some = old.lacking(order, x.known())
+		}
+		x.mu.Unlock()
+		if len(some) == 0 {
 			break
 		}
-		time.Sleep(pause)
-		some := order[from:min(from+tagged, len(order))]
-		order = order[from+len(some):]
+		if pause > 0 {
+			// Listings bring some of them meanwhile.
+			time.Sleep(pause)
+			pause = 0
+			continue
+		}
 		began := time.Now()
 		var got map[int64]string
 		if got, err = x.census.Tags(context.Background(), old.ids[some[0]], old.ids[some[len(some)-1]]); err != nil {
 			break
 		}
-		came = true
-		for _, i := range some {
-			if tags[i] == "" && !old.isFolder[i] {
-				if tags[i] = got[old.ids[i]]; tags[i] == "" {
-					// It left since the census, or the server has no name for it. Asking again brings no more.
-					tags[i] = nameless
-				}
+		x.mu.Lock()
+		if x.have == old {
+			for _, i := range some {
+				// Without one it left since the census, or the server has no name for it. Asking again brings no more.
+				x.learn(i, cmp.Or(got[old.ids[i]], nameless))
 			}
 		}
-		x.mu.Lock()
-		stale := x.have != old || time.Since(x.used) > inMemory
 		x.mu.Unlock()
-		if stale {
-			break
-		}
-		pause = min(time.Since(began), 2*time.Second)
+		pause = min(time.Since(began), 2*time.Second) / 4
 	}
-	if !came {
+	x.mu.Lock()
+	if x.have != old || x.came == nil {
+		// Whoever put another one in its place has kept that, or does so now.
+		x.mu.Unlock()
 		return
 	}
-	next := *old
-	next.tags = tags
-	next.count()
-	x.mu.Lock()
-	switch {
-	case x.have == old:
-		x.have = &next
-	case x.have != nil:
-		// A newer one came meanwhile.
-		newer := *x.have
-		newer.tags = slices.Clone(newer.tags)
-		newer.keepTags(&next)
-		x.have = &newer
-	}
+	x.settle()
 	have := x.have
 	x.mu.Unlock()
-	if have != nil {
-		x.keep(have)
-	}
+	x.keep(have)
 }
 
 // rest gives back the memory of an index that nobody uses. It is on the disk still.
@@ -760,7 +830,7 @@ func (x *indexer) rest() {
 		go x.keep(x.have)
 		return
 	}
-	x.have, x.looked, x.saved = nil, false, false
+	x.have, x.came, x.looked, x.saved = nil, nil, false, false
 }
 
 // newIndexer makes one for a remote that can be counted, and nil for any other.
@@ -781,6 +851,7 @@ func (x *indexer) forget() {
 	defer x.mu.Unlock()
 	x.begun++
 	x.under, x.behind = nil, nil
+	x.came = nil
 	x.have, x.looked, x.checked, x.failed, x.took, x.calm, x.saved = nil, false, time.Time{}, nil, 0, time.Time{}, false
 	clear(x.doubts)
 }

@@ -147,7 +147,7 @@ func (x *Index) Find(q Query, hit func(Hit) bool) {
 			if slices.ContainsFunc(globs, func(g string) bool { is, _ := path.Match(g, name); return !is }) {
 				continue
 			}
-			e := x.entry(int(i))
+			e := x.entry(int(i), x.tags[i])
 			if !q.fits(e, kinds) {
 				continue
 			}

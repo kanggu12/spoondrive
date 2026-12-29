@@ -263,7 +263,7 @@ func (d *Drive) fetchFolders(p string, isFolder bool, order int, expected bool) 
 		}
 	}
 	for _, n := range all {
-		if busy >= wide || len(w.listings) >= waiting {
+		if busy >= d.wide() || len(w.listings) >= waiting {
 			return
 		}
 		if w.listings[n.path] != nil {
@@ -274,6 +274,16 @@ func (d *Drive) fetchFolders(p string, isFolder bool, order int, expected bool) 
 			busy++
 		}
 	}
+}
+
+// wide is how many are fetched ahead of a program at the same time.
+func (d *Drive) wide() int {
+	if r, can := d.remote.(interface{ Thin() bool }); can && r.Thin() {
+		// Each of them stands in the same line as what a person opens. One is enough to be ahead of a program that gets four in a
+		// second.
+		return 1
+	}
+	return wide
 }
 
 // fetchAhead starts the request for a listing that is not here and not on its way.
@@ -330,12 +340,7 @@ func (d *Drive) fetchFiles(p string, isFolder bool, order int, expected bool) {
 			busy++
 		}
 	}
-	most := wide
-	if r, can := d.remote.(interface{ Thin() bool }); can && r.Thin() {
-		// Each of them stands in the same line as the file that a person opens. One is enough to be ahead of a program that gets four
-		// in a second.
-		most = 1
-	}
+	most := d.wide()
 	for _, n := range all {
 		if busy >= most || len(w.blocks) >= waiting {
 			return

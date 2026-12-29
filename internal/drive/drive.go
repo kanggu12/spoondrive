@@ -667,7 +667,9 @@ func (d *Drive) fetch(p string, f *folder) {
 	var err error
 	if !indexed {
 		asked = time.Now()
-		entries, err = d.remote.List(ctx, p)
+		if entries, err = d.remote.List(ctx, p); err == nil {
+			d.index.listed(p, entries)
+		}
 		at = time.Now().Round(0)
 	}
 	// What was there when the server was asked last is there still, as far as anybody knows.
