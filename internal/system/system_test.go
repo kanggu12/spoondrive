@@ -75,8 +75,10 @@ func TestProcesses(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	at := filepath.Join(dir, "socket")
-	if _, err := net.Dial("unix", at); !Nobody(err) {
-		t.Errorf("without a socket: %v", err)
+	for _, path := range []string{at, filepath.Join(dir, "no folder", "socket")} {
+		if _, err := net.Dial("unix", path); !Nobody(err) {
+			t.Errorf("without a socket at %s: %v", path, err)
+		}
 	}
 	l, err := net.Listen("unix", at)
 	if err != nil {

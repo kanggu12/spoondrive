@@ -26,6 +26,7 @@ A setup file for Windows: download it, open it with a double-click, and sign in.
 
 - On Windows, an update that was interrupted while it copied the new program could leave none at all. Now the new files
   are complete before the drive stops, and then only their names change.
+- On Windows, spoondrive could not be removed after `spoondrive reset`, or when nobody had signed in yet.
 
 ## [0.12.0] - 2026-12-29
 

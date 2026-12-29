@@ -240,10 +240,11 @@ func Peer(c *net.UnixConn) (int, error) {
 	return int(pid), asked
 }
 
-// Nobody says whether an error of a connection means that nobody listens there.
+// Nobody says whether an error of a connection means that nobody listens there. Without the folder of the socket, as before the
+// first sign-in and after a reset, Windows speaks of a network that is down.
 func Nobody(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, windows.WSAECONNREFUSED) || errors.Is(err, windows.WSAEINVAL) ||
-		errors.Is(err, windows.WSAENETUNREACH)
+		errors.Is(err, windows.WSAENETUNREACH) || errors.Is(err, windows.WSAENETDOWN)
 }
 
 // Left says whether an error of a connection means that the other end went away.
