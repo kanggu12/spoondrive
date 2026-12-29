@@ -460,3 +460,49 @@ func TestDeletedRightBeforeTheEnd(t *testing.T) {
 		stops(t, p.d)
 	})
 }
+
+// TestRenamedAfterItWasSent saves a file, waits until the server has it, and gives it or its folder another name. Then the drive goes down.
+// Nothing waits any more, and so the next start leaves alone what somebody else has done to the file meanwhile.
+func TestRenamedAfterItWasSent(t *testing.T) {
+	for _, folder := range []bool{false, true} {
+		for _, other := range []string{"nothing", "saves", "deletes"} {
+			synctest.Test(t, func(t *testing.T) {
+				dir := t.TempDir()
+				p := play(t, dir)
+				p.d.AllowDeleting([]string{"open"})
+				p.c.with(func() { p.c.folders["open/in"] = true })
+				looks(t, p.d)
+				p.writes(saver, "open/in/A.txt", "mine")
+				time.Sleep(time.Minute)
+				from, to, at := "open/in/A.txt", "open/in/B.txt", "open/in/B.txt"
+				if folder {
+					from, to, at = "open/in", "open/out", "open/out/A.txt"
+				}
+				if err := p.d.Rename(p.by(saver), from, to, false); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(20 * time.Second)
+				stops(t, p.d)
+				if left, err := Unsent(dir, []string{"open"}); err != nil || len(left) != 0 {
+					t.Errorf("%+v waits: %v", left, err)
+				}
+				want := "mine"
+				switch other {
+				case "saves":
+					want = "theirs"
+					p.c.save(at, want)
+				case "deletes":
+					want = "nothing"
+					p.c.remove(at)
+				}
+				q := &played{T: t, c: p.c}
+				q.start(dir)
+				time.Sleep(time.Hour)
+				if got := p.c.has(at); got != want || len(q.heard) != 0 {
+					t.Errorf("somebody else %s: the server has %q, and a person heard %+v", other, got, q.heard)
+				}
+				finish(t, q.d)
+			})
+		}
+	}
+}

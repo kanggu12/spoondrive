@@ -900,7 +900,8 @@ func (d *draft) opened() (err error) {
 	return err
 }
 
-// record is what the disk has to know about a draft, or nothing for one that goes when the program ends. io is held.
+// record is what the disk has to know about a draft, or nothing for one that goes when the program ends, or that the server has. With a
+// record of that one, as after it got another name, the next start would send it once more. io is held.
 func (d *draft) record() (r record, needed bool) {
 	d.mu.Lock()
 	ready := d.ready
@@ -935,7 +936,7 @@ func (d *draft) recordAs(ready bool) (r record, needed bool) {
 		r.Back = d.to.recalls()
 	}
 	r.Origin = d.origin
-	return r, !d.dead && d.from == nil
+	return r, !d.dead && d.from == nil && !d.settled
 }
 
 // begin notes that somebody has begun to write a file, so that what there is of it is not lost when this program ends in the

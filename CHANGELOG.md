@@ -21,6 +21,9 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 ### Fixed
 
+- A file that was saved here, sent, and then renamed within 10 minutes went out once more after the next start. If somebody
+  else had deleted it meanwhile, it came back, and if they had changed it, there was a copy beside it for nothing.
+  `spoondrive down` said that such files are not on SharePoint yet.
 - A file that a program deleted came back after 20 seconds if that program went on writing new files, as one that keeps the
   last few reports or backups does.
 - If something on the way to SharePoint stops uploads and lets everything else through, as some proxies do, a notification
