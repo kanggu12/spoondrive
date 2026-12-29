@@ -181,8 +181,10 @@ measurements to compare with.
   settings. The search of Windows leaves the drive out by itself, because it is one in the network.
 - **Explorer is slow in a folder with many pictures**: with large icons it reads every file for its preview. The view
   Details reads none.
-- **`ls -R`, `find` or `du` over a large library**: each folder is one request. Give the program the folder that you
-  need instead of the whole library, or turn on [only that folder](commands.md#names-and-addresses).
+- **`ls -R`, `find` or `du` over a large library**: the first time, each folder is one request until the index of names is
+  there, and a library with thousands of folders takes minutes. After that it is a few requests for everything. A program
+  that needs one folder is faster with only that one, and you can turn on
+  [only that folder](commands.md#names-and-addresses).
 
 ## Containers and Kubernetes
 

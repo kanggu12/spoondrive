@@ -314,25 +314,33 @@ func (d *Drive) look() error {
 // request or two in a small one, where the folders one by one would be as many as there are of them, and take many rounds.
 func (d *Drive) differing(folders []string, front string, mark Mark) (some []string) {
 	x, later := d.index.upTo(mark)
-	if later {
-		// One of the next rounds has it. Until then only the folder in front is worth a listing of its own.
-		return slices.DeleteFunc(folders, func(p string) bool { return p != front })
-	}
-	if x == nil {
+	if x == nil && !later {
 		return folders
 	}
 	alike := map[string]bool{}
 	for _, p := range folders {
+		if x == nil {
+			break
+		}
 		d.mu.Lock()
 		have := d.remembered(p)
 		d.mu.Unlock()
 		if now, _, there := x.list(p, x.tags); there && have != nil {
 			gone, came, changed := Difference(have.entries, now)
-			alike[p] = len(gone)+len(came)+len(changed) == 0
+			// Whoever has listed it since knows better.
+			alike[p] = len(gone)+len(came)+len(changed) == 0 || later && !have.asked.Before(x.swept)
 		}
 		if !alike[p] {
 			some = append(some, p)
 		}
+	}
+	if later {
+		// One of the next rounds has a new one. Until then the folder in front is worth a listing of its own, and so are those in which the
+		// last one found something that nobody has listed since.
+		if slices.Contains(folders, front) && !slices.Contains(some, front) {
+			some = slices.Insert(some, 0, front)
+		}
+		return some
 	}
 	l := &d.lookout
 	l.mu.Lock()

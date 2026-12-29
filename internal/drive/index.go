@@ -112,8 +112,9 @@ var (
 // Index is everything that is in a library, as it was at one time. It never changes: a newer one takes its place.
 type Index struct {
 	mark Mark
-	// swept is when the census began.
-	swept time.Time
+	// swept is when the census began, and passing is whether it was for folders in view.
+	swept   time.Time
+	passing bool
 	// folders are the paths, with "" for the library itself, and at finds them.
 	folders []string
 	at      map[string]int32
@@ -342,11 +343,11 @@ type indexer struct {
 	// looked is whether the disk was asked for one, and loading is there while it is.
 	looked  bool
 	loading chan struct{}
-	// checked is when the index was last known to be true, and took is how long the last census took.
-	checked time.Time
-	took    time.Duration
-	// used is when somebody wanted it last.
-	used time.Time
+	// checked is when the index was last known to be true, and took is how long the last census took. since is when the index came here.
+	checked, since time.Time
+	took           time.Duration
+	// used is when somebody wanted it last, and answered is when the server was asked for somebody last who looks for something.
+	used, answered time.Time
 	// under is the check that goes on, or nil. behind is a census that nobody waits for, because the mark says
 	// that nothing changed, and calm is before when there is no other one.
 	under, behind *check
@@ -409,7 +410,7 @@ func (x *indexer) load() {
 	close(x.loading)
 	x.loading = nil
 	if have != nil && x.have == nil && x.begun == begun {
-		x.have, x.checked, x.took = have, checked, took
+		x.have, x.checked, x.took, x.since = have, checked, took, time.Now()
 	}
 }
 
@@ -426,7 +427,6 @@ func newCheck() *check { return &check{marked: make(chan struct{}), over: make(c
 
 // run does a check. With a mark it is a census behind the scenes, of a library that stands like that.
 func (x *indexer) run(c *check, begun int, mark *Mark) {
-	began := time.Now()
 	hidden := mark != nil
 	ctx := context.Background()
 	if hidden {
@@ -434,6 +434,13 @@ func (x *indexer) run(c *check, begun int, mark *Mark) {
 		ctx = Unattended(ctx)
 	}
 	x.mu.Lock()
+	if other := x.behind; !hidden && other != nil && other.passing {
+		// That one ends soon, and has all that is there by now.
+		x.mu.Unlock()
+		<-other.over
+		x.mu.Lock()
+	}
+	began := time.Now()
 	have, took, busy := x.have, x.took, x.behind != nil && !hidden
 	x.mu.Unlock()
 	made, mark, err := x.compare(ctx, c, began, mark, have, took, busy)
@@ -455,7 +462,10 @@ func (x *indexer) run(c *check, begun int, mark *Mark) {
 		x.behind = nil
 		if err != nil {
 			// The mark still says that nothing changed, and so there is nothing to tell anybody.
-			x.calm = next
+			if x.calm = next; c.passing && time.Until(next) < trusted {
+				// The folders in view take turns meanwhile, and that works as well.
+				x.calm = time.Now().Add(trusted)
+			}
 		}
 	} else {
 		x.under = nil
@@ -466,12 +476,16 @@ func (x *indexer) run(c *check, begun int, mark *Mark) {
 			// Tags came meanwhile.
 			made.keepTags(x.have)
 		}
-		x.have, x.took, x.saved, x.unwritten = made, spent, false, c.passing
+		made.passing = c.passing
+		x.have, x.took, x.since, x.saved, x.unwritten = made, spent, time.Now(), false, c.passing
 		// What was not as it said since the census began can be missing in the new one too.
 		maps.DeleteFunc(x.doubts, func(_ string, since time.Time) bool { return since.Before(began) })
 	}
 	if err == nil && began.Round(0).After(x.checked) {
 		x.checked = began.Round(0)
+	}
+	if err == nil && !hidden {
+		x.answered = began.Round(0)
 	}
 	if err == nil && made == nil && x.behind == nil && age(x.have.swept) >= max(trusted, 20*x.took) && !time.Now().Before(x.calm) {
 		// Good enough for whoever waits. Whether the mark tells of everything shows behind the scenes.
@@ -506,7 +520,8 @@ func (x *indexer) compare(ctx context.Context, c *check, began time.Time, mark *
 		if have != nil && have.mark.same(now) && have.mark.settled() {
 			return nil, mark, nil
 		}
-		if have != nil && (busy || age(have.swept) < rests*took) {
+		// One for folders in view comes before anybody asks, and does not count as an answer to that.
+		if have != nil && (busy || !have.passing && age(have.swept) < rests*took) {
 			return nil, nil, errLater
 		}
 	}
@@ -531,7 +546,7 @@ func (x *indexer) compare(ctx context.Context, c *check, began time.Time, mark *
 }
 
 // upTo returns an index of the library as it stands with this mark, for somebody who wants to know in which of many folders something is
-// new. It is nil when there is none, and later is whether it is only too early for one. Nobody waits for that one.
+// new. It is nil when there is none. later is whether it is too early for one, and then it is the last one that there was, or nil.
 func (x *indexer) upTo(mark Mark) (have *Index, later bool) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -543,14 +558,14 @@ func (x *indexer) upTo(mark Mark) (have *Index, later bool) {
 		return x.have, false
 	}
 	if x.under != nil || x.behind != nil {
-		return nil, true
+		return x.have, true
 	}
 	if time.Now().Before(x.calm) {
 		// The last one failed.
 		return nil, false
 	}
 	if x.have != nil && age(x.have.swept) < share*x.took {
-		return nil, true
+		return x.have, true
 	}
 	c := newCheck()
 	c.passing, x.behind = true, c
@@ -590,7 +605,8 @@ func (d *Drive) Index(ctx context.Context, wait time.Duration) (*Index, time.Tim
 	}
 	x.mu.Lock()
 	x.load()
-	if x.have != nil && age(x.checked) < fresh {
+	// One that was made for folders in view says nothing of what came right after it, and somebody may look for just that.
+	if x.have != nil && age(x.checked) < fresh && (!x.have.passing || age(x.answered) < fresh) {
 		defer x.mu.Unlock()
 		return x.have, x.checked, nil
 	}
@@ -652,10 +668,11 @@ func age(t time.Time) time.Duration {
 }
 
 // listing returns a folder out of the index while a program goes through many of them, and since when it is
-// known to be like that. For anybody who opens a folder now and then, the server is asked.
-func (x *indexer) listing(p string) (entries []Entry, at time.Time, found bool) {
+// known to be like that. onDisk is whether the disk has all of it in the index there. For anybody who opens a folder now and then,
+// the server is asked.
+func (x *indexer) listing(p string) (entries []Entry, at time.Time, onDisk, found bool) {
 	if x == nil {
-		return nil, at, false
+		return nil, at, false, false
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -664,17 +681,17 @@ func (x *indexer) listing(p string) (entries []Entry, at time.Time, found bool) 
 	x.listings[x.at] = now
 	x.at = (x.at + 1) % stormy
 	if oldest.IsZero() || now.Sub(oldest) > stormFor {
-		return nil, at, false
+		return nil, at, false, false
 	}
 	x.load()
 	if x.have == nil || age(x.checked) >= fresh {
 		if x.failed != nil && time.Now().Before(x.again) {
-			return nil, at, false
+			return nil, at, false, false
 		}
 		c := x.look()
 		if x.have == nil {
 			// It takes a while. This folder does not wait for it.
-			return nil, at, false
+			return nil, at, false, false
 		}
 		x.mu.Unlock()
 		late := time.NewTimer(prompt)
@@ -686,22 +703,25 @@ func (x *indexer) listing(p string) (entries []Entry, at time.Time, found bool) 
 		x.mu.Lock()
 	}
 	if x.have == nil || age(x.checked) >= fresh {
-		return nil, at, false
+		return nil, at, false, false
 	}
 	if x.have.untagged > 0 && !x.tagging && !time.Now().Before(x.tags) {
 		x.tagging = true
 		go x.tag(x.have)
 	}
 	if x.doubted(p) {
-		return nil, at, false
+		return nil, at, false, false
 	}
 	// The tags of a large library take minutes. A folder does not wait for those of the others.
 	entries, whole, found := x.have.list(p, x.known())
 	if !found || !whole {
-		return nil, at, false
+		return nil, at, false, false
 	}
-	return entries, x.checked, true
+	return entries, x.checked, x.written(), true
 }
+
+// written says whether the disk has all that the index knows by now. mu is held.
+func (x *indexer) written() bool { return !x.unwritten && x.came == nil }
 
 // known are the tags of the index as far as they are here. mu is held.
 func (x *indexer) known() []string {
@@ -734,14 +754,16 @@ func (x *indexer) settle() {
 	x.came = nil
 }
 
-// listed is told what the server says of a folder. The index has the tags of the files from that, and does not ask for them once more.
-func (x *indexer) listed(p string, entries []Entry) {
+// listed is told what the server says of a folder that it was asked for at some time. The index has the tags of the files from that, and
+// does not ask for them once more.
+func (x *indexer) listed(p string, entries []Entry, asked time.Time) {
 	if x == nil {
 		return
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if x.have == nil || x.have.untagged == 0 {
+	if x.have == nil || x.have.untagged == 0 || asked.Before(x.since) {
+		// An answer from before the census can have a tag that the file had until then.
 		return
 	}
 	n, there := x.have.at[p]
@@ -759,21 +781,21 @@ func (x *indexer) listed(p string, entries []Entry) {
 
 // before returns a folder out of the index however old that is, for when the server cannot be asked, and since
 // when it is known to be like that.
-func (x *indexer) before(p string) (entries []Entry, at time.Time, found bool) {
+func (x *indexer) before(p string) (entries []Entry, at time.Time, onDisk, found bool) {
 	if x == nil {
-		return nil, at, false
+		return nil, at, false, false
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.load()
 	if x.have == nil {
-		return nil, at, false
+		return nil, at, false, false
 	}
 	if x.doubted(p) {
-		return nil, at, false
+		return nil, at, false, false
 	}
 	entries, _, found = x.have.list(p, x.known())
-	return entries, x.checked, found
+	return entries, x.checked, x.written(), found
 }
 
 // doubt notes that something in a folder was not as the index said.

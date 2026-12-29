@@ -656,19 +656,19 @@ func (d *Drive) fetch(p string, f *folder) {
 	ctx := context.Background()
 	var entries []Entry
 	var at time.Time
-	indexed := false
+	indexed, onDisk := false, false
 	if f.direct {
 		// The library has just changed, and the index does not know that yet.
 		ctx = Unattended(ctx)
 	} else {
-		entries, at, indexed = d.index.listing(p)
+		entries, at, onDisk, indexed = d.index.listing(p)
 	}
 	asked := at
 	var err error
 	if !indexed {
 		asked = time.Now()
 		if entries, err = d.remote.List(ctx, p); err == nil {
-			d.index.listed(p, entries)
+			d.index.listed(p, entries, asked)
 		}
 		at = time.Now().Round(0)
 	}
@@ -677,7 +677,7 @@ func (d *Drive) fetch(p string, f *folder) {
 	var since time.Time
 	known := false
 	if errors.Is(err, ErrSignedOut) || errors.Is(err, ErrOffline) {
-		old, since, known = d.index.before(p)
+		old, since, onDisk, known = d.index.before(p)
 	}
 	f.fill(entries)
 	d.mu.Lock()
@@ -725,7 +725,7 @@ func (d *Drive) fetch(p string, f *folder) {
 			// What is on the disk says the same.
 			f.kept = have.kept
 		}
-		if (indexed || known) && (have == nil || slices.EqualFunc(have.entries, f.entries, same)) {
+		if (indexed || known) && onDisk && (have == nil || slices.EqualFunc(have.entries, f.entries, same)) {
 			// The index is on the disk, and has this in it. Where the disk has an older listing too, that has to go: after a restart it
 			// would look as if nobody had seen what is new in this one.
 			f.kept = at

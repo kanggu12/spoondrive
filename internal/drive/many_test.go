@@ -1,11 +1,13 @@
 package drive
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/rand/v2"
 	"path"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -39,6 +41,7 @@ func TestManyFoldersInView(t *testing.T) {
 		{100, nil, time.Minute, 200},
 		{500, nil, time.Minute, 200},
 		{20, errors.New("HTTP 500"), 90 * time.Second, 2000},
+		{100, errors.New("HTTP 500"), 5 * time.Minute, 3000},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			w := folders(one.folders)
@@ -72,7 +75,7 @@ func TestManyFoldersInView(t *testing.T) {
 			}
 			c := w.counts()
 			t.Logf("%+v: %v, and %v requests", one, longest, c)
-			if longest > one.most || c[0]+c[2] > one.requests || c[3] > 0 {
+			if longest > one.most || c[0]+c[2] > one.requests || c[3] > 0 || one.census != nil && c[2] > 12 {
 				t.Errorf("%d folders: a change took %v, and there were %v requests in an hour", one.folders, longest, c)
 			}
 			over(all...)
@@ -142,4 +145,243 @@ func TestManyFoldersKeepUp(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestManyChangesAtOnce has somebody put a file into most of the folders in view, in a library in which others always work.
+func TestManyChangesAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const many, changed = 100, 90
+		w := folders(many)
+		w.long = 4 * time.Second
+		time.Sleep(time.Hour)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		all := watchAll(t, w, d, many)
+		time.Sleep(10 * time.Minute)
+		all[0].Touch()
+		for i := range changed {
+			w.put(fmt.Sprintf("%03d/new.txt", i), 1)
+		}
+		began := time.Now()
+		for left := changed; left > 0; {
+			// Meanwhile the next census is too early, and what the last one found is listed all the same.
+			w.put("elsewhere/a", 1)
+			time.Sleep(5 * time.Second)
+			left = 0
+			for i := range changed {
+				if now, _ := d.Shown(fmt.Sprintf("%03d", i)); len(now) != 2 {
+					left++
+				}
+			}
+			if time.Since(began) > 6*time.Minute {
+				t.Fatalf("%d folders are old after %v", left, time.Since(began))
+			}
+		}
+		over(all...)
+	})
+}
+
+// overtakenTown has a file saved by somebody else right before the first answer with tags.
+type overtakenTown struct {
+	*town
+	once atomic.Bool
+}
+
+func (w *overtakenTown) Tags(ctx context.Context, first, last int64) (map[int64]Item, error) {
+	if w.once.CompareAndSwap(false, true) {
+		w.put("050/file.txt", 7)
+	}
+	return w.town.Tags(ctx, first, last)
+}
+
+// TestATagOfAnotherVersion holds each tag that a program sees against the size and the time of that version. With those of the one before,
+// what the program saves would go over the new one, and nobody would have seen that.
+func TestATagOfAnotherVersion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := &overtakenTown{town: folders(100)}
+		time.Sleep(time.Hour)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		for range 20 {
+			for i := range 100 {
+				p := fmt.Sprintf("%03d", i)
+				got, err := d.List(t.Context(), p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.mu.Lock()
+				want, _ := w.in(p)
+				w.mu.Unlock()
+				if got[0].ETag == want[0].ETag && !same(got[0], want[0]) {
+					t.Fatalf("%s has %+v, and that version is %+v", p, got[0], want[0])
+				}
+			}
+			time.Sleep(700 * time.Millisecond)
+		}
+		if !w.once.Load() {
+			t.Error("nobody asked for tags")
+		}
+		time.Sleep(time.Hour)
+	})
+}
+
+// lateTown has a folder whose listing is on its way for long after it was made.
+type lateTown struct {
+	*town
+	late atomic.Int64
+}
+
+func (w *lateTown) List(ctx context.Context, p string) ([]Entry, error) {
+	all, err := w.town.List(ctx, p)
+	if p == "050" {
+		time.Sleep(time.Duration(w.late.Load()))
+	}
+	return all, err
+}
+
+// TestAnAnswerFromBeforeTheCensus has a listing that was made before a census and comes after it. Between the two the file got another tag,
+// and kept its size and its time, as when somebody fills in a column.
+func TestAnAnswerFromBeforeTheCensus(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := &lateTown{town: folders(100)}
+		time.Sleep(time.Hour)
+		w.noTags = errors.New("HTTP 500")
+		d := New(w, NewMemory(1<<20), nil, "x")
+		w.late.Store(int64(25 * time.Second))
+		go func() { _, _ = d.List(context.Background(), "050") }()
+		time.Sleep(time.Second)
+		w.mu.Lock()
+		i := w.items["050/file.txt"]
+		i.Revision++
+		w.items["050/file.txt"], w.changed = i, time.Now()
+		w.version[i.ID]++
+		w.mu.Unlock()
+		time.Sleep(2 * time.Second)
+		all := func() {
+			for i := range 100 {
+				p := fmt.Sprintf("%03d", i)
+				got, err := d.List(t.Context(), p)
+				w.mu.Lock()
+				want, _ := w.in(p)
+				w.mu.Unlock()
+				if err != nil || w.late.Load() == 0 && !slices.EqualFunc(got, want, same) {
+					t.Fatalf("%s has %v here and %v there: %v", p, got, want, err)
+				}
+			}
+		}
+		all()
+		time.Sleep(time.Minute)
+		w.late.Store(0)
+		w.mu.Lock()
+		w.noTags = nil
+		w.mu.Unlock()
+		for range 3 {
+			time.Sleep(time.Hour)
+			all()
+		}
+		time.Sleep(time.Hour)
+	})
+}
+
+// TestLooksForWhatJustCame asks for a file that has just come, while the names are read for folders in view or have just been.
+func TestLooksForWhatJustCame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := folders(100)
+		w.long = 4 * time.Second
+		time.Sleep(time.Hour)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		all := watchAll(t, w, d, 100)
+		time.Sleep(10 * time.Minute)
+		for k := range 60 {
+			time.Sleep(time.Duration(37+k) * time.Second)
+			all[0].Touch()
+			name := fmt.Sprintf("found %d.txt", k)
+			w.put("050/"+name, 1)
+			time.Sleep(time.Duration(k%14) * time.Second)
+			if x := index(t, d); len(found(x, Query{Words: []string{name}})) == 0 {
+				t.Errorf("%s is not there after %d seconds", name, k%14)
+			}
+		}
+		over(all...)
+		time.Sleep(time.Hour)
+	})
+}
+
+// TestNothingOldAfterARestart has a program go through folders out of an index that is not on the disk yet. Then the computer is switched off,
+// and starts again without a network. What the program has seen is still there, and nothing older.
+func TestNothingOldAfterARestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := folders(120)
+		for i := range 120 {
+			w.put(fmt.Sprintf("%03d/second.txt", i), 5)
+		}
+		time.Sleep(time.Hour)
+		disk := t.TempDir()
+		open := func() *Drive {
+			copies, err := OpenCopies(disk, 1<<30)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return New(w, NewMemory(1<<20), copies, "x")
+		}
+		d := open()
+		all := watchAll(t, w, d, 20)
+		// The index is there, with all tags.
+		for range 3 {
+			for i := range 20 {
+				_, _ = d.List(t.Context(), fmt.Sprintf("%03d", i))
+			}
+			time.Sleep(40 * time.Second)
+		}
+		for i := 20; i < 120; i++ {
+			w.remove(fmt.Sprintf("%03d/second.txt", i))
+		}
+		for range 3 {
+			all[0].Touch()
+			time.Sleep(7 * time.Second)
+		}
+		walk := func(d *Drive) {
+			t.Helper()
+			for i := 20; i < 120; i++ {
+				if got, err := d.List(t.Context(), fmt.Sprintf("%03d", i)); err != nil || len(got) != 1 {
+					t.Fatal(i, got, err)
+				}
+			}
+		}
+		walk(d)
+		time.Sleep(3 * time.Minute)
+		w.broken(ErrOffline)
+		walk(open())
+		over(all...)
+		time.Sleep(time.Hour)
+	})
+}
+
+// askedTown notes who asks for something as if somebody waited for it.
+type askedTown struct {
+	*town
+	attended atomic.Int64
+}
+
+func (w *askedTown) Tags(ctx context.Context, first, last int64) (map[int64]Item, error) {
+	if !IsUnattended(ctx) {
+		w.attended.Add(1)
+	}
+	return w.town.Tags(ctx, first, last)
+}
+
+// TestTagsAreUnattended has a program go through a library and end. Its tags come long after that, and nobody is asked to sign in for them.
+func TestTagsAreUnattended(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := &askedTown{town: folders(100)}
+		time.Sleep(time.Hour)
+		d := New(w, NewMemory(1<<20), nil, "x")
+		for i := range 50 {
+			if _, err := d.List(t.Context(), fmt.Sprintf("%03d", i)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(time.Hour)
+		if c := w.counts(); c[3] == 0 || w.attended.Load() > 0 {
+			t.Errorf("%d of %d requests for tags look as if somebody waited", w.attended.Load(), c[3])
+		}
+	})
 }
