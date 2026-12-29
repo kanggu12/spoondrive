@@ -52,7 +52,7 @@ large libraries.
   the file since.
 - While a file manager copied a folder of 40 files or more into the drive, it could not delete another file: after 20
   seconds that was "in use". Now the file is gone from the folder after 3 seconds at most, and goes from SharePoint once
-  the copies are there.
+  the copies are there. One that another program has open and can write to is still "in use".
 - If a program saved a few files all the time, faster than the connection could send them, other files did not go out
   until it stopped. Now what waits longest goes first.
 - If something on the way to SharePoint stops uploads and lets everything else through, as some proxies do, a notification
