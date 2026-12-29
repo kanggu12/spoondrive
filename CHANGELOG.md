@@ -23,6 +23,18 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 - A file that a program deleted came back after 20 seconds if that program went on writing new files, as one that keeps the
   last few reports or backups does.
+- If something on the way to SharePoint stops uploads and lets everything else through, as some proxies do, a notification
+  now says so after a quarter of an hour. Before, only `spoondrive status` had it, and the file went out several times a
+  minute for nothing.
+- If a program saved a new file and deleted an old one right before `spoondrive down`, the old one was there again after the
+  next `up`. `down` and `send` now wait for that too.
+- If an error in spoondrive itself left a part of it locked, the drive hung for good, and nothing started it again. It now
+  ends after 50 seconds, and systemd, Windows or the container starts it again. The log names such an error.
+- After the clock of a computer that was ahead was set back, the drive listed folders one by one until the clock had caught
+  up.
+- The limit of the copies now counts the room that they take on the disk. Thousands of small ones took more than it said.
+- Files that programs had left behind, such as a download that broke off, stayed on the disk for good when somebody deleted
+  their folder elsewhere. They now go after a week.
 - If somebody else saved a file at the moment at which spoondrive read the index of names, a program here that went on to
   save the same file could write over that version without a copy of its own beside it. An ETag is now only taken over
   with the size, the time and the revision that belong to it.
