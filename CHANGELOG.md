@@ -48,7 +48,9 @@ fails.
 ### Fixed
 
 - A saved file that was not on SharePoint yet could be lost if a program wrote over it and the drive was killed in the
-  middle. The version before now stays until the new one is complete, also when a shell writes it with `>`.
+  middle. The version before now stays until the program is done, also when a shell writes it with `>`.
+- After a program had read more than a thousand files, the next file could take 25 seconds to open while folders were
+  listed. Now it takes about one second.
 - A new file that was deleted or renamed right after the network had failed could come back under its old name, if
   SharePoint had received it after all.
 - If something between this computer and SharePoint, such as a proxy, answered an upload with a page of its own, the file
@@ -57,7 +59,8 @@ fails.
 - The first program on Linux that opened a file right after somebody else had saved it could get "Stale file handle". It gets
   the new version now.
 - With `spoondrive renew off`, a program that read a file after the sign-in had ended waited for 2 minutes for its error.
-- One damaged file in the folder of waiting changes kept all others in that library from being sent.
+- One damaged file in the folder of waiting changes kept all others in that library from being sent, or the library from
+  being opened for changes.
 - spoondrive waits an hour at most when SharePoint asks for a pause.
 
 ## [0.10.1] - 2026-12-29
