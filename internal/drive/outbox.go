@@ -494,6 +494,8 @@ type outbox struct {
 	runs func(int) bool
 	// views are the versions that programs here have seen, by the path of the file.
 	views map[string][]*view
+	// swept is when it was last looked for files that programs have left behind.
+	swept time.Time
 	// tidied is when all of them were gone through last.
 	tidied time.Time
 	aways  map[string]*absent
@@ -1369,6 +1371,10 @@ func (o *outbox) rest() {
 	if now := time.Now(); now.Sub(o.tidied) > time.Minute {
 		o.tidied = now
 		o.tidyAll()
+	}
+	if now := time.Now(); now.Sub(o.swept) > time.Hour {
+		o.swept = now
+		go o.sweep()
 	}
 	for _, all := range o.in {
 		for _, d := range all {
