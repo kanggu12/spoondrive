@@ -110,6 +110,79 @@ func TestSavedInWhatIsDeleted(t *testing.T) {
 	}
 }
 
+// TestSavedInAnOlderVersion has a file open since before it changed on the server. Then a program here deletes it, or gives it the name of a
+// backup, and whoever has it open saves something. If only the tag is new, that is the same file. Otherwise somebody else has worked on it too,
+// and nothing of anybody is lost.
+func TestSavedInAnOlderVersion(t *testing.T) {
+	const at, work = "open/in/old.txt", "the work of a day"
+	for _, changed := range []bool{false, true} {
+		for _, does := range []string{"goes", "stays", "a backup"} {
+			for _, closed := range []bool{false, true} {
+				t.Run(fmt.Sprintf("changed %v, %s, closed %v", changed, does, closed), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						p := waitsStill(t)
+						f, _ := p.opens(another, at)
+						now := "old"
+						if changed {
+							now = "theirs"
+							p.c.save(at, now)
+						} else {
+							p.c.touch(at)
+						}
+						for range 5 {
+							time.Sleep(time.Minute)
+							p.d.Rest()
+							p.d.names(t, "open/in")
+						}
+						expect(t, "the new version here", p.d.has(t, at), now)
+						if does == "a backup" {
+							p.renames(saver, at, at+".bak")
+						} else {
+							p.copies(60)
+							p.removes(saver, at)
+						}
+						if does == "stays" {
+							p.c.with(func() {
+								p.c.fail = func(what, _ string) error {
+									if what == "recycle" {
+										return ErrLocked
+									}
+									return nil
+								}
+							})
+						}
+						p.overwrites(f, work)
+						if closed {
+							f.Done()
+						}
+						time.Sleep(20 * time.Minute)
+						switch {
+						case changed:
+							if !p.anywhere(work) {
+								t.Errorf("what was saved is nowhere: %q", p.c.names())
+							}
+							if does == "stays" {
+								expect(t, "the server", p.c.has(at), now)
+							}
+						case does == "stays":
+							expect(t, "here", p.d.has(t, at), work)
+							expect(t, "the server", p.c.has(at), work)
+						case does == "goes":
+							expect(t, "the server", p.c.has(at), "nothing")
+						default:
+							expect(t, "the backup", p.c.has(at+".bak"), work)
+						}
+						if !closed {
+							f.Done()
+						}
+						p.over()
+					})
+				})
+			}
+		}
+	}
+}
+
 // TestTheCopyChangesWhileItWaits does something to what was made of a file, before that is on SharePoint and the file is deleted there. The
 // file does not go without it.
 func TestTheCopyChangesWhileItWaits(t *testing.T) {

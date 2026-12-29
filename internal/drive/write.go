@@ -278,7 +278,7 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 	defer o.mu.Unlock()
 	a := o.aways[f.here().path]
 	// The listing that the file was opened from need not have had a tag.
-	same := a != nil && (a.verdict != nil && a.verdict.files[f] || a.there.ETag != "" && a.there.ETag == f.here().entry.ETag)
+	same := a != nil && (a.verdict != nil && a.verdict.files[f] || a.there.ETag != "" && f.here().entry.isStill(a.there))
 	if same && !a.d.dead {
 		// A program put it out of the way in the meantime, and what is written now goes with it.
 		f.aside.Store(a.d)
@@ -292,11 +292,12 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 		return f.draft, nil
 	}
 	switch {
-	case f.gone.Load() || a != nil:
-		// A program here has deleted it or put another file in its place, and this one is only there for whoever has it open.
+	case f.gone.Load() || a != nil && (same || f.aside.Load() != nil):
+		// A program here has deleted it or put another file in its place, and this one is only there for whoever has it open. If that was
+		// another version, somebody else has saved it since it was opened here, and this is like any other work of two.
 		d.to, d.dead = nil, true
 		d.erase()
-	case o.at(f.here().path) == nil:
+	case a == nil && o.at(f.here().path) == nil:
 		o.put(d)
 	default:
 		// Somebody else changed it after it was opened here, and another program here goes on from that. Nothing will ever come
@@ -310,6 +311,12 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 	}
 	f.join(d)
 	return d, nil
+}
+
+// isStill says whether another entry is the same version of a file. The tag alone changes when somebody only edits what the library says
+// about it.
+func (e Entry) isStill(now Entry) bool {
+	return e.ETag == now.ETag || guid(e.ETag) == guid(now.ETag) && e.Size == now.Size && e.Modified.Equal(now.Modified)
 }
 
 // named asks for the tag of a file that a listing had without one. It is outdated when the server has another version now.

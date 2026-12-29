@@ -45,6 +45,9 @@ large libraries.
   next version of the file.
 - If a program deleted a file while another one had it open, saved in it and closed it, and SharePoint then refused the
   deletion, what had been saved was gone. It now stays with the file.
+- If a program had a file open since before its ETag changed on SharePoint, and another one gave it the name of a backup, what
+  the first one saved after that was gone. It now goes into the backup, or into a copy beside it if somebody else has saved
+  the file since.
 - While a file manager copied a folder of 40 files or more into the drive, it could not delete another file: after 20
   seconds that was "in use". Now the file is gone from the folder after 3 seconds at most, and goes from SharePoint once
   the copies are there.

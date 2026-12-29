@@ -268,7 +268,8 @@ looking: no move goes out because of it.
 
 **Programs that have it open.** What a program writes to a file that was deleted goes nowhere, as on any disk. If the file
 stays after all, because somebody has it open for example, what was written to it meanwhile counts, also if the program has
-closed it since.
+closed it since. If the program had opened it before somebody else saved a newer version, this is a conflict like any other,
+and what it writes goes into a file beside the other one.
 
 **A save that deletes.** Many programs delete the old file and give its name to a new one, or make a backup first. If the
 new file is there already, the old one waits until the new one has its name, and that is its next version. If the program
