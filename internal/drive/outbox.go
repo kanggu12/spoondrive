@@ -346,6 +346,11 @@ type draft struct {
 	again   int
 	why     error
 	refused bool
+	// silent is since when there was no answer to it, alone how often in a row everything else got one at that time, and missed whether
+	// that has not been looked at since the last try.
+	silent time.Time
+	alone  int
+	missed bool
 	// urgent is set for a folder once something is in it, and rush while somebody waits for a draft to be on the server.
 	urgent, rush bool
 
@@ -498,7 +503,9 @@ type outbox struct {
 	swept time.Time
 	// tidied is when all of them were gone through last.
 	tidied time.Time
-	aways  map[string]*absent
+	// probing is whether somebody finds out if the server has an answer to anything.
+	probing bool
+	aways   map[string]*absent
 	// starting are the files that are being fetched to be changed.
 	starting map[uint64]*starting
 	// holds are the places to which nothing goes for now, and tombs has what was deleted or moved from here.
@@ -621,7 +628,9 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 func (o *outbox) again() {
 	for _, all := range o.in {
 		for _, d := range all {
-			d.anew()
+			if !d.echoes() {
+				d.anew()
+			}
 		}
 	}
 	o.kick()

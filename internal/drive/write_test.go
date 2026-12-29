@@ -1928,7 +1928,8 @@ func TestAPersonHearsOfWhatNeedsOne(t *testing.T) {
 		because := func(err error) {
 			c.with(func() {
 				c.fail = func(what, _ string) error {
-					if what == "put" {
+					if what == "put" || err == ErrOffline {
+						// Without a network nothing gets an answer.
 						return err
 					}
 					return nil
@@ -1937,8 +1938,10 @@ func TestAPersonHearsOfWhatNeedsOne(t *testing.T) {
 		}
 		// Without a network and without a sign-in there is nothing to do about this file.
 		for _, err := range []error{ErrOffline, ErrSignedOut, ErrClosed} {
+			because(nil)
+			f := create(t, d, "open/"+err.Error()+".txt", "x")
 			because(err)
-			shut(t, create(t, d, "open/"+err.Error()+".txt", "x"))
+			shut(t, f)
 			time.Sleep(2 * time.Hour)
 			if all := take(); len(all) != 0 {
 				t.Errorf("%v: %+v", err, all)

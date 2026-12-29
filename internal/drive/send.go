@@ -232,6 +232,7 @@ func (o *outbox) send(j job) {
 	switch {
 	case err == nil:
 		d.fails, d.again, d.why, d.refused, d.next = 0, 0, nil, false, time.Time{}
+		d.answered()
 		o.arrived(j.path)
 		if of := j.to.contents(); of != "" {
 			o.fromUs[j.path] = ours{guid(e.ETag), of, time.Now()}
@@ -239,6 +240,11 @@ func (o *outbox) send(j job) {
 	case errors.Is(err, errAgain):
 		d.fails, d.why, d.refused, d.next = 0, nil, false, time.Now().Add(time.Second)
 	default:
+		if errors.Is(err, ErrOffline) {
+			err = o.unheard(d, err)
+		} else {
+			d.answered()
+		}
 		if d.why == nil || d.why.Error() != err.Error() {
 			o.tell("%s was not sent: %v", j.path, err)
 			// One that was on its way while somebody closed its folder is taken care of by them.
@@ -256,6 +262,8 @@ func (o *outbox) send(j job) {
 			}
 		case refused(err):
 			wait, d.refused = stubborn, true
+		case d.alone >= lonely:
+			wait = stubborn
 		}
 		d.next = time.Now().Add(wait)
 	}
