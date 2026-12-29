@@ -766,7 +766,8 @@ func (s *service) watch(ctx context.Context) {
 		case Offline:
 			s.log.Say("No answer from %s", bare(host))
 		case Resting:
-			s.log.Say("%s asked for a pause of %d s", bare(host), int(wait.Seconds())+1)
+			// It can have asked for it before this start.
+			s.log.Say("%s asked for a pause, which ends in %d s", bare(host), int(wait.Seconds())+1)
 		case Good:
 			s.log.Say("%s is back", bare(host))
 			s.retry(host)
