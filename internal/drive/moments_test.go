@@ -1425,3 +1425,44 @@ func TestToldOnceThatItIsNewer(t *testing.T) {
 		}
 	}
 }
+
+// TestSentAndThenATemporaryName saves a file, waits until the server has it, and gives it a name that programs use for themselves. The server
+// never hears of such a name. Then the drive starts anew, and the file is still there under it.
+func TestSentAndThenATemporaryName(t *testing.T) {
+	const at, tmp = "open/notes.txt", "open/notes.tmp"
+	for how, one := range map[string]struct {
+		does func(p *played)
+		// want is what the temporary one has in it after the start, and there what the server has under the first name.
+		want, there string
+	}{
+		"nothing else": {func(*played) {}, "my notes", "my notes"},
+		"somebody deletes the one that is there again": {func(p *played) {
+			// It stands for the old name until then.
+			time.Sleep(aside + time.Minute)
+			p.d.names(p.T, "open")
+			p.removes(another, at)
+		}, "my notes", "nothing"},
+		"somebody deletes it on the web": {func(p *played) { time.Sleep(aside + time.Minute); p.c.remove(at) }, "my notes", "nothing"},
+		"it gets its name back":          {func(p *played) { p.renames(saver, tmp, at) }, ErrNotFound.Error(), "my notes"},
+		"it is deleted":                  {func(p *played) { p.removes(saver, tmp) }, ErrNotFound.Error(), "my notes"},
+	} {
+		t.Run(how, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				dir := t.TempDir()
+				p := play(t, dir)
+				looks(t, p.d)
+				p.writes(saver, at, "my notes")
+				time.Sleep(time.Minute)
+				p.renames(saver, at, tmp)
+				one.does(p)
+				time.Sleep(20 * time.Minute)
+				q := p.anew(dir)
+				time.Sleep(time.Hour)
+				expect(t, "the temporary one", q.d.has(t, tmp), one.want)
+				expect(t, "the server", q.c.has(at), one.there)
+				finish(t, q.d)
+				time.Sleep(3 * time.Hour)
+			})
+		})
+	}
+}

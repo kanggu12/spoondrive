@@ -980,7 +980,8 @@ func (d *draft) recordAs(ready bool) (r record, needed bool) {
 		r.Back = d.to.recalls()
 	}
 	r.Origin = d.origin
-	return r, !d.dead && d.from == nil && !d.settled
+	// One with a name that a program gave it for itself is only here under that, although the server had it under the one before.
+	return r, !d.dead && d.from == nil && !(d.settled && (d.to != nil || d.folder))
 }
 
 // begin notes that somebody has begun to write a file, so that what there is of it is not lost when this program ends in the
@@ -1002,6 +1003,10 @@ func (d *draft) begin() error {
 func (d *draft) note() error {
 	r, needed := d.record()
 	if !needed {
+		if d.written != nil {
+			// It has the name back under which the server has it.
+			d.erase()
+		}
 		d.took()
 		return nil
 	}
