@@ -1215,3 +1215,107 @@ func TestTheCopyTakesTheNameOfAnother(t *testing.T) {
 		t.Logf("the server has %q, back %v", p.c.has(at), p.back(at))
 	})
 }
+
+// TestOneGoesOnWritingToAnOlderVersion has a program write to a file, and somebody else save it after that. A second program opens that version, and a third one
+// deletes it. While the deletion waits, the first one goes on writing for some minutes, and the second one saves something too.
+func TestOneGoesOnWritingToAnOlderVersion(t *testing.T) {
+	const at, work, theirs = "open/in/old.txt", "the work of a day", "the work of a night"
+	const second = 9
+	for _, both := range []bool{false, true} {
+		for _, stays := range []bool{false, true} {
+			t.Run(fmt.Sprintf("the second one saves too %v, the server says no %v", both, stays), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					p := waitsStill(t)
+					defer p.over()
+					f, _ := p.shows(another, at)
+					p.overwrites(f, "first")
+					time.Sleep(time.Minute)
+					p.c.save(at, "theirs")
+					for range 12 {
+						time.Sleep(time.Minute)
+						p.d.Rest()
+						p.d.names(t, "open/in")
+					}
+					expect(t, "here", p.d.has(t, at), "theirs")
+					g, _ := p.shows(second, at)
+					p.c.with(func() { p.c.slow = 2 * time.Second })
+					for i := range 40 {
+						time.Sleep(50 * time.Millisecond)
+						p.writes(saver, fmt.Sprintf("open/out/photo%03d.jpg", i), "a photo")
+					}
+					err := p.d.Remove(p.by(saver), at, nil)
+					t.Logf("the program hears %v", err)
+					if err != nil {
+						if !errors.Is(err, ErrBusy) {
+							t.Error(err)
+						}
+						f.Done()
+						g.Done()
+						return
+					}
+					if stays {
+						p.c.with(func() {
+							p.c.fail = func(what, _ string) error {
+								if what == "recycle" {
+									return ErrLocked
+								}
+								return nil
+							}
+						})
+					}
+					if both {
+						p.overwrites(g, theirs)
+						g.Done()
+					}
+					for i := range 30 {
+						if _, err := f.WriteAt(t.Context(), []byte(work), int64(i*len(work))); err != nil {
+							t.Fatal(err)
+						}
+						time.Sleep(10 * time.Second)
+					}
+					if err := f.Flush(); err != nil {
+						t.Error(err)
+					}
+					f.Done()
+					if !both {
+						g.Done()
+					}
+					time.Sleep(20 * time.Minute)
+					first, other := false, false
+					p.c.with(func() {
+						for name, one := range p.c.files {
+							if !strings.Contains(name, "photo") {
+								t.Logf("the server has %s: %.40q", name, one.data)
+							}
+							// The history counts too.
+							for i, old := range append([]string{string(one.data)}, one.older...) {
+								if i > 0 && !strings.Contains(name, "photo") {
+									t.Logf("  and before that %.40q", old)
+								}
+								first = first || strings.Contains(old, work)
+								other = other || old == theirs
+							}
+						}
+					})
+					if !first {
+						t.Error("what the first one saved is nowhere")
+					}
+					if both && !other && p.c.has(at) != "nothing" {
+						t.Error("the file stays, and what the second one saved in it is nowhere")
+					}
+					if !stays && p.c.has(at) == "theirs" {
+						t.Errorf("the deletion did not take place, and nothing was in its way")
+					}
+					p.mu.Lock()
+					for _, h := range p.heard {
+						t.Logf("a person hears %+v", h)
+						if strings.Contains(h.Stays, errAgain.Error()) {
+							t.Errorf("a person hears a reason that is none: %q", h.Stays)
+						}
+					}
+					p.mu.Unlock()
+				})
+			})
+		}
+	}
+}

@@ -282,6 +282,12 @@ func (o *outbox) unhide(p string, a *absent, why error) {
 		// A program goes on with it, or has written to it meanwhile. It goes where it went before.
 		a.d.was = nil
 		a.back = true
+		if a.there.ETag != "" && a.d.to.now() != a.there.ETag {
+			// Whoever has written to it had this version open, whatever the program that deleted it goes by.
+			a.d.mu.Lock()
+			a.d.to = &target{tag: a.there.ETag, was: a.there}
+			a.d.mu.Unlock()
+		}
 		o.put(a.d)
 	}
 	if v := a.verdict; v != nil && len(v.files) > 0 {
