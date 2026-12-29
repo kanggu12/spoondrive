@@ -1163,9 +1163,36 @@ func (c *Client) ClearCopies() (int64, error) {
 // somebody may have to sign in first, so it can take a while.
 func (c *Client) Ask(ctx context.Context, at string, q url.Values, into any) error {
 	patient := &Client{places: c.places, http: &http.Client{Timeout: longest + time.Minute, Transport: c.http.Transport}}
-	err := patient.wait(ctx, http.MethodGet, "/api/"+at+"?"+q.Encode(), into)
+	return c.heard(ctx, func(ctx context.Context) error {
+		return patient.wait(ctx, http.MethodGet, "/api/"+at+"?"+q.Encode(), into)
+	})
+}
+
+// heard does something that can take minutes, and ends it when the drive does not answer at all any more: nobody can tell the one from
+// the other by waiting.
+func (c *Client) heard(ctx context.Context, do func(context.Context) error) error {
+	during, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	go func() {
+		// Once can be a computer that has too much to do.
+		for silent := 0; silent < 2; {
+			if !linger(during, 5*time.Second) {
+				return
+			}
+			if _, err := c.Status(); errors.Is(err, ErrSilent) {
+				silent++
+			} else {
+				silent = 0
+			}
+		}
+		stop(ErrSilent)
+	}()
+	err := do(during)
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if errors.Is(context.Cause(during), ErrSilent) {
+		return ErrSilent
 	}
 	return err
 }
@@ -1189,7 +1216,9 @@ func (c *Client) Stop(now bool) (int, error) {
 func (c *Client) Send(ctx context.Context, wait time.Duration) (Sent, error) {
 	patient := &Client{places: c.places, http: &http.Client{Timeout: longest + time.Minute, Transport: c.http.Transport}}
 	var said Sent
-	err := patient.wait(ctx, http.MethodPost, "/api/send?wait_seconds="+strconv.Itoa(int(wait.Seconds())), &said)
+	err := c.heard(ctx, func(ctx context.Context) error {
+		return patient.wait(ctx, http.MethodPost, "/api/send?wait_seconds="+strconv.Itoa(int(wait.Seconds())), &said)
+	})
 	if ctx.Err() != nil {
 		return Sent{}, ctx.Err()
 	}

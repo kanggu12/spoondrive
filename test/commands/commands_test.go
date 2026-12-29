@@ -340,6 +340,13 @@ func TestServiceHangs(t *testing.T) {
 		if err := syscall.Kill(p.services()[0], syscall.SIGSTOP); err != nil {
 			t.Fatal(err)
 		}
+		if way.command == "up" {
+			// What can take minutes ends as well.
+			began := time.Now()
+			if p.want(1, "the drive does not answer\nTry: spoondrive up\n", "find", "budget"); time.Since(began) > time.Minute {
+				t.Errorf("that took %s", time.Since(began))
+			}
+		}
 		p.want(0, way.says, strings.Fields(way.command)...)
 	}
 	if left, err := os.ReadDir(p.file("")); err != nil || len(left) != 0 || len(p.services()) != 0 {
