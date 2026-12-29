@@ -78,13 +78,23 @@ func (p *pairs) write() {
 // still returns those that are of use. there says whether both files are there, as far as anybody knows without asking the server.
 func (p *pairs) still(now time.Time, there func(pair) bool) []pair {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	had := len(p.all)
-	p.all = slices.DeleteFunc(p.all, func(one pair) bool { return now.Sub(one.Since) > remembered || !there(one) })
-	if len(p.all) < had {
+	all := slices.Clone(p.all)
+	p.mu.Unlock()
+	// The engine adds one with its own lock held, and there asks the engine. With both locks they would wait for each other for ever.
+	var over []pair
+	for _, one := range all {
+		if now.Sub(one.Since) > remembered || !there(one) {
+			over = append(over, one)
+		}
+	}
+	is := func(one pair) bool { return slices.Contains(over, one) }
+	if len(over) > 0 {
+		p.mu.Lock()
+		p.all = slices.DeleteFunc(p.all, is)
+		p.mu.Unlock()
 		go p.write()
 	}
-	return slices.Clone(p.all)
+	return slices.DeleteFunc(all, is)
 }
 
 // Conflicts returns what the last run of the drive knew, for the time while none runs.
