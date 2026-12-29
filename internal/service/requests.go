@@ -65,9 +65,10 @@ func (s *service) note(always bool) {
 		return
 	}
 	s.left = now
+	// Others may write to that as soon as the lock is free.
+	data, err := json.Marshal(now)
 	write := func() {
 		defer s.writing.Unlock()
-		data, err := json.Marshal(now)
 		if err == nil {
 			err = place.Write(s.places.Requests(), data)
 		}
