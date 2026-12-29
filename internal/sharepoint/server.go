@@ -65,6 +65,8 @@ type Server struct {
 	// Help is called when a program wants something and the sign-in has ended. It gets a new one if it
 	// can, and closes the channel when that is over. Without a channel there is nothing to wait for.
 	Help func() <-chan struct{}
+	// Alone says whether the person wants to be left alone when a sign-in ends. A program does not wait for one then.
+	Alone func() bool
 	// pace keeps all requests together below what Microsoft takes from one person.
 	pace *pace
 	// slots has room for atOnce requests, reads for those of them that are for files, and larges for those of
@@ -1001,6 +1003,9 @@ func (l *Files) Read(ctx context.Context, file string, off, n int64) ([]byte, dr
 		if errors.Is(err, drive.ErrSignedOut) && helps < 3 && l.server.helped(ctx) {
 			helps++
 			continue
+		}
+		if errors.Is(err, drive.ErrSignedOut) && l.server.Alone != nil && l.server.Alone() {
+			return data, v, err
 		}
 		// How long the server has been away counts, and not how long this program waits: the next
 		// one, and the next file, would each wait as long again.

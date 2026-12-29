@@ -628,6 +628,11 @@ func (s *service) server(host string) *sharepoint.Server {
 	if s.servers[host] == nil {
 		c := sharepoint.NewServer(host, s.sessions, version.Version)
 		c.Help = func() <-chan struct{} { return s.help(host) }
+		c.Alone = func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.config.Again() == config.AgainOff
+		}
 		s.resume(host, c)
 		s.servers[host] = c
 	}
