@@ -63,10 +63,7 @@ func (a *app) choose(all []config.Known) error {
 		a.say("")
 	}
 	if len(shown) > few {
-		// What people work with now is most likely what they want here, and above all what they have changed themselves.
-		slices.SortStableFunc(shown, func(x, y config.Known) int {
-			return cmp.Or(y.Edited.Compare(x.Edited), y.Changed.Compare(x.Changed))
-		})
+		byUse(shown)
 		shown = shown[:newest]
 		which := "The %d that changed last, of %s."
 		if !shown[0].Edited.IsZero() {
@@ -117,6 +114,9 @@ func (a *app) choose(all []config.Known) error {
 			return a.expired(err)
 		}
 		if len(found) > 0 {
+			if len(found) > few {
+				byUse(found)
+			}
 			shown = found[:min(len(found), few)]
 			these := fmt.Sprintf("%s have %q in their name.", count(len(found)), clean(line))
 			if sharepoint.IsAddress(line) {
@@ -135,6 +135,13 @@ func (a *app) choose(all []config.Known) error {
 		are := fmt.Sprintf("%s in %s now.", plural(len(c.On), "library is", "libraries are"), a.places.Short(c.Folder))
 		a.say("\n  %s", a.fit(are+" Type more, or "+enter+" when you are done.", 2, 0))
 	}
+}
+
+// byUse puts first what people work with now, and above all what they have changed themselves: most likely they want that here.
+func byUse(all []config.Known) {
+	slices.SortStableFunc(all, func(x, y config.Known) int {
+		return cmp.Or(y.Edited.Compare(x.Edited), y.Changed.Compare(x.Changed))
+	})
 }
 
 // finale is the last of the first steps.
