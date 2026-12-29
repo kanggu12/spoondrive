@@ -69,7 +69,10 @@ func (d *Drive) drops(p string) {
 }
 
 // Keep puts on the disk what the next start has to know of this one. It is called at the end. Until then Rest does that.
-func (d *Drive) Keep() { d.keep(true) }
+func (d *Drive) Keep() {
+	d.out.Load().unsure()
+	d.keep(true)
+}
 
 // keep does that. A listing that has changed here, as after a save, goes to the disk once nothing more has happened to it since the last
 // time, or now. Without it, nobody could tell after a restart what somebody else has saved meanwhile.

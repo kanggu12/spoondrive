@@ -673,8 +673,8 @@ func (d *Drive) Settle(ctx context.Context) int {
 		o.mu.Lock()
 		moved, left := o.moved, 0
 		for _, a := range o.aways {
-			if a.backup {
-				// It is about to move.
+			if a.backup || a.verdict != nil {
+				// It is about to move, or to be deleted once the new files of that program are there.
 				left++
 			}
 		}

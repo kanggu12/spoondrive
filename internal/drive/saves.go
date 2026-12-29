@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -108,6 +109,21 @@ func (o *outbox) waitsFor(ctx context.Context, until time.Time, p string, have E
 	a.verdict = v
 	go o.judge(context.WithoutCancel(ctx), p, a)
 	return true, nil
+}
+
+// unsure says at the end of the drive which files a program has deleted, and SharePoint may have still. Nothing is deleted after another
+// start because of an order from before it.
+func (o *outbox) unsure() {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, p := range slices.Sorted(maps.Keys(o.aways)) {
+		if o.aways[p].verdict != nil {
+			o.tell("%s can still be on SharePoint. The drive went down while it was being deleted", p)
+		}
+	}
 }
 
 // judge waits until it is clear what became of the new version, and deletes the old one only then.

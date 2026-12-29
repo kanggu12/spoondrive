@@ -428,3 +428,35 @@ func TestFoldersInThePlaceOfAFile(t *testing.T) {
 		finish(t, p.d)
 	})
 }
+
+// TestDeletedRightBeforeTheEnd has a program save a new file and delete an old one, and somebody takes the drive down then. The deletion
+// waits for the new file, and the end waits for both.
+func TestDeletedRightBeforeTheEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := play(t, t.TempDir())
+		p.c.with(func() {
+			p.c.slow = 600 * time.Millisecond
+			p.c.store("open/old.txt", []byte("old"))
+		})
+		looks(t, p.d)
+		p.writes(saver, "open/new.txt", "new")
+		if err := p.d.Remove(p.by(saver), "open/old.txt", nil); err != nil {
+			t.Fatal(err)
+		}
+		var said []string
+		p.d.out.Load().tell = func(format string, args ...any) { said = append(said, fmt.Sprintf(format, args...)) }
+		if p.d.Keep(); len(said) != 1 || !strings.HasPrefix(said[0], "open/old.txt can still be on SharePoint") {
+			t.Errorf("an end at this moment says %q", said)
+		}
+		ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+		defer stop()
+		left := p.d.Settle(ctx)
+		if p.d.Keep(); len(said) != 2 || !strings.HasSuffix(said[1], "was deleted") {
+			t.Errorf("an end after that says %q", said)
+		}
+		if old, new := p.c.has("open/old.txt"), p.c.has("open/new.txt"); left > 0 || old != "nothing" || new == "nothing" {
+			t.Errorf("%d are left, and the server has %q for the old one and %q for the new one", left, old, new)
+		}
+		stops(t, p.d)
+	})
+}
