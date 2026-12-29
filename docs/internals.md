@@ -256,7 +256,7 @@ there again, and a notification says so. The same happens at once when somebody 
 file later because of that order. A folder or another file that is to get the name of a hidden one waits up to 20 seconds
 for it.
 
-Up to 50 files are hidden like that at a time. If there are that many, or if one of the new files or its folder has failed
+In each library, up to 50 files are hidden like that at a time. If there are that many, or if one of the new files or its folder has failed
 before, the program waits up to 20 seconds, and then hears that nothing was deleted.
 
 **No answer.** Such a request goes out once. If no answer comes back, the drive looks whether the file is still there, and
