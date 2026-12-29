@@ -344,6 +344,8 @@ func (o *outbox) deliver(j job) (e Entry, err error) {
 	}
 	of := d.summed.of
 	d.sends = id
+	// What is kept from before this one is of no use once this one is there.
+	older := d.spare
 	d.io.Unlock()
 
 	tag, err := o.upload(j, id, e.Size, &part, &of)
@@ -359,9 +361,12 @@ func (o *outbox) deliver(j job) (e Entry, err error) {
 		d.mu.Lock()
 		there := err == nil && d.to == j.to
 		d.mu.Unlock()
-		if d.spare == nil || d.spare.id != id {
+		is := d.spare != nil && d.spare.id == id
+		if !is {
 			_ = system.Remove(o.file(id))
-		} else if there {
+		}
+		if there && (is || d.spare == older) {
+			// After a crash it would go out over what the server has now. A version that was saved meanwhile is newer than that, and stays.
 			d.spent()
 		}
 	} else {

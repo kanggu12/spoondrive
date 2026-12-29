@@ -2230,6 +2230,98 @@ func TestClosingSaysThatNothingIsSaved(t *testing.T) {
 	})
 }
 
+// TestNoOldVersionOverANewOne has a version arrive while a program writes the next one, and then everything ends.
+func TestNoOldVersionOverANewOne(t *testing.T) {
+	const p = "open/New.txt"
+	for _, one := range []struct {
+		name string
+		// does is what programs do while the version is on its way. It returns the file that is still open.
+		does func(t *testing.T, d *Drive, f *File) *File
+		want map[string]string
+	}{
+		{"the next command of a shell writes", func(t *testing.T, _ *Drive, f *File) *File {
+			if _, err := f.WriteAt(t.Context(), []byte(" two"), 3); err != nil {
+				t.Fatal(err)
+			}
+			return f
+		}, map[string]string{"New.txt": "one", "recovered": "one two"}},
+		{"another version is saved, and the one after it begun", func(t *testing.T, d *Drive, f *File) *File {
+			f.Done()
+			d.over(t, p, "the version after that")
+			f, err := d.Open(t.Context(), p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Truncate(t.Context(), 0); err != nil {
+				t.Fatal(err)
+			}
+			put(t, f, "half of")
+			return f
+		}, map[string]string{"New.txt": "the version after that", "recovered": "half of"}},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, dir := newCabinet(), t.TempDir()
+				d := desk(t, c, dir)
+				d.names(t, "open")
+				c.with(func() { c.fail = func(string, string) error { return ErrOffline } })
+				d.make(t, p, "the version from before")
+				f, err := d.Open(t.Context(), p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := f.Truncate(t.Context(), 0); err != nil {
+					t.Fatal(err)
+				}
+				put(t, f, "one")
+				closes(t, d, f)
+				c.with(func() { c.fail, c.slow = nil, 10*time.Second })
+				d.Retry()
+				time.Sleep(5 * time.Second)
+				f = one.does(t, d, f)
+				if c.has(p) == "one" {
+					t.Error("it was there too early")
+				}
+				for n := 0; n < 30 && c.has(p) != "one"; n++ {
+					time.Sleep(time.Second)
+				}
+				time.Sleep(time.Second)
+				expect(t, "the server before the end", c.has(p), "one")
+				// Nothing more goes out from here, and another drive has what is on the disk now.
+				synctest.Wait()
+				now := t.TempDir()
+				for _, at := range left(t, dir) {
+					data, err := os.ReadFile(at)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(now, filepath.Base(at)), data, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				f.Done()
+				if err := d.Allow(nil, "", t.Logf); err != nil {
+					t.Fatal(err)
+				}
+				c.with(func() { c.slow = 0 })
+				e := desk(t, c, now)
+				time.Sleep(time.Minute)
+				sent := map[string]string{}
+				for _, name := range c.names() {
+					data := c.has("open/" + name)
+					if strings.HasPrefix(name, "New (recovered ") {
+						name = "recovered"
+					}
+					sent[name] += data
+				}
+				one.want["Plan.txt"] = "the old plan"
+				expect(t, "the server after that", sent, one.want)
+				finish(t, e)
+			})
+		})
+	}
+}
+
 // TestASavedVersionStaysUntilTheNextOne writes over a version that the server does not have yet, and everything ends in the middle.
 func TestASavedVersionStaysUntilTheNextOne(t *testing.T) {
 	const p, first, half = "open/New.txt", "all of the first version", "half of"
