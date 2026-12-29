@@ -32,6 +32,7 @@ fails.
 - Writing over a large file while its last version is being sent no longer copies it first.
 - `spoondrive find`, `search`, `read` and `send` say after some seconds that the drive does not answer, if it hangs.
 - The first start asks for a missing `fuse3` before it shows the steps.
+- When SharePoint asks for a pause, commands say so and when it ends, instead of that it does not answer.
 
 ### Fixed
 

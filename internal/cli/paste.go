@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"regexp"
@@ -195,7 +196,10 @@ func away(host string, err error) string {
 	var refused *tls.CertificateVerificationError
 	var on *net.OpError
 	var lookup *net.DNSError
+	var pause *sharepoint.Pause
 	switch {
+	case errors.As(err, &pause):
+		return fmt.Sprintf("%s asked for a pause, which ends in %d s", name, int(math.Ceil(pause.For.Seconds())))
 	case errors.As(err, &unknown):
 		return "this computer does not know the certificate that " + name + " answers with. The proxy of a company often brings its own, which has to be installed here too"
 	case errors.As(err, &refused):

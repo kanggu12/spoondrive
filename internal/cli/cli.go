@@ -272,7 +272,10 @@ func explain(err error) *problem {
 		p.try = "spoondrive up"
 	}
 	if p.try == "" && errors.Is(err, drive.ErrOffline) {
-		p.text, p.try = away("", err), "spoondrive doctor"
+		p.text = away("", err)
+		if pause := new(sharepoint.Pause); !errors.As(err, &pause) {
+			p.try = "spoondrive doctor"
+		}
 	}
 	return p
 }

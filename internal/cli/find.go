@@ -71,6 +71,14 @@ func (a *app) answered(command string, err error) error {
 	case errors.Is(err, drive.ErrSignedOut):
 		return &problem{code: needLogin, text: "signed out", try: "spoondrive login"}
 	case errors.Is(err, drive.ErrOffline):
+		if st, no := a.client.Status(); no == nil {
+			for _, one := range st.Accounts {
+				if one.State == service.Resting {
+					// There is nothing wrong with the server, and it says itself when it can be asked again.
+					return errors.Join(err, &sharepoint.Pause{For: time.Duration(one.Wait) * time.Second})
+				}
+			}
+		}
 		return err
 	case errors.As(err, &r):
 		p := &problem{code: failed, text: r.Text, more: r.More, try: r.Try}
@@ -235,6 +243,42 @@ func (a *app) ending(got service.Files, most int) {
 	}
 }
 
+// patiently does something that waits for SharePoint as long as it takes, and says so at a terminal when that is the reason.
+func (a *app) patiently(what, doing string, do func() error) error {
+	a.wait(what, doing)
+	if !a.live || a.alone {
+		return do()
+	}
+	stop, over := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(over)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(2 * time.Second):
+			}
+			now := doing
+			if st, err := a.client.Status(); err == nil {
+				for _, one := range st.Accounts {
+					switch one.State {
+					case service.Resting:
+						now = fmt.Sprintf("%s asked for a pause. This goes on in %d s", bare(one.Host), one.Wait)
+					case service.Offline:
+						now = bare(one.Host) + " does not answer. This goes on when it does"
+					}
+				}
+			}
+			a.wait(what, now)
+		}
+	}()
+	err := do()
+	close(stop)
+	// Nobody else writes to the terminal from here on.
+	<-over
+	return err
+}
+
 // arrived takes away the line that somebody saw while they waited.
 func (a *app) arrived() {
 	if a.ui.open {
@@ -332,8 +376,7 @@ func (a *app) read(words []string) error {
 		q.Set("limit", strconv.Itoa(text.Most+1<<20))
 	}
 	var got service.Text
-	a.wait("Text", "taking it out of the document")
-	err = a.answered("read", a.client.Ask(a.ctx, "text", q, &got))
+	err = a.answered("read", a.patiently("Text", "taking it out of the document", func() error { return a.client.Ask(a.ctx, "text", q, &got) }))
 	a.arrived()
 	if err != nil {
 		return err

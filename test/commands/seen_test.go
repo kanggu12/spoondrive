@@ -112,3 +112,24 @@ func TestNoAccessIsInTheStatus(t *testing.T) {
 		return err == nil && state() == service.On
 	})
 }
+
+// TestSharePointAskedForAPause says what a command waits for, or why it does not wait.
+func TestSharePointAskedForAPause(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	if _, err := os.ReadDir(p.file("Finance/Documents")); err != nil {
+		t.Fatal(err)
+	}
+	p.fake.Break(fakepoint.Faults{Busy: 1000, RetryAfter: "300"})
+	// The folder is known, and only what is in the file has to come from there.
+	x := p.terminal(program + " read Finance/Documents/Notes.txt")
+	x.sees("asked for a pause. This goes on in 2")
+	const says = "SharePoint asked for a pause, which ends in 2"
+	if out := p.want(1, says, "search", "budget"); strings.Contains(out, "Try:") {
+		t.Error("there is nothing to try:", out)
+	}
+	p.want(0, "asked for a pause. Reading goes on in 2", "status")
+	x.types("\x03")
+	x.sees("stopped")
+}

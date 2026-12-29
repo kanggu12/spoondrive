@@ -645,13 +645,20 @@ func (c *Server) beQuiet(retryAfter string, try int) {
 	}
 }
 
+// Pause means that the server is there and wants no requests for a while.
+type Pause struct{ For time.Duration }
+
+func (p *Pause) Error() string {
+	return fmt.Sprintf("the server wants no requests for %s", p.For.Round(time.Second))
+}
+
 // waitForQuiet waits until the server takes requests again, unless that is too long.
 func (c *Server) waitForQuiet(ctx context.Context) error {
 	// Another request can be told of a longer pause while this one waits.
 	for {
 		wait := c.Resting()
 		if wait > longestWait {
-			return errors.Join(drive.ErrOffline, fmt.Errorf("the server wants no requests for %s", wait.Round(time.Second)))
+			return errors.Join(drive.ErrOffline, &Pause{wait})
 		}
 		if err := sleep(ctx, wait); err != nil || wait == 0 {
 			return err
