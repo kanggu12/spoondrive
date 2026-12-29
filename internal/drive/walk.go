@@ -330,8 +330,14 @@ func (d *Drive) fetchFiles(p string, isFolder bool, order int, expected bool) {
 			busy++
 		}
 	}
+	most := wide
+	if r, can := d.remote.(interface{ Thin() bool }); can && r.Thin() {
+		// Each of them stands in the same line as the file that a person opens. One is enough to be ahead of a program that gets four
+		// in a second.
+		most = 1
+	}
 	for _, n := range all {
-		if busy >= wide || len(w.blocks) >= waiting {
+		if busy >= most || len(w.blocks) >= waiting {
 			return
 		}
 		if w.blocks[n.path] != nil {

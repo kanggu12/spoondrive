@@ -106,6 +106,15 @@ func (p *pace) lately() (n int) {
 	return n
 }
 
+// Thin says whether requests for what is in files wait for their turn, because so many went out lately. Whoever fetches something then that
+// nobody has asked for yet makes a person wait.
+func (l *Files) Thin() bool {
+	p := l.server.pace
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return min(p.most, p.left+time.Since(p.at).Seconds()*p.each) < p.most*spared/burst
+}
+
 // Allowance is how many requests may go out at once, and when that was so. More are added with the time.
 type Allowance struct {
 	Left float64
