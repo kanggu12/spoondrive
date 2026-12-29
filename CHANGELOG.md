@@ -6,6 +6,11 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-30
+
+Corrections for files that a program saves, renames or deletes while others change them, and quicker first walks and news in
+large libraries.
+
 ### Changed
 
 - Two drives of the same person, such as one on Windows and one in WSL, share the requests that Microsoft allows. Both sent
@@ -41,8 +46,8 @@ fixes raises the patch number. Each release's section here is its release notes.
   next `up`. `down` and `send` now wait for that too.
 - If an error in spoondrive itself left a part of it locked, the drive hung for good, and nothing started it again. It now
   ends after 50 seconds, and systemd, Windows or the container starts it again. The log names such an error.
-- Without a network, `spoondrive send` waited for its full 10 minutes if there was a file in a new folder. It now says at
-  once that nothing can go out.
+- Without a network, `spoondrive send` waited for its full 10 minutes if there was a file in a new folder. It now ends
+  as soon as nothing more can go out.
 - After the clock of a computer that was ahead was set back, the drive listed folders one by one until the clock had caught
   up.
 - The limit of the copies now counts the room that they take on the disk. Thousands of small ones took more than it said.
@@ -547,6 +552,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.13.1]: https://github.com/kanggu12/spoondrive/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/kanggu12/spoondrive/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/kanggu12/spoondrive/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/kanggu12/spoondrive/compare/v0.10.1...v0.11.0
