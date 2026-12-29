@@ -633,3 +633,31 @@ func TestTheCopyChangesWhileTheNextWaits(t *testing.T) {
 		}
 	}
 }
+
+// TestALogGoesOnWhileItWaits has a program that keeps a log open and writes to that every few seconds, and deletes a file that it has never read. What
+// was only written lately holds that up for a minute at most.
+func TestALogGoesOnWhileItWaits(t *testing.T) {
+	const at, log = "open/in/next.txt", "open/out/run.log"
+	for _, who := range []int{saver, 0} {
+		t.Run(fmt.Sprint("deleted by ", who), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := waitsStill(t)
+				defer p.over()
+				p.copies(60)
+				p.writes(saver, log, "it begins\n")
+				p.removes(who, at)
+				f, _ := p.opens(saver, log)
+				began := time.Now()
+				for i := range 90 {
+					if _, err := f.WriteAt(t.Context(), []byte("a line\n"), int64(10+7*i)); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(10 * time.Second)
+				}
+				f.Done()
+				t.Logf("after %v: the server has %q, a person heard %v", time.Since(began), p.c.has(at), p.back(at))
+				expect(t, "the server", p.c.has(at), "nothing")
+			})
+		})
+	}
+}

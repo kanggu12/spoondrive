@@ -743,7 +743,7 @@ func (o *outbox) copiesOf(ctx context.Context, until time.Time, of *source, fail
 			// A large one takes longer than that to arrive. One that SharePoint did not take before that is not in the way for ever. If it
 			// says so only now, the program has deleted the file in the belief that the other one is safe.
 			made = made && (same || !d.refused || d.turned.After(of.since))
-			if !made && !(lately && (was || by || of.program == 0)) || !closed && !was {
+			if !made && !(closed && lately && (was || by || of.program == 0)) || !closed && !was {
 				return false
 			}
 			of.drafts[d], places[d.path] = made, made
