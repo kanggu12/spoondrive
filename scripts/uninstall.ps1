@@ -13,6 +13,8 @@
     if ([IO.File]::Exists($exe)) {
       # Where somebody looks it asks, and says which programs still use the drive.
       $words = if ([Console]::IsInputRedirected) { @('reset', '--yes') } else { @('reset') }
+      # It would say how to begin anew.
+      $env:SPOONDRIVE_UNINSTALL = '1'
       & { $ErrorActionPreference = 'Continue'; & $exe @words }
       if ($LASTEXITCODE -ne 0) { throw 'spoondrive is still installed' }
     }

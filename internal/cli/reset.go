@@ -120,6 +120,10 @@ func (a *app) reset([]string) error {
 		a.did("Deleted " + bytes(went.Bytes) + " of copies from this disk")
 	}
 	a.kept()
+	if os.Getenv("SPOONDRIVE_UNINSTALL") != "" {
+		// The program itself goes next, and there is nothing more to do with it.
+		return nil
+	}
 	a.did("spoondrive is as it was after the installation")
 	if a.live {
 		a.next("spoondrive")
