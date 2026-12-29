@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -617,6 +618,43 @@ func TestTheCopyIsThereAndGetsABackup(t *testing.T) {
 	}
 }
 
+// TestTheEndWithTheCopyElsewhere has the copy in another library without a network. The end waits for nothing.
+func TestTheEndWithTheCopyElsewhere(t *testing.T) {
+	const at = "open/in/old.txt"
+	for _, both := range []bool{false, true} {
+		t.Run(fmt.Sprintf("side by side %v", both), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p, q := waitsStill(t), play(t, t.TempDir())
+				defer p.over()
+				defer q.over()
+				q.c.with(func() { q.c.folders["open/out"], q.c.slow = true, 2*time.Second })
+				p.d.Others = func() []*Drive { return []*Drive{p.d, q.d} }
+				f, _ := p.opens(saver, at)
+				p.reads(f)
+				f.Done()
+				q.copies(60)
+				q.writes(saver, "open/out/pack.zip", "made of it")
+				p.removes(saver, at)
+				q.c.with(func() { q.c.fail = func(string, string) error { return ErrOffline }; q.c.slow = 0 })
+				time.Sleep(3 * time.Minute)
+				began := time.Now()
+				if both {
+					go q.d.Settle(t.Context())
+				} else {
+					q.d.Settle(t.Context())
+				}
+				p.d.Settle(t.Context())
+				if took := time.Since(began); took > 30*time.Second {
+					t.Errorf("the end waited for %v", took)
+				} else {
+					t.Logf("it took %v", took)
+				}
+				time.Sleep(20 * time.Minute)
+			})
+		})
+	}
+}
+
 // TestTheCopyChangesWhileTheNextWaits has a program make an archive of a file and a list in its folder, and delete the file. The list may be the
 // next version of the file, and until that has arrived something happens to the archive.
 func TestTheCopyChangesWhileTheNextWaits(t *testing.T) {
@@ -686,6 +724,65 @@ func TestTheCopyChangesWhileTheNextWaits(t *testing.T) {
 					}
 					t.Logf("deleted %v, the copy arrived %v, back %v", p.c.has(at) == "nothing", arrived(), p.back(at))
 				})
+			})
+		}
+	}
+}
+
+// TestTheEndWithTheCopyOpen has the copy in this library or in another one. A program goes on writing to it, or it has the name of a
+// backup. Then a person sends all that there is, which the service does side by side for all libraries. Nothing more can go out.
+func TestTheEndWithTheCopyOpen(t *testing.T) {
+	const at, to = "open/in/old.txt", "open/out/copy.txt"
+	for _, two := range []bool{false, true} {
+		for _, open := range []bool{false, true} {
+			t.Run(fmt.Sprintf("in another library %v, open %v", two, open), func(t *testing.T) {
+				slowest := time.Duration(0)
+				for range 3 {
+					synctest.Test(t, func(t *testing.T) {
+						p := waitsStill(t)
+						defer p.over()
+						q := p
+						all := []*Drive{p.d}
+						if two {
+							q = play(t, t.TempDir())
+							defer q.over()
+							q.c.with(func() { q.c.folders["open/out"] = true })
+							all = append(all, q.d)
+						}
+						p.d.Others = func() []*Drive { return all }
+						f, _ := p.opens(saver, at)
+						p.reads(f)
+						f.Done()
+						q.copies(30)
+						q.writes(saver, to, "made of it")
+						p.removes(saver, at)
+						if open {
+							f, _ := q.opens(another, to)
+							p.overwrites(f, "more")
+							_, _ = f.WriteAt(p.Context(), []byte("m"), 0)
+							time.AfterFunc(20*time.Minute, f.Done)
+						} else {
+							q.renames(another, to, to+"~")
+						}
+						time.Sleep(2 * time.Minute)
+						if _, err := p.d.Lookup(t.Context(), at); err == nil {
+							t.Fatal("it does not wait any more")
+						}
+						began := time.Now()
+						ctx, stop := context.WithTimeout(t.Context(), 5*time.Minute)
+						defer stop()
+						var both sync.WaitGroup
+						for _, d := range all {
+							both.Go(func() { d.Settle(ctx) })
+						}
+						both.Wait()
+						slowest = max(slowest, time.Since(began))
+						time.Sleep(20 * time.Minute)
+					})
+				}
+				if slowest > 30*time.Second {
+					t.Errorf("sending waited for %v", slowest)
+				}
 			})
 		}
 	}

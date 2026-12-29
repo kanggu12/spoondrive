@@ -740,6 +740,16 @@ func (d *Drive) Settle(ctx context.Context) int {
 	}
 	o.stir()
 	o.mu.Unlock()
+	if d.Others != nil {
+		// It can be a file in another library that has failed, and whoever waits for that has to look again too.
+		for _, one := range d.Others() {
+			if other := one.out.Load(); other != nil && other != o {
+				other.mu.Lock()
+				other.stir()
+				other.mu.Unlock()
+			}
+		}
+	}
 	for {
 		o.mu.Lock()
 		moved, left := o.moved, 0
