@@ -312,6 +312,23 @@ func Free() (all []string) {
 	return all
 }
 
+// Rest takes the locks that all programs need, and so hangs where they do.
+func (m *Mount) Rest() {
+	m.tree.mu.Lock()
+	defer m.tree.mu.Unlock()
+	m.letters.mu.Lock()
+	defer m.letters.mu.Unlock()
+}
+
+// broke is for the end of each answer to Windows. An error in spoondrive itself goes into the log, and then to cgofuse, which gives the
+// program that asked an error and tells nobody else.
+func (l *letters) broke() {
+	if why := recover(); why != nil {
+		l.tree.trouble("", "", system.Caught(why))
+		panic(why)
+	}
+}
+
 // letters answers what Windows asks about the drive.
 type letters struct {
 	fuse.FileSystemBase
@@ -357,6 +374,7 @@ func (h *handle) now() drive.Entry {
 
 func (l *letters) Init() { close(l.up) }
 func (l *letters) Destroy() {
+	defer l.broke()
 	l.end()
 	// Also when somebody else took the letter.
 	l.leaveViews()
@@ -466,6 +484,7 @@ func (l *letters) entry(lib Library, p string) (drive.Entry, string, int) {
 
 // Getpath tells Windows how a path is written.
 func (l *letters) Getpath(p string, fh uint64) (int, string) {
+	defer l.broke()
 	lib, rest, ours, no := l.find(p)
 	switch {
 	case no != 0:
@@ -483,6 +502,7 @@ func (l *letters) Getpath(p string, fh uint64) (int, string) {
 
 // Access is asked before something is deleted. Windows tells the program what it hears here, and not what comes of it after that.
 func (l *letters) Access(p string, want uint32) int {
+	defer l.broke()
 	if want&fuse.DELETE_OK == 0 {
 		return 0
 	}
@@ -530,6 +550,7 @@ func (l *letters) answered(lib Library, p string) *drive.Entry {
 }
 
 func (l *letters) Getattr(p string, s *fuse.Stat_t, fh uint64) int {
+	defer l.broke()
 	if h := l.handle(fh); h != nil {
 		l.fill(s, h.now(), h.number)
 		return 0
@@ -576,6 +597,7 @@ func (l *letters) fill(s *fuse.Stat_t, e drive.Entry, number uint64) {
 }
 
 func (l *letters) Readdir(p string, put func(string, *fuse.Stat_t, int64) bool, _ int64, fh uint64) int {
+	defer l.broke()
 	lib, rest, ours, no := l.find(p)
 	if no != 0 {
 		return no
@@ -621,6 +643,7 @@ func (l *letters) Readdir(p string, put func(string, *fuse.Stat_t, int64) bool, 
 // it gets the size that SharePoint gives a site at most. How much of that is taken is not known either. With nothing
 // free, Explorer would show the red bar of a full disk.
 func (l *letters) Statfs(_ string, s *fuse.Statfs_t) int {
+	defer l.broke()
 	s.Bsize, s.Frsize, s.Namemax = 4096, 4096, 255
 	s.Blocks = (25 << 40) / 4096
 	if free, may := l.tree.room(); may {
@@ -632,6 +655,7 @@ func (l *letters) Statfs(_ string, s *fuse.Statfs_t) int {
 }
 
 func (l *letters) Open(p string, how int) (int, uint64) {
+	defer l.broke()
 	lib, rest, ours, no := l.find(p)
 	if ours {
 		no = -fuse.EISDIR
@@ -682,6 +706,7 @@ func (l *letters) handle(fh uint64) *handle {
 }
 
 func (l *letters) Read(_ string, buf []byte, off int64, fh uint64) int {
+	defer l.broke()
 	h := l.handle(fh)
 	if h == nil {
 		return -fuse.EBADF
@@ -695,6 +720,7 @@ func (l *letters) Read(_ string, buf []byte, off int64, fh uint64) int {
 }
 
 func (l *letters) Release(_ string, fh uint64) int {
+	defer l.broke()
 	l.mu.Lock()
 	h := l.open[fh]
 	delete(l.open, fh)
@@ -737,6 +763,7 @@ func (l *letters) closed(lib Library, rest string, no int) int {
 
 // Create is asked only for a name that was not there a moment ago.
 func (l *letters) Create(p string, _ int, _ uint32) (int, uint64) {
+	defer l.broke()
 	lib, rest, no := l.mine(p)
 	if no != 0 {
 		return l.closed(lib, rest, no), none
@@ -749,6 +776,7 @@ func (l *letters) Create(p string, _ int, _ uint32) (int, uint64) {
 }
 
 func (l *letters) Mkdir(p string, _ uint32) int {
+	defer l.broke()
 	lib, rest, no := l.mine(p)
 	if no != 0 {
 		return l.closed(lib, rest, no)
@@ -758,6 +786,7 @@ func (l *letters) Mkdir(p string, _ uint32) int {
 }
 
 func (l *letters) Unlink(p string) int {
+	defer l.broke()
 	lib, rest, no := l.mine(p)
 	if no != 0 {
 		if lib.Drive != nil && l.answered(lib, rest) != nil {
@@ -777,6 +806,7 @@ func (l *letters) Unlink(p string) int {
 func (l *letters) Rmdir(p string) int { return l.Unlink(p) }
 
 func (l *letters) Rename(from, to string) int {
+	defer l.broke()
 	lib, old, no := l.mine(from)
 	if no != 0 {
 		return l.closed(lib, old, no)
@@ -799,6 +829,7 @@ func (l *letters) Rename(from, to string) int {
 }
 
 func (l *letters) Write(_ string, buf []byte, off int64, fh uint64) int {
+	defer l.broke()
 	h := l.handle(fh)
 	if h == nil {
 		return -fuse.EBADF
@@ -811,6 +842,7 @@ func (l *letters) Write(_ string, buf []byte, off int64, fh uint64) int {
 }
 
 func (l *letters) Truncate(_ string, size int64, fh uint64) int {
+	defer l.broke()
 	h := l.handle(fh)
 	if h == nil {
 		return -fuse.EBADF
@@ -820,6 +852,7 @@ func (l *letters) Truncate(_ string, size int64, fh uint64) int {
 
 // Flush is called when a program closes a file, and Fsync when it wants to be sure of it.
 func (l *letters) Flush(_ string, fh uint64) int {
+	defer l.broke()
 	h := l.handle(fh)
 	if h == nil {
 		return 0
@@ -828,6 +861,7 @@ func (l *letters) Flush(_ string, fh uint64) int {
 }
 
 func (l *letters) Fsync(_ string, _ bool, fh uint64) int {
+	defer l.broke()
 	h := l.handle(fh)
 	if h == nil {
 		return 0
@@ -848,6 +882,7 @@ func (l *letters) marked(p string) (lib Library, rest string, no int) {
 
 // Utimens is how a program that copies a file gives it the time of the old one.
 func (l *letters) Utimens(p string, at []fuse.Timespec) int {
+	defer l.broke()
 	lib, rest, no := l.marked(p)
 	if no != 0 {
 		return no

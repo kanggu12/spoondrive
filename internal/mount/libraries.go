@@ -57,7 +57,8 @@ type tree struct {
 	windows bool
 	// who gets at the folder. Its owner is known.
 	//lint:ignore U1000 on Windows a drive letter is of one person
-	who     Who
+	who Who
+	// trouble hears of an error in spoondrive itself too, with no library then.
 	trouble Trouble
 	started time.Time
 	// ending is set while the folder is taken off, and then nobody goes on waiting.

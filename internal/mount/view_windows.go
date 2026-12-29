@@ -90,6 +90,7 @@ type view struct {
 }
 
 func (l *letters) Opendir(p string) (int, uint64) {
+	defer l.broke()
 	l.mu.Lock()
 	l.last++
 	// The numbers are those of open files too, so that no folder has the number of a file.
@@ -118,6 +119,7 @@ func (l *letters) Opendir(p string) (int, uint64) {
 }
 
 func (l *letters) Releasedir(_ string, n uint64) int {
+	defer l.broke()
 	v := &l.views
 	v.mu.Lock()
 	one := v.open[n]

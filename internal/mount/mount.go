@@ -16,6 +16,8 @@ import (
 
 	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
+
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // kind is the type under which the system lists the drive. It also tells our mounts from others.
@@ -93,6 +95,11 @@ func New(folder string, who Who, trouble Trouble) (*Mount, error) {
 			MaxBackground: 256,
 			// SharePoint has nothing of the kind, and ls asks for each file.
 			DisableXAttrs: true,
+			// The program that asked gets an error, and all others go on.
+			PanicHandler: func(why any) fuse.Status {
+				trouble("", "", system.Caught(why))
+				return fuse.EIO
+			},
 		},
 	}
 	if os.Geteuid() == 0 {
@@ -108,6 +115,12 @@ func New(folder string, who Who, trouble Trouble) (*Mount, error) {
 	toOurselves()
 	m.server, m.root = server, root.EmbeddedInode()
 	return m, nil
+}
+
+// Rest takes the lock that all programs need, and so hangs where they do.
+func (m *Mount) Rest() {
+	m.tree.mu.Lock()
+	defer m.tree.mu.Unlock()
 }
 
 // explain says what a person can do about a mount that failed.

@@ -270,7 +270,17 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 	if _, err := s.reload(); err != nil {
 		return errors.Join(err, l.Close(), s.folder.Close(true))
 	}
-	server := &http.Server{Handler: s.handler()}
+	answers := s.handler()
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if why := recover(); why != nil {
+				s.trouble("", "", system.Caught(why))
+				// The command hears that the connection broke off, and nothing is written twice.
+				panic(http.ErrAbortHandler)
+			}
+		}()
+		answers.ServeHTTP(w, r)
+	})}
 	go server.Serve(l)
 	defer server.Close()
 	log.Say("Up: %s with %d on, version %s", p.Short(c.Folder), len(c.On), version.Version)
@@ -281,10 +291,14 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 	s.watch(ctx)
 	watch := time.NewTicker(2 * time.Second)
 	defer watch.Stop()
+	var rounds atomic.Int64
+	leaving := make(chan struct{})
+	go guard(&rounds, leaving, s.give)
 	looked, still := time.Now(), system.Stood()
 	for {
 		select {
 		case <-ctx.Done():
+			close(leaving)
 			// The system shuts down or a command asked for it, and the programs were told before.
 			if mount.On(c.Folder) != "" {
 				if err := s.folder.Close(false); err != nil {
@@ -306,6 +320,7 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 				gone = nil
 				continue
 			}
+			close(leaving)
 			// Somebody took it off with another tool. The service has nothing left to do.
 			s.remember()
 			log.Say("Down: the folder was taken off the system")
@@ -317,15 +332,21 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 			}
 			looked, still = at, stood
 			s.watch(ctx)
+			s.folder.Rest()
 			// systemd starts the service anew when it hears nothing for a minute. This is said here,
 			// after the locks were taken, because a service that hangs hangs there.
 			tell("WATCHDOG=1")
+			rounds.Add(1)
 		}
 	}
 }
 
 // trouble writes a read that failed into the log.
 func (s *service) trouble(library, file string, err error) {
+	if library == "" {
+		s.log.Again("%v", err)
+		return
+	}
 	// Then no file can be read. A line for each would push out what the log says about the reason.
 	if file == "" || errors.Is(err, drive.ErrSignedOut) || errors.Is(err, drive.ErrOffline) {
 		s.log.Again("%s: %v", library, err)

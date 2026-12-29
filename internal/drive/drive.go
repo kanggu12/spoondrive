@@ -203,6 +203,8 @@ func New(r Remote, memory *Memory, copies *Copies, id string) *Drive {
 
 // Rest lets go of what was fetched ahead for a program that is gone. It is called now and then.
 func (d *Drive) Rest() {
+	// Whoever looks after the service finds out by this whether a lock is never given back. All of them have to be among those taken here.
+	d.Barred()
 	d.index.rest()
 	d.out.Load().rest()
 	if d.rests.CompareAndSwap(false, true) {
