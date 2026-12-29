@@ -39,7 +39,10 @@ type job struct {
 func (o *outbox) run() {
 	for {
 		o.mu.Lock()
-		jobs, next, more := o.choose(time.Now())
+		began := time.Now()
+		jobs, next, more := o.choose(began)
+		// The look goes over all that is here, and every save asks for one. With thousands of files it takes longer than the save itself.
+		pause := min(breather*time.Since(began), time.Second)
 		for _, j := range jobs {
 			j.to.busy, j.d.going = true, true
 			o.busy++
@@ -71,8 +74,14 @@ func (o *outbox) run() {
 		if t != nil {
 			t.Stop()
 		}
+		// Whatever else comes meanwhile is seen by the same look.
+		time.Sleep(pause)
 	}
 }
+
+// breather is how many times as long as the last look nobody looks again. Programs wait while it looks, and so that is a tenth of the time
+// at the most.
+const breather = 10
 
 // choose returns what is to be sent now, when to look again at the latest, and whether anything is left at all. mu is held.
 func (o *outbox) choose(now time.Time) (jobs []job, next time.Time, more bool) {
