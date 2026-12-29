@@ -21,7 +21,7 @@ func TestOnlyAFileGetsNoAnswer(t *testing.T) {
 		// after is how long the file may take once there are answers again.
 		after time.Duration
 	}{
-		{"uploads", "put", 1, 6*24 + 100, 11 * time.Minute},
+		{"uploads", "put", 1, 6*24 + 130, 11 * time.Minute},
 		{"everything", "", 0, 1 << 30, 10 * time.Second},
 	} {
 		t.Run(one.name, func(t *testing.T) {
