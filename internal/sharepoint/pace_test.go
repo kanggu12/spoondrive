@@ -168,3 +168,14 @@ func TestAPauseOutlivesTheProgram(t *testing.T) {
 		}
 	})
 }
+
+// TestADamagedShare takes over what no program has written. It goes on with the least share, and does not stand still.
+func TestADamagedShare(t *testing.T) {
+	for _, share := range []float64{1e-9, -3, 0, 7} {
+		c := &Server{pace: newPace()}
+		c.Resume(Allowance{Left: 100, At: time.Now(), Share: share})
+		if _, most := c.Requests(); most < least*2400 || most > 2400 {
+			t.Errorf("with a share of %v there are %d requests in 5 minutes", share, most)
+		}
+	}
+}

@@ -184,6 +184,8 @@ func (a Allowance) pace(now time.Time) *pace {
 	if p.share <= 0 || p.share > 1 {
 		p.share = 1
 	}
+	// No program goes below that, whatever is on the disk.
+	p.share = max(least, p.share)
 	if a.Until.After(p.at) {
 		p.at = a.Until.Round(0)
 	}
