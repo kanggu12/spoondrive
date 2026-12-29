@@ -562,7 +562,7 @@ func (o *outbox) upload(j job, id string, size int64, part *Part, of *string, ol
 		return tag, nil
 	case base == "" && part.Tag != "" && j.to.now() == "":
 		// The name is taken, by the empty file that goes before a large one.
-		j.to.set(part.Tag, "")
+		j.to.named(part.Tag)
 	}
 	if tried && (errors.Is(err, ErrNotOut) || !(errors.Is(err, ErrOffline) && size-part.Sent <= oneRequest)) {
 		// It did not arrive. Without an answer, all of it may have.
@@ -590,7 +590,7 @@ func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *P
 		// There is nothing in it that could get lost. Most likely it went before a large file from here, and what followed it
 		// already still counts.
 		part.Tag = now.ETag
-		j.to.set(now.ETag, "")
+		j.to.named(now.ETag)
 		return "", errAgain
 	}
 	if was := j.to.before(); !now.Folder && was.ETag != "" && alike(was, now) {

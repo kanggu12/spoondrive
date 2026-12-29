@@ -733,7 +733,7 @@ func (o *outbox) copiesOf(ctx context.Context, until time.Time, of *source, fail
 			if !was {
 				made, was = places[d.path]
 			}
-			if d.folder || d.to != nil && d.to.now() != "" || !was && (d.to == nil || d.first().After(began)) {
+			if d.folder || d.to != nil && d.to.arrived() || !was && (d.to == nil || d.first().After(began)) {
 				return false
 			}
 			d.mu.Lock()

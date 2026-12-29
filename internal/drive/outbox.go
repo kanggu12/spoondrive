@@ -185,6 +185,8 @@ type target struct {
 	unheard []time.Time
 	// back is what a program deleted there before it wrote this, or nil.
 	back *recall
+	// empty is whether that version is only the empty file that takes the name for a large one.
+	empty bool
 	// The lock of the outbox guards these.
 	//
 	// busy is whether something is on its way there. One goes out after the other.
@@ -212,7 +214,22 @@ func (t *target) contents() string {
 func (t *target) set(tag, of string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.tag, t.of, t.was, t.tried, t.unheard = tag, of, Entry{}, nil, nil
+	t.tag, t.of, t.was, t.tried, t.unheard, t.empty = tag, of, Entry{}, nil, nil, false
+}
+
+// named is set for the empty file that takes the name for a large one. Nothing of that has arrived with it.
+func (t *target) named(tag string) {
+	t.set(tag, "")
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.empty = true
+}
+
+// arrived says whether a version is there that has something in it.
+func (t *target) arrived() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.tag != "" && !t.empty
 }
 
 // renamed notes that the version there has another tag, and nothing else about it is new.

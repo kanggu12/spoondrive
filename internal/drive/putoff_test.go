@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -1084,5 +1085,87 @@ func TestALogGoesOnWhileItWaits(t *testing.T) {
 				expect(t, "the server", p.c.has(at), "nothing")
 			})
 		})
+	}
+}
+
+// inParts is a server that takes some files in pieces, as SharePoint does with large ones: an empty file takes the name first.
+type inParts struct {
+	*cabinet
+	// large says which, slowly is how long the pieces are on their way, and breaks what comes of them in the end.
+	large  func(p string) bool
+	slowly time.Duration
+	breaks func() error
+}
+
+func (c *inParts) Put(ctx context.Context, p string, content io.ReaderAt, size int64, base string, part *Part, keep func()) (string, error) {
+	if !c.large(p) {
+		return c.cabinet.Put(ctx, p, content, size, base, part, keep)
+	}
+	if part.Tag == "" {
+		if part.Tag = base; base == "" {
+			c.mu.Lock()
+			if c.files[p] != nil {
+				c.mu.Unlock()
+				return "", ErrConflict
+			}
+			part.Tag = c.store(p, nil).etag()
+			c.mu.Unlock()
+		}
+		keep()
+	}
+	time.Sleep(c.slowly)
+	c.mu.Lock()
+	err := c.breaks()
+	c.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	return c.cabinet.Put(ctx, p, content, size, part.Tag, part, keep)
+}
+
+// TestALargeCopyBreaksOff copies a large file elsewhere and deletes the first one, as mv does. The connection breaks off in the middle of the
+// copy, when only the empty file that goes before it is there.
+func TestALargeCopyBreaksOff(t *testing.T) {
+	const at = "open/in/old.txt"
+	for _, to := range []string{"open/out/old.txt", "open/out/pack.zip"} {
+		for _, takes := range []time.Duration{10 * time.Second, time.Minute} {
+			t.Run(fmt.Sprintf("%s, breaks off after %v", to, takes), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c := newCabinet()
+					c.with(func() { c.folders["open/in"], c.folders["open/out"] = true, true })
+					c.save(at, "old")
+					r := &inParts{cabinet: c, large: func(p string) bool { return p == to }, slowly: takes, breaks: func() error { return fmt.Errorf("the connection broke off: %w", ErrOffline) }}
+					d := New(r, NewMemory(1<<20), nil, "x")
+					p := &played{T: t, c: c, d: d}
+					d.Brake, d.Trouble = &counter{}, func(tr Trouble) { p.mu.Lock(); p.heard = append(p.heard, tr); p.mu.Unlock() }
+					if err := d.Allow([]string{"open"}, t.TempDir(), t.Logf); err != nil {
+						t.Fatal(err)
+					}
+					d.AllowDeleting([]string{"open"})
+					looks(t, d)
+					d.names(t, "open/in")
+					f, _ := p.opens(saver, at)
+					p.reads(f)
+					f.Done()
+					p.writes(saver, to, "made of it")
+					time.Sleep(time.Second)
+					began := time.Now()
+					err := d.Remove(p.by(saver), at, nil)
+					t.Logf("the program hears %v after %v", err, time.Since(began))
+					for range 30 * 60 {
+						time.Sleep(time.Second)
+						if c.has(at) == "nothing" {
+							break
+						}
+					}
+					if c.has(at) == "nothing" && !p.c.got("made of it") {
+						t.Errorf("after %v it is deleted, and its copy on the server has %q", time.Since(began), c.has(to))
+					}
+					t.Logf("the server has %q, back %v", c.has(at), p.back(at))
+					c.with(func() { r.breaks = func() error { return nil } })
+					p.over()
+				})
+			})
+		}
 	}
 }

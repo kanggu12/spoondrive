@@ -45,6 +45,8 @@ large libraries.
   next version of the file.
 - If a program deleted a file while another one had it open, saved in it and closed it, and SharePoint then refused the
   deletion, what had been saved was gone. It now stays with the file.
+- If the upload of a new file of more than 64 MB broke off right after a program had deleted the file that it was a copy of,
+  that one went into the recycle bin, and SharePoint had only an empty file. Now it stays until the copy is there.
 - If a program had a file open since before its ETag changed on SharePoint, and another one gave it the name of a backup, what
   the first one saved after that was gone. It now goes into the backup, or into a copy beside it if somebody else has saved
   the file since.
