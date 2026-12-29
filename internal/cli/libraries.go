@@ -175,6 +175,12 @@ func (a *app) ls(words []string) error {
 		}
 		return wrong("spoondrive on 'https://...'", "no library has %q in its name. Any works by its address from the browser", strings.Join(words, " "))
 	}
+	if st, err := a.client.Status(); len(c.On) > 0 && err == nil {
+		a.barred = map[string]bool{}
+		for _, l := range c.On {
+			a.barred[l.ID()] = slices.ContainsFunc(st.Libraries, func(one service.Library) bool { return one.Name == l.Name && one.State == service.NoAccess })
+		}
+	}
 	a.list(all, c)
 	if at := config.LoadFound(a.places).At; a.live && a.now().Sub(at) > time.Hour {
 		a.say("\n%s", a.typed(dim, a.fit("This is the list from "+a.day(at)+". spoondrive ls --refresh gets a new one.", 0, 0)))
@@ -214,6 +220,9 @@ func (a *app) rows(all []config.Known, c config.Config) (columns []column, rows 
 		state := cell{}
 		if isOn(c, k.Library) {
 			state = cell{"on", green}
+			if a.barred[k.ID()] {
+				state = cell{service.NoAccess, colours[service.NoAccess]}
+			}
 		}
 		rows = append(rows, []cell{{k.Name, plain}, {a.day(k.Changed), plain}, state})
 	}
@@ -348,12 +357,35 @@ func (a *app) show(want []config.Library) (config.Config, error) {
 			a.isOn(names[i], at[i])
 		}
 	}
+	for _, l := range want {
+		if also := twice(c, l); also != "" {
+			a.say("  %s", a.paint(dim, a.fit(also, 2, 0)))
+		}
+	}
 	for _, one := range st.Accounts {
 		if one.State == service.SignedOut && slices.ContainsFunc(want, func(l config.Library) bool { return l.Host == one.Host }) {
 			return c, a.signedOut(one.Host)
 		}
 	}
 	return c, nil
+}
+
+// twice says that a library or folder is a part of another one that is on, or has one in it. Each has settings of its own, and find has
+// the files of both.
+func twice(c config.Config, l config.Library) string {
+	in := func(a, b config.Library) bool {
+		return strings.HasPrefix(strings.ToLower(a.Root)+"/", strings.ToLower(b.Root)+"/")
+	}
+	for _, o := range c.On {
+		switch {
+		case o.Host != l.Host || o.ID() == l.ID():
+		case in(l, o):
+			return l.Name + " is also in " + o.Name + ", which is on."
+		case in(o, l):
+			return o.Name + ", which is on, is also in " + l.Name + "."
+		}
+	}
+	return ""
 }
 
 // put notes libraries as on, and with only also all others as off. Those that were on already keep
@@ -441,8 +473,11 @@ func (a *app) resolve(word string) (config.Library, error) {
 func one(word string, found []config.Known, command string) (config.Library, error) {
 	switch len(found) {
 	case 0:
-		return config.Library{}, &problem{code: failed, text: fmt.Sprintf("no library is called %q", word), try: "spoondrive ls",
-			more: []string{"Its address from the browser works too: spoondrive " + command + " 'https://...'"}}
+		p := &problem{code: failed, text: fmt.Sprintf("no library is called %q", word), try: "spoondrive ls"}
+		if command == "on" {
+			p.more = []string{"Its address from the browser works too: spoondrive on 'https://...'"}
+		}
+		return config.Library{}, p
 	case 1:
 		return found[0].Library, nil
 	}
@@ -474,6 +509,9 @@ func (a *app) address(raw string) (config.Library, error) {
 	}
 	s := a.server(host)
 	if s.SignedOut() {
+		if a.nowhere(host) {
+			return none, wrong("spoondrive ls", "there is no SharePoint at %s", bare(host))
+		}
 		if a.alone {
 			return none, &problem{code: needLogin, text: "nobody is signed in to " + bare(host), try: "spoondrive login " + quoted(short(host))}
 		}
@@ -687,6 +725,10 @@ func (a *app) opens(c config.Config, folder string) error {
 	a.answer = where{folder}
 	if len(c.On) == 0 {
 		a.say("Opened %s. Nothing is on, so it is empty.", a.places.Short(folder))
+		if len(c.Accounts) == 0 {
+			a.next("spoondrive login")
+			return nil
+		}
 		a.next("spoondrive on")
 		return nil
 	}
