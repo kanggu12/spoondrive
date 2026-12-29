@@ -502,6 +502,8 @@ type outbox struct {
 	views map[string][]*view
 	// swept is when it was last looked for files that programs have left behind.
 	swept time.Time
+	// lost are the folders that were not there at that time.
+	lost map[string]bool
 	// tidied is when all of them were gone through last.
 	tidied time.Time
 	// probing is whether somebody finds out if the server has an answer to anything.

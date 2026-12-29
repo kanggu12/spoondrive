@@ -20,7 +20,8 @@ func (o *outbox) leftBehind(d *draft) bool {
 	}
 	_, a := o.backupOf(d)
 	// One with a place on the server, or in the way to one, is no such file.
-	return !d.folder && d.to == nil && !d.dead && d.users == 0 && a == nil && scratch(path.Base(d.path)) && !doubtful(path.Base(d.path)) && time.Since(last) > behind
+	// Nor is one with something of a person in it, which can be the only place where that is.
+	return !d.folder && d.to == nil && !d.dead && d.users == 0 && a == nil && scratch(path.Base(d.path)) && !theirs(d.path, d.origin) && time.Since(last) > behind
 }
 
 // sweep deletes what programs have left behind in folders that are gone, such as a download that broke off. Such a file is only on this
@@ -36,6 +37,8 @@ func (o *outbox) sweep() {
 			}
 		}
 	}
+	before := o.lost
+	o.lost = map[string]bool{}
 	o.mu.Unlock()
 	for folder, some := range in {
 		ctx, stop := context.WithTimeout(Unattended(context.Background()), time.Minute)
@@ -46,6 +49,10 @@ func (o *outbox) sweep() {
 			continue
 		}
 		o.mu.Lock()
+		if o.lost[folder] = true; !before[folder] {
+			// Once can be a mistake of the server, and nothing brings these files back. The next look is in an hour.
+			some = nil
+		}
 		for _, d := range some {
 			if parent(d.path) == folder && o.movingAt(folder) == nil && o.leftBehind(d) {
 				o.tell("%s is deleted from this computer. A program had left it behind, and its folder is gone", d.path)
