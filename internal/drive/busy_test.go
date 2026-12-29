@@ -78,8 +78,11 @@ func (s *story) hears(tr Trouble) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s.note("  %s is there again: %s", tr.Path, tr.Stays)
+	// A new file whose upload got no answer is gone here at once, as on any disk, and so is what somebody writes to it after that. If the
+	// server has it and keeps it, it has what went out.
+	ghost := strings.HasPrefix(tr.Stays, "SharePoint had it already") || strings.HasPrefix(tr.Stays, "the same file is on SharePoint")
 	for _, w := range b.written {
-		if w.path == tr.Path && !w.void {
+		if w.path == tr.Path && !w.void && !ghost {
 			w.back = true
 		}
 	}
