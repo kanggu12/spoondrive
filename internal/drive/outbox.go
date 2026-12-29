@@ -36,6 +36,8 @@ var (
 	ErrNotEmpty = errors.New("the folder is not empty")
 	ErrName     = errors.New("SharePoint does not take this name")
 	ErrLong     = errors.New("the name is too long for SharePoint")
+	// ErrNotOut comes with ErrOffline when nothing of a file has left this computer. Otherwise the server may have all of it.
+	ErrNotOut = errors.New("it did not go out")
 	// ErrUnsure means that a request to delete or move something went out, and nobody knows what became of it. All other errors
 	// say that nothing happened.
 	ErrUnsure = errors.New("the server did not say whether it was done")
@@ -436,6 +438,8 @@ type outbox struct {
 	offs map[string]time.Time
 	// voyages are the moves whose end is not known yet.
 	voyages map[*voyage]bool
+	// ghosts are the files that went away here before anybody knew whether the server has them.
+	ghosts map[string]*ghost
 	// thrown has what programs have just deleted.
 	thrown map[string]thrown
 	// busy counts what is on its way, and moved is closed whenever something was sent or failed.
@@ -507,7 +511,7 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 	if begins {
 		// Also when nothing is open. An editor can have a file on the screen before somebody opens its folder, and saves it after that.
 		o = &outbox{drive: d, remote: remote, dir: dir, tell: tell, sync: (*os.File).Sync, runs: system.Runs, in: map[string]map[string]*draft{}, numbers: map[uint64]*draft{}, loose: map[*draft]bool{},
-			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]*starting{}, tombs: map[string]tomb{}, fromUs: map[string]ours{}, thrown: map[string]thrown{}, voyages: map[*voyage]bool{}, offs: map[string]time.Time{}, wake: make(chan struct{}, 1), moved: make(chan struct{})}
+			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]*starting{}, tombs: map[string]tomb{}, fromUs: map[string]ours{}, thrown: map[string]thrown{}, voyages: map[*voyage]bool{}, ghosts: map[string]*ghost{}, offs: map[string]time.Time{}, wake: make(chan struct{}, 1), moved: make(chan struct{})}
 		o.remover, _ = remote.(Remover)
 		if err := o.load(); err != nil {
 			return err
@@ -529,6 +533,10 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 		if len(folders) > 0 {
 			for v := range o.voyages {
 				o.watch(v)
+			}
+			if !begins {
+				// At the start, nobody has said yet where something may be deleted.
+				o.followAll()
 			}
 		}
 		// What waits for something else has to look whether it still may.
@@ -1180,6 +1188,9 @@ func (o *outbox) over(p string, f *folder) []Entry {
 		hides = hides || parent(at) == p
 	}
 	for at := range o.tombs {
+		hides = hides || parent(at) == p
+	}
+	for at := range o.ghosts {
 		hides = hides || parent(at) == p
 	}
 	if len(here) == 0 && !hides {

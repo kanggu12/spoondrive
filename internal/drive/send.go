@@ -461,7 +461,7 @@ func (o *outbox) upload(j job, id string, size int64, part *Part, of *string) (s
 		// The name is taken, by the empty file that goes before a large one.
 		j.to.set(part.Tag, "")
 	}
-	if tried && !(errors.Is(err, ErrOffline) && size-part.Sent <= oneRequest) {
+	if tried && (errors.Is(err, ErrNotOut) || !(errors.Is(err, ErrOffline) && size-part.Sent <= oneRequest)) {
 		// It did not arrive. Without an answer, all of it may have.
 		j.to.failed(*of)
 	}

@@ -88,6 +88,9 @@ func (d *Drive) AllowDeleting(folders []string) {
 	o.deleting = slices.Clone(folders)
 	// Whoever waits looks at this again.
 	o.stir()
+	if len(o.open) > 0 {
+		o.followAll()
+	}
 }
 
 // mayTake says whether something on the server may be deleted or moved away, and why not. mu is held.
@@ -291,6 +294,10 @@ type ours struct {
 
 // hidden says whether something in a listing is not there any more. asked is when somebody asked the server for that. mu is held.
 func (o *outbox) hidden(p string, e Entry, asked time.Time) bool {
+	if o.ghosts[p] != nil && !e.Folder && o.mayTake(p) == nil {
+		// Somebody finds out at this moment whether that is what went away here.
+		return true
+	}
 	t, there := o.tombs[p]
 	if !there || t.folder != e.Folder || !e.Folder && e.ETag != "" && guid(e.ETag) != t.guid {
 		// Another one has the name.
@@ -392,6 +399,7 @@ func (o *outbox) remove(ctx context.Context, until time.Time, p string, shown *E
 		}
 		if really && !o.goesHome(one) {
 			o.leaves(p, one.programs, one.to)
+			o.haunts(p, one.to)
 			o.drop(one)
 		}
 		o.mu.Unlock()

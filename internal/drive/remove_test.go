@@ -1238,3 +1238,97 @@ func TestReadIsSeen(t *testing.T) {
 		})
 	}
 }
+
+// TestNothingComesBack loses the answer to a new file that has arrived, and a program deletes it or gives it another name while there is no
+// network. Once there is one again, the server must not have it under the old name, and nobody must see it there meanwhile.
+func TestNothingComesBack(t *testing.T) {
+	const p, to = "open/New.txt", "open/Final.txt"
+	for _, one := range []struct {
+		name                   string
+		moved, restarted, late bool
+		// only is whether nothing may be deleted in the folder.
+		only bool
+	}{
+		{name: "deleted"}, {name: "renamed", moved: true}, {name: "deleted before a restart", restarted: true}, {name: "renamed before a restart", moved: true, restarted: true},
+		{name: "deleted before it arrives", late: true}, {name: "deleted in a folder for saving", only: true}, {name: "deleted there before a restart", only: true, restarted: true},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, dir := newCabinet(), t.TempDir()
+				var mu sync.Mutex
+				var heard []Trouble
+				begin := func() *Drive {
+					d := New(c, NewMemory(1<<20), nil, "x")
+					d.Brake, d.Trouble = &counter{}, func(one Trouble) { mu.Lock(); heard = append(heard, one); mu.Unlock() }
+					if err := d.Allow([]string{"open"}, dir, t.Logf); err != nil {
+						t.Fatal(err)
+					}
+					deleting := []string{"open"}
+					if one.only {
+						deleting = nil
+					}
+					d.AllowDeleting(deleting)
+					return d
+				}
+				d := begin()
+				d.names(t, "open")
+				went := false
+				c.with(func() {
+					c.lose = func(string, string) bool { return true }
+					c.fail = func(what, _ string) error {
+						if !went && what == "put" && !one.late {
+							went = true
+							return nil
+						}
+						return ErrOffline
+					}
+				})
+				d.make(t, p, "mine")
+				time.Sleep(10 * time.Second)
+				if one.moved {
+					d.move(t, p, to)
+				} else {
+					d.delete(t, p)
+				}
+				time.Sleep(time.Hour)
+				if one.restarted {
+					stops(t, d)
+					d = begin()
+					time.Sleep(time.Minute)
+				}
+				c.with(func() {
+					c.fail, c.lose = nil, nil
+					if one.late {
+						c.store(p, []byte("mine"))
+					}
+				})
+				for i := range 5 {
+					names := d.names(t, "open")
+					if !one.only && slices.Contains(names, "New.txt") {
+						t.Errorf("look %d: it is back: %q, and the server has %q", i+1, names, c.names())
+					}
+					time.Sleep(20 * time.Second)
+				}
+				d.Rest()
+				time.Sleep(time.Hour)
+				want := []string{"Plan.txt"}
+				if one.moved {
+					want = []string{"Final.txt", "Plan.txt"}
+				}
+				if one.only {
+					want = []string{"New.txt", "Plan.txt"}
+				}
+				expect(t, "the server", c.names(), want)
+				expect(t, "the folder", d.names(t, "open"), want)
+				mu.Lock()
+				stays := slices.DeleteFunc(heard, func(one Trouble) bool { return one.Stays == "" })
+				mu.Unlock()
+				if one.only != (len(stays) == 1) {
+					t.Errorf("somebody hears %+v", stays)
+				}
+				finish(t, d)
+				expect(t, "notes", slices.ContainsFunc(left(t, dir), func(at string) bool { return strings.HasSuffix(at, gone) }), false)
+			})
+		})
+	}
+}

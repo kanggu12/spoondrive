@@ -4,11 +4,17 @@ package commands
 
 import (
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -356,4 +362,83 @@ func TestAFolderThatIsOnTwice(t *testing.T) {
 	p.refuses("Permission denied", "mv 2027 2028")
 	p.does("rm old.txt")
 	p.left("in both", "2027/May.txt")
+}
+
+// TestWhatMayHaveArrived saves a new file, SharePoint takes it, and the answer gets lost. A program deletes the file here then, or gives
+// it another name, before anybody knows. It must not come back under the old one.
+func TestWhatMayHaveArrived(t *testing.T) {
+	for how, line := range map[string]string{"deleted": "rm draft.txt", "renamed": "mv draft.txt final.txt"} {
+		for _, killed := range []bool{false, true} {
+			t.Run(how+" after a kill "+strconv.FormatBool(killed), func(t *testing.T) {
+				p := newCleaner(t)
+				var arrived atomic.Bool
+				cut := func(w http.ResponseWriter, r *http.Request) bool {
+					if r.Method != http.MethodPut && !arrived.Load() {
+						return false
+					}
+					if r.Method == http.MethodPut && !arrived.Load() {
+						p.fake.ServeHTTP(httptest.NewRecorder(), r)
+						arrived.Store(true)
+					}
+					// From here on the network is away.
+					if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
+						c.Close()
+					}
+					return true
+				}
+				p.way.Store(&cut)
+				p.save("draft.txt", "mine\n")
+				if killed {
+					p.soon("the server has it", arrived.Load)
+					for _, pid := range p.services() {
+						if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+							t.Fatal(err)
+						}
+					}
+					p.soon("it is dead", func() bool { return len(p.services()) == 0 })
+					p.way.Store(nil)
+					p.want(0, "is up", "up")
+				} else {
+					p.soon("nobody knows whether it arrived", func() bool { all := p.unsent(); return arrived.Load() && len(all) == 1 && all[0].Why != "" })
+					p.way.Store(nil)
+				}
+				p.does(line)
+				p.want(0, "", "send")
+				if how == "deleted" {
+					p.left("what is on the server")
+				} else {
+					p.left("what is on the server", "final.txt")
+				}
+			})
+		}
+	}
+}
+
+// TestDeletingWhatNeverWentOut has no network from the start. What was made here goes at once then, and asks nobody.
+func TestDeletingWhatNeverWentOut(t *testing.T) {
+	p := newCleaner(t)
+	p.does("ls")
+	address := p.web.Listener.Addr().String()
+	p.web.CloseClientConnections()
+	p.web.Listener.Close()
+	p.save("draft.txt", "mine\n")
+	p.save("plan.txt", "mine\n")
+	p.within(40*time.Second, "both wait for the network", func() bool {
+		all := p.unsent()
+		return len(all) == 2 && all[0].Why != "" && all[1].Why != ""
+	})
+	began := time.Now()
+	p.does("rm draft.txt && mv plan.txt final.txt")
+	if took := time.Since(began); took > 3*time.Second {
+		t.Errorf("without a network it took %s", took)
+	}
+	l, err := net.Listen("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := &http.Server{Handler: p.fake}
+	go again.Serve(l)
+	defer again.Close()
+	p.want(0, "", "send", "--wait", "40")
+	p.left("what is on the server", "final.txt")
 }

@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"path"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf16"
@@ -109,8 +111,22 @@ func (l *Files) change(ctx context.Context, method, p string, header map[string]
 	if err != nil {
 		return nil, err
 	}
-	return l.server.ask(ctx, request{method: method, target: target, header: header, body: body, size: size, may: may})
+	// went is whether the server can have heard of it, in any of the tries.
+	var went atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { went.Store(true) }})
+	got, err := l.server.ask(ctx, request{method: method, target: target, header: header, body: body, size: size, may: may})
+	if err != nil && !went.Load() {
+		err = notOut{err}
+	}
+	return got, err
 }
+
+// notOut is an error from before anything went out. It says the same as the one inside.
+type notOut struct{ error }
+
+func (e notOut) Is(other error) bool { return other == drive.ErrNotOut }
+
+func (e notOut) Unwrap() error { return e.error }
 
 // turned makes an error out of an answer to a change.
 func (l *Files) turned(ctx context.Context, got *answer) error {

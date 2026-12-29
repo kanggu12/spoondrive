@@ -638,6 +638,12 @@ func (o *outbox) resume() error {
 		return err
 	}
 	for _, e := range all {
+		if strings.HasSuffix(e.Name(), gone) {
+			if err := o.revisit(e.Name()); err != nil {
+				return err
+			}
+			continue
+		}
 		if !strings.HasSuffix(e.Name(), sails) {
 			continue
 		}

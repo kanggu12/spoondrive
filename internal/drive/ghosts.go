@@ -1,0 +1,188 @@
+package drive
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/place"
+	"github.com/kanggu12/spoondrive/internal/system"
+)
+
+// ghost is a new file that went out from here without an answer, and that a program deleted here, or gave another name, before anybody
+// knew whether the server has it. No program waits for that, because the network can be away for long. But if the server has it, it goes
+// from there too. Otherwise it would come back.
+type ghost struct {
+	Path string
+	// Tried are the sums of what went out. The server may have one of them.
+	Tried []string
+	At    time.Time
+
+	key string
+	// watched is whether somebody looks after it. The lock of the outbox guards this.
+	watched bool
+}
+
+const (
+	// gone is the end of the names of their notes on the disk.
+	gone = ".gone"
+	// mostOdd is how often the server may give an answer that nothing follows from.
+	mostOdd = 10
+)
+
+// haunts notes what may be on the server in a place that a new file leaves here. mu is held.
+func (o *outbox) haunts(p string, to *target) {
+	if to == nil || to.now() != "" || o.remover == nil {
+		return
+	}
+	tried := to.unanswered()
+	if len(tried) == 0 {
+		return
+	}
+	o.last++
+	now := time.Now()
+	g := &ghost{Path: p, Tried: tried, At: now, key: strconv.FormatInt(now.UnixNano(), 16) + "-" + strconv.Itoa(o.last) + gone}
+	if old := o.ghosts[p]; old != nil {
+		// Whoever looks after that one finds this in its place, and goes away.
+		g.Tried = append(old.Tried, tried...)
+	}
+	o.ghosts[p] = g
+	o.follows(g, true)
+}
+
+// followAll has somebody look after all of them again. mu is held.
+func (o *outbox) followAll() {
+	for _, g := range o.ghosts {
+		o.follows(g, false)
+	}
+}
+
+// follows has somebody look after a ghost. anew is whether the disk does not have it yet. mu is held.
+func (o *outbox) follows(g *ghost, anew bool) {
+	if g.watched {
+		return
+	}
+	g.watched = true
+	go func() {
+		if anew {
+			// If this fails, it is looked after until the program ends.
+			if data, err := json.Marshal(g); err == nil && os.MkdirAll(o.dir, 0o700) == nil {
+				_ = place.Write(o.file(g.key), data)
+			}
+		} else {
+			// Whoever opens folders says right after that in which of them something may be deleted.
+			time.Sleep(time.Second)
+		}
+		o.layToRest(g)
+	}()
+}
+
+// layToRest asks the server again and again whether it has the file, until that is known and the file is gone from there.
+func (o *outbox) layToRest(g *ghost) {
+	odd := 0
+	for wait := time.Second; ; wait = min(2*wait, rarely) {
+		over, answered := o.laid(g)
+		if answered && !over {
+			odd++
+		}
+		o.mu.Lock()
+		if over || odd >= mostOdd && time.Since(g.At) > arrives || o.ghosts[g.Path] != g {
+			if o.ghosts[g.Path] == g {
+				delete(o.ghosts, g.Path)
+			}
+			o.stir()
+			o.mu.Unlock()
+			_ = system.Remove(o.file(g.key))
+			// What is there from now on is somebody's.
+			o.drive.forget(g.Path)
+			return
+		}
+		for next := time.Now().Add(wait); len(o.open) > 0 && time.Now().Before(next); {
+			_ = o.pause(context.Background(), next, o.moved, nil)
+		}
+		if len(o.open) == 0 {
+			// Whoever opens the folder again goes on with this.
+			g.watched = false
+			o.mu.Unlock()
+			return
+		}
+		o.mu.Unlock()
+	}
+}
+
+// laid looks once. over is whether there is nothing left to do, and answered whether the server said anything.
+func (o *outbox) laid(g *ghost) (over, answered bool) {
+	o.mu.Lock()
+	taken := o.ghosts[g.Path] != g
+	for name := range o.in[parent(g.Path)] {
+		// The new one goes out as the next version of it, or beside it if somebody else has saved it since.
+		taken = taken || strings.EqualFold(name, path.Base(g.Path))
+	}
+	may := o.mayTake(g.Path)
+	o.mu.Unlock()
+	if taken {
+		return true, false
+	}
+	silent := func(err error) bool { return errors.Is(err, ErrOffline) || errors.Is(err, ErrSignedOut) }
+	ctx, stop := context.WithTimeout(context.Background(), awaited)
+	defer stop()
+	now, err := o.remote.Stat(ctx, g.Path)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		// It can still be on its way for a while.
+		return time.Since(g.At) > arrives, false
+	case err != nil:
+		return false, !silent(err)
+	case now.Folder:
+		return true, true
+	}
+	was, err := o.fromHere(ctx, g.Path, now, g.Tried...)
+	switch {
+	case err != nil:
+		return false, !silent(err)
+	case was == "":
+		// It is what somebody else has saved.
+		return true, true
+	}
+	if err = may; err == nil {
+		_, err = o.recycle(ctx, time.Now().Add(awaited), g.Path, now, now.ETag)
+	}
+	switch {
+	case err == nil, errors.Is(err, ErrNotFound):
+		return true, true
+	case silent(err), errors.Is(err, ErrUnsure), errors.Is(err, errNewer), errors.Is(err, errAgain), errors.Is(err, context.DeadlineExceeded):
+		return false, !silent(err)
+	}
+	// The program is long done with it, and so a person has to hear that it is there.
+	o.trouble(Trouble{Path: g.Path, Stays: "SharePoint had it already when it was deleted or renamed here"})
+	return true, true
+}
+
+// revisit takes up what the last run has noted about a file. mu is held.
+func (o *outbox) revisit(name string) error {
+	data, err := os.ReadFile(o.file(name))
+	if err != nil {
+		return err
+	}
+	g := &ghost{key: name}
+	if json.Unmarshal(data, g) != nil || g.Path == "" || len(g.Tried) == 0 {
+		// It only helps to clean up. Without it the file is there again, and somebody can delete it once more.
+		return system.Remove(o.file(name))
+	}
+	// The request can have gone out right before the end, and the clock may have been wrong.
+	g.At = time.Now()
+	if old := o.ghosts[g.Path]; old != nil {
+		// The last run ended while one took the place of the other.
+		g.Tried = append(old.Tried, g.Tried...)
+		if err := system.Remove(o.file(old.key)); err != nil {
+			return err
+		}
+	}
+	o.ghosts[g.Path] = g
+	return nil
+}

@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -62,6 +63,8 @@ type person struct {
 	host string
 	// more is added to what the commands find in their environment.
 	more []string
+	// way answers a request in the place of the server, if it is there and says that it has.
+	way atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
 }
 
 func newPerson(t *testing.T) *person {
@@ -75,7 +78,12 @@ func newPerson(t *testing.T) *person {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(home) })
-	p := &person{T: t, home: home, fake: fake, web: httptest.NewServer(fake)}
+	p := &person{T: t, home: home, fake: fake}
+	p.web = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f := p.way.Load(); f == nil || !(*f)(w, r) {
+			fake.ServeHTTP(w, r)
+		}
+	}))
 	p.host = p.web.URL
 	t.Cleanup(func() {
 		p.run("down", "--now")
