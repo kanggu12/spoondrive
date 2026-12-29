@@ -376,6 +376,8 @@ type draft struct {
 	missed bool
 	// urgent is set for a folder once something is in it, and rush while somebody waits for a draft to be on the server.
 	urgent, rush atomic.Bool
+	// calm is how many programs wait for the end of what is on its way. Each of them counts for itself, and takes nothing away from rush.
+	calm atomic.Int32
 
 	// io guards what it has in it: from is the version on the server whose contents it still has, and otherwise they are in
 	// the file id. data is that file while somebody uses it. part is how far they are on their way to the place partTo, and says

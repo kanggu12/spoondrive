@@ -541,6 +541,49 @@ func TestSomebodyWaitsForWhatIsOnItsWay(t *testing.T) {
 	})
 }
 
+// TestTwoWaitForWhatIsOnItsWay has a program rename a new file while that goes out, and another one delete what it is a copy of. The first one
+// gives up. The other one waits still, and so the upload goes on as one that somebody waits for.
+func TestTwoWaitForWhatIsOnItsWay(t *testing.T) {
+	const at, to = "open/in/old.txt", "open/out/old.txt"
+	synctest.Test(t, func(t *testing.T) {
+		p := waitsStill(t)
+		defer p.over()
+		f, _ := p.shows(saver, at)
+		f.Done()
+		p.c.with(func() { p.c.slow = 30 * time.Second })
+		p.writes(saver, to, "old")
+		o := p.d.out.Load()
+		going := func() (busy, hurry bool) {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			d := o.at(to)
+			return d != nil && d.to != nil && d.to.busy, d != nil && !Yields(o.sends(d))
+		}
+		for busy := false; !busy; busy, _ = going() {
+			time.Sleep(100 * time.Millisecond)
+		}
+		ctx, stop := context.WithCancel(p.by(another))
+		gaveUp := make(chan error, 1)
+		go func() { gaveUp <- p.d.Rename(ctx, to, "open/out/b.txt", false) }()
+		time.Sleep(time.Second)
+		if _, hurry := going(); !hurry {
+			t.Error("one waits for it, and it lets others go first")
+		}
+		heard := make(chan error, 1)
+		go func() { heard <- p.d.Remove(p.by(saver), at, nil) }()
+		time.Sleep(time.Second)
+		stop()
+		<-gaveUp
+		time.Sleep(500 * time.Millisecond)
+		if busy, hurry := going(); !busy || len(heard) != 0 {
+			t.Error("the other one does not wait for it")
+		} else if !hurry {
+			t.Error("the other one waits for it, and it lets others go first")
+		}
+		<-heard
+	})
+}
+
 // seeing is a server that notes whether somebody waits for a listing when it is halfway.
 type seeing struct {
 	*cabinet

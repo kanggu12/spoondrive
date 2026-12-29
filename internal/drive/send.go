@@ -87,7 +87,7 @@ const breather = 10
 func (o *outbox) choose(now time.Time) (jobs []job, next time.Time, more bool) {
 	// What somebody waits for goes first, and otherwise what was there first.
 	first := func(d *draft) int {
-		if d.rush.Load() || d.urgent.Load() {
+		if d.rush.Load() || d.urgent.Load() || d.calm.Load() > 0 {
 			return 0
 		}
 		return 1
@@ -142,7 +142,7 @@ func (o *outbox) choose(now time.Time) (jobs []job, next time.Time, more bool) {
 
 // sends returns the context for the requests that send a draft. They let others go first while nobody waits for it, or for its place.
 func (o *outbox) sends(d *draft) context.Context {
-	return Yielding(context.Background(), func() bool { return !d.rush.Load() && !d.urgent.Load() && !o.full.Load() })
+	return Yielding(context.Background(), func() bool { return !d.rush.Load() && !d.urgent.Load() && d.calm.Load() == 0 && !o.full.Load() })
 }
 
 // due says when a draft is to be sent, and whether it is to be sent at all. The time is zero while it waits for another one.

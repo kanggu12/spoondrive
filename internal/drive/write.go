@@ -1138,14 +1138,18 @@ func (d *draft) onServer() bool { return d.to != nil && (d.to.now() != "" || d.t
 func (o *outbox) calm(ctx context.Context, p string) error {
 	late := time.NewTimer(longestCalm)
 	defer late.Stop()
+	// on is the draft that this waits for.
+	var on *draft
 	for {
 		d := o.at(p)
 		if d == nil || d.to == nil || !d.to.busy || d.to.now() != "" {
 			return nil
 		}
-		if !d.rush.Swap(true) {
+		if d != on {
 			// It goes out as something that a program waits for, until this one does not any more.
-			defer d.rush.Store(false)
+			on = d
+			d.calm.Add(1)
+			defer d.calm.Add(-1)
 		}
 		moved := o.moved
 		o.mu.Unlock()
