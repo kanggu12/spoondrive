@@ -190,8 +190,8 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 				o.unhide(p, a, errors.New("the program did not finish saving"))
 				return
 			}
-			if queued && !next.rush {
-				next.rush = true
+			if queued && !next.rush.Load() {
+				next.rush.Store(true)
 				o.kick()
 			}
 			// A large one takes its time.

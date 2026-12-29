@@ -339,6 +339,40 @@ func TestSomebodySavesWhileTheLastPieceWaits(t *testing.T) {
 	}
 }
 
+// fill takes all places for changes. The function that it returns gives them back.
+func (c *Server) fill() (free func()) {
+	doors := []chan struct{}{c.writes, c.hurried}
+	for _, door := range doors {
+		for range cap(door) {
+			door <- struct{}{}
+		}
+	}
+	return func() {
+		for _, door := range doors {
+			for range cap(door) {
+				<-door
+			}
+		}
+	}
+}
+
+// TestAChangeThatSomebodyWaitsFor has uploads take their places, and wait there for their turn. A change that somebody waits for has another
+// one, and one that nobody waits for does not take that.
+func TestAChangeThatSomebodyWaitsFor(t *testing.T) {
+	_, files := opened(t)
+	for range cap(files.server.writes) {
+		files.server.writes <- struct{}{}
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer stop()
+	if err := files.MakeFolder(drive.Yielding(ctx, func() bool { return true }), "Quarter 4/later"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("nobody waits for it: %v", err)
+	}
+	if err := files.MakeFolder(t.Context(), "Quarter 4/now"); err != nil {
+		t.Errorf("somebody waits for it: %v", err)
+	}
+}
+
 // TestSomebodySavesWhileTheLastPieceHasNoPlace has other uploads take all places before the last piece.
 func TestSomebodySavesWhileTheLastPieceHasNoPlace(t *testing.T) {
 	small(t)
@@ -348,20 +382,16 @@ func TestSomebodySavesWhileTheLastPieceHasNoPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	part, content, writes := new(drive.Part), long(9500), files.server.writes
+	part, content := new(drive.Part), long(9500)
 	_, err = files.Put(t.Context(), p, strings.NewReader(content), int64(len(content)), tag, part, func() {
 		if part.Sent < int64(len(content))-tail {
 			return
 		}
-		for range cap(writes) {
-			writes <- struct{}{}
-		}
+		free := files.server.fill()
 		go func() {
 			time.Sleep(200 * time.Millisecond)
 			fake.Put(docs+"/"+p, fakepoint.File{Data: []byte("theirs"), Modified: time.Now()})
-			for range cap(writes) {
-				<-writes
-			}
+			free()
 		}()
 	})
 	if got, _ := fake.Has(docs + "/" + p); !errors.Is(err, drive.ErrConflict) || string(got) != "theirs" {

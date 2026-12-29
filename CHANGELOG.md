@@ -19,6 +19,9 @@ large libraries.
 - A pause that SharePoint asks for goes on when spoondrive starts again.
 - The first walk through a large library, as with `ls -R`, `du` or a search in Explorer, takes about half as long. A folder
   comes from the index of names as soon as its own files are known, and not only once all files of the library are.
+- While many files go out, as when a file manager copies a large folder into the drive, what a program waits for goes first.
+  In a simulation with 2,500 files, opening another file took 0.45 seconds in place of 1.7, and renaming one 0.6 in place
+  of 1.3. No more requests go out than before.
 - With more than 8 folders in view, as in an editor that listens to a whole project, changes of other people arrive sooner in
   libraries of up to 10,000 files and folders. In a simulation with 100 folders it was 14 seconds in place of more than 3
   minutes, and up to a minute and a half while others always work in the library. spoondrive asks for the names of

@@ -528,14 +528,7 @@ func TestNothingGoesOutThatNobodyWaitsFor(t *testing.T) {
 			free := func() {}
 			switch how {
 			case "no place":
-				for range cap(files.server.writes) {
-					files.server.writes <- struct{}{}
-				}
-				free = func() {
-					for range cap(files.server.writes) {
-						<-files.server.writes
-					}
-				}
+				free = files.server.fill()
 			case "a pause":
 				files.server.beQuiet("30", 0)
 				free = func() {

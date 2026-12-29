@@ -41,6 +41,8 @@ type pace struct {
 	most, each float64
 	// turns is when the next one for a file may go out that takes from what is spared.
 	turns time.Time
+	// line has the requests that wait for their turn.
+	line map[*waiting]bool
 	// seconds has the requests of the last 5 minutes, those of one second in each place, and since which of
 	// them is the newest.
 	seconds [within / time.Second]int
@@ -86,8 +88,77 @@ func (p *pace) slept(stood time.Duration) {
 	}
 }
 
-// turn waits until a request may go out, and counts it. file is whether it is for what is in a file.
-func (p *pace) turn(ctx context.Context, file bool) error {
+// waiting is a request that waits for its turn.
+type waiting struct {
+	// at is when that comes, and timer calls come then.
+	at    time.Time
+	timer *time.Timer
+	// behind says whether nobody waits for what this brings, and gave is how many others it has let go first.
+	behind func() bool
+	gave   int
+	// turn is closed when it may go out.
+	turn chan struct{}
+}
+
+// polite is how many others a request lets go first that nobody waits for. So a program that asks without an end does not stop the uploads.
+const polite = 2
+
+// come is called when the turn of a request comes. If nobody waits for that one, and somebody does for another, the two change places. So
+// requests go out at the same times as without this, and as many of them.
+func (p *pace) come(w *waiting) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.line[w] {
+		// It has changed places with another one meanwhile, or nobody wants it any more.
+		return
+	}
+	if w.gave < polite && w.behind() {
+		var first *waiting
+		for o := range p.line {
+			if o != w && (first == nil || o.at.Before(first.at)) && !o.behind() {
+				first = o
+			}
+		}
+		if first != nil {
+			first.timer.Stop()
+			w.at, w.gave = first.at, w.gave+1
+			w.timer.Reset(time.Until(w.at))
+			w = first
+		}
+	}
+	delete(p.line, w)
+	close(w.turn)
+}
+
+// wait returns after a while, or sooner if the request gets the turn of another one.
+func (p *pace) wait(ctx context.Context, d time.Duration, behind func() bool) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	w := &waiting{at: time.Now().Add(d), behind: behind, turn: make(chan struct{})}
+	p.mu.Lock()
+	if p.line == nil {
+		p.line = map[*waiting]bool{}
+	}
+	p.line[w] = true
+	// It cannot come before mu is free, and then all of this is there.
+	w.timer = time.AfterFunc(d, func() { p.come(w) })
+	p.mu.Unlock()
+	select {
+	case <-w.turn:
+		return nil
+	case <-ctx.Done():
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		w.timer.Stop()
+		delete(p.line, w)
+		return ctx.Err()
+	}
+}
+
+// turn waits until a request may go out, and counts it. file is whether it is for what is in a file, and behind says whether nobody waits
+// for it.
+func (p *pace) turn(ctx context.Context, file bool, behind func() bool) error {
 	p.mu.Lock()
 	now := time.Now()
 	p.fill(now)
@@ -117,7 +188,7 @@ func (p *pace) turn(ctx context.Context, file bool) error {
 		}
 	}
 	p.mu.Unlock()
-	if err := sleep(ctx, wait); err != nil {
+	if err := p.wait(ctx, wait, behind); err != nil {
 		p.mu.Lock()
 		p.left++
 		p.mu.Unlock()

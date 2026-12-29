@@ -250,7 +250,7 @@ func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) 
 	before := map[*draft]int{}
 	defer func() {
 		for d := range before {
-			d.rush = false
+			d.rush.Store(false)
 		}
 	}()
 	for {
@@ -299,10 +299,12 @@ func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) 
 				case asked:
 					continue
 				}
-				before[d], d.rush, d.next = d.fails, true, time.Time{}
+				before[d], d.next = d.fails, time.Time{}
+				d.rush.Store(true)
 				for up := o.at(parent(d.path)); up != nil; up = o.at(parent(up.path)) {
 					if up.to != nil && up.to.now() == "" {
-						up.urgent, up.next = true, time.Time{}
+						up.next = time.Time{}
+						up.urgent.Store(true)
 					}
 				}
 				o.kick()

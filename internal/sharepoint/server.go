@@ -74,6 +74,8 @@ type Server struct {
 	slots, reads, larges chan struct{}
 	// writes has room for those that change something. The other places stay for people who read meanwhile.
 	writes chan struct{}
+	// hurried has room for one more of those, when somebody waits for it.
+	hurried chan struct{}
 	// lists has room for requests that ask for all names in a library. Each takes seconds, and with many libraries
 	// they come together. Two places are left for files, and one for a folder.
 	lists chan struct{}
@@ -151,6 +153,7 @@ func NewServer(host string, s *Sessions, version string) *Server {
 		larges:  make(chan struct{}, reading-1),
 		lists:   make(chan struct{}, reading-2),
 		writes:  make(chan struct{}, reading-2),
+		hurried: make(chan struct{}, 1),
 		asking:  make(chan struct{}, 1),
 		silence: silence,
 		anew:    anew,
@@ -308,7 +311,14 @@ func (c *Server) ask(ctx context.Context, r request) (*answer, error) {
 		doors = []chan struct{}{c.reads, c.slots}
 	}
 	for _, door := range doors {
+		var other chan struct{}
+		if door == c.writes && !drive.Yields(ctx) {
+			// The usual places can all be taken by uploads that wait for their turn, and nobody waits for those.
+			other = c.hurried
+		}
 		select {
+		case other <- struct{}{}:
+			defer func() { <-other }()
 		case door <- struct{}{}:
 			defer func() { <-door }()
 		case <-ctx.Done():
@@ -665,7 +675,7 @@ func (c *Server) turn(ctx context.Context, file bool) error {
 	if err := c.waitForQuiet(ctx); err != nil {
 		return err
 	}
-	if err := c.pace.turn(ctx, file); err != nil {
+	if err := c.pace.turn(ctx, file, func() bool { return drive.Yields(ctx) }); err != nil {
 		return err
 	}
 	// The server can have asked for a pause while this one waited for its turn.

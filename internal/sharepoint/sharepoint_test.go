@@ -1038,7 +1038,7 @@ func TestFilesBehindManyFolders(t *testing.T) {
 		p := newPace()
 		began := time.Now()
 		for range burst {
-			if err := p.turn(t.Context(), false); err != nil {
+			if err := p.turn(t.Context(), false, wanted); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1049,14 +1049,14 @@ func TestFilesBehindManyFolders(t *testing.T) {
 		var others sync.WaitGroup
 		for range 5 {
 			others.Go(func() {
-				for p.turn(ctx, false) == nil {
+				for p.turn(ctx, false, wanted) == nil {
 				}
 			})
 		}
 		files, longest := 0, time.Duration(0)
 		for time.Since(began) < 5*time.Minute-time.Second {
 			asked := time.Now()
-			if err := p.turn(t.Context(), true); err != nil {
+			if err := p.turn(t.Context(), true, wanted); err != nil {
 				t.Fatal(err)
 			}
 			files, longest = files+1, max(longest, time.Since(asked))
@@ -1098,7 +1098,7 @@ func TestAFileAfterManyFolders(t *testing.T) {
 		for range 5 {
 			wait.Go(func() {
 				for range 240 {
-					if err := p.turn(t.Context(), true); err != nil {
+					if err := p.turn(t.Context(), true, wanted); err != nil {
 						t.Error(err)
 					}
 				}
@@ -1106,13 +1106,13 @@ func TestAFileAfterManyFolders(t *testing.T) {
 		}
 		wait.Wait()
 		for range 100 {
-			if err := p.turn(t.Context(), false); err != nil {
+			if err := p.turn(t.Context(), false, wanted); err != nil {
 				t.Fatal(err)
 			}
 		}
 		for range 5 {
 			began := time.Now()
-			if err := p.turn(t.Context(), true); err != nil {
+			if err := p.turn(t.Context(), true, wanted); err != nil {
 				t.Fatal(err)
 			}
 			if took := time.Since(began); took > time.Second {

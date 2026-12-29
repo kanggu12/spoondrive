@@ -39,6 +39,22 @@ func IsUnattended(ctx context.Context) bool {
 	return alone
 }
 
+type yields struct{}
+
+// Yielding returns a context for requests that let others go first for as long as nobody waits for them. That can change on the way. It is not
+// as Unattended: a person who has saved a file is asked to sign in for it.
+func Yielding(ctx context.Context, nobody func() bool) context.Context {
+	return context.WithValue(ctx, yields{}, nobody)
+}
+
+// Yields says whether nobody waits for a request at this moment.
+func Yields(ctx context.Context) bool {
+	if nobody, _ := ctx.Value(yields{}).(func() bool); nobody != nil {
+		return nobody()
+	}
+	return IsUnattended(ctx)
+}
+
 // lookout asks the server about the folders that somebody has in view.
 type lookout struct {
 	// mu guards what is below and the fields of all that is watched. No other lock is taken while it is held.

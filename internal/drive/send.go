@@ -87,7 +87,7 @@ const breather = 10
 func (o *outbox) choose(now time.Time) (jobs []job, next time.Time, more bool) {
 	// What somebody waits for goes first, and otherwise what was there first.
 	first := func(d *draft) int {
-		if d.rush || d.urgent {
+		if d.rush.Load() || d.urgent.Load() {
 			return 0
 		}
 		return 1
@@ -121,8 +121,11 @@ func (o *outbox) choose(now time.Time) (jobs []job, next time.Time, more bool) {
 	// others says whether something is due that nobody waits for. A program that goes on saving and deleting always has something in front
 	// of that, and so one place is not for those.
 	others := slices.ContainsFunc(due, func(d *draft) bool { return first(d) > 0 })
+	full := false
+	defer func() { o.full.Store(full) }()
 	for _, d := range due {
 		if o.busy+len(jobs) >= sendingAtOnce {
+			full = first(d) == 0
 			break
 		}
 		if first(d) == 0 && others && ahead >= sendingAtOnce-1 || slices.ContainsFunc(jobs, func(j job) bool { return j.to == d.to }) {
@@ -135,6 +138,11 @@ func (o *outbox) choose(now time.Time) (jobs []job, next time.Time, more bool) {
 		}
 	}
 	return jobs, next, more || o.busy > 0
+}
+
+// sends returns the context for the requests that send a draft. They let others go first while nobody waits for it, or for its place.
+func (o *outbox) sends(d *draft) context.Context {
+	return Yielding(context.Background(), func() bool { return !d.rush.Load() && !d.urgent.Load() && !o.full.Load() })
 }
 
 // due says when a draft is to be sent, and whether it is to be sent at all. The time is zero while it waits for another one.
@@ -178,11 +186,11 @@ func (o *outbox) due(d *draft, now time.Time) (at time.Time, waits bool) {
 	}
 	isNew := d.to.now() == ""
 	switch {
-	case d.folder && (d.urgent || d.rush || o.hurry > 0):
+	case d.folder && (d.urgent.Load() || d.rush.Load() || o.hurry > 0):
 		at = d.made
 	case d.folder:
 		at = d.made.Add(naming)
-	case ready && (d.rush || o.hurry > 0):
+	case ready && (d.rush.Load() || o.hurry > 0):
 		at = touched
 	case ready && size == 0 && isNew:
 		at = touched.Add(naming)
@@ -229,7 +237,7 @@ func (o *outbox) send(j job) {
 		o.mu.Lock()
 		was, tries := d.why, d.fails
 		o.mu.Unlock()
-		err = o.whose(context.Background(), j.path, was, tries)
+		err = o.whose(o.sends(d), j.path, was, tries)
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -305,7 +313,7 @@ func refused(err error) bool {
 // make sends a folder.
 func (o *outbox) make(j job) (Entry, error) {
 	// When it is there already, somebody else made it, or the answer to the last try got lost. A folder is a folder.
-	switch err := o.remote.MakeFolder(context.Background(), j.path); {
+	switch err := o.remote.MakeFolder(o.sends(j.d), j.path); {
 	case errors.Is(err, ErrNotFound):
 		return Entry{}, o.above(j.path)
 	case err != nil && !errors.Is(err, ErrExists):
@@ -526,7 +534,7 @@ func (o *outbox) upload(j job, id string, size int64, part *Part, of *string, ol
 	base := j.to.now()
 	tag, err := "", ErrConflict
 	if base != outdated {
-		tag, err = o.remote.Put(context.Background(), j.path, counted{data, &d.gone}, size, base, part, keep)
+		tag, err = o.remote.Put(o.sends(d), j.path, counted{data, &d.gone}, size, base, part, keep)
 	}
 	if errors.Is(err, ErrConflict) {
 		tag, err = o.disputed(j, data, size, base, part)
@@ -565,7 +573,7 @@ func (o *outbox) upload(j job, id string, size int64, part *Part, of *string, ol
 
 // disputed is what follows when something else is on the server than what a file here began with.
 func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *Part) (tag string, err error) {
-	ctx := context.Background()
+	ctx := o.sends(j.d)
 	now, err := o.remote.Stat(ctx, j.path)
 	switch {
 	case errors.Is(err, ErrNotFound) && base == "" && part.Tag == "":
@@ -669,7 +677,7 @@ func (o *outbox) above(p string) error {
 	d := o.newDraft(up)
 	d.folder, d.to = true, &target{}
 	o.put(d)
-	d.urgent = true
+	d.urgent.Store(true)
 	return errAgain
 }
 

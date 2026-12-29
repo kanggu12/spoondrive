@@ -3,8 +3,10 @@ package sharepoint
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -95,6 +97,126 @@ func TestSeveralDrives(t *testing.T) {
 					t.Errorf("a folder waited for %v", longest)
 				}
 			})
+		})
+	}
+}
+
+// wanted is for a request that somebody waits for.
+func wanted() bool { return false }
+
+// spent is as when many requests went out a moment ago. Each one after that waits for its turn.
+func spent() *pace { return &pace{at: time.Now(), share: 1, most: burst, each: steady} }
+
+// TestWhoGoesFirst has uploads go out without an end, and somebody who opens a file now and then. That one does not wait behind them, and
+// no more requests go out because of it.
+func TestWhoGoesFirst(t *testing.T) {
+	longest, sent := map[bool]time.Duration{}, map[bool]int{}
+	for _, yields := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			p := spent()
+			ctx, stop := context.WithCancel(t.Context())
+			var uploads sync.WaitGroup
+			for range 4 {
+				uploads.Go(func() {
+					for p.turn(ctx, true, func() bool { return yields }) == nil {
+						time.Sleep(100 * time.Millisecond)
+					}
+				})
+			}
+			start := time.Now()
+			for time.Since(start) < 280*time.Second {
+				time.Sleep(7 * time.Second)
+				began := time.Now()
+				if err := p.turn(ctx, true, wanted); err != nil {
+					t.Fatal(err)
+				}
+				longest[yields] = max(longest[yields], time.Since(began))
+			}
+			// Both for the same time.
+			time.Sleep(time.Until(start.Add(290 * time.Second)))
+			sent[yields] = p.lately()
+			stop()
+			uploads.Wait()
+		})
+	}
+	t.Logf("a file waited for %v at most, and for %v before; %d requests, and %d before", longest[true], longest[false], sent[true], sent[false])
+	if longest[true] > 600*time.Millisecond || longest[true] > longest[false]/2 {
+		t.Errorf("a file waited for %v, and for %v before", longest[true], longest[false])
+	}
+	if d := sent[true] - sent[false]; d > 3 || d < -3 {
+		t.Errorf("%d requests went out, and %d before", sent[true], sent[false])
+	}
+}
+
+// TestUploadsGoOnBehindOthers has programs ask without an end. An upload lets some of them go first, and still gets its turn.
+func TestUploadsGoOnBehindOthers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := spent()
+		ctx, stop := context.WithCancel(t.Context())
+		var others sync.WaitGroup
+		for range 5 {
+			others.Go(func() {
+				for p.turn(ctx, false, wanted) == nil {
+				}
+			})
+		}
+		uploads, longest := 0, time.Duration(0)
+		for began := time.Now(); time.Since(began) < 5*time.Minute; uploads++ {
+			asked := time.Now()
+			if err := p.turn(ctx, true, func() bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+			longest = max(longest, time.Since(asked))
+		}
+		t.Logf("%d uploads, and one waited for %v", uploads, longest)
+		if uploads < 100 || longest > 5*time.Second {
+			t.Errorf("%d uploads, and one waited for %v", uploads, longest)
+		}
+		stop()
+		others.Wait()
+	})
+}
+
+// TestSomeGiveUpTheirTurn has requests of both kinds end while they wait, also when they have just changed places. All others get their turn,
+// in no more time than they need.
+func TestSomeGiveUpTheirTurn(t *testing.T) {
+	for seed := range uint64(200) {
+		synctest.Test(t, func(t *testing.T) {
+			r, p := rand.New(rand.NewPCG(seed, 1)), spent()
+			began := time.Now()
+			var all sync.WaitGroup
+			var went atomic.Int64
+			for range 60 {
+				// What is random is chosen here, since r is for one at a time.
+				starts, ends := time.Duration(r.IntN(5000))*time.Millisecond, time.Duration(r.IntN(9000))*time.Millisecond
+				file, first, later := r.IntN(2) == 0, r.IntN(2) == 0, r.IntN(2) == 0
+				gives := r.IntN(3) == 0
+				all.Go(func() {
+					time.Sleep(starts)
+					ctx, stop := context.WithCancel(t.Context())
+					defer stop()
+					if gives {
+						time.AfterFunc(ends, stop)
+					}
+					var asked atomic.Bool
+					asked.Store(first)
+					// Somebody may begin to wait for it on the way.
+					time.AfterFunc(ends/2, func() { asked.Store(later) })
+					if err := p.turn(ctx, file, func() bool { return !asked.Load() }); err == nil {
+						went.Add(1)
+					} else if !gives {
+						t.Error(err)
+					}
+				})
+			}
+			all.Wait()
+			if took := time.Since(began); went.Load() < 20 || took > 40*time.Second {
+				t.Errorf("seed %d: %d went out in %v", seed, went.Load(), took)
+			}
+			if n := len(p.line); n > 0 {
+				t.Errorf("seed %d: %d still wait", seed, n)
+			}
+			time.Sleep(time.Minute)
 		})
 	}
 }

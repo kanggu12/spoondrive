@@ -416,6 +416,50 @@ func TestOthersGoOutToo(t *testing.T) {
 	})
 }
 
+// TestWhoWaitsForAnUpload has a file manager copy many files, and somebody change another one and rename it. The uploads of the copies let
+// the requests of others go first. That of the other file does not, and neither do those that take its place meanwhile.
+func TestWhoWaitsForAnUpload(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := waitsStill(t)
+		p.c.with(func() { p.c.slow = 3 * time.Second })
+		p.copies(60)
+		time.Sleep(20 * time.Second)
+		f, _ := p.opens(saver, "open/in/old.txt")
+		p.overwrites(f, "changed")
+		f.Done()
+		early := 0
+		p.c.with(func() {
+			for at, yields := range p.c.yields {
+				if early++; !yields {
+					t.Errorf("somebody waits for %s", at)
+				}
+			}
+		})
+		if early < 10 {
+			t.Errorf("only %d copies have arrived", early)
+		}
+		began := time.Now()
+		p.renames(saver, "open/in/old.txt", "open/in/new.txt")
+		took, wanted := time.Since(began), 0
+		p.c.with(func() {
+			yields, there := p.c.yields["open/in/old.txt"]
+			expect(t, "whether it went out while somebody waited", there && !yields, true)
+			for _, yields := range p.c.yields {
+				if !yields {
+					wanted++
+				}
+			}
+		})
+		t.Logf("the rename took %v, and somebody waited for %d uploads", took, wanted)
+		// That file, and the three that were on their way before it.
+		if wanted < 2 || wanted > 4 {
+			t.Errorf("somebody waited for %d uploads", wanted)
+		}
+		stops(t, p.d)
+		time.Sleep(time.Hour)
+	})
+}
+
 // TestSavedAllTheTime has a program save a few files every five seconds, faster than the connection takes them. All of them go out in turn,
 // and so does what a person saves meanwhile.
 func TestSavedAllTheTime(t *testing.T) {

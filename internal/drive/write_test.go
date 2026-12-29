@@ -49,6 +49,8 @@ type cabinet struct {
 	reads   int
 	// sent are the contents of all versions that came from here.
 	sent map[string]bool
+	// yields says of what came whether nobody waited for it.
+	yields map[string]bool
 	shredder
 }
 
@@ -63,7 +65,7 @@ type paper struct {
 func (f *paper) etag() string { return fmt.Sprintf(`"{%d},%d"`, f.id, f.version) }
 
 func newCabinet() *cabinet {
-	c := &cabinet{files: map[string]*paper{}, sent: map[string]bool{}, folders: map[string]bool{"": true, "open": true, "shut": true}}
+	c := &cabinet{files: map[string]*paper{}, sent: map[string]bool{}, yields: map[string]bool{}, folders: map[string]bool{"": true, "open": true, "shut": true}}
 	c.save("open/Plan.txt", "the old plan")
 	c.save("shut/Theirs.txt", "not ours")
 	return c
@@ -259,7 +261,7 @@ func (c *cabinet) Stat(_ context.Context, p string) (Entry, error) {
 	return Entry{Name: path.Base(p), Size: int64(len(f.data)), Modified: f.modified, ETag: f.etag()}, nil
 }
 
-func (c *cabinet) Put(_ context.Context, p string, content io.ReaderAt, size int64, base string, _ *Part, _ func()) (string, error) {
+func (c *cabinet) Put(ctx context.Context, p string, content io.ReaderAt, size int64, base string, _ *Part, _ func()) (string, error) {
 	inside := false
 	if c.with(func() { inside = Inside(c.open, p) }); !inside {
 		panic("a change outside: " + p)
@@ -269,6 +271,8 @@ func (c *cabinet) Put(_ context.Context, p string, content io.ReaderAt, size int
 		return "", err
 	}
 	c.takes()
+	// By now somebody can wait for it.
+	c.with(func() { c.yields[p] = Yields(ctx) })
 	if n, err := content.ReadAt(data[size/2:], size/2); int64(n) != size-size/2 {
 		return "", err
 	}

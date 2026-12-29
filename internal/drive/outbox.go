@@ -356,7 +356,7 @@ type draft struct {
 	alone  int
 	missed bool
 	// urgent is set for a folder once something is in it, and rush while somebody waits for a draft to be on the server.
-	urgent, rush bool
+	urgent, rush atomic.Bool
 
 	// io guards what it has in it: from is the version on the server whose contents it still has, and otherwise they are in
 	// the file id. data is that file while somebody uses it. part is how far they are on their way to the place partTo, and says
@@ -532,6 +532,8 @@ type outbox struct {
 	// busy counts what is on its way, and moved is closed whenever something was sent or failed.
 	busy  int
 	moved chan struct{}
+	// full is whether something that somebody waits for has no place to go out, because others are on their way.
+	full atomic.Bool
 	// hurry counts those who want what is whole to go out at once.
 	hurry int
 	last  int
@@ -721,7 +723,7 @@ func (o *outbox) put(d *draft) {
 	}
 	// A folder that has something in it has its name.
 	for up := o.at(above); up != nil; up = o.at(parent(up.path)) {
-		up.urgent = true
+		up.urgent.Store(true)
 	}
 	o.kick()
 }
