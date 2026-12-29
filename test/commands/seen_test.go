@@ -116,10 +116,14 @@ func TestNoAccessIsInTheStatus(t *testing.T) {
 	p.want(0, "no access", "status")
 	p.want(1, "you cannot open Finance/Documents", "doctor")
 	p.fake.Close("/sites/finance/Shared Documents", false)
-	p.soon("it is there again", func() bool {
-		_, err := os.ReadDir(p.file("Finance/Documents"))
-		return err == nil && state() == service.On
-	})
+	// No program looks into it any more, and it is on again all the same.
+	if out, _ := p.run("doctor"); strings.Contains(out, "you cannot open") {
+		t.Error(out)
+	}
+	p.soon("it is on again", func() bool { return state() == service.On })
+	if _, err := os.ReadDir(p.file("Finance/Documents")); err != nil {
+		t.Error(err)
+	}
 }
 
 // TestSharePointAskedForAPause says what a command waits for, or why it does not wait.

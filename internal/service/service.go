@@ -799,6 +799,8 @@ func (s *service) status() Status {
 			}
 			if d := s.drives[l.ID()]; d != nil && d.Barred() {
 				one.State = NoAccess
+				// Whoever asks once more hears whether that has changed.
+				go d.Knock(s.ctx)
 			}
 		}
 		st.Libraries = append(st.Libraries, one)
@@ -1196,7 +1198,7 @@ func (c *Client) heard(ctx context.Context, do func(context.Context) error) erro
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if errors.Is(context.Cause(during), ErrSilent) {
+	if err != nil && errors.Is(context.Cause(during), ErrSilent) {
 		return ErrSilent
 	}
 	return err

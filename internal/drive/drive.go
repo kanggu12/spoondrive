@@ -119,6 +119,8 @@ type Drive struct {
 	// barred is whether the server gave no listing of the library itself the last time, because this account may not see it, or
 	// because it is not there any more.
 	barred bool
+	// knocked is when somebody looked last whether that is still so.
+	knocked time.Time
 	// absent are the folders of which the server has said once that they are not there.
 	absent map[string]bool
 	// keeping guards noted, which is what the disk has of all that is unread, and unkept, which are the listings that the disk did not
@@ -241,6 +243,27 @@ func (d *Drive) Barred() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.barred
+}
+
+// Knock finds out whether a library that is barred can be opened again. No program may look into it any more, and once can be a mistake
+// of the server.
+func (d *Drive) Knock(ctx context.Context) {
+	d.mu.Lock()
+	early := !d.barred || time.Since(d.knocked) < again
+	if !early {
+		d.knocked = time.Now()
+	}
+	d.mu.Unlock()
+	if !early {
+		_, _ = d.List(ctx, "")
+	}
+}
+
+// letsIn notes that the server gave an answer about something in the library.
+func (d *Drive) letsIn() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.barred = false
 }
 
 // Reopen takes a library that was closed into use. The system can still have files and folders of
@@ -669,7 +692,7 @@ func (d *Drive) fetch(p string, f *folder) {
 		f.fill(old)
 		err, at, asked = nil, since, since
 	}
-	if answers := err == nil && !indexed && !known; p == "" && (answers || errors.Is(err, ErrDenied) || errors.Is(err, ErrNotFound)) {
+	if answers := err == nil && !indexed && !known; answers || p == "" && (errors.Is(err, ErrDenied) || errors.Is(err, ErrNotFound)) {
 		d.barred = !answers
 	}
 	f.asked = asked

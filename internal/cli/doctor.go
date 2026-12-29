@@ -134,7 +134,7 @@ func (a *app) doctor([]string) error {
 		}
 	}
 
-	for _, l := range a.closed(c, st) {
+	for _, l := range a.closed(c) {
 		add("Library", false, "you cannot open "+l.Name+". "+service.Closed, "spoondrive off "+quoted(l.Name))
 	}
 
@@ -152,17 +152,14 @@ func (a *app) doctor([]string) error {
 	return nil
 }
 
-// closed returns the libraries that nobody can open here any more. The drive knows only of those that somebody has wanted to open.
-func (a *app) closed(c config.Config, st service.Status) []config.Library {
+// closed returns the libraries that nobody can open here any more. The drive knows only of those that somebody has wanted to open, and
+// may not have heard yet that one of them is open again.
+func (a *app) closed(c config.Config) []config.Library {
 	ctx, stop := context.WithTimeout(a.ctx, 10*time.Second)
 	defer stop()
 	no, servers := make([]bool, len(c.On)), map[string]*sharepoint.Server{}
 	var each sync.WaitGroup
 	for i, l := range c.On {
-		if slices.ContainsFunc(st.Libraries, func(one service.Library) bool { return one.Name == l.Name && one.State == service.NoAccess }) {
-			no[i] = true
-			continue
-		}
 		s := servers[l.Host]
 		if s == nil {
 			s = a.server(l.Host)
