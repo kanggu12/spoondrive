@@ -1454,6 +1454,8 @@ func (o *outbox) replace(d *draft, p string, there Entry, exists bool) error {
 		}
 		d.follows(old)
 		o.gives(old, d)
+		// The server may have got the other one, and so this one goes out again, also if it was there before that.
+		d.was = nil
 	case exists && to == nil:
 		return ErrStays
 	case exists:

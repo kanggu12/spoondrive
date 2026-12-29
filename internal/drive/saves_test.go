@@ -506,3 +506,53 @@ func TestRenamedAfterItWasSent(t *testing.T) {
 		}
 	}
 }
+
+// TestPutBackOverTheNextOne has a program put a file aside and write the next version, and a person take the old one back. The server has to
+// get it again, also if the drive ends right after that.
+func TestPutBackOverTheNextOne(t *testing.T) {
+	for _, after := range []time.Duration{0, 3 * time.Second, 30 * time.Second} {
+		for _, mine := range []bool{false, true} {
+			for _, ends := range []bool{false, true} {
+				t.Run(fmt.Sprintf("after %v, saved here %v, ends %v", after, mine, ends), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						dir := t.TempDir()
+						p, want := play(t, dir), "the old plan"
+						p.c.with(func() { p.c.slow = 5 * time.Second })
+						p.c.save("open/Plan.txt", want)
+						looks(t, p.d)
+						if mine {
+							want = "mine"
+							if err := saves(t, p.d, "open/Plan.txt", want, 0, saver); err != nil {
+								t.Fatal(err)
+							}
+							time.Sleep(time.Minute)
+							expect(t, "at first", p.c.has("open/Plan.txt"), want)
+						}
+						p.renames(saver, "open/Plan.txt", "open/Plan.txt~")
+						p.writes(saver, "open/Plan.txt", "a mistake")
+						time.Sleep(after)
+						err := p.d.Rename(p.by(saver), "open/Plan.txt~", "open/Plan.txt", true)
+						if errors.Is(err, ErrChanged) && !mine && after > 20*time.Second {
+							// Nobody here has ever read the old one, and the server has the new one by now. Whoever asked hears that.
+							stops(t, p.d)
+							return
+						}
+						if err != nil {
+							t.Fatal(err)
+						}
+						expect(t, "here", p.d.has(t, "open/Plan.txt"), want)
+						if ends {
+							stops(t, p.d)
+							p = &played{T: t, c: p.c}
+							p.start(dir)
+						}
+						time.Sleep(20 * time.Minute)
+						p.d.Rest()
+						expect(t, "the server", p.c.has("open/Plan.txt"), want)
+						stops(t, p.d)
+					})
+				})
+			}
+		}
+	}
+}
