@@ -124,6 +124,10 @@ func TestTargets(t *testing.T) {
 		}
 	}
 	s.config.On = nil
+	if _, err := s.targets(""); err == nil || err.Error() != "nobody is signed in" {
+		t.Error(err)
+	}
+	s.config.Accounts = []config.Account{{Host: host}}
 	if _, err := s.targets(""); err == nil || err.Error() != "no library is on" {
 		t.Error(err)
 	}
@@ -486,7 +490,7 @@ func TestWhyALibraryIsMissing(t *testing.T) {
 		"no answer from the server":    errors.Join(drive.ErrOffline, errors.New("connection refused")),
 		"the disk is full":             errors.New("the disk is full\nand more"),
 	} {
-		if got := because(err); got != want {
+		if got := because(target{}, err); got != want {
 			t.Errorf("%q, want %q", got, want)
 		}
 	}

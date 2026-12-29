@@ -206,6 +206,12 @@ func (s *service) on() (all []target, folder string) {
 func (s *service) targets(place string) ([]target, error) {
 	all, folder := s.on()
 	if len(all) == 0 {
+		s.mu.Lock()
+		nobody := len(s.config.Accounts) == 0
+		s.mu.Unlock()
+		if nobody {
+			return nil, &Refusal{Text: "nobody is signed in", Kind: "sign-in", Try: "spoondrive login", err: drive.ErrSignedOut}
+		}
 		return nil, &Refusal{Text: "no library is on", Kind: "failed", Try: "spoondrive on"}
 	}
 	given := place
@@ -278,10 +284,15 @@ func (s *service) targets(place string) ([]target, error) {
 
 // isOff returns the library that a path is in when that is known and not on, or "".
 func (s *service) isOff(p string) string {
-	for _, k := range config.LoadFound(s.places).Libraries {
+	all := config.LoadFound(s.places).Libraries
+	for _, k := range all {
 		if _, in := below(p, k.Name); in {
 			return k.Name
 		}
+	}
+	// A part of the name does as well, but one word can also be meant for a folder.
+	if found := config.Match(all, p); strings.Contains(p, "/") && len(found) == 1 {
+		return found[0].Name
 	}
 	return ""
 }
@@ -335,8 +346,9 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 	unfinished := false
 	for i, t := range all {
 		g := got[i]
-		if g.err != nil && err == nil {
-			err = g.err
+		if why := nameless(t, g.err); err == nil || refused(err) && why != nil && !refused(why) {
+			// What ends by itself comes first: the names may be there in a moment.
+			err = why
 		}
 		if g.index != nil {
 			// The path is one that somebody typed.
@@ -347,7 +359,7 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 			if !there && g.err != nil {
 				// It can be a new one, and nobody knows yet: these names are old.
 				unfinished = true
-				gaps = append(gaps, Gap{Library: t.Name, Why: because(g.err), AsOf: seconds(g.at)})
+				gaps = append(gaps, Gap{Library: t.Name, Why: because(t, g.err), AsOf: seconds(g.at)})
 				continue
 			}
 			if !there {
@@ -359,9 +371,9 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 		}
 		switch {
 		case g.err != nil && g.index != nil:
-			gaps = append(gaps, Gap{Library: t.Name, Why: because(g.err), AsOf: seconds(g.at)})
+			gaps = append(gaps, Gap{Library: t.Name, Why: because(t, g.err), AsOf: seconds(g.at)})
 		case g.err != nil:
-			gaps = append(gaps, Gap{Library: t.Name, Why: because(g.err)})
+			gaps = append(gaps, Gap{Library: t.Name, Why: because(t, g.err)})
 		case g.index == nil:
 			unfinished = true
 			done, of := t.drive.Making()
@@ -375,9 +387,12 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 }
 
 // because is why for a gap. Somebody reads that, and nothing follows from it.
-func because(err error) string {
+func because(t target, err error) string {
 	if pause := new(sharepoint.Pause); errors.As(err, &pause) {
 		return "SharePoint asked for a pause"
+	}
+	if refused(err) && t.drive != nil && t.drive.Barred() {
+		return NoAccess
 	}
 	return why(err)
 }
@@ -396,18 +411,42 @@ func why(err error) string {
 // Unfinished is why a gap is there when the names in a library are still on their way.
 const Unfinished = "still reading the names"
 
-// shut makes an error say so when it is about a library as a whole, which nobody can open here any more.
-func shut(t target, p string, err error) error {
-	if p == "" && t.path == "" && (errors.Is(err, drive.ErrNotFound) || errors.Is(err, drive.ErrDenied)) {
-		return &Refusal{Text: "you cannot open " + t.Name + ". " + Closed, Kind: "failed", Try: "spoondrive off " + system.Quoted(t.Name), err: err}
+// refused says whether SharePoint has answered that somebody may not have something, or that it is not there.
+func refused(err error) bool {
+	return errors.Is(err, drive.ErrNotFound) || errors.Is(err, drive.ErrDenied)
+}
+
+// Closed is what there is to say about a library with the state NoAccess. SharePoint does not tell the two apart.
+const Closed = "It was deleted, or you have no right to it any more"
+
+// closed is the error for a library that nobody can open here any more.
+func closed(t target, err error) error {
+	return &Refusal{Text: "you cannot open " + t.Name + ". " + Closed, Kind: "failed", Try: "spoondrive off " + system.Quoted(t.Name), err: err}
+}
+
+// inside makes an error about something in a library one about the library itself, if that is what is wrong.
+func inside(t target, err error) error {
+	if refused(err) && (t.path == "" || t.drive != nil && t.drive.Barred()) {
+		return closed(t, err)
 	}
 	return err
 }
 
-// Closed is what there is to say about a library with the state NoAccess. SharePoint does not tell the two apart.
-const Closed = "Its owner can let you in, or it is not there any more"
+// nameless is the error for a library that gives no list of all that is in it.
+func nameless(t target, err error) error {
+	switch {
+	case !refused(err):
+		return err
+	case t.drive != nil && t.drive.Barred():
+		return closed(t, err)
+	}
+	return &Refusal{Text: "SharePoint gives you no list of all files in " + t.Name, Kind: "failed", Try: "spoondrive find --here --in " + system.Quoted(t.Name), err: err}
+}
 
 func notThere(t target) error {
+	if t.drive != nil && t.drive.Barred() {
+		return closed(t, drive.ErrNotFound)
+	}
 	return &Refusal{Text: fmt.Sprintf("there is no %q in %s", t.path, t.Name), Kind: "failed", Try: finding(t.path), err: drive.ErrNotFound}
 }
 
@@ -566,7 +605,7 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 		// Above the libraries there is nothing but them.
 		for _, t := range all {
 			if t.drive == nil {
-				gaps = append(gaps, Gap{Library: t.Name, Why: because(drive.ErrSignedOut)})
+				gaps = append(gaps, Gap{Library: t.Name, Why: because(t, drive.ErrSignedOut)})
 				continue
 			}
 			files = append(files, File{Path: t.Name, Type: "folder"})
@@ -584,7 +623,7 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 			return Files{}, notThere(t)
 		}
 		if err != nil {
-			return Files{}, shut(t, "", err)
+			return Files{}, inside(t, err)
 		}
 		if !e.Folder {
 			t.path = p
@@ -592,11 +631,11 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 		}
 		in = t.name(p)
 		entries, at, old, err := t.drive.Latest(ctx, p)
-		if err = shut(t, p, err); err != nil {
+		if err = inside(t, err); err != nil {
 			return Files{}, err
 		}
 		if old != nil {
-			gaps = append(gaps, Gap{Library: t.Name, Why: because(old), AsOf: seconds(at)})
+			gaps = append(gaps, Gap{Library: t.Name, Why: because(t, old), AsOf: seconds(at)})
 		}
 		for _, e := range entries {
 			files = append(files, file(t.name(path.Join(p, e.Name)), e))
@@ -733,7 +772,7 @@ func (s *service) read(ctx context.Context, place, about string, offset, most in
 		return Text{}, &Refusal{Text: t.name(p) + ": " + err.Error(), Kind: "failed", err: err,
 			More: []string{"The file itself is " + filepath.Join(s.folder.Folder(), filepath.FromSlash(t.name(p)))}}
 	case err != nil:
-		return Text{}, err
+		return Text{}, inside(t, err)
 	}
 	out := Text{File: file(t.name(p), e), Length: len(words), Cut: more}
 	if about != "" {
@@ -791,7 +830,7 @@ func (s *service) search(ctx context.Context, q question) (Files, error) {
 	var gaps []Gap
 	for _, t := range all {
 		if t.drive == nil {
-			gaps = append(gaps, Gap{Library: t.Name, Why: because(drive.ErrSignedOut)})
+			gaps = append(gaps, Gap{Library: t.Name, Why: because(t, drive.ErrSignedOut)})
 			continue
 		}
 		root := t.Root
@@ -849,7 +888,7 @@ func (s *service) search(ctx context.Context, q question) (Files, error) {
 		if p.err != nil {
 			err = p.err
 			for _, t := range p.of {
-				out.Gaps = append(out.Gaps, Gap{Library: t.Name, Why: because(p.err)})
+				out.Gaps = append(out.Gaps, Gap{Library: t.Name, Why: because(t, p.err)})
 			}
 			continue
 		}

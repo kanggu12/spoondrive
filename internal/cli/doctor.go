@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/config"
@@ -132,10 +134,8 @@ func (a *app) doctor([]string) error {
 		}
 	}
 
-	for _, l := range st.Libraries {
-		if up == nil && l.State == service.NoAccess {
-			add("Library", false, "you cannot open "+l.Name+". "+service.Closed, "spoondrive off "+quoted(l.Name))
-		}
+	for _, l := range a.closed(c, st) {
+		add("Library", false, "you cannot open "+l.Name+". "+service.Closed, "spoondrive off "+quoted(l.Name))
 	}
 
 	bad := 0
@@ -150,6 +150,41 @@ func (a *app) doctor([]string) error {
 	}
 	a.say("%s", a.paint(green, "No problems found."))
 	return nil
+}
+
+// closed returns the libraries that nobody can open here any more. The drive knows only of those that somebody has wanted to open.
+func (a *app) closed(c config.Config, st service.Status) []config.Library {
+	ctx, stop := context.WithTimeout(a.ctx, 10*time.Second)
+	defer stop()
+	no, servers := make([]bool, len(c.On)), map[string]*sharepoint.Server{}
+	var each sync.WaitGroup
+	for i, l := range c.On {
+		if slices.ContainsFunc(st.Libraries, func(one service.Library) bool { return one.Name == l.Name && one.State == service.NoAccess }) {
+			no[i] = true
+			continue
+		}
+		s := servers[l.Host]
+		if s == nil {
+			s = a.server(l.Host)
+			servers[l.Host] = s
+		}
+		if s.SignedOut() {
+			continue
+		}
+		each.Go(func() {
+			// No answer says nothing about the library, and the line about the account has that.
+			_, err := s.Files(l.Root, l.Web).Stat(ctx, "")
+			no[i] = errors.Is(err, drive.ErrDenied) || errors.Is(err, drive.ErrNotFound)
+		})
+	}
+	each.Wait()
+	var all []config.Library
+	for i, l := range c.On {
+		if no[i] {
+			all = append(all, l)
+		}
+	}
+	return all
 }
 
 // half is half of a size, as cache size takes it.

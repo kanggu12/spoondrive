@@ -521,6 +521,11 @@ func (d *Drive) Index(ctx context.Context, wait time.Duration) (*Index, time.Tim
 	case <-ctx.Done():
 		return nil, time.Time{}, ctx.Err()
 	}
+	if ended(c.over) && (errors.Is(c.err, ErrDenied) || errors.Is(c.err, ErrNotFound)) {
+		// Whoever may open only one folder of a library gets no names of it either. Its listing says whether that is so, and Barred
+		// knows it after that.
+		_, _, _ = d.shown(ctx, "", fresh)
+	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	switch {
