@@ -215,6 +215,15 @@ func (s *story) note(format string, args ...any) {
 	s.log = append(s.log, time.Now().Format("15:04:05.0 ")+fmt.Sprintf(format, args...))
 }
 
+// unsaved says whether a program has heard that a file is not there when it wanted to save it.
+func (s *story) unsaved(p string) bool {
+	s.said.Lock()
+	defer s.said.Unlock()
+	return slices.ContainsFunc(s.log, func(line string) bool {
+		return strings.Contains(line, " "+p+" is saved by ") && strings.HasSuffix(line, ErrNotFound.Error())
+	})
+}
+
 func (s *story) fail(format string, args ...any) {
 	s.Helper()
 	s.Fatalf("seed %d: %s\n%s", s.seed, fmt.Sprintf(format, args...), strings.Join(s.log, "\n"))
@@ -844,8 +853,8 @@ func (s *story) ends() {
 		in(s.dir)
 		// Of some, only a part is here, because the server did not answer while a program wrote. That program has heard it.
 		if len(s.d.out.Load().voyages) == 0 && slices.ContainsFunc(s.d.Changes(), func(one Change) bool {
-			// Or it has put the last version away, and its folder was gone when it wanted to write the new one.
-			return !strings.HasPrefix(one.Why, "not all of it could be saved") && !(one.Why == errOwn.Error() && !s.c.folders[parent(one.Path)])
+			// Or it has put the last version away, and its folder was gone when it wanted to write the new one. There may be another one by now.
+			return !strings.HasPrefix(one.Why, "not all of it could be saved") && !(one.Why == errOwn.Error() && (!s.c.folders[parent(one.Path)] || s.unsaved(strings.TrimSuffix(one.Path, "~"))))
 		}) {
 			s.fail("%+v did not go out", s.d.Changes())
 		}
