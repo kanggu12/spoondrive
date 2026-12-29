@@ -53,6 +53,10 @@ func worry(all []drive.Trouble) notice.Notice {
 		}
 	}
 	which := listed(names)
+	if conflicts > 0 {
+		// It can come at the same moment as one about files that wait, and must not take its place.
+		n.Tag = "changed"
+	}
 	switch {
 	case len(names) == 1 && conflicts == 1:
 		n.Title = "Somebody else changed " + names[0] + " too"
