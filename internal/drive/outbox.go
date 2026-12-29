@@ -1509,7 +1509,8 @@ func (d *Drive) Changes() []Change {
 				continue
 			}
 			if d.why != nil {
-				c.Why = d.why.Error()
+				// The log has the rest, such as the address that did not answer.
+				c.Why, _, _ = strings.Cut(d.why.Error(), "\n")
 			}
 			err := o.may(d.path)
 			switch {

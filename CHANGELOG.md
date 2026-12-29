@@ -67,6 +67,8 @@ large libraries.
   the next start.
 - A file that was saved here and then got a name of eight digits, as with `mv notes.txt 12345678`, had its old name again
   after 10 minutes.
+- `spoondrive status` and `spoondrive send` say in a few words why a file waits. Without a network, the address and the error
+  of the system followed in the same line.
 - Without a network, `spoondrive send` waited for its full 10 minutes if there was a file in a new folder. It now ends
   as soon as nothing more can go out.
 - After the clock of a computer that was ahead was set back, the drive listed folders one by one until the clock had caught

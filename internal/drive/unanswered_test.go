@@ -2,6 +2,7 @@ package drive
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -137,4 +138,29 @@ func TestALargeFileOnABadConnection(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestWhyAFileWaits has the server give no answer. What a person reads about the file is one short line, without the address and what the
+// system said about the connection.
+func TestWhyAFileWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := play(t, t.TempDir())
+		p.c.with(func() {
+			p.c.fail = func(what, _ string) error {
+				if what == "put" {
+					return errors.Join(ErrOffline, errors.New(`Put "https://contoso.sharepoint.com/new.txt": dial tcp: connection refused`))
+				}
+				return nil
+			}
+		})
+		p.writes(1, "open/new.txt", "new")
+		time.Sleep(10 * time.Second)
+		all := p.d.Changes()
+		if len(all) != 1 || all[0].Why != ErrOffline.Error() {
+			t.Errorf("%+v", all)
+		}
+		p.c.with(func() { p.c.fail = nil })
+		time.Sleep(10 * time.Minute)
+		finish(t, p.d)
+	})
 }
