@@ -14,6 +14,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -111,14 +112,27 @@ func (l *Files) change(ctx context.Context, method, p string, header map[string]
 	if err != nil {
 		return nil, err
 	}
-	// went is whether the server can have heard of it, in any of the tries.
+	// went is whether the server can have heard of it, in any of the tries, and out is when it had all of it at the earliest.
 	var went atomic.Bool
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { went.Store(true) }})
+	var mu sync.Mutex
+	var out []time.Time
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteHeaders: func() { went.Store(true) },
+		WroteRequest: func(is httptrace.WroteRequestInfo) {
+			if is.Err == nil {
+				mu.Lock()
+				defer mu.Unlock()
+				out = append(out, time.Now())
+			}
+		},
+	})
 	got, err := l.server.ask(ctx, request{method: method, target: target, header: header, body: body, size: size, may: may})
 	if err != nil && !went.Load() {
-		err = notOut{err}
+		return nil, notOut{err}
 	}
-	return got, err
+	mu.Lock()
+	defer mu.Unlock()
+	return got, drive.Unanswered(err, slices.Clone(out))
 }
 
 // notOut is an error from before anything went out. It says the same as the one inside.

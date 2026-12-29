@@ -459,6 +459,7 @@ func (o *outbox) upload(j job, id string, size int64, part *Part, of *string) (s
 	if errors.Is(err, ErrConflict) {
 		tag, err = o.disputed(j, data, size, base, part)
 	}
+	j.to.lost(err)
 	switch {
 	case err == nil:
 		j.to.set(tag, *of)

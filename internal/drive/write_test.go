@@ -24,11 +24,14 @@ import (
 
 // cabinet is a remote that takes changes, and that others change as well.
 type cabinet struct {
-	mu      sync.Mutex
-	files   map[string]*paper
-	folders map[string]bool
-	open    []string
-	last    int
+	// ahead is how far its clock is ahead, and timeless is whether it does not say what time it is.
+	ahead    time.Duration
+	timeless bool
+	mu       sync.Mutex
+	files    map[string]*paper
+	folders  map[string]bool
+	open     []string
+	last     int
 	// slow is how long each change takes.
 	slow time.Duration
 	// late is how long a listing is on its way after it was made.
@@ -82,7 +85,7 @@ func (c *cabinet) store(p string, data []byte) *paper {
 	if f.version > 0 {
 		f.older = append(f.older, string(f.data))
 	}
-	f.data, f.version, f.modified = bytes.Clone(data), f.version+1, time.Now().UTC().Truncate(time.Second)
+	f.data, f.version, f.modified = bytes.Clone(data), f.version+1, time.Now().Add(c.ahead).UTC().Truncate(time.Second)
 	if strings.HasSuffix(p, ".docx") {
 		f.data = stamped(f.data)
 	}
@@ -165,6 +168,21 @@ func (c *cabinet) meets(what, p string) {
 }
 
 // with does something to it, or to what its functions use, while nobody else does.
+// unheard is what follows from an upload that nobody answered.
+func (c *cabinet) unheard(err error) error {
+	if errors.Is(err, ErrOffline) && !errors.Is(err, ErrNotOut) {
+		return Unanswered(err, []time.Time{time.Now()})
+	}
+	return err
+}
+
+// Ahead says how far the clock of the server is ahead.
+func (c *cabinet) Ahead() (time.Duration, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ahead, !c.timeless
+}
+
 func (c *cabinet) with(do func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -254,7 +272,7 @@ func (c *cabinet) Put(_ context.Context, p string, content io.ReaderAt, size int
 		return "", err
 	}
 	if err := c.trouble("put", p); err != nil {
-		return "", err
+		return "", c.unheard(err)
 	}
 	c.meets("put", p)
 	c.mu.Lock()
@@ -266,7 +284,7 @@ func (c *cabinet) Put(_ context.Context, p string, content io.ReaderAt, size int
 	c.done, c.sent[string(data)] = append(c.done, "put "+p), true
 	f = c.store(p, data)
 	if c.lose != nil && c.lose("put", p) {
-		return "", ErrOffline
+		return "", c.unheard(ErrOffline)
 	}
 	return f.etag(), nil
 }

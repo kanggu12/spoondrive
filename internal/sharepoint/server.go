@@ -101,6 +101,9 @@ type Server struct {
 	asked bool
 	// last is when the last request went out.
 	last time.Time
+	// ahead is how far the clock of the server is ahead of the one here, and timed is whether that is known.
+	ahead time.Duration
+	timed bool
 }
 
 // finding is what a question about the sign-in brought.
@@ -393,6 +396,27 @@ func (c *Server) repeat(ctx context.Context, r request) (*answer, error) {
 	return nil, errors.Join(drive.ErrOffline, last)
 }
 
+// clock notes what time it is on the server, from an answer to a request that went out at began.
+func (c *Server) clock(date string, began time.Time) {
+	// Of a slow answer nobody knows when it was written.
+	took := time.Since(began)
+	at, err := http.ParseTime(date)
+	if err != nil || took > 2*time.Second {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// It says only the second, which has begun half a second ago on average.
+	c.ahead, c.timed = at.Add(time.Second/2).Sub(began.Add(took/2).Round(0)), true
+}
+
+// Ahead is how far the clock of the server is ahead of the one here, and whether that is known.
+func (l *Files) Ahead() (by time.Duration, known bool) {
+	l.server.mu.Lock()
+	defer l.server.mu.Unlock()
+	return l.server.ahead, l.server.timed
+}
+
 // timedOut says whether a request found nobody there in time: the network swallows what is sent, or
 // the DNS does.
 func timedOut(err error) bool {
@@ -521,11 +545,13 @@ func (c *Server) once(ctx context.Context, r request) (_ *answer, err error) {
 	for k, v := range r.header {
 		req.Header.Set(k, v)
 	}
+	began := time.Now()
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	c.clock(resp.Header.Get("Date"), began)
 	data := io.Reader(&noticed{resp.Body, func() { quiet.Reset(c.silence) }})
 	c.keepRenewed(cookie, resp)
 	// Files have an ETag, and all else that is asked for here is no HTML. This is the sign-in page,

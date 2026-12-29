@@ -62,6 +62,23 @@ type Taker interface {
 	MakeFolder(ctx context.Context, p string) error
 }
 
+// Unheard is the error of a request that nobody answered, and says the same as the one inside. At are the moments at which all of it was
+// out, one for each try, by the clock of this computer. The server can have done what it says right after one of them.
+type Unheard struct {
+	error
+	At []time.Time
+}
+
+func (e *Unheard) Unwrap() error { return e.error }
+
+// Unanswered makes one.
+func Unanswered(err error, at []time.Time) error {
+	if err == nil || len(at) == 0 {
+		return err
+	}
+	return &Unheard{err, at}
+}
+
 // Part is how far a large file has got. It outlives the program, so that the rest can follow later.
 type Part struct {
 	ID   string `json:",omitempty"`
@@ -164,6 +181,8 @@ type target struct {
 	// tried are the sums of what went out since then without an answer. The server may have one of them, and then it did not
 	// take those after it.
 	tried []string
+	// unheard are the moments at which all of one of them was out and no answer followed.
+	unheard []time.Time
 	// back is what a program deleted there before it wrote this, or nil.
 	back *recall
 	// The lock of the outbox guards these.
@@ -193,14 +212,14 @@ func (t *target) contents() string {
 func (t *target) set(tag, of string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.tag, t.of, t.was, t.tried = tag, of, Entry{}, nil
+	t.tag, t.of, t.was, t.tried, t.unheard = tag, of, Entry{}, nil, nil
 }
 
 // renamed notes that the version there has another tag, and nothing else about it is new.
 func (t *target) renamed(e Entry) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.tag, t.was, t.tried = e.ETag, e, nil
+	t.tag, t.was, t.tried, t.unheard = e.ETag, e, nil, nil
 }
 
 // unanswered are the sums of what may be on the server too.
@@ -208,6 +227,25 @@ func (t *target) unanswered() []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return slices.Clone(t.tried)
+}
+
+// lost notes when something went out that nobody answered, if the error of a request says so.
+func (t *target) lost(err error) {
+	var one *Unheard
+	if !errors.As(err, &one) {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// The first ones say how long this has been going on, and so they stay.
+	t.unheard = append(t.unheard, one.At[:min(len(one.At), max(0, mostTried-len(t.unheard)))]...)
+}
+
+// silences are the moments that lost has noted.
+func (t *target) silences() []time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.unheard)
 }
 
 // try notes that a file with these contents is about to go out, and says whether that is new. Without a sum, the version is as

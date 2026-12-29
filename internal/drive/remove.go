@@ -15,6 +15,8 @@ type Remover interface {
 	Taker
 	// AllowDeleting says in which folders something may be deleted, moved and renamed. It counts only where Allow does.
 	AllowDeleting(folders []string)
+	// Ahead is how far the clock of the server is ahead of the one here, and whether that is known.
+	Ahead() (by time.Duration, known bool)
 	// Facts says what is there at this moment, or ErrNotFound.
 	Facts(ctx context.Context, p string, folder bool) (Facts, error)
 	// ItemCount says how much is in a folder, with what this person cannot see.

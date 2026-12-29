@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,11 +18,15 @@ import (
 // ghost is a new file that went out from here without an answer, and that a program deleted here, or gave another name, before anybody
 // knew whether the server has it. No program waits for that, because the network can be away for long. But if the server has it, it goes
 // from there too. Otherwise it would come back.
+//
+// The same can be in a file that a person has put there by hand, after waiting for the drive in vain, and that one is never touched.
 type ghost struct {
 	Path string
 	// Tried are the sums of what went out. The server may have one of them.
 	Tried []string
-	At    time.Time
+	// Unheard are the moments at which it went out.
+	Unheard []time.Time `json:",omitempty"`
+	At      time.Time
 
 	key string
 	// watched is whether somebody looks after it. The lock of the outbox guards this.
@@ -33,6 +38,12 @@ const (
 	gone = ".gone"
 	// mostOdd is how often the server may give an answer that nothing follows from.
 	mostOdd = 10
+	// giveUp is how long nobody has begun to help themselves when a file does not go out. After that, the same file on the server can be
+	// from a person as well as from here.
+	giveUp = time.Minute
+	// early and late are how far the time of a file on the server may be from the moment at which it went out from here. Both clocks
+	// are known to a second or so, and the server takes a moment.
+	early, late = 3 * time.Second, 5 * time.Second
 )
 
 // haunts notes what may be on the server in a place that a new file leaves here. mu is held.
@@ -46,10 +57,13 @@ func (o *outbox) haunts(p string, to *target) {
 	}
 	o.last++
 	now := time.Now()
-	g := &ghost{Path: p, Tried: tried, At: now, key: strconv.FormatInt(now.UnixNano(), 16) + "-" + strconv.Itoa(o.last) + gone}
+	g := &ghost{Path: p, Tried: tried, Unheard: to.silences(), At: now, key: strconv.FormatInt(now.UnixNano(), 16) + "-" + strconv.Itoa(o.last) + gone}
+	if len(g.Unheard) > 0 && now.Sub(g.Unheard[0]) > giveUp {
+		g.Unheard = nil
+	}
 	if old := o.ghosts[p]; old != nil {
 		// Whoever looks after that one finds this in its place, and goes away.
-		g.Tried = append(old.Tried, tried...)
+		g.Tried, g.Unheard = append(old.Tried, tried...), append(old.Unheard, g.Unheard...)
 	}
 	o.ghosts[p] = g
 	o.follows(g, true)
@@ -80,6 +94,14 @@ func (o *outbox) follows(g *ghost, anew bool) {
 		}
 		o.layToRest(g)
 	}()
+}
+
+// since says whether a version came to the server right after something went out from here, and whether it is so much younger that it
+// cannot be from here.
+func (g *ghost) since(at time.Time, ahead time.Duration) (then, after bool) {
+	at = at.Add(-ahead)
+	then = slices.ContainsFunc(g.Unheard, func(out time.Time) bool { return at.After(out.Add(-early)) && at.Before(out.Add(late)) })
+	return then, at.After(g.At.Add(arrives))
 }
 
 // layToRest asks the server again and again whether it has the file, until that is known and the file is gone from there.
@@ -149,6 +171,16 @@ func (o *outbox) laid(g *ghost) (over, answered bool) {
 		// It is what somebody else has saved.
 		return true, true
 	}
+	// What is in it does not say who has put it there.
+	ahead, known := o.remover.Ahead()
+	then, after := g.since(now.Modified, ahead)
+	switch {
+	case known && after:
+		return true, true
+	case !known || !then:
+		o.trouble(Trouble{Path: g.Path, Stays: "the same file is on SharePoint, from here or from somebody else"})
+		return true, true
+	}
 	if err = may; err == nil {
 		_, err = o.recycle(ctx, time.Now().Add(awaited), g.Path, now, now.ETag)
 	}
@@ -178,7 +210,7 @@ func (o *outbox) revisit(name string) error {
 	g.At = time.Now()
 	if old := o.ghosts[g.Path]; old != nil {
 		// The last run ended while one took the place of the other.
-		g.Tried = append(old.Tried, g.Tried...)
+		g.Tried, g.Unheard = append(old.Tried, g.Tried...), append(old.Unheard, g.Unheard...)
 		if err := system.Remove(o.file(old.key)); err != nil {
 			return err
 		}

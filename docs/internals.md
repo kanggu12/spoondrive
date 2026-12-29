@@ -179,7 +179,9 @@ Two things look like the change of somebody else and are none, so the drive look
 
 - **The answer to a request got lost.** The drive remembers a checksum of each version that went out without an answer. If
   the server has one of them, the next version takes its place. And if a new file was deleted or renamed here meanwhile, the
-  server is asked for 2 minutes whether it has the file, which then goes from there too.
+  server is asked for 2 minutes whether it has the file, which then goes from there too. Its time has to be that of the
+  request, to a few seconds, and the request less than a minute older than the deleting. Otherwise it can be one that
+  somebody has uploaded by hand with the same in it. It stays, and a notification says so.
 - **SharePoint gives a file a new ETag by itself.** It does this some time after it got a picture or a document, when it
   notes what is in it. It also writes properties into documents of Office, which changes their size. The drive compares
   all bytes of a file. Of a document it leaves out only what SharePoint writes: the properties of the library, and who

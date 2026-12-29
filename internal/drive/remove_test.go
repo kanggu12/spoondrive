@@ -1240,21 +1240,36 @@ func TestReadIsSeen(t *testing.T) {
 }
 
 // TestNothingComesBack loses the answer to a new file that has arrived, and a program deletes it or gives it another name while there is no
-// network. Once there is one again, the server must not have it under the old name, and nobody must see it there meanwhile.
+// network. Once there is one again, the server must not have it under the old name, and nobody must see it there meanwhile. But one that a
+// person has put there by hand, with the same in it, stays whatever happens.
 func TestNothingComesBack(t *testing.T) {
 	const p, to = "open/New.txt", "open/Final.txt"
 	for _, one := range []struct {
-		name                   string
-		moved, restarted, late bool
+		name             string
+		moved, restarted bool
 		// only is whether nothing may be deleted in the folder.
 		only bool
+		// waits is how long the file is there before a program deletes it, and 10 s when it is not said.
+		waits time.Duration
+		// byHand is how long after that somebody puts the same file on the server in the browser. Then no upload from here has arrived.
+		byHand time.Duration
+		// timeless is whether the server does not say what time it is.
+		timeless bool
+		// told is whether somebody hears that it is there. It is there then, and also when somebody has put it there.
+		told bool
 	}{
 		{name: "deleted"}, {name: "renamed", moved: true}, {name: "deleted before a restart", restarted: true}, {name: "renamed before a restart", moved: true, restarted: true},
-		{name: "deleted before it arrives", late: true}, {name: "deleted in a folder for saving", only: true}, {name: "deleted there before a restart", only: true, restarted: true},
+		{name: "deleted in a folder for saving", only: true, told: true}, {name: "deleted there before a restart", only: true, restarted: true, told: true},
+		{name: "deleted after a while", waits: 3 * time.Minute, told: true}, {name: "the server does not say the time", timeless: true, told: true},
+		{name: "somebody uploads it at once", byHand: 15 * time.Second, told: true}, {name: "somebody uploads it", byHand: 30 * time.Minute},
+		{name: "somebody uploads it after a long wait", waits: 20 * time.Minute, byHand: time.Second, told: true}, {name: "somebody uploads it before a restart", byHand: 15 * time.Second, restarted: true, told: true},
+		{name: "somebody uploads what was renamed", moved: true, byHand: 30 * time.Minute},
 	} {
 		t.Run(one.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				c, dir := newCabinet(), t.TempDir()
+				// No clock is right.
+				c.ahead, c.timeless = -7*time.Minute, one.timeless
 				var mu sync.Mutex
 				var heard []Trouble
 				begin := func() *Drive {
@@ -1276,7 +1291,7 @@ func TestNothingComesBack(t *testing.T) {
 				c.with(func() {
 					c.lose = func(string, string) bool { return true }
 					c.fail = func(what, _ string) error {
-						if !went && what == "put" && !one.late {
+						if !went && what == "put" && one.byHand == 0 {
 							went = true
 							return nil
 						}
@@ -1284,27 +1299,27 @@ func TestNothingComesBack(t *testing.T) {
 					}
 				})
 				d.make(t, p, "mine")
-				time.Sleep(10 * time.Second)
+				time.Sleep(cmp.Or(one.waits, 10*time.Second))
 				if one.moved {
 					d.move(t, p, to)
 				} else {
 					d.delete(t, p)
 				}
+				if one.byHand > 0 {
+					time.Sleep(one.byHand)
+					c.with(func() { c.store(p, []byte("mine")) })
+				}
 				time.Sleep(time.Hour)
+				stays := one.told || one.byHand > 0
 				if one.restarted {
 					stops(t, d)
 					d = begin()
 					time.Sleep(time.Minute)
 				}
-				c.with(func() {
-					c.fail, c.lose = nil, nil
-					if one.late {
-						c.store(p, []byte("mine"))
-					}
-				})
+				c.with(func() { c.fail, c.lose = nil, nil })
 				for i := range 5 {
 					names := d.names(t, "open")
-					if !one.only && slices.Contains(names, "New.txt") {
+					if !stays && slices.Contains(names, "New.txt") {
 						t.Errorf("look %d: it is back: %q, and the server has %q", i+1, names, c.names())
 					}
 					time.Sleep(20 * time.Second)
@@ -1315,16 +1330,16 @@ func TestNothingComesBack(t *testing.T) {
 				if one.moved {
 					want = []string{"Final.txt", "Plan.txt"}
 				}
-				if one.only {
-					want = []string{"New.txt", "Plan.txt"}
+				if stays {
+					want = slices.Insert(want, len(want)-1, "New.txt")
 				}
 				expect(t, "the server", c.names(), want)
 				expect(t, "the folder", d.names(t, "open"), want)
 				mu.Lock()
-				stays := slices.DeleteFunc(heard, func(one Trouble) bool { return one.Stays == "" })
+				said := slices.DeleteFunc(heard, func(one Trouble) bool { return one.Stays == "" })
 				mu.Unlock()
-				if one.only != (len(stays) == 1) {
-					t.Errorf("somebody hears %+v", stays)
+				if one.told != (len(said) == 1) {
+					t.Errorf("somebody hears %+v", said)
 				}
 				finish(t, d)
 				expect(t, "notes", slices.ContainsFunc(left(t, dir), func(at string) bool { return strings.HasSuffix(at, gone) }), false)
