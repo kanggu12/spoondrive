@@ -355,6 +355,8 @@ type File struct {
 	last, inRow int64
 	// begun is whether anything was read.
 	begun bool
+	// stepped is whether the walk has heard of it. Two programs side by side would look like one that goes back if it heard twice.
+	stepped bool
 	// coming are the blocks that were asked for before anybody read them.
 	coming []*block
 }
@@ -448,6 +450,8 @@ func (f *File) Still(ctx context.Context) bool {
 	if sure {
 		return true
 	}
+	// The next ones can be on their way while this one is waited for.
+	f.step()
 	b := f.drive.blocks.get(f.key(0), true)
 	select {
 	case <-b.done:
@@ -456,6 +460,17 @@ func (f *File) Still(ctx context.Context) bool {
 	}
 	err := f.check(b)
 	return !errors.Is(err, ErrChanged) && !errors.Is(err, ErrNotFound)
+}
+
+// step tells the walk once that a program has come to this file.
+func (f *File) step() {
+	f.mu.Lock()
+	first := !f.stepped && !f.quiet
+	f.stepped = true
+	f.mu.Unlock()
+	if first {
+		f.drive.step(f.here().path, false)
+	}
 }
 
 // Done says that nobody reads this file any more.
@@ -486,7 +501,7 @@ func (f *File) ReadAt(ctx context.Context, buf []byte, off int64) (int, error) {
 	f.begun = true
 	f.mu.Unlock()
 	if first && !f.quiet {
-		f.drive.step(f.here().path, false)
+		f.step()
 		if !f.plain {
 			f.drive.sawOne(f.here().path, f.here().entry)
 		}
