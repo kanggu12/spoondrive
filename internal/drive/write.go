@@ -301,7 +301,7 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 	defer o.mu.Unlock()
 	a := o.aways[f.here().path]
 	// The listing that the file was opened from need not have had a tag.
-	same := a != nil && (a.verdict != nil && a.verdict.files[f] || a.there.ETag != "" && f.here().entry.isStill(a.there))
+	same := a != nil && (a.verdict != nil && a.verdict.files[f] || a.there.ETag != "" && alike(f.here().entry, a.there))
 	if same && !a.d.dead {
 		// A program put it out of the way in the meantime, and what is written now goes with it.
 		f.aside.Store(a.d)
@@ -334,12 +334,6 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 	}
 	f.join(d)
 	return d, nil
-}
-
-// isStill says whether another entry is the same version of a file. The tag alone changes when somebody only edits what the library says
-// about it.
-func (e Entry) isStill(now Entry) bool {
-	return e.ETag == now.ETag || guid(e.ETag) == guid(now.ETag) && e.Size == now.Size && e.Modified.Equal(now.Modified)
 }
 
 // named asks for the tag of a file that a listing had without one. It is outdated when the server has another version now.

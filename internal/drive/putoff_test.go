@@ -1319,3 +1319,64 @@ func TestOneGoesOnWritingToAnOlderVersion(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenedWithoutATag has a program open a file from a listing without tags, as those out of the index for a while. Then the folder is listed
+// with tags, and another program deletes the file or puts it out of the way. Nobody else has ever saved it.
+func TestOpenedWithoutATag(t *testing.T) {
+	const at = "open/in/old.txt"
+	for _, does := range []string{"goes", "stays", "a backup"} {
+		t.Run(does, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := waitsStill(t)
+				defer p.over()
+				p.d.names(t, "open/in")
+				p.d.mu.Lock()
+				have := p.d.folders["open/in"]
+				e := have.byName["old.txt"]
+				e.ETag = ""
+				have.byName["old.txt"] = e
+				p.d.mu.Unlock()
+				f, _ := p.shows(another, at)
+				for range 3 {
+					time.Sleep(time.Minute)
+					p.d.Rest()
+					p.d.names(t, "open/in")
+				}
+				if does == "a backup" {
+					p.renames(saver, at, at+".bak")
+				} else {
+					p.c.with(func() { p.c.slow = 2 * time.Second })
+					for i := range 60 {
+						time.Sleep(50 * time.Millisecond)
+						p.writes(saver, fmt.Sprintf("open/out/photo%03d.jpg", i), "a photo")
+					}
+					p.removes(saver, at)
+					if does == "stays" {
+						p.c.with(func() {
+							p.c.fail = func(what, _ string) error {
+								if what == "recycle" {
+									return ErrLocked
+								}
+								return nil
+							}
+						})
+					}
+				}
+				p.overwrites(f, "the work of a day")
+				f.Done()
+				time.Sleep(20 * time.Minute)
+				for _, name := range p.c.names() {
+					t.Logf("the server has %s", name)
+					if strings.Contains(name, "conflict") {
+						t.Errorf("a conflict, and nobody else has saved it: %s", name)
+					}
+				}
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				for _, h := range p.heard {
+					t.Logf("a person hears %+v", h)
+				}
+			})
+		})
+	}
+}
