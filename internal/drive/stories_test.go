@@ -791,6 +791,9 @@ func (s *story) again() {
 	for _, who := range slices.Sorted(maps.Keys(s.writers)) {
 		s.leaves(who)
 	}
+	if s.orders != nil {
+		s.orders.ends()
+	}
 	// Those that come later are other programs, and have read nothing.
 	clear(s.read)
 	synctest.Wait()

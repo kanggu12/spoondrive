@@ -22,6 +22,8 @@ type busy struct {
 	orders map[string]*dropped
 	// written has what was saved in a file after another program had deleted it.
 	written []*dropped
+	// goes are the files that other programs close some time later.
+	goes []*File
 	// wrong is what must not happen, and the numbers count how often something did, so that nobody takes an empty test for a good one.
 	wrong               []string
 	n, went, stays, off int
@@ -66,6 +68,37 @@ func TestBusyStories(t *testing.T) {
 				all.n, all.went, all.stays, all.off = all.n+b.n, all.went+b.went, all.stays+b.stays, all.off+b.off
 			})
 		})
+	}
+}
+
+// later closes a file of another program some time from now, or when the drive ends before that.
+func (b *busy) later(f *File, after time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.goes = append(b.goes, f)
+	time.AfterFunc(after, func() { b.lets(f) })
+}
+
+// lets closes a file if nobody has done that yet.
+func (b *busy) lets(f *File) {
+	b.mu.Lock()
+	i := slices.Index(b.goes, f)
+	if i >= 0 {
+		b.goes = slices.Delete(b.goes, i, i+1)
+	}
+	b.mu.Unlock()
+	if i >= 0 {
+		f.Done()
+	}
+}
+
+// ends closes the files that programs have open still, as the system does when a drive ends. Windows cannot delete them before that.
+func (b *busy) ends() {
+	b.mu.Lock()
+	all := slices.Clone(b.goes)
+	b.mu.Unlock()
+	for _, f := range all {
+		b.lets(f)
 	}
 }
 
@@ -300,7 +333,7 @@ func (s *story) copiesAndDeletes(b *busy, who int) {
 		if s.r.IntN(2) == 0 {
 			also.Done()
 		} else {
-			time.AfterFunc(time.Duration(s.r.IntN(400))*time.Second, also.Done)
+			b.later(also, time.Duration(s.r.IntN(400))*time.Second)
 		}
 	}
 	// Somebody goes on with the copy.
