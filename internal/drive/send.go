@@ -85,9 +85,21 @@ const breather = 10
 
 // choose returns what is to be sent now, when to look again at the latest, and whether anything is left at all. mu is held.
 func (o *outbox) choose(now time.Time) (jobs []job, next time.Time, more bool) {
+	// What somebody waits for goes first, and otherwise what was there first.
+	first := func(d *draft) int {
+		if d.rush || d.urgent {
+			return 0
+		}
+		return 1
+	}
 	var due []*draft
+	// ahead is how many of those that somebody waits for are on their way.
+	ahead := 0
 	for _, all := range o.in {
 		for _, d := range all {
+			if d.going && first(d) == 0 {
+				ahead++
+			}
 			at, waits := o.due(d, now)
 			if !waits {
 				continue
@@ -103,24 +115,24 @@ func (o *outbox) choose(now time.Time) (jobs []job, next time.Time, more bool) {
 			}
 		}
 	}
-	// What somebody waits for goes first, and otherwise what was there first.
-	first := func(d *draft) int {
-		if d.rush || d.urgent {
-			return 0
-		}
-		return 1
-	}
 	slices.SortFunc(due, func(a, b *draft) int {
 		return cmp.Or(first(a)-first(b), a.made.Compare(b.made), strings.Compare(a.path, b.path))
 	})
+	// others says whether something is due that nobody waits for. A program that goes on saving and deleting always has something in front
+	// of that, and so one place is not for those.
+	others := slices.ContainsFunc(due, func(d *draft) bool { return first(d) > 0 })
 	for _, d := range due {
 		if o.busy+len(jobs) >= sendingAtOnce {
 			break
 		}
-		if slices.ContainsFunc(jobs, func(j job) bool { return j.to == d.to }) {
+		if first(d) == 0 && others && ahead >= sendingAtOnce-1 || slices.ContainsFunc(jobs, func(j job) bool { return j.to == d.to }) {
 			continue
 		}
-		jobs = append(jobs, job{d, d.to, d.path})
+		if jobs = append(jobs, job{d, d.to, d.path}); first(d) == 0 {
+			ahead++
+		} else {
+			others = false
+		}
 	}
 	return jobs, next, more || o.busy > 0
 }

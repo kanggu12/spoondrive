@@ -385,3 +385,33 @@ func TestTagsAreUnattended(t *testing.T) {
 		}
 	})
 }
+
+// TestOthersGoOutToo has a program write a file every three seconds and delete an older one, faster than the connection takes them. What a
+// person saves goes out all the same.
+func TestOthersGoOutToo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := play(t, t.TempDir())
+		p.c.with(func() { p.c.slow = 10 * time.Second })
+		began, saved := time.Now(), time.Time{}
+		for i := 0; ; i++ {
+			p.writes(saver, fmt.Sprintf("open/log%04d.txt", i), "log")
+			if i >= 5 {
+				p.removes(saver, fmt.Sprintf("open/log%04d.txt", i-5))
+			}
+			if saved.IsZero() && time.Since(began) > 10*time.Minute {
+				saved = time.Now()
+				p.writes(another, "open/Letter.txt", "dear all")
+			}
+			if !saved.IsZero() && p.c.has("open/Letter.txt") != "nothing" {
+				break
+			}
+			if !saved.IsZero() && time.Since(saved) > 5*time.Minute {
+				t.Errorf("the letter waits for %v", time.Since(saved))
+				break
+			}
+			time.Sleep(3 * time.Second)
+		}
+		time.Sleep(time.Hour)
+		stops(t, p.d)
+	})
+}
