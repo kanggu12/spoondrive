@@ -65,8 +65,9 @@ var (
 	errWriting = fmt.Errorf("%w: a program is writing to it", ErrBusy)
 	// errUnread is said of a large one whose contents say whether somebody has saved it.
 	errUnread = fmt.Errorf("%w: it takes long to find out whether somebody else has just saved it", ErrBusy)
-	// errOff is said of a folder in which files can be saved only.
+	// errOff is said of a folder in which files can be saved only, and errTurned of a file that waited for its deletion until that was so.
 	errOff    = fmt.Errorf("%w: deleting is not on for this folder", ErrStays)
+	errTurned = errors.New("deleting was turned off meanwhile")
 	errMoving = fmt.Errorf("%w: it is being moved or deleted", ErrBusy)
 	// errJudged is said of a folder with a file in it that a program has deleted, while new files of that program go out first.
 	errJudged = fmt.Errorf("%w: a file in it is deleted as soon as what the same program has saved is on SharePoint", ErrBusy)

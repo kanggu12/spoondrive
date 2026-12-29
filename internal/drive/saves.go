@@ -286,6 +286,10 @@ func (o *outbox) unhide(p string, a *absent, why error) {
 	if why == nil {
 		return
 	}
+	if a.verdict != nil && errors.Is(why, ErrStays) {
+		// It could be deleted when a program did that, and somebody has turned that off since, or the brake has.
+		why = errTurned
+	}
 	o.tell("%s is there again: %v", p, why)
 	o.trouble(Trouble{Path: p, Stays: why.Error(), Move: a.backup})
 }

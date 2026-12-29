@@ -212,6 +212,8 @@ func TestTurnedOffWhileItWaits(t *testing.T) {
 				}
 				if !p.back(at) {
 					t.Errorf("nobody has heard of it: %+v", p.heard)
+				} else if why := p.heard[0].Stays; !all && why != errTurned.Error() {
+					t.Errorf("the reason is %q", why)
 				}
 				if all {
 					if err := p.d.Allow([]string{"open"}, "", t.Logf); err != nil {
