@@ -505,13 +505,7 @@ func (s *story) deletes(p string, who int) error {
 	}
 	s.other(p)
 	s.shows(p, e)
-	isNew, ctx, beside, text := s.onlyHere(e), s.Context(), "", ""
-	if e.draft != nil {
-		e.draft.io.RLock()
-		data, _ := os.ReadFile(e.draft.out.file(e.draft.id))
-		e.draft.io.RUnlock()
-		text = "\n" + string(data)
-	}
+	isNew, ctx, beside, text := s.onlyHere(e), s.Context(), "", holds(e)
 	if to := s.goes(e.draft); to != nil && to.now() == "" && strings.Contains(p, "(conflict") {
 		// It has got this name because somebody else had saved the file too, and what is in it is nowhere else, also when an attempt to
 		// send it got no answer.
@@ -535,6 +529,17 @@ func (s *story) deletes(p string, who int) error {
 		s.gone(p)
 	}
 	return err
+}
+
+// holds returns what is on this disk of something that was saved here, with a new line before it.
+func holds(e Entry) string {
+	if e.draft == nil {
+		return ""
+	}
+	e.draft.io.RLock()
+	defer e.draft.io.RUnlock()
+	data, _ := os.ReadFile(e.draft.out.file(e.draft.id))
+	return "\n" + string(data)
 }
 
 // onlyHere says whether nothing of a file has ever gone out. Whatever has its name later has nothing to do with it.
@@ -617,12 +622,13 @@ func (s *story) moves(from, to string, who int) error {
 	if err != nil {
 		return err
 	}
-	other, isNew := false, s.onlyHere(e)
+	other, isNew, under := false, s.onlyHere(e), ""
 	if !e.Folder {
 		other = s.shows(from, e)
 		if over, err := s.d.Lookup(s.Context(), to); err == nil && s.read[fmt.Sprint(who, to)] == "" {
 			// It has never read that, and is told to put another one in its place.
 			s.shows(to, over)
+			under = holds(over)
 		}
 	}
 	ctx := s.Context()
@@ -642,6 +648,7 @@ func (s *story) moves(from, to string, who int) error {
 		}
 		return err
 	}
+	s.drops(under)
 	for key, text := range s.read {
 		// Who has read a file there, and another one before under the name that it has now, may write over it with that.
 		if by, p := key[:1], key[1:]; e.Folder && below(from, p) && s.read[by+to+p[len(from):]] != "" {

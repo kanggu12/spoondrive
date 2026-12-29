@@ -208,7 +208,11 @@ func (s *story) copiesAndDeletes(b *busy, who int) {
 	var also *File
 	if s.r.IntN(2) == 0 {
 		if f, err := s.d.Open(By(s.Context(), 5), p); err == nil {
-			also = f.By(5).Shared()
+			// One that can write to it keeps it from being hidden. The other half only says that it reads, and writes all the same.
+			if f = f.By(5); s.r.IntN(2) == 0 {
+				f.Reading()
+			}
+			also = f.Shared()
 			buf := make([]byte, 4000)
 			_, _ = also.ReadAt(s.Context(), buf, 0)
 		}
