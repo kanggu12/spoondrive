@@ -935,3 +935,33 @@ func TestAnOldVersionMovesToo(t *testing.T) {
 		})
 	}
 }
+
+// TestAFolderGetsItsNameLate gives a new folder its name while the server is making it under the first one, as when a person types it.
+func TestAFolderGetsItsNameLate(t *testing.T) {
+	for _, after := range []time.Duration{0, time.Second, 2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second} {
+		for _, full := range []bool{false, true} {
+			t.Run(fmt.Sprintf("after %v, with a file %v", after, full), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					p := play(t, t.TempDir())
+					p.c.with(func() { p.c.slow = 6 * time.Second })
+					if _, err := p.d.Mkdir(p.by(saver), "open/New folder"); err != nil {
+						t.Fatal(err)
+					}
+					want := []string{"Plan.txt", "Reports/"}
+					if full {
+						p.writes(saver, "open/New folder/a.txt", "a")
+						want = append(want, "Reports/a.txt")
+					}
+					time.Sleep(after)
+					p.renames(saver, "open/New folder", "open/Reports")
+					time.Sleep(30 * time.Minute)
+					p.d.Rest()
+					if got := p.c.names(); !slices.Equal(got, want) {
+						t.Errorf("the server has %q", got)
+					}
+					stops(t, p.d)
+				})
+			})
+		}
+	}
+}

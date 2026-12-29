@@ -399,6 +399,10 @@ func (o *outbox) deliver(j job) (e Entry, err error) {
 		d.mu.Lock()
 		d.sealed = false
 		mine, dead := d.to == j.to, d.dead
+		if err == nil && mine && !dead {
+			// Under the same lock as the look at its place: if it got another name in between, it would never go there.
+			d.settled, d.settledAt = true, time.Now()
+		}
 		d.mu.Unlock()
 		switch {
 		case dead:
@@ -414,7 +418,7 @@ func (o *outbox) deliver(j job) (e Entry, err error) {
 			d.part = Part{}
 			// Nothing here may come back over what the server has now.
 			d.spent()
-			d.settle()
+			d.erase()
 			o.mu.Lock()
 			// Some may have read it while the last of it was on its way.
 			d.known()
