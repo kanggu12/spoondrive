@@ -155,13 +155,13 @@ func (o *outbox) transfer(ctx context.Context, until time.Time, from, to string,
 		return ErrStays
 	}
 	// What it goes into has to be there.
-	if err := o.push(ctx, until, func(d *draft) bool { return d.folder && d.path != to && below(d.path, to) }); err != nil {
+	if err := o.push(ctx, until, func(d *draft) bool { return d.folder && d.path != to && below(d.path, to) }, nil); err != nil {
 		return err
 	}
 	v := &voyage{note: note{From: from, To: to, Folder: have.Folder}, backup: backup, over: make(chan struct{})}
 	for v.grip == nil {
 		// What was saved here goes first, so that it is in the history under both names.
-		if err := o.push(ctx, until, func(d *draft) bool { return below(from, d.path) }); err != nil {
+		if err := o.push(ctx, until, func(d *draft) bool { return below(from, d.path) }, nil); err != nil {
 			return err
 		}
 		if err := o.embark(ctx, until, v, have); err != nil {
@@ -224,7 +224,7 @@ func (o *outbox) embark(ctx context.Context, until time.Time, v *voyage, have En
 			o.stir()
 			return o.pause(ctx, until, o.moved, errMoving)
 		case a.verdict != nil:
-			return errMoving
+			return errJudged
 		}
 	}
 	for in, some := range o.in {

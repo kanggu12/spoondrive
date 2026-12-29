@@ -1277,7 +1277,7 @@ func (d *Drive) rename(ctx context.Context, from, to string, replace bool) error
 	case away && spare && one != nil && !one.rested():
 		// What was saved last goes into the history first.
 		o.mu.Unlock()
-		if err := o.push(ctx, time.Now().Add(awaited), func(d *draft) bool { return d == one }); err != nil {
+		if err := o.push(ctx, time.Now().Add(awaited), func(d *draft) bool { return d == one }, nil); err != nil {
 			return err
 		}
 		return errAgain

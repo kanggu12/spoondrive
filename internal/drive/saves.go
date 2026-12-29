@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,6 +23,8 @@ type verdict struct {
 	have Entry
 	// files are those that had it open.
 	files map[*File]bool
+	// stuck is whether something that has to go out before that has failed, and waits for the next try.
+	stuck atomic.Bool
 }
 
 // recall is what is needed to get something back out of the recycle bin, and to know it again.
@@ -170,10 +173,37 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 		_ = o.pause(ctx, until, o.moved, nil)
 	}
 	o.mu.Unlock()
-	// The program went on long ago, and has heard that the file is deleted. It is better late than there again.
-	err := o.copies(ctx, time.Now().Add(patient), p, asks(ctx))
+	// The program went on long ago, and has heard that the file is deleted. It is better late than there again. But the folder stays where
+	// it is until then, and so all of this takes no longer than that.
+	until := a.at.Add(patient)
+	if least := time.Now().Add(awaited); until.Before(least) {
+		until = least
+	}
+	err := o.copies(ctx, until, p, asks(ctx), a.at, func(failed bool) {
+		if v.stuck.Swap(failed) != failed {
+			// The locks of two libraries are never held together, and this can be about a file in another one.
+			go func() {
+				o.mu.Lock()
+				defer o.mu.Unlock()
+				o.stir()
+			}()
+		}
+	})
 	if err == nil {
-		_, err = o.recycle(ctx, time.Now().Add(awaited), p, v.have, v.tag)
+		until = time.Now().Add(awaited)
+		o.mu.Lock()
+		// Whatever is being deleted or moved there is through before the look at the place, and not after it.
+		err = o.clears(ctx, until, p)
+		taken := o.aways[p] != a
+		o.mu.Unlock()
+		if taken {
+			// Somebody has saved a new version meanwhile, and that may be on the server by now.
+			o.mu.Lock()
+			return
+		}
+	}
+	if err == nil {
+		_, err = o.recycle(ctx, until, p, v.have, v.tag)
 	}
 	if errors.Is(err, ErrLocked) {
 		err = o.whose(ctx, p, err, 1)

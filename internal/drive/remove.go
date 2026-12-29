@@ -65,6 +65,8 @@ var (
 	// errOff is said of a folder in which files can be saved only.
 	errOff    = fmt.Errorf("%w: deleting is not on for this folder", ErrStays)
 	errMoving = fmt.Errorf("%w: it is being moved or deleted", ErrBusy)
+	// errJudged is said of a folder with a file in it that a program has deleted, while new files of that program go out first.
+	errJudged = fmt.Errorf("%w: a file in it is deleted as soon as what the same program has saved is on SharePoint", ErrBusy)
 )
 
 const (
@@ -228,8 +230,9 @@ func (o *outbox) pause(ctx context.Context, until time.Time, over <-chan struct{
 }
 
 // push sends what is wanted at once, and returns when the server has it. It fails when a program still writes to some of that, or
-// when it cannot go out.
-func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) bool) error {
+// when it cannot go out. If nobody waits for that, failed is not nil. Then a failure that time can mend ends nothing, and failed hears
+// whether there is one.
+func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) bool, failed func(bool)) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	// before is how often each had failed when this began.
@@ -240,7 +243,7 @@ func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) 
 		}
 	}()
 	for {
-		left := false
+		left, fail := false, false
 		for _, some := range o.in {
 			for _, d := range some {
 				if d.to == nil || !wanted(d) {
@@ -260,7 +263,12 @@ func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) 
 				case o.may(d.path) != nil:
 					return errUnsent
 				case asked && d.why != nil && d.fails != fails:
-					return fmt.Errorf("%w (%v)", errUnsent, d.why)
+					if failed == nil || d.refused {
+						return fmt.Errorf("%w (%v)", errUnsent, d.why)
+					}
+					// It goes out again by itself, after a while that gets longer each time.
+					fail = true
+					continue
 				case asked:
 					continue
 				}
@@ -272,6 +280,9 @@ func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) 
 				}
 				o.kick()
 			}
+		}
+		if failed != nil {
+			failed(fail)
 		}
 		if !left {
 			return nil
@@ -434,7 +445,7 @@ func (o *outbox) removeFile(ctx context.Context, until time.Time, p string, have
 	one, tag := have.draft, ""
 	if one != nil {
 		// What was saved here is a version of the file too, and a person may want it back.
-		if err := o.push(ctx, until, func(d *draft) bool { return d == one }); err != nil {
+		if err := o.push(ctx, until, func(d *draft) bool { return d == one }, nil); err != nil {
 			return err
 		}
 		o.mu.Lock()
@@ -455,7 +466,7 @@ func (o *outbox) removeFile(ctx context.Context, until time.Time, p string, have
 	if waits, err := o.waitsFor(ctx, until, p, have, tag); waits || err != nil {
 		return err
 	}
-	if err := o.copies(ctx, until, p, asks(ctx)); err != nil {
+	if err := o.copies(ctx, until, p, asks(ctx), time.Now(), nil); err != nil {
 		return err
 	}
 	_, err := o.recycle(ctx, until, p, have, tag)
@@ -577,8 +588,9 @@ func (o *outbox) untouched(ctx context.Context, until time.Time, p string, now, 
 }
 
 // copies sends new files that may be what a program has made of the one that it deletes now: it moves something to another library,
-// or packs it. If one of them could not be sent after all, the last one would be gone. Those that are still open do not count.
-func (o *outbox) copies(ctx context.Context, until time.Time, p string, program int) error {
+// or packs it. If one of them could not be sent after all, the last one would be gone. Those that are still open do not count. since is
+// when the program deleted it, and failed is as for push.
+func (o *outbox) copies(ctx context.Context, until time.Time, p string, program int, since time.Time, failed func(bool)) error {
 	name := path.Base(p)
 	o.mu.Lock()
 	// from is whether the program has read what it deletes, and so may have made the new file of it.
@@ -604,10 +616,11 @@ func (o *outbox) copies(ctx context.Context, until time.Time, p string, program 
 			closed, lately := d.ready, time.Since(d.touched) < aside
 			d.mu.Unlock()
 			_, by := d.programs[program]
-			// A large one takes longer than that to arrive. One that SharePoint does not take is not in the way for ever.
-			lately = lately || from && !d.refused
+			// A large one takes longer than that to arrive. One that SharePoint did not take before that is not in the way for ever. If it
+			// says so only now, the program has deleted the file in the belief that the other one is safe.
+			lately = lately || from && (!d.refused || d.turned.After(since))
 			return closed && (strings.EqualFold(path.Base(d.path), name) || lately && (by || program == 0))
-		}); err != nil {
+		}, failed); err != nil {
 			return err
 		}
 	}

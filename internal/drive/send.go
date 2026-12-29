@@ -270,7 +270,7 @@ func (o *outbox) send(j job) {
 				o.trouble(Trouble{Path: j.path, Why: err.Error()})
 			}
 		case refused(err):
-			wait, d.refused = stubborn, true
+			wait, d.refused, d.turned = stubborn, true, time.Now()
 		case d.alone >= lonely:
 			wait = stubborn
 		}
@@ -690,8 +690,9 @@ func (d *Drive) Settle(ctx context.Context) int {
 		o.mu.Lock()
 		moved, left := o.moved, 0
 		for _, a := range o.aways {
-			if a.backup || a.verdict != nil {
-				// It is about to move, or to be deleted once the new files of that program are there.
+			// It is about to move, or to be deleted once the new files of that program are there. If one of those has failed, that takes as
+			// long as the next try, and nobody waits for that here.
+			if v := a.verdict; a.backup || v != nil && v.next.why == nil && !v.stuck.Load() {
 				left++
 			}
 		}

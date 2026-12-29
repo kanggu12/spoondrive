@@ -340,12 +340,13 @@ type draft struct {
 	// left is when the last of them was closed.
 	left time.Time
 	// next is when to try again after fails failures in a row, and why what the last one was. again is how often in a row the way
-	// seemed to be free after all. refused is whether it is one that time does not mend.
+	// seemed to be free after all. refused is whether it is one that time does not mend, and turned when that was said last.
 	next    time.Time
 	fails   int
 	again   int
 	why     error
 	refused bool
+	turned  time.Time
 	// silent is since when there was no answer to it, alone how often in a row everything else got one at that time, and missed whether
 	// that has not been looked at since the last try.
 	silent time.Time
@@ -803,6 +804,12 @@ func (o *outbox) gives(old, to *draft) {
 	old.mu.Unlock()
 	old.was = nil
 	to.over = append(to.over, old)
+	if old.made.Before(to.made) {
+		// It is the next version of the same file, and whoever waits for that one waits for this one now.
+		to.mu.Lock()
+		to.made = old.made
+		to.mu.Unlock()
+	}
 	for _, a := range o.aways {
 		if a.verdict != nil && a.verdict.next == old {
 			a.verdict.next = to
