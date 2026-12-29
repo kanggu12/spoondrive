@@ -310,6 +310,15 @@ func (n *node) Open(ctx context.Context, how uint32) (fs.FileHandle, uint32, sys
 		return nil, 0, syscall.ESTALE
 	}
 	h := n.opened(ctx, n.library.Drive.OpenAt(p, e, &n.seen), writes)
+	if !writes {
+		// Not for longer than a program is used to. The request goes on, and the first read waits for it.
+		soon, stop := context.WithTimeout(wait, openWait)
+		same := h.file.Still(soon)
+		if stop(); !same {
+			h.Release(ctx)
+			return nil, 0, syscall.ESTALE
+		}
+	}
 	if how&syscall.O_TRUNC != 0 {
 		if err := h.file.Truncate(wait, 0); err != nil {
 			h.Release(ctx)
@@ -323,6 +332,9 @@ func (n *node) Open(ctx context.Context, how uint32) (fs.FileHandle, uint32, sys
 	// still right.
 	return h, fuse.FOPEN_KEEP_CACHE, 0
 }
+
+// openWait is how long opening a file waits to hear whether somebody has saved it since its folder was listed.
+const openWait = 5 * time.Second
 
 // opened makes the handle of an open file.
 func (n *node) opened(ctx context.Context, f *drive.File, writes bool) *handle {
@@ -478,6 +490,10 @@ func dying(thread uint32) bool {
 // failed tells about an error, and turns it into the one that programs know.
 func (n *node) failed(ctx context.Context, p string, err error) syscall.Errno {
 	number := errno(err)
+	if p == "" && number == syscall.ENOENT {
+		// The library itself. A program that lists a folder takes the other answer for the end of an empty one.
+		number = syscall.ENODEV
+	}
 	if n.tree.windows && ofExplorer(ctx) {
 		number = forWindows(number)
 	}

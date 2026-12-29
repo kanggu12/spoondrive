@@ -430,6 +430,34 @@ func (d *Drive) OpenAt(p string, e Entry, seen *Seen) *File {
 	return f
 }
 
+// certain is how old a listing may be that nobody doubts when a file in it is opened.
+const certain = 2 * time.Second
+
+// Still finds out for a program that has just opened the file whether the server has this version yet, when what is known about it is
+// some seconds old. Later it would be too late: the program has begun to read then, and can only get an error. The answer brings the start
+// of the file along, which nearly every program reads first. Without an answer it is taken for the same, and reading says the rest.
+func (f *File) Still(ctx context.Context) bool {
+	at := f.here()
+	if f.local() != nil || at.entry.draft != nil || at.entry.Size == 0 {
+		return true
+	}
+	f.drive.mu.Lock()
+	in := f.drive.folders[parent(at.path)]
+	sure := in != nil && in.age() < certain
+	f.drive.mu.Unlock()
+	if sure {
+		return true
+	}
+	b := f.drive.blocks.get(f.key(0), true)
+	select {
+	case <-b.done:
+	case <-ctx.Done():
+		return true
+	}
+	err := f.check(b)
+	return !errors.Is(err, ErrChanged) && !errors.Is(err, ErrNotFound)
+}
+
 // Done says that nobody reads this file any more.
 func (f *File) Done() {
 	f.leave()
