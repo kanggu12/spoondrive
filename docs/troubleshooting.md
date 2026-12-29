@@ -8,6 +8,7 @@ explains the messages, in the order in which you may meet them.
 - [Network and proxy](#network-and-proxy)
 - [Finding a library](#finding-a-library)
 - [Reading files](#reading-files)
+- [Saving files](#saving-files)
 - [Stopping the drive](#stopping-the-drive)
 - [It is slow](#it-is-slow)
 - [Containers and Kubernetes](#containers-and-kubernetes)
@@ -172,7 +173,8 @@ measurements to compare with.
   `spoondrive cache size 20G` raises the limit.
 - **A program goes through thousands of small files**: after 1,200 requests in a row, spoondrive sends 4 each second, to
   stay below what Microsoft takes from one person. Folders go first, so that you can still look around meanwhile.
-  `spoondrive status --json` has the number of `requests` in the last 5 minutes, and a restart does not begin a new count.
+  `spoondrive status --json` has the number of `requests` that the drive has sent in the last 5 minutes. What it sent
+  before a restart is not in that number, and counts for the limit all the same.
   [`find`](commands.md#spoondrive-find), [`search`](commands.md#spoondrive-search) and
   [`read`](commands.md#spoondrive-read) answer most questions about many files with a few requests.
 - **The state is `waiting`**: SharePoint asked for a pause, because it is busy or got too many requests. The drive waits
