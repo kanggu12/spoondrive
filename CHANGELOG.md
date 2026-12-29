@@ -27,6 +27,9 @@ fixes raises the patch number. Each release's section here is its release notes.
 - A file that was saved here, sent, and then renamed within 10 minutes went out once more after the next start. If somebody
   else had deleted it meanwhile, it came back, and if they had changed it, there was a copy beside it for nothing.
   `spoondrive down` said that such files are not on SharePoint yet.
+- If a program renamed a file, as to `Plan.txt~`, and saved a new one, and somebody then took the old one back over that,
+  SharePoint kept the new one. After 10 minutes the drive showed that too. Now the old one goes out again.
+- A new file that got another name at the very moment its upload ended could have its old name again later.
 - A file that a program deleted came back after 20 seconds if that program went on writing new files, as one that keeps the
   last few reports or backups does. The same happened when many files waited to go out.
 - If something on the way to SharePoint stops uploads and lets everything else through, as some proxies do, a notification
