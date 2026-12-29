@@ -163,6 +163,10 @@ type story struct {
 	n    int
 	// windows are those that somebody has open here, by their folder, or nil.
 	windows map[string]*window
+	// busier does more between the others, or is nil.
+	busier func()
+	// orders are the deletions that it knows of then.
+	orders *busy
 }
 
 func newStory(t *testing.T, seed int) *story {
@@ -239,6 +243,7 @@ func (s *story) start() {
 		}
 	}
 	s.d, s.brake = New(stiller{still{s.c}}, NewMemory(1<<20), copies, "x"), &counter{most: 100_000}
+	s.d.Trouble = s.hears
 	s.d.Brake = s.brake
 	if err := s.d.Allow([]string{"open"}, s.dir, func(format string, args ...any) { s.note("  log: "+format, args...) }); err != nil {
 		s.Fatal(err)
@@ -498,15 +503,19 @@ func (s *story) deletes(p string, who int) error {
 	if s.r.IntN(4) == 0 {
 		time.Sleep(time.Duration(s.r.IntN(5000)) * time.Millisecond)
 	}
+	s.other(p)
 	s.shows(p, e)
-	isNew, ctx, beside := s.onlyHere(e), s.Context(), ""
-	if to := s.goes(e.draft); to != nil && to.now() == "" && strings.Contains(p, "(conflict") {
-		// It has got this name because somebody else had saved the file too, and what is in it is nowhere else, also when an attempt to
-		// send it got no answer.
+	isNew, ctx, beside, text := s.onlyHere(e), s.Context(), "", ""
+	if e.draft != nil {
 		e.draft.io.RLock()
 		data, _ := os.ReadFile(e.draft.out.file(e.draft.id))
 		e.draft.io.RUnlock()
-		beside = "\n" + string(data)
+		text = "\n" + string(data)
+	}
+	if to := s.goes(e.draft); to != nil && to.now() == "" && strings.Contains(p, "(conflict") {
+		// It has got this name because somebody else had saved the file too, and what is in it is nowhere else, also when an attempt to
+		// send it got no answer.
+		beside = text
 	}
 	if who != 0 {
 		ctx = By(ctx, who)
@@ -514,6 +523,7 @@ func (s *story) deletes(p string, who int) error {
 	err = s.d.Remove(ctx, p, &e)
 	s.note("%s is deleted by %d: %v", p, who, err)
 	if err == nil {
+		s.drops(text)
 		s.knows(strings.Join(slices.Collect(maps.Keys(s.was[p])), ""))
 		delete(s.lines, p)
 		for at, lines := range s.lines {
@@ -701,6 +711,10 @@ func (s *story) run() {
 		}
 		who, p := 1+s.r.IntN(4), somewhere(s.r)
 		w := s.writers[who]
+		if s.busier != nil && s.r.IntN(4) == 0 {
+			s.busier()
+			continue
+		}
 		if s.more {
 			old := strings.TrimSuffix(p, ".txt") + ".old"
 			switch s.r.IntN(16) {
@@ -778,7 +792,8 @@ func (s *story) again() {
 	if on, err := Unsent(s.dir, []string{"open"}); err != nil {
 		s.fail("the records: %v", err)
 	} else if now := s.d.Changes(); slices.ContainsFunc(on, func(one Change) bool {
-		return !slices.ContainsFunc(now, func(c Change) bool { return c.Path == one.Path })
+		// What was saved in a file whose deletion waits is on the disk too.
+		return !slices.ContainsFunc(now, func(c Change) bool { return c.Path == one.Path }) && !s.judgedNow(one.Path)
 	}) {
 		s.fail("the disk says that %+v waits, and of that only %+v does", on, now)
 	}
@@ -834,6 +849,9 @@ func (s *story) again() {
 
 func (s *story) ends() {
 	c := s.c
+	if s.busier != nil {
+		defer s.claims()
+	}
 	synctest.Wait()
 	c.with(func() {
 		c.fail, c.lose, c.delays, c.arrives = nil, nil, nil, nil
@@ -945,4 +963,12 @@ func (s *story) ends() {
 	finish(s.T, s.d)
 	// A drive that ended while nobody knew what became of a backup would have gone on asking for that long.
 	time.Sleep(entombed)
+}
+
+// judgedNow says whether a file waits for its deletion.
+func (s *story) judgedNow(p string) bool {
+	o := s.d.out.Load()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.aways[p] != nil && o.aways[p].verdict != nil
 }

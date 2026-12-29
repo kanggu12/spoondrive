@@ -619,6 +619,47 @@ func TestABackupIsEditedAndTakenBack(t *testing.T) {
 	}
 }
 
+// TestABackupIsTakenBackOverANewOne gives a file the name of a backup, writes a new one, and takes the backup back over that at once. That is the next version.
+func TestABackupIsTakenBackOverANewOne(t *testing.T) {
+	const at, bak = "open/a.txt", "open/a.txt.bak"
+	for _, edited := range []bool{false, true} {
+		for _, wait := range []time.Duration{0, 100 * time.Millisecond, time.Second} {
+			for _, slow := range []time.Duration{0, 2 * time.Second} {
+				t.Run(fmt.Sprintf("edited %v, after %v, a request takes %v", edited, wait, slow), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						p := play(t, t.TempDir())
+						defer func() { stops(t, p.d); time.Sleep(time.Hour) }()
+						p.c.with(func() { p.c.slow, p.c.slowRead = slow, slow })
+						p.c.save(at, "a at first")
+						looks(t, p.d)
+						want := "a at first"
+						p.renames(saver, at, bak)
+						if edited {
+							want = "edited"
+							f, _ := p.opens(saver, bak)
+							p.overwrites(f, want)
+							f.Done()
+						}
+						time.Sleep(3 * time.Second)
+						p.writes(saver, at, "a new one")
+						time.Sleep(wait)
+						p.renames(saver, bak, at)
+						expect(t, "here", p.d.has(t, at), want)
+						time.Sleep(time.Hour)
+						expect(t, "the server", p.c.has(at), want)
+						if names := p.c.names(); slices.ContainsFunc(names, func(n string) bool { return strings.Contains(n, "conflict") }) {
+							t.Errorf("there is %q", names)
+						}
+						if len(p.heard) > 0 {
+							t.Errorf("a person hears of it: %+v", p.heard)
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
 // TestABackupThatStays has the move of a backup fail after some seconds. A program that has waited for it writes the file anew.
 func TestABackupThatStays(t *testing.T) {
 	stuck, rounds := 0, 100

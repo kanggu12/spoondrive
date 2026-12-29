@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -783,6 +784,63 @@ func TestTheEndWithTheCopyElsewhere(t *testing.T) {
 				time.Sleep(20 * time.Minute)
 			})
 		})
+	}
+}
+
+// TestKilledAfterASaveInWhatIsDeleted has the drive end at once after something was saved in a file whose deletion waits. The next one has it.
+func TestKilledAfterASaveInWhatIsDeleted(t *testing.T) {
+	const at = "open/in/old.txt"
+	for _, closed := range []bool{false, true} {
+		for _, gone := range []bool{false, true} {
+			t.Run(fmt.Sprintf("closed %v, deleted before the end %v", closed, gone), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					dir := t.TempDir()
+					p := play(t, dir)
+					p.c.with(func() { p.c.folders["open/in"], p.c.folders["open/out"] = true, true })
+					p.c.save(at, "old")
+					looks(t, p.d)
+					p.copies(60)
+					f, _ := p.opens(another, at)
+					p.removes(saver, at)
+					p.overwrites(f, "the work of a day")
+					if closed {
+						f.Done()
+					}
+					if gone {
+						time.Sleep(5 * time.Minute)
+						expect(t, "the server", p.c.has(at), "nothing")
+					}
+					was := map[string][]byte{}
+					for _, one := range left(t, dir) {
+						was[one], _ = os.ReadFile(one)
+					}
+					if !closed {
+						f.Done()
+					}
+					p.c.with(func() { p.c.fail = func(string, string) error { return ErrOffline } })
+					stops(t, p.d)
+					time.Sleep(20 * time.Minute)
+					for _, one := range left(t, dir) {
+						os.Remove(one)
+					}
+					for one, data := range was {
+						if err := os.WriteFile(one, data, 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					p.c.with(func() { p.c.fail = nil })
+					next := &played{T: t, c: p.c}
+					next.start(dir)
+					defer next.over()
+					time.Sleep(20 * time.Minute)
+					want := "the work of a day"
+					if gone {
+						want = "nothing"
+					}
+					expect(t, "the server", next.c.has(at), want)
+				})
+			})
+		}
 	}
 }
 
