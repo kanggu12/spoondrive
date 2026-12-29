@@ -329,3 +329,9 @@ var ErrNotInIt = errors.New("there is no sign-in to SharePoint in this text")
 
 // Written puts a sign-in into one line for CookieFrom on another computer.
 func Written(host, cookie string) string { return host + " " + cookie + "\n" }
+
+// oneLine is a line of Written, also with the end that Windows gives it.
+var oneLine = regexp.MustCompile(`^\x{FEFF}?https?://[^\s/]+ FedAuth=[^\s;]+(; rtFa=\S+)?\r?\n$`)
+
+// IsWritten says whether a line is all of a sign-in, and nothing has to follow it.
+func IsWritten(line string) bool { return oneLine.MatchString(line) }

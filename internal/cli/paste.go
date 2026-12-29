@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -123,11 +124,11 @@ Paste it here and press Enter. It does not show.
 // again when that was something else.
 func (a *app) byHand(host string) (at, cookie string, who sharepoint.Person, err error) {
 	if !isTerminal(a.stdin) {
-		text, err := io.ReadAll(io.LimitReader(a.stdin, longest))
+		text, err := handedOn(io.LimitReader(a.stdin, longest))
 		if err != nil {
 			return "", "", who, err
 		}
-		at, cookie, who, _, err = a.understand(host, string(text))
+		at, cookie, who, _, err = a.understand(host, text)
 		return at, cookie, who, err
 	}
 	a.finish()
@@ -155,6 +156,21 @@ func (a *app) byHand(host string) (at, cookie string, who sharepoint.Person, err
 		}
 		fmt.Fprintf(a.err, "\n%s %s\nPaste it again, or press Ctrl-C to stop.\n", a.mark(red, "spoondrive:"), clean(err.Error()))
 	}
+}
+
+// handedOn reads a sign-in from a pipe or a file. What login --print and the scripts for another computer write is one line. On Windows
+// the pipe stays open after it until the person closes the window there, and nothing here has to wait for that.
+func handedOn(in io.Reader) (string, error) {
+	all := bufio.NewReader(in)
+	first, err := all.ReadString('\n')
+	if err == nil && sharepoint.IsWritten(first) {
+		return first, nil
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	rest, err := io.ReadAll(all)
+	return first + string(rest), err
 }
 
 // whose is said of a sign-in without an address.
