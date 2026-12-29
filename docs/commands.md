@@ -312,7 +312,8 @@ Finance/Documents/Plans is for reading only again.
 
 Everything is for reading only until you open a folder with `write on`. Then every program can add files and folders in
 it and in the folders below it, and change the files that are there. All other folders stay for reading only. A program
-that wants to save there gets "permission denied", and `spoondrive log` has the folder and the name of the program.
+that wants to save there gets "permission denied", and `spoondrive log` has the folder and the name of the program. It has
+nothing about a program that opens a file for reading and writing in one step, since most of those only want to read.
 
 FOLDER can be:
 
