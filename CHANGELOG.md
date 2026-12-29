@@ -40,6 +40,8 @@ large libraries.
 - If a program renamed a file as a backup, as to `Plan.txt.bak`, changed it, and gave it its old name again within a few
   minutes, the change ended up beside the file, and a notification said that somebody else had changed it. It is now the
   next version of the file.
+- If a program deleted a file while another one had it open, saved in it and closed it, and SharePoint then refused the
+  deletion, what had been saved was gone. It now stays with the file.
 - While a file manager copied a folder of 40 files or more into the drive, it could not delete another file: after 20
   seconds that was "in use". Now the file is gone from the folder after 3 seconds at most, and goes from SharePoint once
   the copies are there.

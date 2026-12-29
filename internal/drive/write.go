@@ -777,7 +777,8 @@ func (o *outbox) lets(d *draft) {
 		d.broken = nil
 	}
 	d.mu.Unlock()
-	if !d.here {
+	if a := o.aways[d.path]; !d.here && (a == nil || a.d != d || a.verdict == nil) {
+		// One whose deletion waits can be there again, with all that was written to it. Whoever decides that buries it.
 		o.bury(d)
 	}
 }
