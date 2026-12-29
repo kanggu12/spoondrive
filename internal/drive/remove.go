@@ -694,6 +694,11 @@ func (d *draft) madeBy(programs map[int]bool) bool {
 // or packs it. If one of them could not be sent after all, the last one would be gone. Those that are still open do not count, unless this
 // has waited for them before. failed is as for push.
 func (o *outbox) copies(ctx context.Context, until time.Time, of *source, failed func(bool)) error {
+	return o.copiesOf(ctx, until, of, failed, true)
+}
+
+// copiesOf is copies, and without wait it only notes which files there are.
+func (o *outbox) copiesOf(ctx context.Context, until time.Time, of *source, failed func(bool), wait bool) error {
 	name := path.Base(of.path)
 	o.mu.Lock()
 	// from is whether the program has read what it deletes, and so may have made the new file of it. Windows does not say which program
@@ -710,6 +715,7 @@ func (o *outbox) copies(ctx context.Context, until time.Time, of *source, failed
 	// What the program begins from now on is no copy that it has made before. One that goes on with file after file would hold this up until
 	// it fails, and what it has deleted would be back.
 	began := time.Now()
+	wanted := map[*outbox]func(*draft) bool{}
 	for _, d := range all {
 		other := d.out.Load()
 		if other == nil {
@@ -720,7 +726,7 @@ func (o *outbox) copies(ctx context.Context, until time.Time, of *source, failed
 			places = map[string]bool{}
 			of.places[other] = places
 		}
-		if err := other.push(ctx, until, func(d *draft) bool {
+		wanted[other] = func(d *draft) bool {
 			made, was := of.drafts[d]
 			if !was {
 				made, was = places[d.path]
@@ -742,8 +748,35 @@ func (o *outbox) copies(ctx context.Context, until time.Time, of *source, failed
 			}
 			of.drafts[d], places[d.path] = made, made
 			return true
-		}, failed); err != nil {
+		}
+		// All libraries are looked at before anybody waits for one of them. What is in the others can change meanwhile.
+		other.mu.Lock()
+		for _, some := range other.in {
+			for _, d := range some {
+				wanted[other](d)
+			}
+		}
+		other.mu.Unlock()
+	}
+	if !wait {
+		return nil
+	}
+	for _, d := range all {
+		other := d.out.Load()
+		if wanted[other] == nil {
+			continue
+		}
+		if err := other.push(ctx, until, wanted[other], failed); err != nil {
 			return err
+		}
+	}
+	for d := range of.drafts {
+		d.out.mu.Lock()
+		kept := d.closed && !d.rested()
+		d.out.mu.Unlock()
+		if kept {
+			// Its folder was closed meanwhile, and it is on this computer only.
+			return errUnsent
 		}
 	}
 	return nil

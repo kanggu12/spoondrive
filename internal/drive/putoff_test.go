@@ -41,9 +41,9 @@ func waitsStill(t *testing.T, more ...string) *played {
 // over ends such a test. What is on its way gets there.
 func (p *played) over() {
 	p.Helper()
-	p.c.with(func() { p.c.fail = nil })
+	p.c.with(func() { p.c.fail, p.c.arrives = nil, nil })
 	stops(p.T, p.d)
-	time.Sleep(time.Hour)
+	time.Sleep(2 * time.Hour)
 }
 
 // back says whether a person has heard that a file was not deleted.
@@ -378,6 +378,162 @@ func TestTheNameOfWhatIsDeleted(t *testing.T) {
 					}
 					expect(t, "the server", p.c.has(at), want)
 					p.over()
+				})
+			})
+		}
+	}
+}
+
+// TestTheCopyIsInAnotherLibrary has the copy in another library, while a large file of the same program goes out in the first one. The copy changes
+// before that is there.
+func TestTheCopyIsInAnotherLibrary(t *testing.T) {
+	const at = "open/in/old.txt"
+	for name, does := range map[string]func(p *played, to string){
+		"nothing": func(p *played, to string) {},
+		"somebody writes to it": func(p *played, to string) {
+			f, _ := p.opens(another, to)
+			p.overwrites(f, "more")
+			// It goes on writing.
+			_, _ = f.WriteAt(p.Context(), []byte("m"), 0)
+			time.AfterFunc(20*time.Minute, f.Done)
+		},
+		"it gets a name of programs": func(p *played, to string) { p.renames(another, to, to+"~") },
+		"it gets another name":       func(p *played, to string) { p.renames(another, to, "open/out/else.bin") },
+		"it is saved with a backup": func(p *played, to string) {
+			p.renames(another, to, to+"~")
+			p.writes(another, to, "edited")
+			p.removes(another, to+"~")
+		},
+		"its library is closed": func(p *played, to string) {
+			if err := p.d.Allow(nil, "", p.Logf); err != nil {
+				p.Fatal(err)
+			}
+			_, _ = p.d.Rescue(p.TempDir())
+		},
+	} {
+		for _, to := range []string{"open/out/old.txt", "open/out/pack.zip"} {
+			t.Run(fmt.Sprintf("%s, %s", name, to), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					p, q := waitsStill(t), play(t, t.TempDir())
+					defer p.over()
+					defer q.over()
+					q.c.with(func() {
+						q.c.folders["open/out"] = true
+						// No copy gets there.
+						q.c.arrives = nil
+						q.c.slow = time.Minute
+					})
+					p.d.Others = func() []*Drive { return []*Drive{p.d, q.d} }
+					p.c.with(func() {
+						p.c.arrives = func(what, at string) {
+							if strings.Contains(at, "large") {
+								time.Sleep(3 * time.Minute)
+							}
+						}
+					})
+					f, _ := p.opens(saver, at)
+					p.reads(f)
+					f.Done()
+					p.writes(saver, "open/out/large.iso", "large")
+					// The other library is behind with others.
+					for i := range 30 {
+						q.writes(another, fmt.Sprintf("open/out/photo%03d.jpg", i), "a photo")
+					}
+					time.Sleep(time.Second)
+					q.writes(saver, to, "made of it")
+					p.removes(saver, at)
+					time.Sleep(5 * time.Second)
+					arrived := func() bool {
+						return q.c.got("made of it") || q.c.got("edited") || q.c.got("more") || q.c.got("more"[:4])
+					}
+					if arrived() {
+						t.Fatal("the copy is there too early for this test")
+					}
+					does(q, to)
+					for range 30 * 60 {
+						time.Sleep(time.Second)
+						if p.c.has(at) == "nothing" {
+							break
+						}
+					}
+					if p.c.has(at) == "nothing" && !arrived() {
+						t.Errorf("the file is deleted, and no version of its copy was ever on SharePoint: %q", q.c.names())
+					}
+					t.Logf("deleted %v, the copy arrived %v, back %v", p.c.has(at) == "nothing", arrived(), p.back(at))
+				})
+			})
+		}
+	}
+}
+
+// TestTheCopyChangesWhileTheNextWaits has a program make an archive of a file and a list in its folder, and delete the file. The list may be the
+// next version of the file, and until that has arrived something happens to the archive.
+func TestTheCopyChangesWhileTheNextWaits(t *testing.T) {
+	const at, to = "open/in/old.txt", "open/pack.zip"
+	for name, does := range map[string]func(p *played){
+		"nothing": func(p *played) {},
+		"somebody writes to it": func(p *played) {
+			f, _ := p.opens(another, to)
+			p.overwrites(f, "more")
+			_, _ = f.WriteAt(p.Context(), []byte("m"), 0)
+			time.AfterFunc(20*time.Minute, f.Done)
+		},
+		"it gets a name of programs": func(p *played) { p.renames(another, to, to+"~") },
+		"it is saved with a backup": func(p *played) {
+			p.renames(another, to, to+"~")
+			p.writes(another, to, "edited")
+			p.removes(another, to+"~")
+		},
+	} {
+		for _, who := range []int{saver, 0} {
+			t.Run(fmt.Sprintf("%s, deleted by %d", name, who), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					p := waitsStill(t)
+					defer p.over()
+					p.c.with(func() {
+						p.c.arrives = func(what, at string) {
+							switch {
+							case what != "put":
+							case strings.Contains(at, "pack"):
+								time.Sleep(5 * time.Minute)
+							default:
+								time.Sleep(20 * time.Second)
+							}
+						}
+					})
+					// Others are in front of both.
+					for i := range 12 {
+						p.writes(another, fmt.Sprintf("open/out/photo%03d.jpg", i), "a photo")
+					}
+					time.Sleep(3 * time.Second)
+					f, _ := p.opens(saver, at)
+					p.reads(f)
+					f.Done()
+					p.writes(saver, to, "made of it")
+					time.Sleep(time.Second)
+					// Without a number only a name of programs counts.
+					list := "open/in/list.txt"
+					if who == 0 {
+						list = "open/in/list.tmp"
+					}
+					p.writes(saver, list, "a list")
+					p.removes(who, at)
+					if who == 0 {
+						time.AfterFunc(10*time.Second, func() { p.renames(saver, list, "open/in/list.txt") })
+					}
+					time.Sleep(3 * time.Second)
+					does(p)
+					arrived := func() bool { return p.c.got("made of it") || p.c.got("edited") || p.c.got("more") }
+					for range 30 * 60 {
+						time.Sleep(time.Second)
+						if p.c.has(at) == "nothing" {
+							break
+						}
+					}
+					if p.c.has(at) == "nothing" && !arrived() {
+						t.Errorf("the file is deleted, and no version of its copy was ever on SharePoint: %q", p.c.names())
+					}
+					t.Logf("deleted %v, the copy arrived %v, back %v", p.c.has(at) == "nothing", arrived(), p.back(at))
 				})
 			})
 		}

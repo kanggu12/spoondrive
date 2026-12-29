@@ -90,13 +90,22 @@ func marks(name string) bool {
 
 // waitsFor puts a file out of the way that a program deletes, if that program may be about to save it. It says whether it did.
 func (o *outbox) waitsFor(ctx context.Context, until time.Time, p string, have Entry, tag string) (bool, error) {
+	of := o.source(ctx, p)
+	o.mu.Lock()
+	some := o.spare(p, asks(ctx)) != nil
+	o.mu.Unlock()
+	if !some {
+		return false, nil
+	}
+	// What there is now counts, whatever becomes of it until the new version is through.
+	_ = o.copiesOf(ctx, until, of, nil, false)
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	next := o.spare(p, asks(ctx))
 	if next == nil {
 		return false, nil
 	}
-	err := o.putsOff(ctx, until, p, have, &verdict{next: next, tag: tag, of: o.source(ctx, p)})
+	err := o.putsOff(ctx, until, p, have, &verdict{next: next, tag: tag, of: of})
 	return err == nil, err
 }
 
