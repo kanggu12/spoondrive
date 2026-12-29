@@ -28,6 +28,8 @@ type verdict struct {
 	files map[*File]bool
 	// stuck is whether something that has to go out before that has failed, and waits for the next try.
 	stuck atomic.Bool
+	// goes is whether the request that deletes it is on its way. Nobody can take that back.
+	goes bool
 }
 
 // recall is what is needed to get something back out of the recycle bin, and to know it again.

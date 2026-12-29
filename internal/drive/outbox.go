@@ -616,6 +616,7 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 	if begins || !slices.Equal(o.open, folders) {
 		// Otherwise nothing has changed for what waits, and somebody would hear of the same refusal once more.
 		o.open = slices.Clone(folders)
+		o.calledOff()
 		o.again()
 		if len(folders) > 0 {
 			for v := range o.voyages {

@@ -250,10 +250,14 @@ does not say which program deletes a file. There, what counts for that long is w
 the file.
 
 If they are only behind others, as when a file manager copies a folder, the program goes on after 3 seconds. The file is
-hidden, and deleted once they are all there, or after a minute if the program has never read it. If one of them is refused,
-or if it takes more than 10 minutes, the file is there again, and a notification says so. Up to 50 files wait like that at
-a time. If there are that many, or if one of the new files has failed before, the program waits up to 20 seconds, and then
-hears that nothing was deleted.
+hidden, and deleted once they are all there, or after a minute if the program has never read it. A new file that somebody
+renames or writes to meanwhile still counts. If one of them is refused, or if it takes more than 10 minutes, the file is
+there again, and a notification says so. The same happens at once when somebody turns deleting off, and nothing deletes the
+file later because of that order. A folder or another file that is to get the name of a hidden one waits up to 20 seconds
+for it.
+
+Up to 50 files are hidden like that at a time. If there are that many, or if one of the new files or its folder has failed
+before, the program waits up to 20 seconds, and then hears that nothing was deleted.
 
 **No answer.** Such a request goes out once. If no answer comes back, the drive looks whether the file is still there, and
 says that it was deleted only if it is not. For a move, a note is on the disk before the request, with the number that

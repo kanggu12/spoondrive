@@ -192,6 +192,80 @@ func TestNobodyKnowsWhoDeletes(t *testing.T) {
 	}
 }
 
+// TestTurnedOffWhileItWaits turns deleting or saving off while a deletion waits, and on again. The file is there again at once, and an order
+// from before that counts for nothing.
+func TestTurnedOffWhileItWaits(t *testing.T) {
+	const at = "open/in/old.txt"
+	for _, all := range []bool{false, true} {
+		t.Run(fmt.Sprintf("saving too %v", all), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := waitsStill(t)
+				p.packed(at, "open/out/pack.zip")
+				p.removes(saver, at)
+				if p.d.AllowDeleting(nil); all {
+					if err := p.d.Allow(nil, "", t.Logf); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := p.d.Lookup(t.Context(), at); err != nil {
+					t.Errorf("it is not there again: %v", err)
+				}
+				if !p.back(at) {
+					t.Errorf("nobody has heard of it: %+v", p.heard)
+				}
+				if all {
+					if err := p.d.Allow([]string{"open"}, "", t.Logf); err != nil {
+						t.Fatal(err)
+					}
+				}
+				p.d.AllowDeleting([]string{"open"})
+				time.Sleep(20 * time.Minute)
+				expect(t, "the archive", p.c.has("open/out/pack.zip"), "made of it")
+				expect(t, "the server", p.c.has(at), "old")
+				p.over()
+			})
+		})
+	}
+}
+
+// TestTurnedOffWhileItGoes turns deleting off when the request is on its way. The file is not shown again only to go after that, and it is if
+// the server says no.
+func TestTurnedOffWhileItGoes(t *testing.T) {
+	const at = "open/in/old.txt"
+	for _, taken := range []bool{true, false} {
+		t.Run(fmt.Sprintf("the server does it %v", taken), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p, goes := waitsStill(t), make(chan bool)
+				p.copies(60)
+				p.removes(saver, at)
+				p.c.with(func() {
+					p.c.arrives = func(what, _ string) {
+						if what == "recycle" {
+							close(goes)
+							time.Sleep(10 * time.Second)
+							if !taken {
+								// Somebody else saves it before the server comes to that.
+								p.c.save(at, "theirs")
+							}
+						}
+					}
+				})
+				<-goes
+				p.d.AllowDeleting(nil)
+				if _, err := p.d.Lookup(t.Context(), at); !errors.Is(err, ErrNotFound) {
+					t.Errorf("it is shown while nobody knows: %v", err)
+				}
+				time.Sleep(time.Minute)
+				expect(t, "whether a person heard that it stays", p.back(at), !taken)
+				if _, err := p.d.Lookup(t.Context(), at); (err == nil) == taken {
+					t.Errorf("after that: %v", err)
+				}
+				p.over()
+			})
+		})
+	}
+}
+
 // TestTheFolderOfTheCopyIsNotMade has new files in a folder that SharePoint does not take, or without a network. The program hears that nothing
 // was deleted, and the end does not wait.
 func TestTheFolderOfTheCopyIsNotMade(t *testing.T) {

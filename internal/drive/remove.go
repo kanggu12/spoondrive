@@ -102,6 +102,7 @@ func (d *Drive) AllowDeleting(folders []string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.deleting = slices.Clone(folders)
+	o.calledOff()
 	// Whoever waits looks at this again.
 	o.stir()
 	if len(o.open) > 0 {
@@ -786,6 +787,9 @@ func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have En
 		one.mu.Unlock()
 	}
 	h := o.hold(false, p)
+	if a := o.aways[p]; a != nil && a.verdict != nil {
+		a.verdict.goes = true
+	}
 	o.mu.Unlock()
 	defer func() {
 		o.mu.Lock()
@@ -866,6 +870,19 @@ func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have En
 	o.drive.blocks.copies.Drop(o.drive.sentAs(Entry{ETag: tag}))
 	o.tell("%s was deleted%s", p, called(ctx))
 	return bin, nil
+}
+
+// calledOff shows what waits for its deletion again where nothing may be deleted any more. Nobody deletes that because of an order from
+// before, also when it is allowed again. What comes of a request that is on its way turns out by itself. mu is held.
+func (o *outbox) calledOff() {
+	for p, a := range o.aways {
+		if a.verdict == nil || a.verdict.goes {
+			continue
+		}
+		if err := o.mayTake(p); err != nil {
+			o.unhide(p, a, err)
+		}
+	}
 }
 
 // brake counts one more, and says whether that is too many.
