@@ -910,7 +910,7 @@ func (l *letters) failed(lib Library, p string, err error) int {
 		// "The remote system is not available."
 		number = -fuse.ENETDOWN
 	}
-	l.tree.trouble(lib.Name, p, err)
+	l.tree.failed(lib.Name, p, err)
 	return number
 }
 

@@ -486,7 +486,7 @@ func (n *node) failed(ctx context.Context, p string, err error) syscall.Errno {
 	// a wish.
 	case number == syscall.ENOENT, number == syscall.EINTR, errors.Is(err, drive.ErrClosed), errors.Is(err, drive.ErrExists), errors.Is(err, drive.ErrNotEmpty):
 	default:
-		n.tree.trouble(n.library.Name, p, err)
+		n.tree.failed(n.library.Name, p, err)
 	}
 	return number
 }

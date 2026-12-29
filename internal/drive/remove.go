@@ -360,6 +360,9 @@ func (o *outbox) off(p string, err error) {
 	}
 }
 
+// Off says whether an error means that deleting is not on in a folder.
+func Off(err error) bool { return errors.Is(err, errOff) }
+
 // Refused has a person hear that something was not deleted, on a system where the program does not.
 func (d *Drive) Refused(p string, err error) {
 	// Of these two, a person hears in other words.

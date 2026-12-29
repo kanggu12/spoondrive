@@ -85,23 +85,45 @@ func (t *tree) refused(l Library, p, program string) {
 		// A person who may not change anything here at all has the folder of somebody else.
 		return
 	}
-	now, key := time.Now(), l.Name+"/"+folder
-	t.mu.Lock()
-	last, known := t.shut[key]
-	if known && now.Sub(last) < often {
-		t.mu.Unlock()
+	if !t.now(l.Name + "/" + folder) {
 		return
+	}
+	if program == "" {
+		program = "a program"
+	}
+	t.trouble(l.Name, folder, fmt.Errorf("%w, and %s wanted to change %s. spoondrive write on opens it", drive.ErrClosed, program, name))
+}
+
+// now says whether it is time to tell of a folder, and notes that somebody does.
+func (t *tree) now(folder string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if last, known := t.shut[folder]; known && time.Since(last) < often {
+		return false
 	}
 	if t.shut == nil || len(t.shut) >= 1000 {
 		// A program that goes through all folders does not make this grow without end.
 		t.shut = map[string]time.Time{}
 	}
-	t.shut[key] = now
-	t.mu.Unlock()
-	if program == "" {
-		program = "a program"
+	t.shut[folder] = time.Now()
+	return true
+}
+
+// failed notes why a program did not get what it wanted. Where nothing can be deleted, a program can try that with a thousand files,
+// and one line says it.
+func (t *tree) failed(library, p string, err error) {
+	if drive.Off(err) {
+		if p = parent(p); !t.now(library + "/" + p + " deleting") {
+			return
+		}
 	}
-	t.trouble(l.Name, folder, fmt.Errorf("%w, and %s wanted to change %s. spoondrive write on opens it", drive.ErrClosed, program, name))
+	t.trouble(library, p, err)
+}
+
+// parent is the folder that a path is in.
+func parent(p string) string {
+	folder, _ := path.Split(p)
+	return strings.TrimSuffix(folder, "/")
 }
 
 // set replaces the libraries. Files that are open stay readable until they are closed, because
