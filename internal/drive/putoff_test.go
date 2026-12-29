@@ -1380,3 +1380,64 @@ func TestOpenedWithoutATag(t *testing.T) {
 		})
 	}
 }
+
+// inHand counts the open files of what is here of a file and those that can write to it, and says whether the drive hides it.
+func (p *played) inHand(at string) (users, hands int, hides bool) {
+	o := p.d.out.Load()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	one := o.at(at)
+	if one != nil {
+		users, hands = one.users, one.hands
+	}
+	return users, hands, !o.inHand(at, one)
+}
+
+// TestDeletedAfterItWasSavedHere has a program copy a file elsewhere while many others go out, and delete the first one. That was saved
+// here a minute ago, or not, and somebody has read it since. Nobody can write to it, and so it is hidden.
+func TestDeletedAfterItWasSavedHere(t *testing.T) {
+	const at, to = "open/in/plan.txt", "open/out/plan.txt"
+	for _, saved := range []bool{false, true} {
+		// Windows opens a file to delete it, and does not say who does.
+		for _, handle := range []bool{false, true} {
+			t.Run(fmt.Sprintf("saved here %v, opened to be deleted %v", saved, handle), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					var p *played
+					if saved {
+						p = waitsStill(t)
+						p.writes(saver, at, "the plan")
+						time.Sleep(time.Minute)
+					} else {
+						p = waitsStill(t, at)
+					}
+					defer p.over()
+					for range 3 {
+						f, _ := p.shows(saver, at)
+						f.Done()
+					}
+					if users, hands, hides := p.inHand(at); users != 0 || hands != 0 || !hides {
+						t.Errorf("nobody has it open: %d have, %d can write to it, it can be hidden %v", users, hands, hides)
+					}
+					p.copies(60)
+					time.Sleep(50 * time.Millisecond)
+					p.writes(saver, to, "made of it")
+					who := saver
+					var h *File
+					if handle {
+						who = 0
+						h, _ = p.shows(saver, at)
+					}
+					began := time.Now()
+					err := p.d.Remove(p.by(who), at, nil)
+					took := time.Since(began)
+					if h != nil {
+						h.Done()
+					}
+					if err != nil || took > brief+time.Second {
+						t.Errorf("deleting: %v after %v", err, took)
+					}
+				})
+			})
+		}
+	}
+}

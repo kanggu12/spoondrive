@@ -801,3 +801,44 @@ func TestTwoProgramsAndSomebodyElsewhere(t *testing.T) {
 		})
 	}
 }
+
+// TestDeletedBehindOthers copies a file into another folder behind many others, and deletes the first one. One came from the server, and one
+// was saved here a moment before and read since. Nobody has either of them open.
+func TestDeletedBehindOthers(t *testing.T) {
+	for _, name := range []string{"Plan.txt", "own.txt"} {
+		t.Run(name, func(t *testing.T) {
+			work, d, fake := opened(t)
+			d.Brake = free{}
+			d.AllowDeleting([]string{"Work"})
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			must(os.Mkdir(work+"/out", 0o755))
+			must(os.WriteFile(work+"/own.txt", []byte("own"), 0o644))
+			must(os.WriteFile(work+"/out/first.txt", []byte("first"), 0o644))
+			sent(t, d)
+			data, err := os.ReadFile(work + "/" + name)
+			must(err)
+			// The others are on their way for much longer than a program waits.
+			fake.Break(fakepoint.Faults{Slow: 2 * time.Second})
+			defer fake.Break(fakepoint.Faults{})
+			for i := range 80 {
+				must(os.WriteFile(fmt.Sprintf("%s/out/photo%03d.jpg", work, i), []byte("a photo"), 0o644))
+			}
+			must(os.WriteFile(work+"/out/"+name, data, 0o644))
+			began := time.Now()
+			err = os.Remove(work + "/" + name)
+			if took := time.Since(began); err != nil || took > 10*time.Second {
+				t.Errorf("%v after %v", err, took)
+			}
+			fake.Break(fakepoint.Faults{})
+			sent(t, d)
+			if left, copied := onServer(fake, name), onServer(fake, "out/"+name); left != "nothing" || copied != string(data) {
+				t.Errorf("the server has %q, and %q for the copy", left, copied)
+			}
+		})
+	}
+}

@@ -88,6 +88,12 @@ func (f *File) By(program int) *File {
 func (f *File) Reading() *File {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if d := f.draft; d != nil && !f.reads {
+		// What was saved here knows of it since it was opened, as of one that can write to it.
+		d.out.mu.Lock()
+		d.hands--
+		d.out.mu.Unlock()
+	}
 	f.reads = true
 	return f
 }

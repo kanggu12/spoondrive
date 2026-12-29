@@ -2,6 +2,7 @@ package mount
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -135,4 +136,42 @@ func TestDeletedTooLate(t *testing.T) {
 	}
 	// Beside the folder nothing can be deleted.
 	d.refused("beside it", os.Remove(filepath.Join(filepath.Dir(d.folder), "Notes.txt")))
+}
+
+// TestDeletedBehindOthers copies a file into another folder behind many others, and deletes the first one. One came from the server, and one
+// was saved here a moment before and read since. Nobody has either of them open but the program that deletes it.
+func TestDeletedBehindOthers(t *testing.T) {
+	for _, name := range []string{"Old.txt", "own.txt"} {
+		t.Run(name, func(t *testing.T) {
+			d, _ := newCleaner(t)
+			if err := os.Mkdir(d.in("out"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			d.write("own.txt", "own")
+			want := map[string]string{"Old.txt": "the old plan\n", "own.txt": "own", "out/": ""}
+			d.sent(want)
+			text := d.read(name)
+			// The others are on their way for much longer than a program waits.
+			d.fake.Break(fakepoint.Faults{Slow: 2 * time.Second})
+			defer d.fake.Break(fakepoint.Faults{})
+			for i := range 80 {
+				photo := fmt.Sprintf("out/photo%03d.jpg", i)
+				d.write(photo, "a photo")
+				want[photo] = "a photo"
+			}
+			d.write("out/"+name, text)
+			began := time.Now()
+			err := os.Remove(d.in(name))
+			if took := time.Since(began); err != nil || took > 10*time.Second {
+				t.Errorf("%v after %v", err, took)
+			}
+			if _, err := os.Stat(d.in(name)); !os.IsNotExist(err) {
+				t.Errorf("it is there still: %v", err)
+			}
+			d.fake.Break(fakepoint.Faults{})
+			want["out/"+name] = text
+			delete(want, name)
+			d.sent(want)
+		})
+	}
 }
