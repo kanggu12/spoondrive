@@ -31,6 +31,10 @@ fails.
 - Notifications about files of one kind no longer hold back those of another for 10 minutes.
 - When a folder is not found, the command to try is one that finds it, or that turns its library on.
 - After deleting has stopped because of too many files, `spoondrive status` names the folder in the command to go on.
+- Large files come faster from a server that is far away: with an answer after 300 ms, 1 GB takes 12 seconds instead of 15.
+- Copying thousands of files into a folder takes a third less of the processor.
+- When a program has used up the requests that SharePoint allows, a file that somebody else opens comes earlier, after 1.3
+  seconds instead of 2.1.
 - Writing over a large file while its last version is being sent no longer copies it first.
 - `spoondrive find`, `search`, `read` and `send` say after some seconds that the drive does not answer, if it hangs.
 - The first start asks for a missing `fuse3` before it shows the steps.
