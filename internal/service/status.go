@@ -20,6 +20,7 @@ const (
 	Checking  = "checking"
 	On        = "on"
 	Reading   = "reading"
+	NoAccess  = "no access"
 	Down      = "down"
 )
 
@@ -44,10 +45,14 @@ type Status struct {
 	NeverDelete bool `json:"never_delete,omitempty"`
 	// Braked is when so much was deleted that it was stopped. Nothing can be deleted until a person turns it on again.
 	Braked time.Time `json:"braked,omitzero"`
+	// BrakedIn is the folder in which that was, as a path that begins with the name of the library.
+	BrakedIn string `json:"braked_in,omitempty"`
 	// Missing are the names that the service was started with and that are not on yet.
 	Missing []string `json:"missing,omitempty"`
 	// Stuck are files that could not be taken out of libraries when these were turned off, with paths as in Unsent.
 	Stuck []drive.Change `json:"stuck,omitempty"`
+	// Conflicts are the files that somebody else changed at the same time, as long as both versions are there.
+	Conflicts []Conflict `json:"conflicts,omitempty"`
 	// Moved is only in the answer to a reload that closed folders in which something waited.
 	Moved *Moved `json:"moved,omitempty"`
 }

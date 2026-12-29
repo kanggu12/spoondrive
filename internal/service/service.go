@@ -58,6 +58,8 @@ type service struct {
 	settings func(*config.Config) error
 	// brake is asked before something is deleted.
 	brake *brake
+	// pairs are the files with two versions.
+	pairs *pairs
 	// neverDelete takes all folders for deleting out of the settings that are read.
 	neverDelete bool
 
@@ -210,7 +212,7 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 	s := &service{places: p, log: log, missing: o.Missing, routes: o.Routes, settings: o.Settings, neverDelete: o.NeverDelete, ask: o.Ask, since: time.Now(), sessions: &sharepoint.Sessions{Path: p.Sessions()}, copies: copies, memory: drive.NewMemory(memory), stop: stop,
 		servers: map[string]*sharepoint.Server{}, drives: map[string]*drive.Drive{}, gone: map[string]config.Library{}, states: map[string]string{}, probed: map[string]time.Time{},
 		again: o.Again, agains: map[string]*again{}, ctx: ctx}
-	s.brake = newBrake(p.Deleted(), time.Now, s.braked)
+	s.brake, s.pairs = newBrake(p.Deleted(), time.Now, s.braked), openPairs(p.Conflicts())
 	defer func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -342,7 +344,7 @@ func (s *service) reload() (Moved, error) {
 			// It is mounted there, whatever is usual.
 			c.Folder = s.folder.Folder()
 			// An agent can start over too, and only a person lets programs delete again.
-			c.Braked, c.SaveOnly = was.Braked, was.SaveOnly
+			c.Braked, c.BrakedIn, c.SaveOnly = was.Braked, was.BrakedIn, was.SaveOnly
 			return s.settings(c)
 		})
 	}
@@ -393,8 +395,13 @@ func (s *service) apply(c config.Config) (moved Moved) {
 			d.Reopen()
 		} else {
 			d := drive.New(s.server(l.Host).Files(l.Root, l.Web), s.memory, s.copies, id)
-			if s.troubles != nil {
-				d.Trouble = func(t drive.Trouble) { s.troubles.add(d, l.Name, t) }
+			d.Trouble = func(t drive.Trouble) {
+				if t.Kept != "" {
+					s.pairs.add(pair{id, t.Path, t.Kept, time.Now()})
+				}
+				if s.troubles != nil {
+					s.troubles.add(d, l.Name, t)
+				}
 			}
 			d.Brake, d.Others = brakes{s.brake, l.Name}, s.others
 			d.Elsewhere = func(p string) string { return s.elsewhere(l, p) }
@@ -752,7 +759,7 @@ func (s *service) status() Status {
 	st := Status{Version: version.Version, Commit: version.Commit, Running: true, Since: seconds(s.since), Folder: folder,
 		Socket: s.places.Socket, Renew: s.config.Again(),
 		Copies: Copies{Folder: s.places.Copies, Bytes: has, Limit: limit}, Accounts: []Account{}, Libraries: []Library{}}
-	st.NeverDelete, st.Braked = s.neverDelete, s.config.Braked
+	st.NeverDelete, st.Braked, st.BrakedIn = s.neverDelete, s.config.Braked, s.config.BrakedIn
 	if s.missing != nil {
 		st.Foreground, st.Missing = true, s.missing()
 	}
@@ -785,9 +792,13 @@ func (s *service) status() Status {
 			if one.Pace.Speed > 0 {
 				one.State = Reading
 			}
+			if d := s.drives[l.ID()]; d != nil && d.Barred() {
+				one.State = NoAccess
+			}
 		}
 		st.Libraries = append(st.Libraries, one)
 	}
+	st.Conflicts = s.conflicts()
 	for id, l := range s.gone {
 		if d := s.drives[id]; d != nil {
 			st.Stuck = append(st.Stuck, stuck(l.Name, d.Changes())...)

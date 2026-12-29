@@ -116,6 +116,9 @@ type Drive struct {
 	forgotten map[string]*folder
 	// unread are the news of folders without a listing here, by the paths of the files.
 	unread map[string]unread
+	// barred is whether the server gave no listing of the library itself the last time, because this account may not see it, or
+	// because it is not there any more.
+	barred bool
 	// absent are the folders of which the server has said once that they are not there.
 	absent map[string]bool
 	// keeping guards noted, which is what the disk has of all that is unread, and unkept, which are the listings that the disk did not
@@ -231,6 +234,13 @@ func (d *Drive) Close() {
 	clear(d.folders)
 	// A listing on its way was asked for by somebody who may have signed out by now.
 	clear(d.coming)
+}
+
+// Barred says whether nothing in this library can be opened by this account.
+func (d *Drive) Barred() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.barred
 }
 
 // Reopen takes a library that was closed into use. The system can still have files and folders of
@@ -658,6 +668,9 @@ func (d *Drive) fetch(p string, f *folder) {
 		}
 		f.fill(old)
 		err, at, asked = nil, since, since
+	}
+	if answers := err == nil && !indexed && !known; p == "" && (answers || errors.Is(err, ErrDenied) || errors.Is(err, ErrNotFound)) {
+		d.barred = !answers
 	}
 	f.asked = asked
 	f.err, f.at = err, at

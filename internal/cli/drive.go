@@ -78,7 +78,7 @@ func (a *app) again(words []string) error {
 
 // colours of the states.
 var colours = map[string]string{service.Good: plain, service.On: green, service.Reading: green, service.SignedOut: red,
-	service.Offline: yellow, service.Resting: yellow, service.Checking: yellow, service.Down: red}
+	service.Offline: yellow, service.Resting: yellow, service.Checking: yellow, service.Down: red, service.NoAccess: red}
 
 // check says whether the drive is up, and with ready also whether everything can be read. It is what
 // Docker and Kubernetes ask.
@@ -198,6 +198,9 @@ func (a *app) tell(st service.Status) (next string) {
 		a.line("Deleting", yellow, "off, because too much was deleted at once")
 		if next == "" {
 			next = "spoondrive write on --delete FOLDER"
+			if st.BrakedIn != "" {
+				next = "spoondrive write on --delete " + quoted(st.BrakedIn)
+			}
 		}
 	}
 	if st.Older() {
@@ -224,6 +227,7 @@ func (a *app) tell(st service.Status) (next string) {
 	}
 	a.showFiles(st)
 	a.showChanges(st)
+	a.showConflicts(st)
 	return next
 }
 
@@ -234,7 +238,7 @@ func (a *app) resting() (service.Status, error) {
 		return service.Status{}, err
 	}
 	st := service.Status{Version: version.Version, Commit: version.Commit, Folder: c.Folder, Accounts: []service.Account{}, Libraries: []service.Library{},
-		Copies: service.Copies{Folder: a.places.Copies, Limit: c.Copies}, Renew: c.Again(), Braked: c.Braked}
+		Copies: service.Copies{Folder: a.places.Copies, Limit: c.Copies}, Renew: c.Again(), Braked: c.Braked, BrakedIn: c.BrakedIn}
 	if copies, err := drive.OpenCopies(a.places.Copies, c.Copies); err == nil {
 		st.Copies.Bytes, _ = copies.Size()
 	}
@@ -252,7 +256,7 @@ func (a *app) resting() (service.Status, error) {
 		}
 		st.Libraries = append(st.Libraries, one)
 	}
-	st.Stuck = service.Stuck(a.places, c, nil)
+	st.Stuck, st.Conflicts = service.Stuck(a.places, c, nil), service.Conflicts(a.places, c)
 	return st, nil
 }
 
@@ -324,6 +328,25 @@ func (a *app) showChanges(st service.Status) {
 	}
 	a.say("")
 	a.table([]column{{title: "NOT ON SHAREPOINT YET", shrink: true}, {title: "SIZE", right: true, drop: 1}, {title: "STATE"}}, rows)
+	if more := len(all) - most; more > 0 {
+		a.say("  and %d more", more)
+	}
+}
+
+// showConflicts writes of which files there are two versions, the newest first.
+func (a *app) showConflicts(st service.Status) {
+	const most = 5
+	all := st.Conflicts
+	if len(all) == 0 {
+		return
+	}
+	var rows [][]cell
+	for _, c := range all[:min(most, len(all))] {
+		// Its name begins with that of the other one, which is next to it.
+		rows = append(rows, []cell{{c.Yours, plain}, {a.day(c.Since), plain}})
+	}
+	a.say("")
+	a.table([]column{{title: "SOMEBODY ELSE CHANGED IT TOO, AND THIS IS YOURS", shrink: true}, {title: "SINCE", drop: 1}}, rows)
 	if more := len(all) - most; more > 0 {
 		a.say("  and %d more", more)
 	}

@@ -122,7 +122,7 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 |:---|:---|
 | `state` of an account | `ok`, `signed out`, `offline`, `waiting` or `checking`. While it is `waiting`, `wait` has the seconds that are left |
 | `requests` | how many requests went to this server in the last 5 minutes, and `requests_allowed` how many spoondrive lets through in that time. Microsoft takes 3,000 |
-| `state` of a library | `on`, `reading` or `down`, or the state of its account if that is not `ok`: [what they mean](commands.md#spoondrive-status) |
+| `state` of a library | `on`, `reading`, `no access` or `down`, or the state of its account if that is not `ok`: [what they mean](commands.md#spoondrive-status) |
 | `pace` | the `speed` in bytes per second, and how many bytes came from the server and from this disk since the start |
 | `parts` | a 1 or a 0 for each 2 MB of the file, in order: was it read? |
 | `have`, `received` | how many bytes of the file were read, and how many of them came from the server |
@@ -130,9 +130,10 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 | `delete` | those folders, or parts of them, in which programs can also rename, move and delete |
 | `changes` | what is not on SharePoint yet. `state` is `waiting`, `sending`, or `refused` if SharePoint does not take it. `why` says what went wrong the last time, and `open` is `true` while a program still writes to the file |
 | `stuck` | files of libraries that are off, or were, and that could not be moved to `~/spoondrive-unsent`, in the same form as `changes`. A `path` begins with the name of the library here |
+| `conflicts` | files that somebody else changed at the same time: `path`, `yours` with the path of your version beside it, and `since`. Without any, it is not there |
 | `renew` | what happens when a sign-in ends: [`auto`, `ask` or `off`](commands.md#spoondrive-renew) |
 | `never_delete` | `true` if the drive was started with `--never-delete`. Otherwise it is not there |
-| `braked` | when deleting was turned off because [too much was deleted at once](commands.md#spoondrive-write). Otherwise it is not there |
+| `braked` | when deleting was turned off because [too much was deleted at once](commands.md#spoondrive-write). Otherwise it is not there. `braked_in` is the folder |
 | `missing` | the libraries that `spoondrive run` was started with and that are not on yet, and its folder for changes if that is not open |
 
 ### Files

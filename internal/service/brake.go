@@ -151,7 +151,9 @@ func (s *service) braked(at string) error {
 				}
 			}
 		}
-		c.Braked = now
+		if c.Braked = now; folder != "FOLDER" {
+			c.BrakedIn = folder
+		}
 		return nil
 	}); err != nil {
 		s.log.Again("Deleting is off until the next start, and the settings cannot say so: %v", err)

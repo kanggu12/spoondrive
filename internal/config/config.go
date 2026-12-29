@@ -64,6 +64,8 @@ type Config struct {
 	Delete map[string][]string `json:"delete,omitempty"`
 	// Braked is when so much was deleted that it was stopped. Nothing can be deleted then until a person opens a folder for it again.
 	Braked time.Time `json:"braked,omitzero"`
+	// BrakedIn is the folder in which that was, as a path that begins with the name of its library.
+	BrakedIn string `json:"braked_in,omitempty"`
 	// SaveOnly is whether a person took deleting away from a folder. A drive that was started with --delete leaves it like that then,
 	// also after a restart, until a person opens the folder that the drive was started with for it again.
 	SaveOnly bool `json:"save_only,omitempty"`
@@ -128,7 +130,7 @@ func (c *Config) Allow(l Library, folder string) {
 func (c *Config) AllowDeleting(l Library, folder string) {
 	braked := !c.Braked.IsZero()
 	if braked {
-		c.Delete, c.Braked = nil, time.Time{}
+		c.Delete, c.Braked, c.BrakedIn = nil, time.Time{}, ""
 	}
 	c.Allow(l, folder)
 	set(&c.Delete, l, with(c.Deletes(l), folder))

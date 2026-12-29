@@ -68,6 +68,9 @@ func (p Places) Requests() string { return filepath.Join(p.State, "requests.json
 // Deleted has when something was deleted on SharePoint lately.
 func (p Places) Deleted() string { return filepath.Join(p.State, "deleted.json") }
 
+// Conflicts has the files of which there are two versions.
+func (p Places) Conflicts() string { return filepath.Join(p.State, "conflicts.json") }
+
 // Outbox is the folder with what was changed in a library and is not on the server yet.
 func (p Places) Outbox(library string) string {
 	sum := sha256.Sum256([]byte(library))
