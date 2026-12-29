@@ -28,8 +28,13 @@ import (
 // listen is a window of a file manager: it lists a folder, and says what the system tells it of that until its input ends.
 func listen(folder string) error {
 	if name := os.Getenv("SPOONDRIVE_TEST_NAME"); name != "" {
-		if err := os.WriteFile("/proc/self/comm", []byte(name), 0); err != nil {
-			return err
+		// Each thread has a name of its own. The drive sees the one that asks, which stays the same from here on, and of a program that
+		// listens it sees the first.
+		runtime.LockOSThread()
+		for _, thread := range []string{"self", "thread-self"} {
+			if err := os.WriteFile("/proc/"+thread+"/comm", []byte(name), 0); err != nil {
+				return err
+			}
 		}
 	}
 	in, err := unix.InotifyInit1(unix.IN_CLOEXEC)
