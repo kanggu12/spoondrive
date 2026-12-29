@@ -577,7 +577,8 @@ func (d *draft) bring(ctx context.Context) error {
 	d.io.Lock()
 	defer d.io.Unlock()
 	d.out.mu.Lock()
-	over := d.dead && d.users == 0
+	unused := d.users == 0
+	over := d.dead && unused
 	d.out.mu.Unlock()
 	if err != nil || d.from == nil || over {
 		// Without it, or somebody else was faster, or it has ended meanwhile and nobody would ever delete this.
@@ -589,6 +590,10 @@ func (d *draft) bring(ctx context.Context) error {
 	d.mu.Lock()
 	d.from = nil
 	d.mu.Unlock()
+	if unused {
+		// Without a network it can wait here for days. Whoever wants something of it opens it again.
+		defer d.shut()
+	}
 	return d.note()
 }
 

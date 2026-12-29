@@ -976,3 +976,48 @@ func TestAFolderGetsItsNameLate(t *testing.T) {
 		}
 	}
 }
+
+// TestABackupIsNotLeftOpen has a program make a backup of a file and save the next version while nothing can go out. What is in the backup
+// comes from the server, and waits here. Nobody has it open, and neither has the drive: there can be thousands of them before the first goes.
+func TestABackupIsNotLeftOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const at = "open/Plan.txt"
+		p := play(t, t.TempDir())
+		f, text := p.opens(1, at)
+		f.Done()
+		p.c.with(func() {
+			p.c.fail = func(what, _ string) error {
+				if what == "put" {
+					return ErrOffline
+				}
+				return nil
+			}
+		})
+		p.renames(1, at, at+".bak")
+		p.writes(1, at, "the next plan")
+		// The first try comes a few seconds later, and ends with the file closed.
+		time.Sleep(quiet / 2)
+		o := p.d.out.Load()
+		o.mu.Lock()
+		one := o.at(at + ".bak")
+		o.mu.Unlock()
+		if one == nil {
+			t.Fatal("the backup does not wait here")
+		}
+		one.io.Lock()
+		open, here := one.data != nil, one.id != ""
+		one.io.Unlock()
+		if open || !here {
+			t.Errorf("the file with the backup is open: %v, and it is there: %v", open, here)
+		}
+		f, again := p.opens(2, at+".bak")
+		f.Done()
+		expect(t, "the backup", again, text)
+		p.c.with(func() { p.c.fail = nil })
+		time.Sleep(20 * time.Minute)
+		if got := p.c.has(at + ".bak"); got != text {
+			t.Errorf("the server has %q", got)
+		}
+		finish(t, p.d)
+	})
+}
