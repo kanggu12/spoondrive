@@ -671,6 +671,11 @@ func (a *app) open(words []string) error {
 		return err
 	}
 	a.answer = where{folder}
+	if len(c.On) == 0 {
+		a.say("Opened %s. Nothing is on, so it is empty.", a.places.Short(folder))
+		a.next("spoondrive on")
+		return nil
+	}
 	if a.guided {
 		a.say("")
 		a.did("Opened " + a.places.Short(folder))

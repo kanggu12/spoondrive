@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"slices"
 	"strings"
@@ -73,12 +74,12 @@ func (a *app) login(words []string) error {
 	} else if len(c.Accounts) > 0 {
 		// Signing in again means the one that needs it. What somebody pastes can be for another one.
 		host, a.guessed = c.Accounts[0].Host, true
-		for _, one := range c.Accounts {
-			if a.server(one.Host).SignedOut() {
-				host = one.Host
-				break
-			}
+		if ended := a.signedOutOf(c); ended != "" {
+			host = ended
 		}
+	}
+	if len(words) == 1 && a.nowhere(host) {
+		return wrong("spoondrive login", "there is no SharePoint at %s", bare(host))
 	}
 	switch {
 	case a.has("print") && a.has("json"):
@@ -154,6 +155,49 @@ func (a *app) login(words []string) error {
 	return nil
 }
 
+// signedOutOf returns the first server that somebody has to sign in to, or "".
+func (a *app) signedOutOf(c config.Config) string {
+	// The drive knows more: a sign-in can have ended that is still on this disk.
+	if st, err := a.client.Status(); err == nil {
+		for _, one := range st.Accounts {
+			if one.State == service.SignedOut {
+				return one.Host
+			}
+		}
+	}
+	for _, one := range c.Accounts {
+		if a.server(one.Host).SignedOut() {
+			return one.Host
+		}
+	}
+	return ""
+}
+
+// address asks the network for the address of a name. Tests have one of their own.
+var address = net.DefaultResolver.LookupHost
+
+// nowhere says whether there is surely no server of this name. The page for the sign-in would open all the same, and somebody would
+// sign in there for nothing. Behind a proxy a computer may know no names at all, and so the one of the page itself has to be known.
+func (a *app) nowhere(host string) bool {
+	if sharepoint.Proxy(host) != nil {
+		return false
+	}
+	ctx, stop := context.WithTimeout(a.ctx, 3*time.Second)
+	defer stop()
+	known := make(chan bool, 1)
+	go func() {
+		_, err := address(ctx, "login.microsoftonline.com")
+		known <- err == nil
+	}()
+	name := bare(host)
+	if at, _, err := net.SplitHostPort(name); err == nil {
+		name = at
+	}
+	_, err := address(ctx, name)
+	var lookup *net.DNSError
+	return errors.As(err, &lookup) && lookup.IsNotFound && <-known
+}
+
 // findNext says how to get from many libraries to one.
 func (a *app) findNext() {
 	a.next("spoondrive ls WORD      find libraries by a word in their names")
@@ -227,8 +271,12 @@ func (a *app) able() bool {
 func (a *app) handOver(host string) error {
 	to := a.out
 	if f, ok := to.(*os.File); ok && isTerminal(f) {
-		return &problem{code: misused, text: "the sign-in is as good as a password, and it would show here. Send it to a program or a file",
+		p := &problem{code: misused, text: "the sign-in is as good as a password, and it would show here. Send it to a program or a file",
 			try: "spoondrive login --copy"}
+		if _, err := clipboard(); err != nil {
+			p.try = "spoondrive login --print | ssh SERVER spoondrive login --stdin"
+		}
+		return p
 	}
 	a.out = a.err
 	host, cookie, who, err := a.obtain(host)
