@@ -33,7 +33,7 @@ The answer goes to standard output, in one piece and with nothing else. All comm
 | `login` | `host`, `name`, `email`, and the number of `libraries`, if it is known. With `--copy`, without the last |
 | `logout` | the `hosts` that you were signed in to, and how many `bytes` of copies were deleted |
 | `reset` | `hosts` and `bytes`, the same. It needs `--yes` |
-| `ls` | a list of libraries: `name`, `host`, `web`, `root`, `items`, `changed`, and whether it is `on` |
+| `ls` | a list of libraries: `name`, `host`, `web`, `root`, when somebody `changed` something there last, when you `edited` something there, if that is not long ago, and whether it is `on` |
 | `on`, `off` | the libraries that were turned on or off, with the `folder` of each |
 | `write`, `write on`, `write off` | the folders that are open for changes: `path`, the `folder` on this computer, and whether programs can also rename, move and `delete` there, and how many files in it are `unsent` |
 | `send` | what is `unsent`: [the same list](#the-status) as in the status, and empty if SharePoint has everything. It exits with 1 if not. `moved` is there if files waited in a folder that is closed: their new places in `files`, and in `failed` why some could not be moved |

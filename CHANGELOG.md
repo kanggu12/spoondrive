@@ -24,6 +24,8 @@ fails.
 - `spoondrive on` and `ls` ask SharePoint a few requests for the list of libraries instead of hundreds. In a large
   company that takes about 5 seconds instead of 15, and libraries of sites inside other sites are in it.
 - That list, and what a word finds in it, begins with the libraries where you or your colleagues have worked lately.
+- `spoondrive ls` no longer counts what is in a library, because that took a request for each. `--json` and the API have
+  `edited`, when you changed something there last, in the place of `items`.
 - `spoondrive login contosoo` says at once that there is no such SharePoint, instead of opening a page that leads nowhere.
 - `spoondrive login` without an address signs in to the server that needs it.
 - Notifications about files of one kind no longer hold back those of another for 10 minutes.
