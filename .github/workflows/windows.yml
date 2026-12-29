@@ -52,12 +52,29 @@ jobs:
           go test -count=1 -v -run TestWindow ./internal/signin
       - name: the letter
         if: always()
-        # A drive that hangs can keep the test from ending, and without an end there is no log.
-        timeout-minutes: 15
+        timeout-minutes: 25
+        shell: bash
         env:
           # One of the tests opens a window of Explorer and looks at it.
           SPOONDRIVE_TEST_EXPLORER: 1
-        run: go test -count=1 -v ./internal/mount
+        run: |
+          # The tests look for this name.
+          go test -c -o mount.test.exe ./internal/mount
+          cd internal/mount
+          # It writes to a file, and nothing waits for it without a limit: a program that is stuck in the system does not even end when it
+          # is killed, the step would go on for as long, and there would be no log.
+          # On ARM it takes 6 minutes, and 8 on a slow day.
+          ../../mount.test.exe -test.v -test.timeout 18m > ../../mount.txt 2>&1 & pid=$!
+          for _ in $(seq 600); do kill -0 $pid 2>/dev/null || break; sleep 2; done
+          if kill -0 $pid 2>/dev/null; then
+            cat ../../mount.txt
+            echo '::error::it has not ended after 20 minutes'
+            powershell -NoProfile -Command 'Get-Process mount* | Format-List Id, StartTime, HandleCount, @{n="threads";e={($_.Threads | Group-Object ThreadState, WaitReason | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join " "}}; Get-WinEvent -LogName System -MaxEvents 30 | Format-Table -Wrap TimeCreated, ProviderName, Message'
+            exit 1
+          fi
+          wait $pid && code=0 || code=$?
+          cat ../../mount.txt
+          exit $code
 
   # A folder of Linux in a window of Explorer.
   wsl:
