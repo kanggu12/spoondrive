@@ -1,31 +1,52 @@
 package sharepoint
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf16"
 
 	"github.com/kanggu12/spoondrive/internal/place"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // ErrNoSession means that nobody has signed in to the server yet.
 var ErrNoSession = errors.New("not signed in")
 
-// Sessions keeps the sign-in cookies, one line of them per server, in a file only its owner reads.
+// Sessions keeps the sign-in cookies, one line of them per server, in a file only its owner reads. On Windows they are locked in it.
 type Sessions struct {
 	// Path is the file. Without one the cookies stay in this process, as while a sign-in is tried.
 	Path string
 	// mu keeps two requests of this process from writing at once.
 	mu   sync.Mutex
 	held map[string]string
+	// was is what the file had in it the last time, and had what that means. open says that something in it was not locked.
+	was  []byte
+	had  map[string]string
+	open bool
+	// stuck is what the file had in it when Windows did not unlock it, and nil when it did.
+	stuck []byte
 }
+
+// locked is the name under which the file of Windows has all sign-ins together, as nobody but the person can read them. No server is
+// called that. A spoondrive from before 0.12 finds no server that it knows in such a file, and asks for a sign-in.
+const locked = "locked"
+
+// Tests on other systems put something in the place of these.
+var (
+	locks  = system.Locks
+	lockup = system.Lockup
+	unlock = system.Unlock
+)
 
 // read returns what the file holds. A file that is not there holds nothing.
 func (s *Sessions) read() (map[string]string, error) {
@@ -34,15 +55,62 @@ func (s *Sessions) read() (map[string]string, error) {
 		maps.Copy(all, s.held)
 		return all, nil
 	}
-	data, err := os.ReadFile(s.Path)
+	data, err := system.ReadFile(s.Path)
 	if errors.Is(err, fs.ErrNotExist) {
+		s.was, s.had, s.open, s.stuck = nil, nil, false, nil
 		return all, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	// Each request asks, and to unlock takes a moment. The same bytes still mean the same.
+	if s.had != nil && bytes.Equal(data, s.was) {
+		s.stuck = nil
+		maps.Copy(all, s.had)
+		return all, nil
+	}
 	if json.Unmarshal(data, &all) != nil {
+		s.stuck = nil
 		return nil, errDamaged
+	}
+	inside, isLocked := all[locked]
+	delete(all, locked)
+	open := len(all) > 0
+	if isLocked {
+		before, err := inLock(inside)
+		// Right after the start of the computer, Windows can need a moment for its keys. The first time that is worth waiting for.
+		for until := time.Now().Add(unlocking); err != nil && !bytes.Equal(data, s.stuck) && time.Now().Before(until); {
+			time.Sleep(unlocking / 20)
+			before, err = inLock(inside)
+		}
+		if s.stuck = nil; err != nil {
+			// It can still work the next time, and so nobody keeps this for the answer. What stands beside it counts meanwhile.
+			s.was, s.had, s.open, s.stuck = nil, nil, open, data
+			if !open {
+				return nil, err
+			}
+			return all, nil
+		}
+		// An older spoondrive has put in what stands beside it, after that.
+		maps.Copy(before, all)
+		all = before
+	}
+	s.was, s.had, s.open = data, maps.Clone(all), open
+	return all, nil
+}
+
+// unlocking is how long that may take.
+const unlocking = time.Second
+
+// inLock returns the sign-ins that lockup has locked.
+func inLock(text string) (map[string]string, error) {
+	all := map[string]string{}
+	data, err := base64.StdEncoding.DecodeString(text)
+	if err == nil {
+		data, err = unlock(data)
+	}
+	if err != nil || json.Unmarshal(data, &all) != nil {
+		return map[string]string{}, ErrLocked
 	}
 	return all, nil
 }
@@ -50,14 +118,35 @@ func (s *Sessions) read() (map[string]string, error) {
 // errDamaged means that the file says nothing that can be read. The next sign-in makes a new one.
 var errDamaged = errors.New("the file with the sign-ins is damaged")
 
+// ErrLocked means that Windows does not unlock the file: it is from another computer or another person, or an administrator has given this
+// one a new password. The next sign-in makes a new one here too. Nobody has signed out on purpose.
+var ErrLocked = fmt.Errorf("%w, because Windows does not unlock the sign-in from before", ErrNoSession)
+
+// LockUp locks the sign-ins that a spoondrive from before 0.12 has written, where the system can do that.
+func (s *Sessions) LockUp() error {
+	if err := s.change(false, func(map[string]string) bool { return locks && s.open }); err != nil || !locks {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.read(); err == nil && s.open {
+		return errors.New("only the permissions of their file keep the sign-ins from others, because Windows does not lock them")
+	}
+	return nil
+}
+
 // change reads the sign-ins, lets f change them, and writes them when f says so. A command and
-// the service may do this at the same time, and neither may undo what the other wrote.
-func (s *Sessions) change(f func(all map[string]string) bool) error {
+// the service may do this at the same time, and neither may undo what the other wrote. What Windows does not unlock is lost with the next
+// write, and anew is whether that is meant.
+func (s *Sessions) change(anew bool, f func(all map[string]string) bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	do := func() error {
 		all, err := s.read()
-		if errors.Is(err, errDamaged) {
+		if s.stuck != nil && !anew {
+			return ErrLocked
+		}
+		if errors.Is(err, errDamaged) || errors.Is(err, ErrLocked) {
 			all, err = map[string]string{}, nil
 		}
 		if err != nil || !f(all) {
@@ -81,6 +170,14 @@ func (s *Sessions) write(all map[string]string) error {
 	if err != nil {
 		return err
 	}
+	if locks && len(all) > 0 {
+		// Where Windows cannot do it, as for some people without a profile, the permissions of the file have to be enough.
+		if inside, err := lockup(data); err == nil {
+			if data, err = json.Marshal(map[string]string{locked: base64.StdEncoding.EncodeToString(inside)}); err != nil {
+				return err
+			}
+		}
+	}
 	return place.Write(s.Path, data)
 }
 
@@ -94,6 +191,10 @@ func (s *Sessions) Cookie(host string) (string, error) {
 		return "", err
 	}
 	if all[host] == "" {
+		if s.stuck != nil {
+			// It can be among those that Windows does not unlock.
+			return "", ErrLocked
+		}
 		return "", ErrNoSession
 	}
 	return all[host], nil
@@ -101,7 +202,7 @@ func (s *Sessions) Cookie(host string) (string, error) {
 
 // Save keeps the cookies for a server. An empty text forgets them.
 func (s *Sessions) Save(host, cookie string) error {
-	return s.change(func(all map[string]string) bool {
+	return s.change(true, func(all map[string]string) bool {
 		if cookie == "" {
 			delete(all, host)
 		} else {
@@ -115,7 +216,7 @@ func (s *Sessions) Save(host, cookie string) error {
 // signed in or out meanwhile, and that counts more.
 func (s *Sessions) Replace(host, ended, cookie string) (bool, error) {
 	done := false
-	err := s.change(func(all map[string]string) bool {
+	err := s.change(false, func(all map[string]string) bool {
 		if done = all[host] == ended; done {
 			all[host] = cookie
 		}
@@ -126,7 +227,7 @@ func (s *Sessions) Replace(host, ended, cookie string) (bool, error) {
 
 // Clear forgets all sign-ins.
 func (s *Sessions) Clear() error {
-	return s.change(func(all map[string]string) bool {
+	return s.change(true, func(all map[string]string) bool {
 		clear(all)
 		return true
 	})
@@ -146,7 +247,7 @@ func (s *Sessions) renew(host, sent string, fresh map[string]string) error {
 	if now == sent {
 		return nil
 	}
-	return s.change(func(all map[string]string) bool {
+	return s.change(false, func(all map[string]string) bool {
 		// Someone signed in again while this request was under way, and that sign-in is newer.
 		if all[host] != sent {
 			return false

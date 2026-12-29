@@ -459,6 +459,27 @@ func TestHomeBehindALink(t *testing.T) {
 	}
 }
 
+// TestASignInFromAnotherComputer starts the drive with a file that nobody here can unlock. Nobody has signed out, and so the folders stay
+// where programs know them.
+func TestASignInFromAnotherComputer(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	p.want(0, "is down", "down")
+	if err := os.WriteFile(p.home+"/.local/state/spoondrive/sessions.json", []byte(`{"locked":"AAAA"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.want(3, "Try: spoondrive login", "up")
+	if all, err := os.ReadDir(p.file("Finance")); err != nil || len(all) != 1 {
+		t.Errorf("the folder of the library: %v %v", all, err)
+	}
+	p.want(0, "Next: spoondrive login", "status")
+	p.signIn()
+	if _, err := os.ReadFile(p.file("Finance/Documents/Notes.txt")); err != nil {
+		t.Errorf("after signing in again: %v", err)
+	}
+}
+
 func TestDamagedFiles(t *testing.T) {
 	p := newPerson(t)
 	p.signIn()

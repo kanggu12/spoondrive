@@ -153,5 +153,17 @@ func Remove(path string) error { return os.Remove(path) }
 // ReadFile reads a file. Here it is the old one or the new one while somebody puts something else in its place.
 func ReadFile(path string) ([]byte, error) { return os.ReadFile(path) }
 
+// Locks says that this system has nothing to lock files with that is there on every computer, also on one without a screen. The
+// permissions of a file keep other people out.
+const Locks = false
+
+var errNoLock = errors.New("only Windows can do this")
+
+// Lockup is for Windows.
+func Lockup([]byte) ([]byte, error) { return nil, errNoLock }
+
+// Unlock is for Windows. A file from there is of no use here.
+func Unlock([]byte) ([]byte, error) { return nil, errNoLock }
+
 // Busy says whether a file was refused because somebody has it at this moment. Only Windows does that.
 func Busy(error) bool { return false }

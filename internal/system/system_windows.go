@@ -1,6 +1,7 @@
 package system
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net"
@@ -90,6 +91,38 @@ func patient(do func() error) error {
 // Busy says whether a file was refused because another program, or another part of this one, has it at this moment.
 func Busy(err error) bool {
 	return errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+}
+
+// Locks says that this system can lock what is in a file, so that it is of no use on another computer or to another person.
+const Locks = true
+
+// Lockup locks data with a key that Windows keeps for the person who runs this, on this computer.
+func Lockup(data []byte) ([]byte, error) {
+	return cipher(data, func(in, out *windows.DataBlob) error {
+		return windows.CryptProtectData(in, nil, nil, 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, out)
+	})
+}
+
+// Unlock returns what Lockup was given. It fails for anybody else, on another computer, and after an administrator has given the
+// person a new password.
+func Unlock(data []byte) ([]byte, error) {
+	return cipher(data, func(in, out *windows.DataBlob) error {
+		return windows.CryptUnprotectData(in, nil, nil, 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, out)
+	})
+}
+
+// cipher hands data to a function of Windows, and copies what comes out of it.
+func cipher(data []byte, with func(in, out *windows.DataBlob) error) ([]byte, error) {
+	if len(data) == 0 {
+		return nil, errors.New("there is nothing in it")
+	}
+	in, out := windows.DataBlob{Size: uint32(len(data)), Data: &data[0]}, windows.DataBlob{}
+	if err := with(&in, &out); err != nil {
+		return nil, err
+	}
+	// Windows has made room for it, and wants that back.
+	defer windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data)))
+	return bytes.Clone(unsafe.Slice(out.Data, out.Size)), nil
 }
 
 // Stood says for how long the clock that programs measure time with has stood still. The one of Windows goes on while the computer sleeps.

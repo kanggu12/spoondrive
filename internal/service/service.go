@@ -227,6 +227,9 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 		defer func() { <-warned }()
 	}
 	defer stop()
+	if err := s.sessions.LockUp(); err != nil {
+		log.Say("%v", err)
+	}
 	s.folder, err = mount.New(c.Folder, o.Who, s.trouble)
 	if err != nil {
 		return err
@@ -387,7 +390,7 @@ func (s *service) apply(c config.Config) (moved Moved) {
 		id := l.ID()
 		// Somebody signed out on purpose. An expired sign-in is another thing: it leaves the folder
 		// as it is, for programs in the middle of a file.
-		if _, err := s.sessions.Cookie(l.Host); errors.Is(err, sharepoint.ErrNoSession) {
+		if _, err := s.sessions.Cookie(l.Host); errors.Is(err, sharepoint.ErrNoSession) && !errors.Is(err, sharepoint.ErrLocked) {
 			continue
 		}
 		keep[id] = true

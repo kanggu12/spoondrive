@@ -74,7 +74,7 @@ func TestProxyOfWindows(t *testing.T) {
 		if said, _ := io.ReadAll(got.Body); string(said) != "through the proxy" {
 			t.Errorf("%s: %s", what, said)
 		}
-		if by := system("http://127.0.0.1:1"); by != nil {
+		if by := ofWindows("http://127.0.0.1:1"); by != nil {
 			t.Errorf("%s: this computer is reached through %s", what, by)
 		}
 	}
@@ -86,7 +86,7 @@ func TestProxyOfWindows(t *testing.T) {
 	_ = k.SetStringValue("AutoConfigURL", proxy.URL+"/proxy.pac")
 	reach("by a script")
 	_ = k.DeleteValue("AutoConfigURL")
-	if by := system("http://contoso.test"); by != nil {
+	if by := ofWindows("http://contoso.test"); by != nil {
 		t.Errorf("without any: %s", by)
 	}
 	if ProxySource() == "HTTPS_PROXY" {

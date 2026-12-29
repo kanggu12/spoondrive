@@ -96,7 +96,7 @@ func (w *wayOut) proxy(*http.Request) (*url.URL, error) {
 		asking := make(chan struct{})
 		w.asking = asking
 		go func() {
-			by := system(w.host)
+			by := ofWindows(w.host)
 			w.mu.Lock()
 			w.by, w.at, w.asking = by, time.Now(), nil
 			w.mu.Unlock()
@@ -116,8 +116,8 @@ func (w *wayOut) proxy(*http.Request) (*url.URL, error) {
 	return w.by, nil
 }
 
-// system asks Windows for the way to a server. nil is the direct one.
-func system(host string) *url.URL {
+// ofWindows asks Windows for the way to a server. nil is the direct one.
+func ofWindows(host string) *url.URL {
 	to, err := url.Parse(host)
 	if err != nil {
 		return nil
