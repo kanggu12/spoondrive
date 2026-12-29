@@ -254,7 +254,8 @@ func (l *Files) put(ctx context.Context, file string, content io.ReaderAt, size 
 	if got.status != http.StatusOK && got.status != http.StatusCreated && got.status != http.StatusNoContent {
 		return "", l.turned(ctx, got)
 	}
-	if tag := got.header.Get("ETag"); tag != "" {
+	// Those of SharePoint begin with the number of the file. A page that something on the way has made can have one too.
+	if tag := got.header.Get("ETag"); strings.HasPrefix(tag, `"{`) {
 		return tag, nil
 	}
 	// Without it the next version could not say which one it takes the place of.

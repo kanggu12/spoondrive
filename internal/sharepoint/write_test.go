@@ -496,14 +496,19 @@ func between(t *testing.T, does func(w http.ResponseWriter, r *http.Request, nex
 
 // TestSomethingElseSaysYes has something on the way answer changes, which SharePoint never gets then.
 func TestSomethingElseSaysYes(t *testing.T) {
-	for _, kind := range []string{"text/html", "text/plain", "application/json", ""} {
+	for _, kind := range []string{"text/html", "text/plain", "application/json", "", "a page with an ETag"} {
 		fake, _, files := between(t, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
 			if r.Method != http.MethodPut && r.Method != "MKCOL" {
 				next.ServeHTTP(w, r)
 				return
 			}
 			w.Header()["Content-Type"] = nil
-			if kind != "" {
+			switch kind {
+			case "":
+			case "a page with an ETag":
+				w.Header().Set("Content-Type", "text/html")
+				w.Header().Set("ETag", `"5f3c-61a8b2"`)
+			default:
 				w.Header().Set("Content-Type", kind)
 			}
 			fmt.Fprint(w, "Your company has looked at this.")
