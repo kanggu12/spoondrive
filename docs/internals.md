@@ -129,8 +129,9 @@ before the command is done.
 folder at once. When a program closes a file or calls `fsync`, its contents and a record of where it belongs are on the
 disk before the program goes on. Both are written side by side, and the record gets its name last. So a power cut leaves
 the whole new version or the one before it, and never half of one under the name of the file. If a program writes a
-file anew that SharePoint does not have yet, the version before stays on the disk until the new one is whole. After a
-crash the drive continues from the records. What no program had closed by then comes back as `Name (recovered …)`.
+file anew that SharePoint does not have yet, the version before stays on the disk until the new one is whole. With
+`{ one; two; } > file` that is when the last command is done. After a crash the drive continues from the records. What no
+program had closed by then comes back as `Name (recovered …)`.
 
 | When | What goes out |
 |:---|:---|
@@ -180,8 +181,8 @@ Two things look like the change of somebody else and are none, so the drive look
 - **The answer to a request got lost.** The drive remembers a checksum of each version that went out without an answer. If
   the server has one of them, the next version takes its place. And if a new file was deleted or renamed here meanwhile, the
   server is asked for 2 minutes whether it has the file, which then goes from there too. Its time has to be that of the
-  request, to a few seconds, and the request less than a minute older than the deleting. Otherwise it can be one that
-  somebody has uploaded by hand with the same in it. It stays, and a notification says so.
+  request, to a few seconds, and the first request less than 10 seconds older than the deleting. Otherwise it can be one
+  that somebody has uploaded by hand with the same in it. It stays, and a notification and the log say so.
 - **SharePoint gives a file a new ETag by itself.** It does this some time after it got a picture or a document, when it
   notes what is in it. It also writes properties into documents of Office, which changes their size. The drive compares
   all bytes of a file. Of a document it leaves out only what SharePoint writes: the properties of the library, and who

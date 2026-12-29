@@ -39,8 +39,8 @@ const (
 	// mostOdd is how often the server may give an answer that nothing follows from.
 	mostOdd = 10
 	// giveUp is how long nobody has begun to help themselves when a file does not go out. After that, the same file on the server can be
-	// from a person as well as from here.
-	giveUp = time.Minute
+	// from a person as well as from here. A program that deletes what it has just written is much faster.
+	giveUp = 10 * time.Second
 	// early and late are how far the time of a file on the server may be from the moment at which it went out from here. Both clocks
 	// are known to a second or so, and the server takes a moment.
 	early, late = 3 * time.Second, 5 * time.Second
@@ -178,7 +178,10 @@ func (o *outbox) laid(g *ghost) (over, answered bool) {
 	case known && after:
 		return true, true
 	case !known || !then:
-		o.trouble(Trouble{Path: g.Path, Stays: "the same file is on SharePoint, from here or from somebody else"})
+		const why = "the same file is on SharePoint, from here or from somebody else"
+		// On a computer without a desktop nobody gets the notification.
+		o.tell("%s was deleted or renamed here, and stays: %s", g.Path, why)
+		o.trouble(Trouble{Path: g.Path, Stays: why})
 		return true, true
 	}
 	if err = may; err == nil {
@@ -191,7 +194,9 @@ func (o *outbox) laid(g *ghost) (over, answered bool) {
 		return false, !silent(err)
 	}
 	// The program is long done with it, and so a person has to hear that it is there.
-	o.trouble(Trouble{Path: g.Path, Stays: "SharePoint had it already when it was deleted or renamed here"})
+	const why = "SharePoint had it already when it was deleted or renamed here"
+	o.tell("%s stays: %s", g.Path, why)
+	o.trouble(Trouble{Path: g.Path, Stays: why})
 	return true, true
 }
 

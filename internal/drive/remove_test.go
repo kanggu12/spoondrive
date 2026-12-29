@@ -1249,7 +1249,7 @@ func TestNothingComesBack(t *testing.T) {
 		moved, restarted bool
 		// only is whether nothing may be deleted in the folder.
 		only bool
-		// waits is how long the file is there before a program deletes it, and 10 s when it is not said.
+		// waits is how long the file is there before a program deletes it, and 5 s when it is not said.
 		waits time.Duration
 		// byHand is how long after that somebody puts the same file on the server in the browser. Then no upload from here has arrived.
 		byHand time.Duration
@@ -1264,6 +1264,8 @@ func TestNothingComesBack(t *testing.T) {
 		{name: "somebody uploads it at once", byHand: 15 * time.Second, told: true}, {name: "somebody uploads it", byHand: 30 * time.Minute},
 		{name: "somebody uploads it after a long wait", waits: 20 * time.Minute, byHand: time.Second, told: true}, {name: "somebody uploads it before a restart", byHand: 15 * time.Second, restarted: true, told: true},
 		{name: "somebody uploads what was renamed", moved: true, byHand: 30 * time.Minute},
+		// The drive has tried it so often by then that one of its requests went out at nearly the same time.
+		{name: "somebody uploads it instead of waiting", waits: 18 * time.Second, byHand: time.Second, told: true},
 	} {
 		t.Run(one.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1299,7 +1301,7 @@ func TestNothingComesBack(t *testing.T) {
 					}
 				})
 				d.make(t, p, "mine")
-				time.Sleep(cmp.Or(one.waits, 10*time.Second))
+				time.Sleep(cmp.Or(one.waits, 5*time.Second))
 				if one.moved {
 					d.move(t, p, to)
 				} else {
