@@ -543,6 +543,35 @@ func (s *service) send(ctx context.Context) []drive.Change {
 	return s.status().Unsent()
 }
 
+// mayClose is how long somebody who wants everything sent waits for programs to close what they have written. Windows can take a moment to
+// say that a program has done so.
+const mayClose = 15 * time.Second
+
+// sendAll is send for somebody who waits for that, and may have saved a file just now.
+func (s *service) sendAll(ctx context.Context) []drive.Change {
+	left := s.send(ctx)
+	open := func(c drive.Change) bool { return c.Open }
+	if !slices.ContainsFunc(left, open) {
+		return left
+	}
+	soon, cancel := context.WithTimeout(ctx, mayClose)
+	defer cancel()
+	for slices.ContainsFunc(left, open) {
+		select {
+		case <-soon.Done():
+			if ctx.Err() != nil {
+				// Another try would only take away why the others are here still.
+				return s.status().Unsent()
+			}
+			// That one takes longer, and others may have been closed meanwhile.
+			return s.send(ctx)
+		case <-time.After(100 * time.Millisecond):
+		}
+		left = s.status().Unsent()
+	}
+	return s.send(ctx)
+}
+
 // atTheEnd is how long the service goes on sending when it is told to end. The rest stays on the disk for the next time.
 const atTheEnd = 5 * time.Second
 
@@ -936,7 +965,7 @@ func (s *service) handler() http.Handler {
 				said.Moved = &moved
 			}
 		}
-		said.Unsent = s.send(ctx)
+		said.Unsent = s.sendAll(ctx)
 		send(w, http.StatusOK, said)
 	})
 	// Takes the folder off. With ?now=1 also under programs that use it.

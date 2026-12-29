@@ -233,7 +233,7 @@ curl.exe --unix-socket $socket http://localhost/api/status
 | `POST /api/off` | `names`, `now` | take libraries out |
 | `POST /api/write` | `folder`, `delete` | open a folder [for changes](commands.md#spoondrive-write). With `delete=true`, programs can also rename, move and delete there. `false` takes that away. Without it, that stays as it is |
 | `DELETE /api/write` | `folder`, `now` | close a folder again, or without `folder` all of them |
-| `POST /api/send` | `wait_seconds` | send what was saved now, and answer when it is there. `unsent` lists what is not, and `moved` is there as with [`send`](#json-from-the-commands) |
+| `POST /api/send` | `wait_seconds` | send what was saved now, and answer when it is there. A program that still has a file open gets up to 15 seconds to close it. `unsent` lists what is not, and `moved` is there as with [`send`](#json-from-the-commands) |
 | `PUT /api/copies` | `size` | limit the copies, such as `10G` |
 | `DELETE /api/copies` | | delete the copies |
 | `GET /api/log` | `lines` | the last events, 20 unless you say how many |

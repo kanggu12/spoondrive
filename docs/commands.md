@@ -417,7 +417,8 @@ SharePoint has everything.
 
 Sends what was saved now, without the few seconds of waiting, and also tries again what did not get through. It ends when
 SharePoint has everything. Otherwise it names what is left, says why, and exits with 1. Use it in a script that has to be
-sure, or before you close your laptop.
+sure, or before you close your laptop. If a program still has a file open that it has written to, `send` waits up to 15
+seconds for it to close the file.
 
 | Option | What it does |
 |:---|:---|

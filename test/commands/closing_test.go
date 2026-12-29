@@ -597,11 +597,18 @@ func TestAFileThatIsStillOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.soon("something is in it", func() bool { all := p.unsent(); return len(all) == 1 && all[0].Size == 4 })
+	p.want(1, "Plans/half.txt: a program still has it open", "send", "--wait", "1")
+	// This one does not wait for as long as it could: the program may go on for hours.
+	began := time.Now()
 	p.want(1, "Plans/half.txt: a program still has it open", "send")
+	if took := time.Since(began); took < 10*time.Second || took > 25*time.Second {
+		t.Errorf("it waited %s for the program", took)
+	}
 	p.want(1, "Plans/half.txt: a program still has it open", "write", "off")
 	p.want(0, "a program has it open", "status")
-	in.Close()
-	_ = other.Wait()
+	// It closes the file while somebody waits for that.
+	time.AfterFunc(2*time.Second, func() { in.Close() })
 	p.want(0, "SharePoint has everything", "send")
+	_ = other.Wait()
 	p.want(0, "is for reading only again", "write", "off")
 }
