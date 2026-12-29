@@ -101,10 +101,11 @@ Programs show an error of the system when they cannot read a file. The line in `
 | Key has expired | the sign-in expired, and [was not renewed](commands.md#spoondrive-renew). Run `spoondrive login`. The folder and the files that you read before stay |
 | The remote system is not available | on the drive of Windows: SharePoint did not answer for two minutes, or the sign-in expired and [was not renewed](commands.md#spoondrive-renew). `spoondrive` shows which |
 | Access is denied | on the drive of Windows: a program tried to change something in a folder that is [not open for changes](#saving-files), or to rename or delete something where [that is not on](commands.md#deleting-moving-and-renaming), or your account may see this file but not open it |
+| Permission denied | the same on Linux |
 | The specified network name is no longer available | on the drive of Windows: somebody saved the file while you were reading it, or another problem on the way. Open it again |
 | The operation could not be completed. A retry should be performed | a program of Windows that uses the folder on WSL gets this when the sign-in expired, when SharePoint did not answer, when the file changed meanwhile, and at any other trouble on the way. Open it again. If that does not help, `spoondrive` shows why |
 | Connection timed out | SharePoint did not answer for two minutes. Check the network and try again |
-| Permission denied | the same on Linux |
+| No such device | you may not open this library any more, or it was deleted on SharePoint. `spoondrive doctor` names it |
 | Device or resource busy | a program tried to delete or move a file that somebody has open or has just saved, or that could not be sent to SharePoint first. `spoondrive log` says which |
 | Stale file handle | somebody saved the file while you were reading it. Open it again to get the new version |
 | Transport endpoint is not connected | the drive crashed, and there is no systemd to restart it. Run `spoondrive up` |

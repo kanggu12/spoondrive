@@ -128,7 +128,7 @@ func (a *app) doctor([]string) error {
 
 	for _, l := range st.Libraries {
 		if up == nil && l.State == service.NoAccess {
-			add("Library", false, "you cannot open "+l.Name+". Its owner can let you in, or it is not there any more", "spoondrive off "+quoted(l.Name))
+			add("Library", false, "you cannot open "+l.Name+". "+service.Closed, "spoondrive off "+quoted(l.Name))
 		}
 	}
 

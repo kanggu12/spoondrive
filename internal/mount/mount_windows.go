@@ -900,6 +900,9 @@ func (l *letters) failed(lib Library, p string, err error) int {
 		number = -fuse.ENAMETOOLONG
 	case system.Full(err):
 		number = -fuse.ENOSPC
+	case errors.Is(err, drive.ErrNotFound) && p == "":
+		// The library itself, and not one of many names that programs try.
+		number = -fuse.ENOENT
 	case errors.Is(err, drive.ErrNotFound), errors.Is(err, drive.ErrNotFolder):
 		return -fuse.ENOENT
 	case errors.Is(err, drive.ErrDenied):

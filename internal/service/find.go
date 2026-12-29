@@ -388,6 +388,17 @@ func why(err error) string {
 // Unfinished is why a gap is there when the names in a library are still on their way.
 const Unfinished = "still reading the names"
 
+// shut makes an error say so when it is about a library as a whole, which nobody can open here any more.
+func shut(t target, p string, err error) error {
+	if p == "" && t.path == "" && (errors.Is(err, drive.ErrNotFound) || errors.Is(err, drive.ErrDenied)) {
+		return &Refusal{Text: "you cannot open " + t.Name + ". " + Closed, Kind: "failed", Try: "spoondrive off " + system.Quoted(t.Name), err: err}
+	}
+	return err
+}
+
+// Closed is what there is to say about a library with the state NoAccess. SharePoint does not tell the two apart.
+const Closed = "Its owner can let you in, or it is not there any more"
+
 func notThere(t target) error {
 	return &Refusal{Text: fmt.Sprintf("there is no %q in %s", t.path, t.Name), Kind: "failed", Try: finding(t.path), err: drive.ErrNotFound}
 }
@@ -561,11 +572,11 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 			return Files{}, drive.ErrSignedOut
 		}
 		p, e, err := t.drive.Named(ctx, t.path)
-		if errors.Is(err, drive.ErrNotFound) {
+		if errors.Is(err, drive.ErrNotFound) && t.path != "" {
 			return Files{}, notThere(t)
 		}
 		if err != nil {
-			return Files{}, err
+			return Files{}, shut(t, "", err)
 		}
 		if !e.Folder {
 			t.path = p
@@ -573,7 +584,7 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 		}
 		in = t.name(p)
 		entries, at, old, err := t.drive.Latest(ctx, p)
-		if err != nil {
+		if err = shut(t, p, err); err != nil {
 			return Files{}, err
 		}
 		if old != nil {
