@@ -116,7 +116,7 @@ func (o *outbox) choose(now time.Time) (jobs []job, next time.Time, more bool) {
 		}
 	}
 	slices.SortFunc(due, func(a, b *draft) int {
-		return cmp.Or(first(a)-first(b), a.made.Compare(b.made), strings.Compare(a.path, b.path))
+		return cmp.Or(first(a)-first(b), a.first().Compare(b.first()), strings.Compare(a.path, b.path))
 	})
 	// others says whether something is due that nobody waits for. A program that goes on saving and deleting always has something in front
 	// of that, and so one place is not for those.
@@ -255,6 +255,12 @@ func (o *outbox) send(j job) {
 		d.fails, d.again, d.why, d.refused, d.next = 0, 0, nil, false, time.Time{}
 		d.answered()
 		o.arrived(j.path)
+		// The next version has its turn after what waits already. Otherwise a few files that a program saves all the time, faster than they go
+		// out, would always be in front of all others.
+		d.since = time.Now()
+		if next := o.at(j.path); next != nil && next.to == j.to {
+			next.since = d.since
+		}
 		if of := j.to.contents(); of != "" {
 			o.fromUs[j.path] = ours{guid(e.ETag), of, time.Now()}
 		}

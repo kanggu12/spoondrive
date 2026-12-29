@@ -339,7 +339,8 @@ type draft struct {
 	programs map[int]bool
 	// left is when the last of them was closed.
 	left time.Time
-	// since is when the first of the versions was made that had this name one after the other, or zero if this is that one.
+	// since is when the server got the version before this one, or when the first one was made here if it has none yet. It is zero if this
+	// is that one.
 	since time.Time
 	// next is when to try again after fails failures in a row, and why what the last one was. again is how often in a row the way
 	// seemed to be free after all. refused is whether it is one that time does not mend, and turned when that was said last.
@@ -758,7 +759,7 @@ func (d *draft) asThere() bool {
 	return d.from != nil || d.settled && d.writes == 0
 }
 
-// first is when the first version of it was made that waits here. The lock of the outbox is held.
+// first is since when a version of it waits here. The lock of the outbox is held.
 func (d *draft) first() time.Time {
 	if d.since.IsZero() {
 		return d.made
@@ -817,8 +818,7 @@ func (o *outbox) gives(old, to *draft) {
 	old.was = nil
 	to.over = append(to.over, old)
 	if first := old.first(); first.Before(to.first()) {
-		// It is the next version of the same file, and whoever waits for that one waits for this one now. When it goes out depends on when
-		// it was made itself: otherwise a file that a program replaces all the time would always be in front of the others.
+		// It is the next version of the same file, and whoever waits for that one waits for this one now.
 		to.since = first
 	}
 	for _, a := range o.aways {

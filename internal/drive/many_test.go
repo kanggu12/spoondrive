@@ -416,36 +416,64 @@ func TestOthersGoOutToo(t *testing.T) {
 	})
 }
 
-// TestReplacedAllTheTime has a program save a few files every five seconds, each under another name first and then in the place of the last
-// one, faster than the connection takes them. What a person saves is not behind all of these for ever.
-func TestReplacedAllTheTime(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		p, saved := play(t, t.TempDir()), time.Time{}
-		p.c.with(func() { p.c.slow = 10 * time.Second })
-		for i := range 100 {
-			for one := range 4 {
-				at := fmt.Sprintf("open/state%d.json", one)
-				p.writes(saver, at+".tmp", fmt.Sprint("state ", i))
-				p.renames(saver, at+".tmp", at)
+// TestSavedAllTheTime has a program save a few files every five seconds, faster than the connection takes them. All of them go out in turn,
+// and so does what a person saves meanwhile.
+func TestSavedAllTheTime(t *testing.T) {
+	for _, one := range []struct {
+		name  string
+		saves func(p *played, at, data string)
+	}{
+		{"under another name first", func(p *played, at, data string) {
+			p.writes(saver, at+".tmp", data)
+			p.renames(saver, at+".tmp", at)
+		}},
+		{"in place", func(p *played, at, data string) {
+			if err := saves(p.T, p.d, at, data, 0, saver); err != nil {
+				p.Fatal(err)
 			}
-			if i == 20 {
-				saved = time.Now()
-				p.writes(another, "open/Letter.txt", "dear all")
-			}
-			if i > 20 && p.c.has("open/Letter.txt") != "nothing" {
-				break
-			}
-			time.Sleep(5 * time.Second)
-		}
-		if took := time.Since(saved); took > 2*time.Minute {
-			t.Errorf("the letter waited for %v", took)
-		}
-		time.Sleep(time.Hour)
-		for one := range 4 {
-			if got := p.c.has(fmt.Sprintf("open/state%d.json", one)); got == "nothing" {
-				t.Errorf("one of the files of the program never went out")
-			}
-		}
-		stops(t, p.d)
-	})
+		}},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const files = 6
+				p, saved := play(t, t.TempDir()), time.Time{}
+				p.c.with(func() { p.c.slow = 10 * time.Second })
+				took := time.Duration(0)
+				for i := range 60 {
+					for n := range files {
+						one.saves(p, fmt.Sprintf("open/state%d.json", n), fmt.Sprint("state ", i))
+					}
+					if i == 20 {
+						saved = time.Now()
+						p.writes(another, "open/Letter.txt", "dear all")
+					}
+					if i > 20 && took == 0 && p.c.has("open/Letter.txt") != "nothing" {
+						took = time.Since(saved)
+					}
+					time.Sleep(5 * time.Second)
+				}
+				if took == 0 || took > 2*time.Minute {
+					t.Errorf("the letter took %v, where 0 is for ever", took)
+				}
+				// The program still goes on.
+				all := p.c.changes()
+				for n := range files {
+					at, times := fmt.Sprintf("put open/state%d.json", n), 0
+					for _, what := range all {
+						if what == at {
+							times++
+						}
+					}
+					if times < 5 {
+						t.Errorf("%s: %d times in 5 minutes", at, times)
+					}
+				}
+				time.Sleep(time.Hour)
+				for n := range files {
+					expect(t, "in the end", p.c.has(fmt.Sprintf("open/state%d.json", n)), "state 59")
+				}
+				stops(t, p.d)
+			})
+		})
+	}
 }
