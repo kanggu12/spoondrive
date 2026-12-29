@@ -52,6 +52,8 @@ jobs:
           go test -count=1 -v -run TestWindow ./internal/signin
       - name: the letter
         if: always()
+        # A drive that hangs can keep the test from ending, and without an end there is no log.
+        timeout-minutes: 15
         env:
           # One of the tests opens a window of Explorer and looks at it.
           SPOONDRIVE_TEST_EXPLORER: 1
