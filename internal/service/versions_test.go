@@ -44,7 +44,6 @@ func TestStatusWhileFilesConflict(t *testing.T) {
 	if all = p.still(now, func(pair) bool { return true }); len(all) != 3 {
 		t.Errorf("%+v", all)
 	}
-	// It is written down behind the callers.
-	p.writes.Lock()
-	defer p.writes.Unlock()
+	// They are written into a folder that goes with the test.
+	p.behind.Wait()
 }

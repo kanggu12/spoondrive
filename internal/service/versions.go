@@ -41,8 +41,9 @@ type pairs struct {
 	path string
 	mu   sync.Mutex
 	all  []pair
-	// writes has one at a time write them down.
+	// writes has one at a time write them down, and behind are all that do or are about to.
 	writes sync.Mutex
+	behind sync.WaitGroup
 }
 
 // openPairs reads what the last run knew. If that is damaged, there is nothing to say about old ones.
@@ -60,7 +61,7 @@ func (p *pairs) add(one pair) {
 	p.all = append(p.all, one)
 	p.all = p.all[max(0, len(p.all)-mostConflicts):]
 	p.mu.Unlock()
-	go p.write()
+	p.behind.Go(p.write)
 }
 
 func (p *pairs) write() {
@@ -92,7 +93,7 @@ func (p *pairs) still(now time.Time, there func(pair) bool) []pair {
 		p.mu.Lock()
 		p.all = slices.DeleteFunc(p.all, is)
 		p.mu.Unlock()
-		go p.write()
+		p.behind.Go(p.write)
 	}
 	return slices.DeleteFunc(all, is)
 }
