@@ -370,18 +370,23 @@ func TestKilledWhileWritingOver(t *testing.T) {
 	})
 	// The first command closes it before the next one begins, and nobody knows whether there is more to come.
 	t.Run("a shell with two commands", func(t *testing.T) {
-		killedWhileWritingOver(t, second, first, shell(t, `{ /bin/echo -n "the second"; sleep 60; } > "$1"`))
+		killedWhileWritingOver(t, second, first, shell(t, `{ /bin/echo -n "the second"; echo >&2; sleep 60; } > "$1"`))
 	})
 	t.Run("a program that is done", func(t *testing.T) {
-		killedWhileWritingOver(t, second, "", shell(t, `/bin/echo -n "the second" > "$1"; sleep 60`))
+		killedWhileWritingOver(t, second, "", shell(t, `/bin/echo -n "the second" > "$1"; echo >&2; sleep 60`))
 	})
 }
 
-// shell has a shell write over a file, and returns once that is there.
+// shell has a shell write over a file, and returns once that is there. A line that has a command after the one that writes says on its standard
+// error when the first one has ended.
 func shell(t *testing.T, line string) func(at string) (ends func()) {
 	return func(at string) (ends func()) {
 		c := exec.Command("sh", "-c", line, "sh", at)
 		c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		says, err := c.StderrPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -393,8 +398,14 @@ func shell(t *testing.T, line string) func(at string) (ends func()) {
 				t.Fatal("the first command has written nothing")
 			}
 		}
-		// Whatever comes after that runs by then, and what was before it has closed the file.
-		time.Sleep(200 * time.Millisecond)
+		if strings.Contains(line, ">&2") {
+			// On a busy computer the first command can take a while from its last byte to its end.
+			if _, err := says.Read(make([]byte, 1)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The drive hears a moment later that a file was closed.
+		time.Sleep(400 * time.Millisecond)
 		return func() { _ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL); _ = c.Wait() }
 	}
 }
