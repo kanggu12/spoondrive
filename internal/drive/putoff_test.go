@@ -618,6 +618,35 @@ func TestTheCopyIsThereAndGetsABackup(t *testing.T) {
 	}
 }
 
+// TestANewFolderGetsTheNameOfWhatIsDeleted gives a hidden file's name to a folder that is only here.
+func TestANewFolderGetsTheNameOfWhatIsDeleted(t *testing.T) {
+	const at = "open/in/old.txt"
+	for _, inside := range []bool{false, true} {
+		t.Run(fmt.Sprintf("with a file in it %v", inside), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := waitsStill(t)
+				defer p.over()
+				p.copies(25)
+				p.removes(saver, at)
+				if _, err := p.d.Mkdir(p.by(saver), "open/in/new"); err != nil {
+					t.Fatal(err)
+				}
+				if inside {
+					p.writes(saver, "open/in/new/a.txt", "a")
+				}
+				began := time.Now()
+				err := p.d.Rename(p.by(saver), "open/in/new", at, false)
+				t.Logf("after %v: %v", time.Since(began), err)
+				if err != nil {
+					t.Errorf("after %v: %v", time.Since(began), err)
+				}
+				time.Sleep(20 * time.Minute)
+				p.c.with(func() { t.Logf("the folder %v", p.c.folders[at]) })
+			})
+		})
+	}
+}
+
 // TestTheEndWithTheCopyElsewhere has the copy in another library without a network. The end waits for nothing.
 func TestTheEndWithTheCopyElsewhere(t *testing.T) {
 	const at = "open/in/old.txt"
