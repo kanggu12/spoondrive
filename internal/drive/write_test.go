@@ -2289,16 +2289,7 @@ func TestNoOldVersionOverANewOne(t *testing.T) {
 				expect(t, "the server before the end", c.has(p), "one")
 				// Nothing more goes out from here, and another drive has what is on the disk now.
 				synctest.Wait()
-				now := t.TempDir()
-				for _, at := range left(t, dir) {
-					data, err := os.ReadFile(at)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(filepath.Join(now, filepath.Base(at)), data, 0o600); err != nil {
-						t.Fatal(err)
-					}
-				}
+				now := copiedTo(t, dir)
 				f.Done()
 				if err := d.Allow(nil, "", t.Logf); err != nil {
 					t.Fatal(err)
@@ -2320,6 +2311,180 @@ func TestNoOldVersionOverANewOne(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestThePowerGoesWhileAVersionArrives ends everything before the answer comes, while a program writes on. An older version is only here.
+func TestThePowerGoesWhileAVersionArrives(t *testing.T) {
+	const p = "open/New.txt"
+	synctest.Test(t, func(t *testing.T) {
+		c, dir := newCabinet(), t.TempDir()
+		d := desk(t, c, dir)
+		d.names(t, "open")
+		c.with(func() { c.fail = func(string, string) error { return ErrOffline } })
+		d.make(t, p, "the version from before")
+		f, err := d.Open(t.Context(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(t.Context(), 0); err != nil {
+			t.Fatal(err)
+		}
+		put(t, f, "one")
+		closes(t, d, f)
+		c.with(func() { c.fail, c.slow = nil, 10*time.Second })
+		d.Retry()
+		time.Sleep(5 * time.Second)
+		if _, err := f.WriteAt(t.Context(), []byte(" two"), 3); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		now := copiedTo(t, dir)
+		for n := 0; n < 30 && c.has(p) != "one"; n++ {
+			time.Sleep(time.Second)
+		}
+		expect(t, "the server gets it", c.has(p), "one")
+		f.Done()
+		if err := d.Allow(nil, "", t.Logf); err != nil {
+			t.Fatal(err)
+		}
+		c.with(func() { c.slow = 0 })
+		e := desk(t, c, now)
+		time.Sleep(time.Minute)
+		sent := map[string]string{}
+		for _, name := range c.names() {
+			kind := name
+			for _, one := range []string{"recovered", "conflict"} {
+				if strings.HasPrefix(name, "New ("+one+" ") {
+					kind = one
+				}
+			}
+			sent[kind] += c.has("open/" + name)
+		}
+		expect(t, "the server after that", sent, map[string]string{"Plan.txt": "the old plan", "New.txt": "one",
+			"conflict": "the version from before", "recovered": "one two"})
+		finish(t, e)
+	})
+}
+
+// TestACommandThatSaysNothing has a shell open a file for a command that takes long, over a version that the server does not have yet.
+func TestACommandThatSaysNothing(t *testing.T) {
+	const p = "open/New.txt"
+	synctest.Test(t, func(t *testing.T) {
+		c, dir := newCabinet(), t.TempDir()
+		d := desk(t, c, dir)
+		d.make(t, p, "the first version")
+		time.Sleep(10 * time.Second)
+		d.over(t, p, "the second version")
+		f, err := d.Open(t.Context(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(t.Context(), 0); err != nil {
+			t.Fatal(err)
+		}
+		closes(t, d, f)
+		time.Sleep(time.Hour)
+		expect(t, "an hour later", c.has(p), "the first version")
+		synctest.Wait()
+		// If everything ended now, the second version would go out.
+		e := desk(t, newCabinet(), copiedTo(t, dir))
+		expect(t, "after a crash", e.has(t, p), "the second version")
+		finish(t, e)
+		put(t, f, "done")
+		f.Done()
+		time.Sleep(10 * time.Second)
+		expect(t, "at the end", c.has(p), "done")
+		finish(t, d)
+	})
+}
+
+// TestHalfAVersionIsNotSent has a program begin the next version in the moment between the look at what is due and the sending.
+func TestHalfAVersionIsNotSent(t *testing.T) {
+	const p = "open/New.txt"
+	synctest.Test(t, func(t *testing.T) {
+		c := newCabinet()
+		d := desk(t, c, t.TempDir())
+		d.names(t, "open")
+		c.with(func() { c.fail = func(string, string) error { return ErrOffline } })
+		d.make(t, p, "the saved version")
+		time.Sleep(10 * time.Minute)
+		f, err := d.Open(t.Context(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(t.Context(), 0); err != nil {
+			t.Fatal(err)
+		}
+		put(t, f, "half of")
+		c.with(func() { c.fail = nil })
+		o := d.out.Load()
+		o.mu.Lock()
+		j := job{o.at(p), o.at(p).to, p}
+		o.mu.Unlock()
+		if _, err := o.deliver(j); !errors.Is(err, errAgain) {
+			t.Error(err)
+		}
+		expect(t, "the server", c.names(), []string{"Plan.txt"})
+		f.Done()
+		d.Retry()
+		time.Sleep(time.Minute)
+		expect(t, "the server at the end", c.has(p), "half of")
+		finish(t, d)
+	})
+}
+
+// TestWhatDidNotGetOutIsTriedAgain takes two versions of a file out of a folder that was closed, and the disk does not take the first.
+func TestWhatDidNotGetOutIsTriedAgain(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("nothing keeps this one from reading a file")
+	}
+	const p = "open/New.txt"
+	synctest.Test(t, func(t *testing.T) {
+		c, dir, to := newCabinet(), t.TempDir(), t.TempDir()
+		d := desk(t, c, dir)
+		d.names(t, "open")
+		c.with(func() { c.fail = func(string, string) error { return ErrOffline } })
+		d.make(t, p, "the saved version")
+		f, err := d.Open(t.Context(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(t.Context(), 0); err != nil {
+			t.Fatal(err)
+		}
+		put(t, f, "half of")
+		synctest.Wait()
+		now, half := copiedTo(t, dir), ""
+		for _, at := range left(t, now) {
+			if data, err := os.ReadFile(at); err == nil && string(data) == "half of" {
+				half = at
+			}
+		}
+		if err := os.Chmod(half, 0); err != nil {
+			t.Fatal(err)
+		}
+		if saved, err := Rescue(now, nil, to); err == nil || len(saved) != 0 {
+			t.Errorf("%q %v", saved, err)
+		}
+		if err := os.Chmod(half, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := Rescue(now, nil, to)
+		if err != nil {
+			t.Error(err)
+		}
+		var all []string
+		for _, at := range saved {
+			data, _ := os.ReadFile(at)
+			all = append(all, string(data))
+		}
+		slices.Sort(all)
+		expect(t, "what is there", all, []string{"half of", "the saved version"})
+		expect(t, "what is left", len(left(t, now)), 0)
+		c.with(func() { c.fail = nil })
+		f.Done()
+		finish(t, d)
+	})
 }
 
 // TestASavedVersionStaysUntilTheNextOne writes over a version that the server does not have yet, and everything ends in the middle.

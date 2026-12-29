@@ -390,6 +390,9 @@ type spare struct {
 	id                string
 	size              int64
 	modified, touched time.Time
+	// over are the sums of newer versions that went out while this one was kept. The server may have one of them, and this one must not
+	// take its place.
+	over []string
 }
 
 // summed is the sum of what was in a file after so many writes.
@@ -845,8 +848,11 @@ func (d *draft) finished() {
 
 // spent deletes the version before this one, when it is of no use any more. io is held.
 func (d *draft) spent() {
+	d.mu.Lock()
 	old := d.spare
-	if d.spare = nil; old != nil && old.id != d.sends {
+	d.spare = nil
+	d.mu.Unlock()
+	if old != nil && old.id != d.sends {
 		// Whoever sends it deletes it after that.
 		_ = system.Remove(d.out.file(old.id))
 	}
@@ -910,6 +916,10 @@ func (d *draft) recordAs(ready bool) (r record, needed bool) {
 		r.Tag, r.Of, r.Tried, r.Unheard, r.Blind = d.to.now(), d.to.contents(), d.to.unanswered(), d.to.silences(), d.to.blind
 		if was := d.to.before(); was.ETag != "" && was.ETag == r.Tag {
 			r.Was = &version{was.Size, was.Modified}
+		}
+		if old := d.spare; old != nil && r.Data == old.id {
+			// If one of these is there after a crash, both are kept, as when somebody else had saved it.
+			r.Tried = slices.DeleteFunc(r.Tried, func(of string) bool { return slices.Contains(old.over, of) })
 		}
 		r.Back = d.to.recalls()
 	}

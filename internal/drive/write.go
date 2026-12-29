@@ -420,7 +420,7 @@ func (d *draft) aside(anew bool) error {
 	}
 	if d.spare == nil {
 		d.mu.Lock()
-		d.spare = &spare{d.id, d.size, d.modified, d.touched}
+		d.spare = &spare{id: d.id, size: d.size, modified: d.modified, touched: d.touched}
 		d.mu.Unlock()
 	} else if d.id != d.sends {
 		// The disk never took the record about this one, and still has that of the one before it.
@@ -476,7 +476,9 @@ func (d *draft) change(ctx context.Context, anew bool, do func() error) (err err
 				case d.spare != nil && d.spare.id == had:
 					d.shut()
 					_ = system.Remove(d.out.file(d.id))
+					d.mu.Lock()
 					d.id, d.spare = had, nil
+					d.mu.Unlock()
 				case anew:
 					// Not this one: the disk has only the version before it, and did not take this one either.
 					return err

@@ -136,7 +136,7 @@ func (o *outbox) due(d *draft, now time.Time) (at time.Time, waits bool) {
 		// Excel would have given it another name long ago.
 		d.to = &target{}
 	}
-	settled, ready, touched, size := d.settled, d.ready, d.touched, d.size
+	settled, ready, touched, size, over := d.settled, d.ready, d.touched, d.size, d.spare != nil
 	d.mu.Unlock()
 	if d.to == nil {
 		return at, false
@@ -167,6 +167,9 @@ func (o *outbox) due(d *draft, now time.Time) (at time.Time, waits bool) {
 		at = touched.Add(naming)
 	case ready:
 		at = touched.Add(quiet)
+	case size == 0 && over:
+		// A command that has said nothing yet. What was there before is only here, and an empty file is no reason to give that up.
+		at = now.Add(held)
 	case isNew:
 		at = touched.Add(heldNew)
 	default:
@@ -306,15 +309,18 @@ func (o *outbox) deliver(j job) (e Entry, err error) {
 	// A program that keeps the file open for long never says that it is whole.
 	d.io.Lock()
 	err = d.opened()
-	d.io.Unlock()
 	d.mu.Lock()
-	ready, broken := d.ready, d.broken
+	ready, broken, touched := d.ready, d.broken, d.touched
 	d.mu.Unlock()
+	d.io.Unlock()
 	switch {
 	case ready:
 	case broken != nil:
 		// Trying again does not bring it, whatever the reason was. The program has heard of it and can save the file once more.
 		err = fmt.Errorf("%w: %v", errHole, broken)
+	case err == nil && time.Since(touched) < held:
+		// Somebody has begun to write since it was chosen, and what there is of that is not a version yet.
+		err = errAgain
 	case err == nil:
 		err = d.whole()
 	}
@@ -344,11 +350,10 @@ func (o *outbox) deliver(j job) (e Entry, err error) {
 	}
 	of := d.summed.of
 	d.sends = id
-	// What is kept from before this one is of no use once this one is there.
 	older := d.spare
 	d.io.Unlock()
 
-	tag, err := o.upload(j, id, e.Size, &part, &of)
+	tag, err := o.upload(j, id, e.Size, &part, &of, older)
 
 	d.io.Lock()
 	defer d.io.Unlock()
@@ -358,16 +363,8 @@ func (o *outbox) deliver(j job) (e Entry, err error) {
 	}
 	if d.id != id {
 		// Somebody wrote to it meanwhile, and that is a file of its own, which follows.
-		d.mu.Lock()
-		there := err == nil && d.to == j.to
-		d.mu.Unlock()
-		is := d.spare != nil && d.spare.id == id
-		if !is {
+		if d.spare == nil || d.spare.id != id {
 			_ = system.Remove(o.file(id))
-		}
-		if there && (is || d.spare == older) {
-			// After a crash it would go out over what the server has now. A version that was saved meanwhile is newer than that, and stays.
-			d.spent()
 		}
 	} else {
 		d.mu.Lock()
@@ -440,8 +437,8 @@ func (d *draft) unused() {
 const oneRequest = 64 << 20
 
 // upload sends a file that nobody writes to. part is how far it is, and changes with that. of is the sum of what is in it, and is
-// looked up when that is not known.
-func (o *outbox) upload(j job, id string, size int64, part *Part, of *string) (string, error) {
+// looked up when that is not known. older is the version before it that is kept, or nil.
+func (o *outbox) upload(j job, id string, size int64, part *Part, of *string, older *spare) (string, error) {
 	d := j.d
 	// Its own, since whoever has the draft open can close that at any time.
 	data, err := os.Open(o.file(id))
@@ -467,13 +464,17 @@ func (o *outbox) upload(j job, id string, size int64, part *Part, of *string) (s
 		return "", err
 	}
 	tried := j.to.try(*of)
-	if tried {
+	d.io.Lock()
+	over := older != nil && *of != "" && !slices.Contains(older.over, *of)
+	if over {
+		older.over = append(older.over, *of)
+	}
+	if tried || over {
 		// The computer can go off while the file arrives. What the server has then came from here, and the next version, which may
 		// wait already, has to know that.
-		d.io.Lock()
 		_ = d.note()
-		d.io.Unlock()
 	}
+	d.io.Unlock()
 	o.alike(j.path, j.to)
 	base := j.to.now()
 	tag, err := "", ErrConflict
@@ -490,7 +491,16 @@ func (o *outbox) upload(j job, id string, size int64, part *Part, of *string) (s
 	}
 	switch {
 	case err == nil:
+		d.io.Lock()
 		j.to.set(tag, *of)
+		d.mu.Lock()
+		there := d.to == j.to
+		d.mu.Unlock()
+		if there && d.spare != nil && (d.spare == older || d.spare.id == id) {
+			// After a crash it would go out over what the server has now. A version that was saved meanwhile is newer than that, and stays.
+			d.spent()
+		}
+		d.io.Unlock()
 		o.mu.Lock()
 		o.sent(d, j.path, base, tag, *of)
 		o.mu.Unlock()

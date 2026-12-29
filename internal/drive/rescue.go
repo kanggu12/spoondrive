@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,9 +53,21 @@ func Rescue(dir string, open []string, to string) (saved []string, err error) {
 	}
 	var errs []error
 	stays, known := map[string]bool{}, map[string]bool{}
-	for key, r := range records {
+	// Two versions of a file can share a record, which goes with the second of them. If the first stays here, so does the other, since
+	// nothing else says what it is.
+	failed := map[string]bool{}
+	for _, key := range slices.SortedFunc(maps.Keys(records), func(a, b string) int {
+		if records[a].next != records[b].next {
+			if records[a].next {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	}) {
+		r := records[key]
 		known[r.Data] = true
-		if Inside(open, r.Path) {
+		if Inside(open, r.Path) || failed[r.Path] {
 			stays[r.Data] = true
 			continue
 		}
@@ -68,7 +82,7 @@ func Rescue(dir string, open []string, to string) (saved []string, err error) {
 				err = nil
 			}
 			if err != nil {
-				stays[r.Data] = true
+				stays[r.Data], failed[r.Path] = true, r.next
 				errs = append(errs, err)
 				continue
 			}
