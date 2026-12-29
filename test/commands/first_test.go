@@ -211,15 +211,16 @@ func TestAPackageIsMissing(t *testing.T) {
 	if err := errors.Join(os.WriteFile(bin+"/sudo", []byte(sudo), 0o755), os.WriteFile(bin+"/apt-get", []byte("#!/bin/sh\n"), 0o755)); err != nil {
 		t.Fatal(err)
 	}
-	// One Enter too many before the question is no yes to it.
+	// It comes before the steps, since nobody gets anywhere without it.
 	x := p.terminal(program, "PATH="+bin)
-	x.sees("Press Enter to begin.")
-	x.types("\n\n\n")
 	x.sees("sudo apt-get install fuse3")
 	x.sees("Install it now? [Y/n] ")
 	time.Sleep(500 * time.Millisecond)
 	x.types("n\n")
 	x.sees("the drive needs the package fuse3")
+	if strings.Contains(x.said.String(), "Press Enter") {
+		t.Error("the steps are there without the package")
+	}
 	x = p.terminal(program+" login", "PATH="+bin)
 	x.sees("Install it now? [Y/n] ")
 	x.types("\n")

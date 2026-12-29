@@ -30,6 +30,8 @@ fails.
 - When a folder is not found, the command to try is one that finds it, or that turns its library on.
 - After deleting has stopped because of too many files, `spoondrive status` names the folder in the command to go on.
 - Writing over a large file while its last version is being sent no longer copies it first.
+- `spoondrive find`, `search`, `read` and `send` say after some seconds that the drive does not answer, if it hangs.
+- The first start asks for a missing `fuse3` before it shows the steps.
 
 ### Fixed
 

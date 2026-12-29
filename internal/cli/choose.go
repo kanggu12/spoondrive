@@ -31,6 +31,10 @@ func (a *app) welcome(c config.Config) error {
 		where = "with a browser on another computer"
 	}
 	a.banner()
+	// Before anybody reads what the steps are.
+	if err := a.prepare(); err != nil {
+		return err
+	}
 	a.say("")
 	for i, what := range []string{where, "the libraries that you want", a.places.Short(c.Folder)} {
 		sign, name := a.paint(dim, a.either("○", "-")), stages[i]
