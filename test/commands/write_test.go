@@ -343,21 +343,52 @@ func TestKilledWhileWriting(t *testing.T) {
 
 // TestKilledWhileWritingOver has a program write over a file that SharePoint does not have yet, and the drive is killed in the middle.
 func TestKilledWhileWritingOver(t *testing.T) {
+	t.Run("a program", func(t *testing.T) {
+		killedWhileWritingOver(t, func(at string) (ends func()) {
+			f, err := os.OpenFile(at, os.O_WRONLY|os.O_TRUNC, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.WriteString("the second"); err != nil {
+				t.Fatal(err)
+			}
+			return func() { _ = f.Close() }
+		})
+	})
+	// The shell closes the file before the first command has written anything, and that one closes it before the second begins.
+	t.Run("a shell", func(t *testing.T) {
+		killedWhileWritingOver(t, func(at string) (ends func()) {
+			c := exec.Command("sh", "-c", `{ /bin/echo -n "the second"; sleep 60; } > "$1"`, "sh", at)
+			c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			if err := c.Start(); err != nil {
+				t.Fatal(err)
+			}
+			for until := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if i, err := os.Stat(at); err == nil && i.Size() == int64(len("the second")) {
+					break
+				}
+				if time.Now().After(until) {
+					t.Fatal("the first command has written nothing")
+				}
+			}
+			// The second one runs by then, and so the first one has closed it.
+			time.Sleep(200 * time.Millisecond)
+			return func() { _ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL); _ = c.Wait() }
+		})
+	})
+}
+
+// killedWhileWritingOver has writes begin to write over a file.
+func killedWhileWritingOver(t *testing.T, writes func(at string) (ends func())) {
 	p := newWriter(t)
 	p.fake.Break(fakepoint.Faults{Slow: 20 * time.Second})
 	first := strings.Repeat("the first version\n", 1000)
 	p.save("report.txt", first)
-	f, err := os.OpenFile(p.file("Finance/Documents/Plans/report.txt"), os.O_WRONLY|os.O_TRUNC, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString("the second"); err != nil {
-		t.Fatal(err)
-	}
+	ends := writes(p.file("Finance/Documents/Plans/report.txt"))
 	for _, pid := range p.services() {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
-	_ = f.Close()
+	ends()
 	p.fake.Break(fakepoint.Faults{})
 	p.want(0, "", "up")
 	p.has("report.txt", first)

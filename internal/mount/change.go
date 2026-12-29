@@ -319,7 +319,7 @@ func (h *handle) Write(ctx context.Context, data []byte, off int64) (uint32, sys
 
 // Flush is called for each close(2), and whoever closes the file hears whether it is saved.
 func (h *handle) Flush(ctx context.Context) syscall.Errno {
-	if err := h.file.Flush(); err != nil {
+	if err := h.file.Closes(); err != nil {
 		return h.node.failed(ctx, h.node.where(""), err)
 	}
 	return 0

@@ -43,7 +43,7 @@ fails.
 ### Fixed
 
 - A saved file that was not on SharePoint yet could be lost if a program wrote over it and the drive was killed in the
-  middle. The version before now stays until the new one is complete.
+  middle. The version before now stays until the new one is complete, also when a shell writes it with `>`.
 - A new file that was deleted or renamed right after the network had failed could come back under its old name, if
   SharePoint had received it after all.
 - If something between this computer and SharePoint, such as a proxy, answered an upload with a page of its own, the file

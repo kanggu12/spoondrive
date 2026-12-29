@@ -716,6 +716,38 @@ func (f *File) Flush() error {
 	return d.whole()
 }
 
+// Closes is called when a program closes the file, on a system on which it can still be open another way. A shell that writes the output of
+// a command into a file closes its own before the command has written anything, and with more commands each of them closes one at its end.
+// If a version before this one is only here, it must not go before the last of them is done, which Done says.
+func (f *File) Closes() error {
+	f.mu.Lock()
+	d, wrote := f.draft, f.wrote
+	f.mu.Unlock()
+	if d == nil || !wrote {
+		return nil
+	}
+	if is, err := d.between(); is {
+		return err
+	}
+	return d.whole()
+}
+
+// between says whether somebody writes over a version that only this computer has. What there is of the new one is on the disk then.
+func (d *draft) between() (is bool, err error) {
+	d.io.RLock()
+	defer d.io.RUnlock()
+	d.mu.Lock()
+	done, broken := d.ready || d.settled || d.sealed || d.dead, d.broken
+	d.mu.Unlock()
+	if d.spare == nil || d.data == nil || done {
+		return false, nil
+	}
+	if broken != nil {
+		return true, broken
+	}
+	return true, d.out.sync(d.data)
+}
+
 // lets notes that one of the files which are about a draft is not open any more. mu is held.
 func (o *outbox) lets(d *draft) {
 	d.left = time.Now()
