@@ -1444,7 +1444,9 @@ func (d *Drive) Changes() []Change {
 	for _, some := range o.in {
 		for _, d := range some {
 			d.mu.Lock()
-			if d.to == nil && !theirs(d.path, d.origin) {
+			// One with the name of a backup has no place on the server until the old version is there under that name.
+			own := d.to == nil && scratch(path.Base(d.path))
+			if own && !theirs(d.path, d.origin) {
 				d.mu.Unlock()
 				continue
 			}
@@ -1465,7 +1467,7 @@ func (d *Drive) Changes() []Change {
 				c.State, c.Why = Refused, err.Error()
 			case d.to == nil && doubtful(path.Base(d.path)):
 				c.Why = cmp.Or(c.Why, errMayBeOwn.Error())
-			case d.to == nil:
+			case own:
 				c.State, c.Why = Refused, errOwn.Error()
 			case sealed:
 				c.State, c.Sent = Sending, min(c.Size, d.gone.Load())

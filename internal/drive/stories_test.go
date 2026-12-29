@@ -765,6 +765,14 @@ func (s *story) again() {
 	clear(s.read)
 	synctest.Wait()
 	s.c.with(func() { s.note("the end, and another begin") })
+	// What the disk says that waits goes out at the next start, and so it has to be what waits now.
+	if on, err := Unsent(s.dir, []string{"open"}); err != nil {
+		s.fail("the records: %v", err)
+	} else if now := s.d.Changes(); slices.ContainsFunc(on, func(one Change) bool {
+		return !slices.ContainsFunc(now, func(c Change) bool { return c.Path == one.Path })
+	}) {
+		s.fail("the disk says that %+v waits, and of that only %+v does", on, now)
+	}
 	s.looksAway()
 	was := map[string][]byte{}
 	for _, at := range left(s.T, s.dir) {
