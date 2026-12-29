@@ -600,6 +600,71 @@ func TestOnlyOneService(t *testing.T) {
 	}
 }
 
+// aged makes the list of libraries so old.
+func (p *person) aged(by time.Duration) {
+	p.Helper()
+	file := p.home + "/.local/state/spoondrive/libraries.json"
+	data, err := os.ReadFile(file)
+	all := map[string]any{}
+	if err != nil || json.Unmarshal(data, &all) != nil {
+		p.Fatalf("%v: %s", err, data)
+	}
+	all["at"] = time.Now().Add(-by)
+	if data, err = json.Marshal(all); err == nil {
+		err = os.WriteFile(file, data, 0o600)
+	}
+	if err != nil {
+		p.Fatal(err)
+	}
+}
+
+// TestTheListOfLibraries is about how seldom SharePoint is asked for it, and that a new library is found all the same.
+func TestTheListOfLibraries(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	asked := func(what string, most int, does func()) {
+		t.Helper()
+		before := p.fake.Counts()["api"]
+		does()
+		if n := p.fake.Counts()["api"] - before; n > most {
+			t.Errorf("%s: %d requests", what, n)
+		}
+	}
+	p.aged(23 * time.Hour)
+	p.fake.Library("/sites/finance/audit", "Audit", "/sites/finance/audit/Shared Documents", "Documents")
+	p.fake.Library("/sites/finance", "Finance", "/sites/finance/Minutes", "Minutes")
+	asked("a list of today", 0, func() {
+		if out := p.want(0, "Finance/Reports", "ls"); strings.Contains(out, "Audit") {
+			t.Errorf("%s", out)
+		}
+		p.want(0, "Finance/Reports", "ls", "reports")
+		p.want(0, "is on", "on", "finance/rep")
+	})
+	asked("a new library", 3, func() { p.want(0, "Audit/Documents", "ls", "audit") })
+	asked("one that is not there", 0, func() { p.want(1, "no library has \"nonsense\" in its name", "ls", "nonsense") })
+	p.aged(23 * time.Hour)
+	p.fake.Library("/sites/legal", "Legal", "/sites/legal/Shared Documents", "Documents")
+	asked("turning on a new one", 6, func() { p.want(0, "Legal/Documents is on", "on", "legal") })
+	p.aged(25 * time.Hour)
+	asked("a list of yesterday", 3, func() { p.want(0, "Finance/Reports", "ls") })
+	// The address of a site asks that site alone, also when it is in another one.
+	p.aged(23 * time.Hour)
+	asked("the address of a site", 8, func() { p.want(0, "Audit/Documents is on", "on", p.host+"/sites/finance/audit") })
+	// The news of a library come from its own site.
+	if all, err := os.ReadFile(p.home + "/.config/spoondrive/config.json"); !strings.Contains(string(all), `"web": "/sites/finance/audit"`) {
+		t.Errorf("%v: %s", err, all)
+	}
+	p.want(0, "", "off", "audit")
+	asked("the address of a folder there", 8, func() {
+		p.want(0, "Audit/Documents is on", "on", p.host+"/sites/finance/audit/Shared%20Documents/Forms/AllItems.aspx")
+	})
+	// What is on keeps its name when the site gets another one.
+	p.fake.Library("/sites/legal", "Law", "/sites/legal/Shared Documents", "Documents")
+	if out := p.want(0, "Legal/Documents", "ls", "--refresh", "legal"); !strings.Contains(out, "on") {
+		t.Errorf("%s", out)
+	}
+}
+
 func TestWordsWithoutQuotes(t *testing.T) {
 	p := newPerson(t)
 	p.signIn()

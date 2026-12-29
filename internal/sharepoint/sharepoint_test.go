@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -195,6 +196,46 @@ func TestFewRequestsAtOnce(t *testing.T) {
 func TestDiscover(t *testing.T) {
 	fake, c, _ := start(t)
 	fake.Close("/sites/hr", true)
+	// A site in a site, and a name that would be something else in an address.
+	fake.Library("/sites/finance/audit", "Audit", "/sites/finance/audit/100% #1", "100% #1")
+	day := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	fake.Put("/sites/finance/audit/100% #1/deep/in/it.txt", fakepoint.File{Data: []byte("x"), Modified: day.AddDate(0, 0, -3), Mine: true})
+	fake.Put("/sites/design/Assets/new.txt", fakepoint.File{Data: []byte("x"), Modified: day.AddDate(0, 0, 3)})
+	all, err := c.Discover(context.Background(), func(int, int) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, l := range all {
+		names = append(names, l.Site+"/"+l.Title)
+		if l.Web != path.Dir(l.Root) {
+			t.Errorf("%s is in %q", l.Root, l.Web)
+		}
+		if mine := l.Site == "Audit"; mine == l.Edited.IsZero() || mine && !l.Edited.Equal(l.Changed) {
+			t.Errorf("%s was edited %v and changed %v", l.Root, l.Edited, l.Changed)
+		}
+		if l.Root == "/sites/design/Assets" && !l.Changed.Equal(day.AddDate(0, 0, 3)) {
+			t.Errorf("%s changed %v", l.Root, l.Changed)
+		}
+	}
+	// What is closed to this person is not in there, and neither is what belongs to the sites or to somebody else.
+	if want := []string{"Audit/100% #1", "Design/Assets", "Design/Documents", "Finance/Documents", "Finance/Reports", "서울 사무소/문서"}; !slices.Equal(names, want) {
+		t.Errorf("got %q", names)
+	}
+	if n := fake.Counts()["api"]; n > 3 {
+		t.Errorf("%d requests", n)
+	}
+	me, err := c.Me(context.Background(), "")
+	if err != nil || me.Name != fakepoint.Person || me.Email != fakepoint.Email {
+		t.Errorf("%+v %v", me, err)
+	}
+}
+
+// TestWithoutTheSearch is a company whose search leaves out all libraries: the sites say what they have.
+func TestWithoutTheSearch(t *testing.T) {
+	fake, c, _ := start(t)
+	fake.Close("/sites/hr", true)
+	fake.Unlisted(true)
 	last := 0
 	all, err := c.Discover(context.Background(), func(done, of int) {
 		if done != last+1 || of != 4 {
@@ -203,19 +244,33 @@ func TestDiscover(t *testing.T) {
 		last = done
 	})
 	// The closed site is told about, and does not hide the others.
-	if !errors.Is(err, drive.ErrDenied) {
-		t.Errorf("the closed site: %v", err)
+	if !errors.Is(err, drive.ErrDenied) || len(all) != 5 {
+		t.Errorf("%d libraries, and the closed site: %v", len(all), err)
 	}
-	var names []string
-	for _, l := range all {
-		names = append(names, l.Site+"/"+l.Title)
+}
+
+// TestTheSiteOfAnAddress is about sites in other sites, which an address does not tell from folders.
+func TestTheSiteOfAnAddress(t *testing.T) {
+	fake, c, _ := start(t)
+	fake.Library("/sites/finance/audit", "Audit", "/sites/finance/audit/It's 100%", "It's 100%")
+	fake.Put("/sites/finance/audit/It's 100%/a b/c.txt", fakepoint.File{Data: []byte("x")})
+	for p, want := range map[string]string{
+		"/sites/finance/audit/It's 100%/a b": "/sites/finance/audit",
+		"/sites/finance/audit":               "/sites/finance/audit",
+		"/sites/finance/Shared Documents":    "/sites/finance",
+		"/sites/finance":                     "/sites/finance",
+	} {
+		if got, err := c.Web(t.Context(), p); err != nil || got != want {
+			t.Errorf("%s: %q, %v", p, got, err)
+		}
 	}
-	if want := []string{"Design/Assets", "Design/Documents", "Finance/Documents", "Finance/Reports", "서울 사무소/문서"}; !slices.Equal(names, want) {
-		t.Errorf("got %q", names)
+	if l, err := c.Look(t.Context(), Library{Host: c.Host, Root: "/sites/finance/audit/It's 100%/a b"}); err != nil || l.Site != "Audit" || l.Web != "/sites/finance/audit" {
+		t.Errorf("%+v, %v", l, err)
 	}
-	me, err := c.Me(context.Background(), "")
-	if err != nil || me.Name != fakepoint.Person || me.Email != fakepoint.Email {
-		t.Errorf("%+v %v", me, err)
+	// The outer site is closed to a person who may open the inner one.
+	fake.Close("/sites/finance", true)
+	if got, err := c.Web(t.Context(), "/sites/finance/audit"); err != nil || got != "/sites/finance/audit" {
+		t.Errorf("with the outer site closed: %q, %v", got, err)
 	}
 }
 
@@ -228,6 +283,24 @@ func TestALargeCompany(t *testing.T) {
 	sites, err := c.Sites(context.Background())
 	if err != nil || len(sites) != 2*page+7+4 {
 		t.Errorf("%d sites, %v", len(sites), err)
+	}
+	before, last := fake.Counts()["api"], 0
+	all, err := c.Discover(context.Background(), func(done, of int) {
+		if done <= last || done > of {
+			t.Errorf("%d of %d after %d", done, of, last)
+		}
+		last = done
+	})
+	roots := map[string]bool{}
+	for _, l := range all {
+		roots[l.Root] = true
+	}
+	// Each site has two in the search. One of them belongs to the site.
+	if err != nil || len(all) != 2*page+7+6 || len(roots) != len(all) {
+		t.Errorf("%d libraries, %d of them different, %v", len(all), len(roots), err)
+	}
+	if n := fake.Counts()["api"] - before; n > 7 {
+		t.Errorf("%d requests", n)
 	}
 }
 

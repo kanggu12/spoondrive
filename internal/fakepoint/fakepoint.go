@@ -28,6 +28,8 @@ type File struct {
 	Modified time.Time
 	version  int
 	id       int
+	// Mine is whether the person who is signed in changed it last.
+	Mine bool
 	// seed is what made-up content grows from, and older what was in the versions before this one.
 	seed  string
 	older [][]byte
@@ -75,16 +77,17 @@ type Server struct {
 	// Page is how many items an answer has at most, or 0 for as many as the real one sends. It is set before the start.
 	Page int
 
-	mu      sync.Mutex
-	faults  Faults
-	files   map[string]*File
-	sites   map[string]string // path to title
-	libs    map[string]string // path to title
-	closed  map[string]bool   // sites and folders that this person may not open
-	shared  string            // where links made for sharing lead, or ""
-	valid   map[string]bool   // values of FedAuth that work
-	counts  map[string]int
-	refused int
+	mu       sync.Mutex
+	faults   Faults
+	files    map[string]*File
+	sites    map[string]string // path to title
+	libs     map[string]string // path to title
+	closed   map[string]bool   // sites and folders that this person may not open
+	unlisted bool              // whether the search leaves out libraries
+	shared   string            // where links made for sharing lead, or ""
+	valid    map[string]bool   // values of FedAuth that work
+	counts   map[string]int
+	refused  int
 	// given counts the sign-ins, so that no two have the same value.
 	given int
 	// ids are the numbers of the folders, and last is the highest number that was given out.
@@ -529,26 +532,16 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, p string) {
 			s.search(r, strings.ReplaceAll(text, "''", "'"), answer)
 			return
 		}
-		// Like the real one it sends no more than 500 at once, or fewer when asked for fewer.
-		limit, _ := strconv.Atoi(r.URL.Query().Get("rowlimit"))
-		start, _ := strconv.Atoi(r.URL.Query().Get("startrow"))
-		webs := slices.Sorted(maps.Keys(s.sites))
-		total := len(webs)
-		webs = webs[min(start, total):]
-		webs = webs[:min(limit, 500, len(webs))]
-		rows := []any{}
-		scheme := "http://"
-		if r.TLS != nil {
-			scheme = "https://"
+		s.finds(r, answer)
+	case "SP.Web.GetWebUrlFromPageUrl(@v)":
+		// The site that a page, a folder or a file is in, for a full address.
+		scheme := scheme(r)
+		at, is := strings.CutPrefix(strings.Trim(r.URL.Query().Get("@v"), "'"), scheme+r.Host)
+		if !is {
+			w.WriteHeader(http.StatusBadRequest)
+			return
 		}
-		for _, web := range webs {
-			title := s.sites[web]
-			rows = append(rows, map[string]any{"Cells": []any{
-				map[string]any{"Key": "Title", "Value": title},
-				map[string]any{"Key": "Path", "Value": scheme + r.Host + web}}})
-		}
-		answer(map[string]any{"PrimaryQueryResult": map[string]any{"RelevantResults": map[string]any{
-			"TotalRows": total, "Table": map[string]any{"Rows": rows}}}})
+		answer(map[string]any{"value": scheme + r.Host + s.siteOf(at)})
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}

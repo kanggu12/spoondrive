@@ -227,9 +227,9 @@ func (c Config) Again() string {
 // Known is a library as the last search described it.
 type Known struct {
 	Library
-	// Items are its files and folders.
-	Items   int       `json:"items"`
+	// Changed is when anybody changed something there last, and Edited when this person did, if that is not long ago.
 	Changed time.Time `json:"changed,omitzero"`
+	Edited  time.Time `json:"edited,omitzero"`
 }
 
 // Found is what the last search brought.
@@ -333,7 +333,8 @@ func ChangeFound(p place.Places, f func(*Found)) error {
 }
 
 // Named gives the libraries of one server the names that they have in the folder. Two of the same
-// name are told apart by the last part of their address.
+// name are told apart by their address, except that the only one that is not in a site of a site keeps its name: a site that somebody
+// makes in another one then changes no name that a script has.
 func Named(host string, all []sharepoint.Found) []Known {
 	count := map[string]int{}
 	name := func(l sharepoint.Found) string {
@@ -347,26 +348,52 @@ func Named(host string, all []sharepoint.Found) []Known {
 		}
 		return site + "/" + title
 	}
+	outer := map[string]int{}
 	for _, l := range all {
 		// Two names that differ only in case are two folders on Linux, and one to people.
-		count[strings.ToLower(name(l))]++
+		n := strings.ToLower(name(l))
+		count[n]++
+		if !inner(l.Web) {
+			outer[n]++
+		}
 	}
+	taken := map[string]bool{}
 	known := make([]Known, 0, len(all))
 	for _, l := range all {
 		n := name(l)
-		if count[strings.ToLower(n)] > 1 {
+		if same := strings.ToLower(n); count[same] > 1 && (outer[same] != 1 || inner(l.Web)) {
 			site, title, _ := strings.Cut(n, "/")
-			if address := path.Base(l.Web); !strings.EqualFold(address, site) && address != "." && address != "/" {
+			if address := addressOf(l.Web); !strings.EqualFold(address, site) && address != "" {
 				n = site + " (" + address + ")/" + title
 			} else {
 				n = site + "/" + title + " (" + path.Base(l.Root) + ")"
 			}
 		}
-		known = append(known, Known{Library: Library{Name: n, Host: host, Web: l.Web, Root: l.Root}, Items: l.Items, Changed: l.Changed})
+		// What is left has the same names all the way up.
+		for plain, i := n, 2; taken[strings.ToLower(n)]; i++ {
+			n = fmt.Sprintf("%s (%d)", plain, i)
+		}
+		taken[strings.ToLower(n)] = true
+		known = append(known, Known{Library: Library{Name: n, Host: host, Web: l.Web, Root: l.Root}, Changed: l.Changed, Edited: l.Edited})
 	}
 	slices.SortFunc(known, func(a, b Known) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 	return known
 }
+
+// below are the parts of the address of a site under /sites or /teams, or under the server's first site.
+func below(web string) []string {
+	parts := strings.Split(strings.Trim(web, "/"), "/")
+	if len(parts) > 1 && slices.Contains([]string{"sites", "teams", "personal"}, strings.ToLower(parts[0])) {
+		parts = parts[1:]
+	}
+	return parts
+}
+
+// inner is whether a site is in another one.
+func inner(web string) bool { return len(below(web)) > 1 }
+
+// addressOf is the address of a site as a part of a name, where it cannot have a slash.
+func addressOf(web string) string { return folderName(strings.Join(below(web), "-")) }
 
 // folderName makes a title from the web into the name of a folder.
 func folderName(title string) string {

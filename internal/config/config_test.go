@@ -69,6 +69,29 @@ func TestNamesAreFoldersAndUnique(t *testing.T) {
 	}
 }
 
+// TestNamesOfInnerSites is about sites in other sites, whose names are often the same. None of them takes the name of one that is not in
+// another, and no two have the same.
+func TestNamesOfInnerSites(t *testing.T) {
+	var names []string
+	for _, k := range Named("https://contoso.sharepoint.com", []sharepoint.Found{
+		{Site: "Plans", Title: "Documents", Web: "/sites/plans", Root: "/sites/plans/Shared Documents"},
+		{Site: "Plans", Title: "Documents", Web: "/sites/hr/plans", Root: "/sites/hr/plans/Shared Documents"},
+		{Site: "Plans", Title: "Documents", Web: "/sites/hr/old/plans", Root: "/sites/hr/old/plans/Shared Documents"},
+		{Site: "Home", Title: "Documents", Web: "", Root: "/Shared Documents"},
+		{Site: "Home", Title: "Documents", Web: "/home", Root: "/home/Shared Documents"},
+		{Site: "Alone", Title: "Documents", Web: "/sites/hr/alone", Root: "/sites/hr/alone/Shared Documents"},
+		{Site: "x-y", Title: "A", Web: "/sites/x/y", Root: "/sites/x/y/A"},
+		{Site: "x-y", Title: "A", Web: "/sites/x/y", Root: "/sites/x/y/a/A"},
+	}) {
+		names = append(names, k.Name)
+	}
+	want := []string{"Alone/Documents", "Home/Documents (Shared Documents)", "Home/Documents (Shared Documents) (2)",
+		"Plans (hr-old-plans)/Documents", "Plans (hr-plans)/Documents", "Plans/Documents", "x-y/A (A)", "x-y/A (A) (2)"}
+	if !slices.Equal(names, want) {
+		t.Errorf("got %q, want %q", names, want)
+	}
+}
+
 func places(t *testing.T) place.Places {
 	dir := t.TempDir()
 	return place.Places{Home: dir, Config: filepath.Join(dir, "c", "config.json"), State: filepath.Join(dir, "s")}

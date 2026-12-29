@@ -740,7 +740,7 @@ func (a *app) server(host string) *sharepoint.Server {
 func (a *app) search(host string) ([]config.Known, error) {
 	s := a.server(host)
 	all, err := s.Discover(a.ctx, func(done, of int) {
-		a.wait("Libraries", fmt.Sprintf("looking in site %d of %d", done, of))
+		a.wait("Libraries", fmt.Sprintf("looking, %s of %s", count(done), count(of)))
 	})
 	if errors.Is(err, drive.ErrSignedOut) {
 		return nil, a.signedOut(host)

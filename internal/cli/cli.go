@@ -138,7 +138,7 @@ func init() {
 			[]flag{{"yes", "", "do not ask"}, {"now", "", "go on even while programs use the folder or files are not on SharePoint yet"}, asJSON}, (*app).reset},
 		{"Libraries", "ls", "[WORDS]", "list the libraries you can open",
 			"With WORDS, only libraries whose names contain all of them.",
-			[]flag{{"refresh", "", "ask SharePoint again; otherwise the list is up to 10 minutes old"}, asJSON}, (*app).ls},
+			[]flag{{"refresh", "", "ask SharePoint again; otherwise the list is up to a day old"}, asJSON}, (*app).ls},
 		{"Libraries", "on", "[NAME...]", "show libraries in your folder",
 			"Without a name you get a list to choose from. Part of the name is enough if only one library matches. An address copied from the browser works too: of a library, of a folder in one, or a link for sharing.", forPrograms, (*app).on},
 		{"Libraries", "off", "NAME...", "remove libraries from your folder",

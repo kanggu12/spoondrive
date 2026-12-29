@@ -419,7 +419,7 @@ func TestAnOldListForPrograms(t *testing.T) {
 	if err != nil || json.Unmarshal(data, &all) != nil {
 		t.Fatalf("%v: %s", err, data)
 	}
-	all["at"] = time.Now().Add(-time.Hour)
+	all["at"] = time.Now().Add(-25 * time.Hour)
 	if err := os.WriteFile(file, []byte(asText(all)), 0o600); err != nil {
 		t.Fatal(err)
 	}

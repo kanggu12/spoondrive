@@ -47,33 +47,16 @@ func (c *Server) Search(ctx context.Context, words string, roots, kinds []string
 	if len(kinds) > 0 {
 		query += " " + oneOf("filetype", kinds)
 	}
-	at := fmt.Sprintf("/_api/search/query?querytext=%s&selectproperties='Path,Size,LastModifiedTime,HitHighlightedSummary,Rank'&rowlimit=%d&startrow=%d&trimduplicates=false",
+	q := fmt.Sprintf("querytext=%s&selectproperties='Path,Size,LastModifiedTime,HitHighlightedSummary,Rank'&rowlimit=%d&startrow=%d&trimduplicates=false",
 		url.QueryEscape("'"+strings.ReplaceAll(query, "'", "''")+"'"), min(most, page), from)
-	var got struct {
-		PrimaryQueryResult struct {
-			RelevantResults struct {
-				TotalRows int
-				Table     struct {
-					Rows []struct {
-						Cells []struct{ Key, Value string }
-					}
-				}
-			}
-		}
-	}
-	err = c.get(ctx, "", at, &got)
+	total, rows, err := c.found(ctx, q)
 	if errors.Is(err, drive.ErrSignedOut) && c.helped(ctx) {
-		err = c.get(ctx, "", at, &got)
+		total, rows, err = c.found(ctx, q)
 	}
 	if err != nil {
 		return nil, 0, err
 	}
-	results := got.PrimaryQueryResult.RelevantResults
-	for _, row := range results.Table.Rows {
-		cell := map[string]string{}
-		for _, x := range row.Cells {
-			cell[x.Key] = x.Value
-		}
+	for _, cell := range rows {
 		one := Result{Summary: summary(cell["HitHighlightedSummary"])}
 		// Somebody can write a query that leads elsewhere.
 		if p, here := cutFold(cell["Path"], c.Host); here && below(p, roots) {
@@ -88,7 +71,7 @@ func (c *Server) Search(ctx context.Context, words string, roots, kinds []string
 		one.Rank, _ = strconv.ParseFloat(cell["Rank"], 64)
 		found = append(found, one)
 	}
-	return found, results.TotalRows, nil
+	return found, total, nil
 }
 
 // below says whether a path is in one of the folders.

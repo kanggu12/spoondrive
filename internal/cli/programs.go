@@ -108,7 +108,7 @@ func init() {
 		{at: "GET /api/libraries", runs: "ls", Tool: mcp.Tool{Name: "list_libraries", Title: "Libraries", Reads: true, Outside: true, Rows: true,
 			About: "Lists the document libraries that the person can open on SharePoint, and which of them are on.",
 			Takes: []mcp.Param{{Name: "words", Kind: mcp.Text, What: "only libraries whose names contain all of these words"},
-				{Name: "refresh", Kind: mcp.Yes, What: "ask SharePoint again; otherwise the list is up to 10 minutes old"}}},
+				{Name: "refresh", Kind: mcp.Yes, What: "ask SharePoint again; otherwise the list is up to a day old"}}},
 			words: func(g mcp.Given) (words []string) {
 				if g.Yes("refresh") {
 					words = append(words, "--refresh")

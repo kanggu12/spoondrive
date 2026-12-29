@@ -382,6 +382,12 @@ real reason. [Troubleshooting](troubleshooting.md#reading-files) lists the messa
 
 ## Names, words and search
 
+**Libraries.** The search of SharePoint knows all libraries, also of sites that are in other sites, and sends 500 of them
+in one answer. The answers come at the same time: thousands of libraries take about a dozen requests and a few seconds. Two of
+the requests ask which files changed last, and which of them this person has changed, for the order of the list. If the
+search leaves out all libraries, spoondrive asks each site. A site in an address is looked up at the server, because the
+address of a folder looks the same.
+
 **Names.** `find` and its tools ask an index of all names in a library. SharePoint sends them in one answer, with the
 type, size and date of each: 4,700 of them in 3 to 5 seconds, where a walk through 1,100 folders takes 1,100 requests.
 The index is kept on this disk, and used again while the mark of the library is the same. SharePoint changes this mark

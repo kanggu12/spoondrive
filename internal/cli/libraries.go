@@ -21,8 +21,13 @@ import (
 	"github.com/kanggu12/spoondrive/internal/signin"
 )
 
-// current is how old the list of libraries may be before SharePoint is asked again.
-const current = 10 * time.Minute
+const (
+	// current is how old the list of libraries may be before SharePoint is asked again. Nobody waits for a new one more than once a
+	// day, and a name that is not in it is looked for in a new one.
+	current = 24 * time.Hour
+	// fresh is how old it may be to say that there is no library of some name.
+	fresh = time.Minute
+)
 
 // known returns the libraries of all accounts. An old list is asked for again, or any with again.
 func (a *app) known(again bool) ([]config.Known, error) {
@@ -37,7 +42,7 @@ func (a *app) known(again bool) ([]config.Known, error) {
 	// Somebody who signed in through an address of a library has not been asked for the others yet.
 	unasked := slices.ContainsFunc(c.Accounts, func(one config.Account) bool { return !slices.Contains(have.Asked, one.Host) })
 	if !again && len(have.Libraries) > 0 && !unasked && a.now().Sub(have.At) < current {
-		return have.Libraries, nil
+		return asInFolder(have.Libraries, c.On), nil
 	}
 	a.wait("Libraries", "asking SharePoint")
 	var problems []error
@@ -48,6 +53,7 @@ func (a *app) known(again bool) ([]config.Known, error) {
 	}
 	a.erase()
 	have = config.LoadFound(a.places)
+	have.Libraries = asInFolder(have.Libraries, c.On)
 	if len(problems) == 0 {
 		return have.Libraries, nil
 	}
@@ -66,6 +72,16 @@ func (a *app) known(again bool) ([]config.Known, error) {
 		fmt.Fprintln(a.err)
 	}
 	return have.Libraries, nil
+}
+
+// asInFolder gives the libraries that are on the names that they have in the folder. The site can have another one since.
+func asInFolder(all []config.Known, on []config.Library) []config.Known {
+	for i, k := range all {
+		if at := slices.IndexFunc(on, func(o config.Library) bool { return o.ID() == k.ID() }); at >= 0 {
+			all[i].Name = on[at].Name
+		}
+	}
+	return all
 }
 
 // oneLine is the first line of an error.
@@ -130,7 +146,15 @@ func (a *app) ls(words []string) error {
 	}
 	total := len(all)
 	if len(words) > 0 {
-		all = containing(all, words)
+		some := containing(all, words)
+		if len(some) == 0 && !a.has("refresh") && a.now().Sub(config.LoadFound(a.places).At) > fresh {
+			// It may be new.
+			if all, err = a.known(true); err != nil {
+				return err
+			}
+			total, some = len(all), containing(all, words)
+		}
+		all = some
 	}
 	type one struct {
 		config.Known
@@ -149,9 +173,12 @@ func (a *app) ls(words []string) error {
 		if total == 0 {
 			return wrong("spoondrive on 'https://...'", "the search found no library. Any works by its address from the browser")
 		}
-		return wrong("spoondrive ls", "no library has %q in its name", strings.Join(words, " "))
+		return wrong("spoondrive on 'https://...'", "no library has %q in its name. Any works by its address from the browser", strings.Join(words, " "))
 	}
 	a.list(all, c)
+	if at := config.LoadFound(a.places).At; a.live && a.now().Sub(at) > time.Hour {
+		a.say("\n%s", a.typed(dim, a.fit("This is the list from "+a.day(at)+". spoondrive ls --refresh gets a new one.", 0, 0)))
+	}
 	switch {
 	case !a.live:
 	case len(words) == 0 && len(all) > few:
@@ -188,9 +215,9 @@ func (a *app) rows(all []config.Known, c config.Config) (columns []column, rows 
 		if isOn(c, k.Library) {
 			state = cell{"on", green}
 		}
-		rows = append(rows, []cell{{k.Name, plain}, {count(k.Items), plain}, {a.day(k.Changed), plain}, state})
+		rows = append(rows, []cell{{k.Name, plain}, {a.day(k.Changed), plain}, state})
 	}
-	return []column{{title: "LIBRARY", shrink: true}, {title: "ITEMS", right: true, drop: 1}, {title: "CHANGED", drop: 2}, {title: "STATE"}}, rows
+	return []column{{title: "LIBRARY", shrink: true}, {title: "CHANGED", drop: 1}, {title: "STATE"}}, rows
 }
 
 func (u *ui) json(v any) error {
@@ -400,7 +427,7 @@ func (a *app) resolve(word string) (config.Library, error) {
 		return config.Library{}, err
 	}
 	found := config.Match(all, word)
-	if len(found) == 0 && a.now().Sub(config.LoadFound(a.places).At) > time.Minute {
+	if len(found) == 0 && a.now().Sub(config.LoadFound(a.places).At) > fresh {
 		// It may be new.
 		if all, err = a.known(true); err != nil {
 			return config.Library{}, err
@@ -468,18 +495,27 @@ func (a *app) address(raw string) (config.Library, error) {
 	if err != nil {
 		return bad(err)
 	}
-	web := sharepoint.WebOf(l.Root)
+	web, err := s.Web(a.ctx, l.Root)
+	if errors.Is(err, drive.ErrSignedOut) {
+		return none, a.signedOut(host)
+	}
+	if err != nil {
+		return none, err
+	}
 	// Everybody's own OneDrive is a site with one library, which the search leaves out.
 	if own := strings.HasPrefix(strings.ToLower(web), "/personal/"); own && (strings.EqualFold(web, l.Root) || strings.HasSuffix(strings.ToLower(l.Root), ".aspx")) {
 		l.Root = web + "/Documents"
 	}
 	// The address of a site, or of a page in it, means its libraries.
 	if web != "" && (strings.EqualFold(web, l.Root) || strings.HasSuffix(strings.ToLower(l.Root), ".aspx")) {
-		all, err := a.known(true)
-		if err != nil {
+		found, err := s.In(a.ctx, web)
+		if errors.Is(err, drive.ErrSignedOut) {
+			return none, a.signedOut(host)
+		}
+		if err != nil && !errors.Is(err, drive.ErrNotFound) && !errors.Is(err, drive.ErrDenied) {
 			return none, err
 		}
-		in := slices.DeleteFunc(slices.Clone(all), func(k config.Known) bool { return k.Host != host || !strings.EqualFold(k.Web, web) })
+		in := a.listed(host, found)
 		if len(in) == 0 {
 			return none, wrong("spoondrive ls", "there is no site that you can open at %s, or it has no libraries", web)
 		}
@@ -515,8 +551,19 @@ func (a *app) address(raw string) (config.Library, error) {
 		if err != nil {
 			return none, err
 		}
-		return config.Named(host, []sharepoint.Found{found})[0].Library, nil
+		return a.listed(host, []sharepoint.Found{found})[0].Library, nil
 	}
+}
+
+// listed gives libraries that a site has told about the names that they have in the list, if they are in there.
+func (a *app) listed(host string, found []sharepoint.Found) []config.Known {
+	all, have := config.Named(host, found), config.LoadFound(a.places).Libraries
+	for i, l := range all {
+		if at := slices.IndexFunc(have, func(k config.Known) bool { return k.Host == host && strings.EqualFold(k.Root, l.Root) }); at >= 0 {
+			all[i].Name = have[at].Name
+		}
+	}
+	return all
 }
 
 // amongOn finds the libraries that are on and that a name or an address means.

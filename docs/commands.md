@@ -81,12 +81,12 @@ spoondrive 0.10.1  SharePoint as a folder, signed in through your browser
 
   ✓ Sign in ─── ● Choose ─── ○ Open
 
-     LIBRARY                     ITEMS  CHANGED
-  1  Design/Assets                   2  Dec 24
-  2  Design/Documents               14  Dec 19
-  3  Finance/Documents           1,204  today 14:02
-  4  Finance/Reports                88  Dec 19
-  5  People & Culture/Documents     31  Dec 2
+     LIBRARY                     CHANGED
+  1  Design/Assets               Dec 24
+  2  Design/Documents            Dec 19
+  3  Finance/Documents           today 14:02
+  4  Finance/Reports             Dec 19
+  5  People & Culture/Documents  Dec 2
 
   Which ones do you want in ~/SharePoint? Type it like this, and press Enter:
 
@@ -124,7 +124,8 @@ At `Your choice` you can type:
 | an address from the browser | that library is on, or that folder: [Names and addresses](#names-and-addresses) |
 | nothing, or `no` | you are done |
 
-With more than 20 libraries, the list has the 10 that changed last, and a word finds the others. In a script, or when
+With more than 20 libraries, the list has the 10 that changed last, first those where you have changed something yourself,
+and a word finds the others. In a script, or when
 the output goes to a file, spoondrive asks nothing. `spoondrive on` without a name brings the list back at any time.
 
 ## spoondrive login
@@ -251,17 +252,18 @@ seen.
 
 ```
 $ spoondrive ls finance
-  LIBRARY            ITEMS  CHANGED      STATE
-  Finance/Documents  1,204  today 14:02  on
-  Finance/Reports       88  Dec 19
+  LIBRARY            CHANGED      STATE
+  Finance/Documents  today 14:02  on
+  Finance/Reports    Dec 19
 ```
 
-With one or more words, only libraries whose names contain all of them are listed. ITEMS is the number of files and
-folders, as SharePoint counts them.
+With one or more words, only libraries whose names contain all of them are listed. CHANGED is when anybody changed
+something there last, if the search has it among the newest.
 
-The list comes from the search of SharePoint and is up to 10 minutes old. In a large company with hundreds of sites, a
-new one takes a few seconds. Libraries that SharePoint and Teams use internally are left out. A library that the search
-does not know is missing as well; turn it on [by its address](#names-and-addresses).
+The list comes from the search of SharePoint, with the sites that are in other sites, and is kept for a day. If no name
+in it has your words, `ls` and `on` get a new one, which takes a few seconds in a company with thousands of libraries.
+Libraries that SharePoint and Teams use internally are left out. The search hears of a new library after some minutes or
+hours; until then, turn it on [by its address](#names-and-addresses).
 
 | Option | What it does |
 |:---|:---|
