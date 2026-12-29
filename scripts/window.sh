@@ -34,9 +34,51 @@ grep '"id":2' said | grep -q minji@
 ./spoondrive status --json | grep -q '"state": "ok"'
 echo "ok: the tool sign_in signs in"
 
-bash signin.sh --print --browser "$SPOONDRIVE_TEST_BROWSER" http://127.0.0.1:8900 | cat >code
+# The script for another computer. Through a port of its own, this looks at the window as a person does, and closes it.
+export SPOONDRIVE_BROWSER_FLAGS="$SPOONDRIVE_BROWSER_FLAGS --remote-debugging-port=9333"
+soon() { n=0; until "$@"; do n=$((n + 1)); [ $n -lt 100 ] || { echo "never: $*" >&2; cat told >&2; exit 1; }; sleep .3; done; }
+page() { curl -fsS http://127.0.0.1:9333/json/list 2>/dev/null | awk -F'"' '$2 == "id" { id = $4 } $2 == "title" && $4 == "You are signed in" { print id }'; }
+goodbye() { [ -n "$(page)" ]; }
+# In bash, because sh holds on to the pipe itself.
+bash -c 'bash signin.sh --print --browser "$SPOONDRIVE_TEST_BROWSER" http://127.0.0.1:8900 2>told | { cat >code; : >all; }; echo "${PIPESTATUS[0]}" >ended' &
+soon goodbye
+# What a person reads there.
+node - >page <<'JS'
+const [tab] = (await (await fetch("http://127.0.0.1:9333/json/list")).json()).filter(x => x.title == "You are signed in")
+const to = new WebSocket(tab.webSocketDebuggerUrl)
+to.onopen = () => to.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: "document.body.innerText" } }))
+to.onmessage = m => { console.log(JSON.parse(m.data).result.result.value); to.close() }
+JS
+for text in 'You are signed in' 'Minji Kim, minji@contoso.com' 'You can close this window' 'go on in the terminal'; do
+  grep -q "$text" page || { echo "the window does not say: $text" >&2; cat page >&2; exit 1; }
+done
+# The window is open, and whoever reads the code has all of it already.
+soon test -e all
 curl -fsS -H "Cookie: $(cut -d' ' -f2- code)" http://127.0.0.1:8900/_api/web/currentuser | grep -q Minji
-echo "ok: what signin.sh handed on signs in"
+[ ! -e ended ]
+if bash signin.sh --print --browser "$SPOONDRIVE_TEST_BROWSER" http://127.0.0.1:8900 2>again | grep .; then
+  echo "two windows with one profile" >&2
+  exit 1
+fi
+grep -q 'still open' again
+goodbye
+# Another page is there, as after an update of the browser. That one is not what the script waits for.
+curl -fsS -X PUT http://127.0.0.1:9333/json/new?about:blank >/dev/null
+curl -fsS "http://127.0.0.1:9333/json/close/$(page)" >/dev/null
+soon test -e ended
+[ "$(cat ended)" = 0 ]
+echo "ok: what signin.sh handed on signs in, and its window stays until somebody closes it"
+# A browser that was cut off leaves its lock behind, with a number that another program has by now.
+profile=${XDG_STATE_HOME:-$HOME/.local/state}/spoondrive/browser/$(basename "$SPOONDRIVE_TEST_BROWSER")
+[ -e "$profile/Local State" ]
+ln -sfn "$(uname -n)-$$" "$profile/SingletonLock"
+rm -f ended
+bash -c 'bash signin.sh --print --browser "$SPOONDRIVE_TEST_BROWSER" http://127.0.0.1:8900 2>told >code; echo "$?" >ended' &
+soon goodbye
+curl -fsS "http://127.0.0.1:9333/json/close/$(page)" >/dev/null
+soon test -e ended
+[ "$(cat ended)" = 0 ]
+echo "ok: a lock that a browser left behind is no window"
 END
 tar -c -C "$tmp" signin.test fakepoint spoondrive signin.sh run.sh | docker run --rm -i --network none --user pwuser \
   -e SPOONDRIVE_THROWAWAY=1 -e SPOONDRIVE_BROWSER_FLAGS='--headless=new --no-sandbox' "$image" \

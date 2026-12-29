@@ -4,9 +4,10 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/kanggu12/spoondrive/main/scripts/signin.sh | bash
 #
-# A window of Chrome, Edge, Brave, Vivaldi or Chromium opens. Once you are signed in it closes, and
-# a code is on the clipboard: paste it where spoondrive login waits. The password stays in the
-# browser. The code is as good as the password until it runs out.
+# A window of Chrome, Edge, Brave, Vivaldi or Chromium opens. Once you are signed in, a code is on
+# the clipboard: paste it where spoondrive login waits. The window says so and stays until you close
+# it, and this ends with it. The password stays in the browser. The code is as good as the password
+# until it runs out.
 #
 #   ... | bash -s -- contoso                 for this SharePoint, and not the one of your company
 #   ... | bash -s -- --print | ssh server spoondrive login --stdin
@@ -59,10 +60,14 @@ main() {
     [ ! -f /dev/stdout ] || chmod 600 /dev/stdout 2>/dev/null || :
     printf '%s %s\n' "$origin" "$cookie" 2>/dev/null || fail 'the code could not be written'
     say 'Handed on' "$who"
+    # Whoever reads it need not wait for the window.
+    exec >/dev/null
+    goodbye 'Then go on in the terminal.'
   else
     printf '%s %s' "$origin" "$cookie" | copy || fail 'the clipboard did not take the code'
     say Copied "$who"
     printf 'Next: paste it where spoondrive login waits\n' >&2
+    goodbye 'The code is copied. Paste it where spoondrive login waits.'
   fi
 }
 
@@ -146,7 +151,7 @@ find_browser() {
 # open_window starts the browser with two pipes. They are the only way in: no port is opened, which
 # any program on this computer could use.
 open_window() {
-  local base profiles round
+  local base profiles round other
   if [ "$(uname)" = Darwin ]; then
     base="$HOME/Library/Application Support/spoondrive"
   else
@@ -159,6 +164,14 @@ open_window() {
   [ "$base" != "$HOME/snap/chromium/common/spoondrive" ] || profiles=$base
   if ! mkdir -p "$profiles/$(basename "$browser")" || ! : >"$profiles/.spoondrive"; then
     fail "cannot write to $profiles"
+  fi
+  # A browser serves its profile to one window at a time. The name of this link ends in the number of the one that has it.
+  other=$(readlink "$profiles/$(basename "$browser")/SingletonLock" 2>/dev/null)
+  # After a crash it stays, and another program can have that number by now.
+  if [ "${other%-*}" = "$(uname -n)" ]; then
+    case $(ps -ww -o command= -p "${other##*-}" 2>/dev/null) in
+      *"--user-data-dir=$profiles/"*) fail 'the window of an earlier sign-in is still open. Close it, and run this again' ;;
+    esac
   fi
   mkfifo "$tmp/to" "$tmp/from" || fail 'cannot make a pipe'
   # It reads questions from its file 3 and writes answers to its file 4.
@@ -209,7 +222,7 @@ parts() { printf '%s\n' "$answer" | LC_ALL=C sed "s/{\"$1\":\"/\\
 
 # wait_for_it waits until a page of SharePoint is open that knows who is there.
 wait_for_it() {
-  local pages id url host session found ends=$((SECONDS + 600))
+  local pages id url host found ends=$((SECONDS + 600))
   # The page itself asks. It goes the way of the browser, through whatever proxy a company has. The
   # second question is for a person who may not open the first site.
   # shellcheck disable=SC2016 # JavaScript, and nothing for this shell
@@ -236,9 +249,11 @@ wait_for_it() {
       if ask Runtime.evaluate "\"sessionId\":\"$session\",\"params\":{\"expression\":\"$question\",\"awaitPromise\":true,\"returnByValue\":true}" 20; then
         found=$(printf '%s' "$answer" | LC_ALL=C sed -n 's/.*"type":"string","value":"\(http[^"\\]*\).*/\1/p')
       fi
+      page=$id
       ask Target.detachFromTarget "\"params\":{\"sessionId\":\"$session\"}"
       if [ -n "$found" ] && [ "${found%% *}" = "$origin" ]; then
-        who=${found#* }
+        name=${found#* }
+        who=$name
         who=$(printf '%b' "${who//%/\\x}" | LC_ALL=C tr -d '\000-\037\177')
         take_cookies "${host%%:*}" && return 0
       fi
@@ -250,7 +265,7 @@ wait_for_it() {
 
 # take_cookies puts the two cookies of the sign-in to a server into $cookie.
 take_cookies() {
-  local host=$1 at value fed='' root=''
+  local host=$1 name at value fed='' root=''
   ask Storage.getCookies || return 1
   while read -r name at value; do
     at=${at#.}
@@ -263,6 +278,51 @@ take_cookies() {
   done < <(parts name | LC_ALL=C sed -n -E 's/^(FedAuth|rtFa)","value":"([^" ]*)","domain":"([^" ]*)".*/\1 \3 \2/p')
   [ -n "$fed" ] || return 1
   cookie="FedAuth=$fed${root:+; rtFa=$root}"
+}
+
+# goodbye says in the window that the sign-in is done and what comes next, and waits until the person
+# closes it. The browser would close with this script, and nobody would have read it.
+goodbye() {
+  local text
+  # The same page is in signin.ps1. It has no double quote, backslash, dollar or backtick.
+  IFS= read -r -d '' text <<'END'
+<!doctype html>
+<html lang=en>
+<title>You are signed in</title>
+<style>
+:root { color-scheme: light dark; --back: #f4f2ee; --text: #17181b; --quiet: #62636a; --line: #17181b1f; --ink: #1c1b1a }
+@media (prefers-color-scheme: dark) { :root { --back: #111214; --text: #f1ece3; --quiet: #a3a3a8; --line: #f1ece324; --ink: #f1ece3 } }
+* { box-sizing: border-box; margin: 0 }
+html { height: 100%; background: var(--back) }
+body { min-height: 100%; display: grid; place-items: center; padding: 40px 32px; color: var(--text); font: 15px/1.5 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif }
+main { width: 100%; max-width: 340px; text-align: center }
+svg { width: 104px; display: block; margin: 0 auto 34px; overflow: visible }
+h1 { font-size: 30px; font-weight: 600; line-height: 1.15; letter-spacing: -.022em }
+#who { margin-top: 12px; overflow-wrap: anywhere }
+b { display: block; margin-top: 28px; padding-top: 26px; border-top: 1px solid var(--line); font-weight: 600 }
+#next { margin-top: 2px; color: var(--quiet); font-size: 14px }
+#who, #next { text-wrap: balance }
+</style>
+<main>
+<svg viewBox='0 -19 91 93'><path fill='var(--ink)' d='M0 3.6C0 1.61 1.61 0 3.6 0H28.16C31.36 0 32.64 1.32 34.88 5.5C37.12 9.68 38.4 11 42.24 11H62.19L56.95 17.78C47.81 29.63 37.78 22.9 27.33 35.35C21.03 42.86 20.67 52.6 26.5 57.5C32.33 62.4 41.87 60.34 48.17 52.84C58.61 40.39 50.25 31.67 60.32 20.61L69.08 11H82.4C84.39 11 86 12.61 86 14.6V70.4C86 72.39 84.39 74 82.4 74H3.6C1.61 74 0 72.39 0 70.4Z'/><path fill='#de8566' d='M62.19 11 83.86 -17.08C85.21 -18.83 87.8 -18.99 89.49 -17.57C91.19 -16.15 91.48 -13.57 89.99 -11.94L69.08 11H62.19Z'/></svg>
+<h1>You are signed in</h1><p id=who></p><b>You can close this window</b><p id=next></p>
+</main>
+END
+  # shellcheck disable=SC2016 # JavaScript, and nothing for this shell
+  text='((who,next)=>{document.open();document.write(`'${text//$'\n'/ }'`);document.close();for(const[id,say]of Object.entries({who,next}))document.getElementById(id).textContent=decodeURIComponent(say)})(`'"$name"'`,`'"$1"'`)'
+  # An empty page, so that no address stands above the text. Without all of this the page of SharePoint stays.
+  ask Target.attachToTarget "\"params\":{\"targetId\":\"$page\",\"flatten\":true}" &&
+    session=$(printf '%s' "$answer" | sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p') &&
+    ask Page.navigate "\"sessionId\":\"$session\",\"params\":{\"url\":\"about:blank\"}" &&
+    ask Runtime.evaluate "\"sessionId\":\"$session\",\"params\":{\"expression\":\"$text\"}"
+  say Window 'yours to close, and this ends with it'
+  # A browser that is gone takes no question. It can have opened another page by itself, and that one is nobody's.
+  while kill -0 "$pid" 2>/dev/null; do
+    if ask Target.getTargets; then
+      case $answer in *"\"targetId\":\"$page\""*) ;; *) break ;; esac
+    fi
+    sleep 1
+  done
 }
 
 # finish closes the window and leaves nothing behind but the profile, with which Microsoft knows

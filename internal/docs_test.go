@@ -129,3 +129,25 @@ func TestEveryPictureSuitsBothThemes(t *testing.T) {
 		}
 	}
 }
+
+// TestBothScriptsSayGoodbyeAlike compares the page that the two scripts for another computer show at the end. Each has it in itself, because
+// people run them from one address and nothing else is downloaded.
+func TestBothScriptsSayGoodbyeAlike(t *testing.T) {
+	pages := map[string]bool{}
+	for _, name := range []string{"../scripts/signin.ps1", "../scripts/signin.sh"} {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, page, _ := strings.Cut(strings.ReplaceAll(string(b), "\r", ""), "<!doctype html>")
+		page, _, whole := strings.Cut(page, "</main>")
+		// It goes through a shell, and through a text in JavaScript in one of JSON.
+		if !whole || strings.ContainsAny(page, "\"\\$`") {
+			t.Errorf("%s: %q", name, page)
+		}
+		pages[page] = true
+	}
+	if len(pages) != 1 {
+		t.Error("they are not the same")
+	}
+}

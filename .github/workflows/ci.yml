@@ -42,6 +42,8 @@ jobs:
   # that such a computer has.
   signin:
     name: sign-in script on ${{ matrix.os }}
+    # A window that nobody closes stays for ever.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -70,10 +72,32 @@ jobs:
             $me = curl.exe -fsS -H "Cookie: $(($code -split ' ', 2)[1])" http://127.0.0.1:8900/_api/web/currentuser
             if ("$me" -notmatch 'Minji Kim') { throw 'the code does not sign in' }
           }
-          powershell -c "& ([scriptblock]::Create((Get-Content -Raw scripts/signin.ps1))) http://127.0.0.1:8900"
+          # A person closes the window when it says that this is done, and nothing else ends the script. The browser has a port here too,
+          # through which this looks at the window and closes it.
+          $env:SPOONDRIVE_BROWSER_FLAGS += ' --remote-debugging-port=9333'
+          function Run([string]$more) {
+            $job = Start-Job { param($more, $at) Set-Location $at; powershell -c "& ([scriptblock]::Create((Get-Content -Raw scripts/signin.ps1))) http://127.0.0.1:8900 $more" 2> said.txt } -ArgumentList $more, "$pwd"
+            foreach ($i in 1..120) {
+              # PowerShell 5.1 hands a list on as one thing, unless it goes through a variable.
+              $all = curl.exe -fs http://127.0.0.1:9333/json/list | Out-String | Where-Object { $_ } | ConvertFrom-Json
+              $done = @($all | Where-Object { $_.title -eq 'You are signed in' })
+              if ($done) { break }
+              Start-Sleep -Milliseconds 500
+            }
+            if (-not $done) { Get-Content said.txt | Out-Host; throw 'the window does not say that this is done' }
+            Start-Sleep 3
+            if ($job.State -ne 'Running') { throw 'it did not wait for the person' }
+            # The browser may have opened a page of its own beside it, and that one stays.
+            $null = curl.exe -fsS "http://127.0.0.1:9333/json/close/$($done[0].id)"
+            if (-not (Wait-Job $job -Timeout 30)) { throw 'it goes on without its window' }
+            # What it says to the person, and what the browser itself writes there.
+            Get-Content said.txt | Out-Host
+            Receive-Job $job
+          }
+          Run '' | Out-Host
           Check (Get-Clipboard -Raw)
           Set-Clipboard -Value 'none'
-          Check (powershell -c "& ([scriptblock]::Create((Get-Content -Raw scripts/signin.ps1))) http://127.0.0.1:8900 -Print")
+          Check (Run '-Print' | Where-Object { $_ -match 'FedAuth=' })
           Stop-Process $fake.Id
           # The notification. Nobody sits at a runner to see one, so what it does here is only shown.
           $say = '{"title":"T","text":"T","button":"B","tag":"t","icon":"AAAA","quiet":true}'
@@ -96,9 +120,24 @@ jobs:
         run: |
           ./fakepoint.exe 127.0.0.1:8900 >/dev/null & sleep 2
           check() { curl -fsS -H "Cookie: $(cut -d' ' -f2-)" http://127.0.0.1:8900/_api/web/currentuser | grep -q Minji; }
-          /bin/bash -s -- http://127.0.0.1:8900 < scripts/signin.sh
+          # A person closes the window when it says that this is done, and nothing else ends the script. The browser has a port here too,
+          # through which this looks at the window and closes it.
+          export SPOONDRIVE_BROWSER_FLAGS="$SPOONDRIVE_BROWSER_FLAGS --remote-debugging-port=9333"
+          page() { { curl -fsS http://127.0.0.1:9333/json/list 2>/dev/null || :; } | awk -F'"' '$2 == "id" { id = $4 } $2 == "title" && $4 == "You are signed in" { print id }'; }
+          done_with() {
+            for _ in $(seq 120); do [ -z "$(page)" ] || break; sleep .5; done
+            [ -n "$(page)" ]
+            sleep 3; kill -0 "$1"
+            # The browser may have opened a page of its own beside it, and that one stays.
+            curl -fsS "http://127.0.0.1:9333/json/close/$(page)"; echo
+            for _ in $(seq 60); do kill -0 "$1" 2>/dev/null || break; sleep .5; done
+            if kill -0 "$1" 2>/dev/null; then echo 'it goes on without its window' >&2; exit 1; fi
+            wait "$1"
+          }
+          /bin/bash -s -- http://127.0.0.1:8900 < scripts/signin.sh & done_with $!
           pbpaste | check
-          /bin/bash -s -- --print http://127.0.0.1:8900 < scripts/signin.sh | check
+          /bin/bash -s -- --print http://127.0.0.1:8900 < scripts/signin.sh > code & done_with $!
+          check < code
           kill %1
 
   build:
