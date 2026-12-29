@@ -573,6 +573,52 @@ func TestABackupIsReplacedAndTheDriveRestarts(t *testing.T) {
 	})
 }
 
+// TestABackupIsEditedAndTakenBack has a program rename a file as a backup, write to that, and give it the old name again. That is the next
+// version of the file, and nobody else has changed anything. Then it does so once more, at once.
+func TestABackupIsEditedAndTakenBack(t *testing.T) {
+	const at, bak = "open/a.txt", "open/a.txt.bak"
+	for _, wait := range []time.Duration{0, 3 * time.Second, 12 * time.Second, 50 * time.Second, 2 * time.Minute} {
+		for _, slow := range []time.Duration{0, 4 * time.Second} {
+			for _, again := range []bool{false, true} {
+				t.Run(fmt.Sprintf("after %v, a request takes %v, once more %v", wait, slow, again), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						p := play(t, t.TempDir())
+						p.c.with(func() { p.c.slow = slow })
+						p.c.save(at, "a at first")
+						looks(t, p.d)
+						edits := func(text string) {
+							f, _ := p.opens(saver, bak)
+							p.overwrites(f, text)
+							f.Done()
+						}
+						want := "edited"
+						p.renames(saver, at, bak)
+						time.Sleep(3 * time.Second)
+						edits(want)
+						time.Sleep(wait)
+						p.renames(saver, bak, at)
+						if again {
+							want = "edited again"
+							p.renames(saver, at, bak)
+							edits(want)
+							p.renames(saver, bak, at)
+						}
+						expect(t, "here", p.d.has(t, at), want)
+						time.Sleep(time.Hour)
+						expect(t, "the server", p.c.has(at), want)
+						expect(t, "the backup", p.c.has(bak), "nothing")
+						if len(p.heard) > 0 {
+							t.Errorf("a person hears of it: %+v", p.heard)
+						}
+						stops(t, p.d)
+						time.Sleep(time.Minute)
+					})
+				})
+			}
+		}
+	}
+}
+
 // TestABackupThatStays has the move of a backup fail after some seconds. A program that has waited for it writes the file anew.
 func TestABackupThatStays(t *testing.T) {
 	stuck, rounds := 0, 100

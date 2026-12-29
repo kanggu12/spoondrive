@@ -37,6 +37,9 @@ large libraries.
 - A new file that got another name at the very moment its upload ended could have its old name again later.
 - A file that a program deleted came back after 20 seconds if that program went on writing new files, as one that keeps the
   last few reports or backups does. The same happened when many files waited to go out.
+- If a program renamed a file as a backup, as to `Plan.txt.bak`, changed it, and gave it its old name again within a few
+  minutes, the change ended up beside the file, and a notification said that somebody else had changed it. It is now the
+  next version of the file.
 - While a file manager copied a folder of 40 files or more into the drive, it could not delete another file: after 20
   seconds that was "in use". Now the file is gone from the folder after 3 seconds at most, and goes from SharePoint once
   the copies are there.

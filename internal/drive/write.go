@@ -1426,6 +1426,7 @@ func (o *outbox) replace(d *draft, p string, there Entry, exists bool) error {
 		d.mu.Lock()
 		asItWas := d.was == a.to && d.from != nil
 		d.mu.Unlock()
+		a.back = a.d == d
 		to = o.instead(p, a, d.writers()...)
 		if to == a.to {
 			d.follows(a.d)

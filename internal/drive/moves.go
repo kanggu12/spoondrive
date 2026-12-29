@@ -725,21 +725,25 @@ func (o *outbox) backs(ctx context.Context, p string, a *absent) {
 	// It becomes a file of its own. What is in it has to be here before the new version is there.
 	for wait := time.Second; ; wait = min(2*wait, rarely) {
 		o.mu.Lock()
-		// The program can have given it its old name again, and then nobody needs what is in it.
-		over := !d.here || len(o.open) == 0
+		// The program can have given it its old name again, and then nobody needs what is in it. If it has written to it before that, it is
+		// the next version of the file.
+		over := !d.here || a.back || len(o.open) == 0
 		o.mu.Unlock()
 		var err error
 		if !over {
 			err = d.bring(ctx)
 		}
 		o.mu.Lock()
-		over = !d.here || len(o.open) == 0
+		over = !d.here || a.back || len(o.open) == 0
 		if err != nil && !over && !refused(err) {
 			_ = o.pause(ctx, time.Now().Add(wait), o.moved, nil)
 			o.mu.Unlock()
 			continue
 		}
-		d.was, d.home = nil, ""
+		if !a.back {
+			// Otherwise the program can have put it away once more, and that is noted there now.
+			d.was, d.home = nil, ""
+		}
 		switch {
 		case over:
 		case err != nil:

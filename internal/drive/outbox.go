@@ -465,6 +465,8 @@ type absent struct {
 	d *draft
 	// there is the version on the server, or nothing if something from here goes there.
 	there Entry
+	// back is whether the file itself has its place again, and no new version.
+	back bool
 	// verdict is set when the program did not move it, but deleted it.
 	verdict *verdict
 	// backup is whether it has the name of a backup now, which people give files too, and grip keeps the new version from going out
