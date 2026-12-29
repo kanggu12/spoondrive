@@ -16,20 +16,64 @@ import (
 // without room is one notification, and not a hundred.
 var together = 3 * time.Second
 
+// These are the kinds of trouble. Each has notifications of its own, so that one says one thing, and none waits for another.
+const (
+	// aBrake is that deleting stopped, and notOn that it is not on in a folder.
+	aBrake = iota
+	notOn
+	// nowhere is about files that were moved and that nobody finds, notMoved about those that stayed where they were, notSure about
+	// those that may be deleted, and notDeleted about those that are not.
+	nowhere
+	notMoved
+	notSure
+	notDeleted
+	// notSent is about files that SharePoint does not take, and twoVersions about those that somebody else changed too.
+	notSent
+	twoVersions
+	// inUse is about documents that somebody opens here and others have open.
+	inUse
+	kinds
+)
+
+// kind says which one something is.
+func kind(t drive.Trouble) int {
+	switch {
+	case t.By != "":
+		return inUse
+	case t.Braked:
+		return aBrake
+	case t.Off:
+		return notOn
+	case t.Stays != "" && t.Open:
+		return nowhere
+	case t.Stays != "" && t.Move:
+		return notMoved
+	case t.Stays != "" && t.Unsure:
+		return notSure
+	case t.Stays != "":
+		return notDeleted
+	case t.Kept != "":
+		return twoVersions
+	}
+	return notSent
+}
+
 // troubles are the changes that a person should hear about and has not yet.
 type troubles struct {
-	mu   sync.Mutex
-	all  []trouble
-	wake chan struct{}
-	// open are the documents that somebody opens here and others have open, and opens wakes who tells of them.
-	open  []trouble
-	opens chan struct{}
+	mu sync.Mutex
+	// all has them by their kinds, and wake is for who tells of each kind.
+	all  [kinds][]trouble
+	wake [kinds]chan struct{}
 	// said is why the last notification was not shown, as the log has it.
 	said string
 }
 
 func newTroubles() *troubles {
-	return &troubles{wake: make(chan struct{}, 1), opens: make(chan struct{}, 1)}
+	t := new(troubles)
+	for i := range t.wake {
+		t.wake[i] = make(chan struct{}, 1)
+	}
+	return t
 }
 
 // trouble is one of them, with the library that it is in.
@@ -41,25 +85,22 @@ type trouble struct {
 
 // add notes trouble in a library. The engine calls it with a lock, so it does not wait for anything.
 func (t *troubles) add(in *drive.Drive, library string, one drive.Trouble) {
-	all, wake := &t.all, t.wake
-	if one.By != "" {
-		all, wake = &t.open, t.opens
-	}
+	of := kind(one)
 	t.mu.Lock()
-	*all = append(*all, trouble{one, in, library})
+	t.all[of] = append(t.all[of], trouble{one, in, library})
 	t.mu.Unlock()
 	select {
-	case wake <- struct{}{}:
+	case t.wake[of] <- struct{}{}:
 	default:
 	}
 }
 
 // take returns what there is of one kind, and forgets it.
-func (t *troubles) take(of *[]trouble) []trouble {
+func (t *troubles) take(of int) []trouble {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	all := *of
-	*of = nil
+	all := t.all[of]
+	t.all[of] = nil
 	return all
 }
 
@@ -74,71 +115,43 @@ func (s *service) unshown(err error) {
 	s.log.Say("No notification about files: %v", err)
 }
 
-// inUse shows until ctx ends who has the documents open that somebody opens here. That is of use at once or not at all. So it does not
-// wait for other trouble, and that does not wait for this. The engine tells of each document only now and then.
-func (s *service) inUse(ctx context.Context, show func(context.Context, []drive.Trouble) error) {
+// warn shows the troubles until ctx ends.
+func (s *service) warn(ctx context.Context, show func(context.Context, []drive.Trouble) error) {
+	var all sync.WaitGroup
+	defer all.Wait()
+	for of := range kinds {
+		all.Go(func() { s.warnOf(ctx, of, show) })
+	}
+}
+
+// warnOf shows those of one kind, and at most one notification in the time that is called apart.
+func (s *service) warnOf(ctx context.Context, of int, show func(context.Context, []drive.Trouble) error) {
 	var shown sync.WaitGroup
 	defer shown.Wait()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-s.troubles.opens:
+		case <-s.troubles.wake[of]:
 		}
-		// Somebody can open some of them together.
+		// There can be more of it in a moment.
 		if !linger(ctx, together) {
 			return
 		}
-		all := s.still(s.troubles.take(&s.troubles.open))
+		all := s.still(s.troubles.take(of))
 		if len(all) == 0 {
 			continue
 		}
+		next := time.Now().Add(apart)
 		shown.Go(func() {
-			c, stop := context.WithTimeout(ctx, apart)
+			c, stop := context.WithDeadline(ctx, next)
 			defer stop()
 			if err := show(c, all); c.Err() == nil {
 				s.unshown(err)
 			}
 		})
-	}
-}
-
-// warn shows the troubles until ctx ends, and at most one notification in the time that is called apart.
-func (s *service) warn(ctx context.Context, show func(context.Context, []drive.Trouble) error) {
-	var open sync.WaitGroup
-	open.Go(func() { s.inUse(ctx, show) })
-	defer open.Wait()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-s.troubles.wake:
-		}
-		if !linger(ctx, together) {
-			return
-		}
-		all := s.still(s.troubles.take(&s.troubles.all))
-		if len(all) == 0 {
-			continue
-		}
-		next := time.Now().Add(apart)
-		c, stop := context.WithDeadline(ctx, next)
-		// Each says one thing, and none waits until somebody has looked at another.
-		kinds := apiece(all)
-		errs := make([]error, len(kinds))
-		var shown sync.WaitGroup
-		for i, some := range kinds {
-			shown.Go(func() { errs[i] = show(c, some) })
-		}
-		shown.Wait()
-		late := c.Err() != nil
-		stop()
-		for _, err := range errs {
-			if !late {
-				s.unshown(err)
-			}
-		}
-		if !linger(ctx, time.Until(next)) {
+		// Who has a document open is of use at once or not at all. The engine tells of each only now and then.
+		if of != inUse && !linger(ctx, time.Until(next)) {
 			return
 		}
 	}
@@ -161,32 +174,6 @@ func (s *service) still(all []trouble) (now []drive.Trouble) {
 		}
 	}
 	return now
-}
-
-// apiece sorts troubles into those that one notification is about.
-func apiece(all []drive.Trouble) (kinds [][]drive.Trouble) {
-	of := func(t drive.Trouble) int {
-		switch {
-		case t.Braked:
-			return 0
-		case t.Off:
-			return 1
-		case t.Stays != "" && t.Open:
-			return 2
-		case t.Stays != "" && t.Move:
-			return 3
-		case t.Stays != "" && t.Unsure:
-			return 4
-		case t.Stays != "":
-			return 5
-		}
-		return 6
-	}
-	some := make([][]drive.Trouble, 7)
-	for _, t := range all {
-		some[of(t)] = append(some[of(t)], t)
-	}
-	return slices.DeleteFunc(some, func(one []drive.Trouble) bool { return len(one) == 0 })
 }
 
 // linger waits, and says whether that was to the end.

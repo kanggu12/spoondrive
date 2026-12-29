@@ -44,10 +44,11 @@ func TestEachNotificationSaysOneThing(t *testing.T) {
 	all := []trouble{off, {drive.Trouble{Path: "a.txt", Stays: "in use"}, waiting{}, "Finance/Documents"}, braked,
 		{drive.Trouble{Path: "b.txt", Stays: "it is there already", Move: true}, waiting{}, "Finance/Documents"}, {drive.Trouble{Path: "c.txt", Kept: "c (conflict).txt"}, waiting{}, "Finance/Documents"}}
 	said := func() (got []string) {
-		for _, some := range apiece(s.still(all)) {
-			got = append(got, some[0].Path)
+		some := [kinds]string{}
+		for _, one := range s.still(all) {
+			some[kind(one)] += one.Path
 		}
-		return got
+		return slices.DeleteFunc(some[:], func(one string) bool { return one == "" })
 	}
 	if got, want := strings.Join(said(), " "), "Finance/Documents/Plans Finance/Documents/Plans Finance/Documents/b.txt Finance/Documents/a.txt Finance/Documents/c.txt"; got != want {
 		t.Errorf("%s\nwant %s", got, want)
@@ -186,6 +187,38 @@ func TestNeitherWaitsForTheOther(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestALittleTroubleDoesNotHideMore has a program delete where that is not on, which is no harm, and somebody else change a file after it.
+func TestALittleTroubleDoesNotHideMore(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &service{log: &Log{Out: &strings.Builder{}}, troubles: newTroubles()}
+		var mu sync.Mutex
+		var shown []string
+		began := time.Now()
+		show := func(_ context.Context, all []drive.Trouble) error {
+			mu.Lock()
+			defer mu.Unlock()
+			for _, one := range all {
+				shown = append(shown, time.Since(began).String()+" "+path.Base(one.Path))
+			}
+			return nil
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		ended := make(chan struct{})
+		go func() { defer close(ended); s.warn(ctx, show) }()
+		for i, one := range []drive.Trouble{{Path: "Plans", Off: true}, {Path: "Plan.docx", Kept: "Plan (2).docx"}, {Path: "May.docx", Stays: "in use"}, {Path: "June.docx", Stays: "in use"}} {
+			time.Sleep(time.Duration(i) * time.Minute)
+			s.troubles.add(nil, "Finance/Documents", one)
+		}
+		time.Sleep(time.Hour)
+		stop()
+		<-ended
+		// Only the last one is of a kind that somebody has heard of a moment ago.
+		if want := []string{"3s Plans", "1m3s Plan.docx", "3m3s May.docx", "13m6s June.docx"}; !slices.Equal(shown, want) {
+			t.Errorf("%q, want %q", shown, want)
+		}
+	})
 }
 
 // TestWithin has several libraries put something on the disk at the end, and the disk of one hangs.
