@@ -617,7 +617,7 @@ func TestWhyNothingCanBeSaved(t *testing.T) {
 		t.Fatal("it was saved")
 	}
 	out, _ := p.run("log")
-	if n := strings.Count(out, "Finance/Documents: this folder is not open for changes, and touch wanted to change New 0.txt"); n != 1 || strings.Contains(out, "New 1.txt") {
+	if n := strings.Count(out, "Finance/Documents: this folder is not open for changes, and touch wanted to change New 0.txt. To open it: spoondrive write on Finance/Documents\n"); n != 1 || strings.Contains(out, "New 1.txt") {
 		t.Errorf("the log has it %d times: %s", n, out)
 	}
 }

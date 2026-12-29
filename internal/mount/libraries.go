@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // ErrBusy means that a program still uses the folder.
@@ -91,7 +92,7 @@ func (t *tree) refused(l Library, p, program string) {
 	if program == "" {
 		program = "a program"
 	}
-	t.trouble(l.Name, folder, fmt.Errorf("%w, and %s wanted to change %s. spoondrive write on opens it", drive.ErrClosed, program, name))
+	t.trouble(l.Name, folder, fmt.Errorf("%w, and %s wanted to change %s. To open it: spoondrive write on %s", drive.ErrClosed, program, name, system.Quoted(path.Join(l.Name, folder))))
 }
 
 // now says whether it is time to tell of a folder, and notes that somebody does.
@@ -112,10 +113,16 @@ func (t *tree) now(folder string) bool {
 // failed notes why a program did not get what it wanted. Where nothing can be deleted, a program can try that with a thousand files,
 // and one line says it.
 func (t *tree) failed(library, p string, err error) {
+	if errors.Is(err, drive.ErrBraked) {
+		// The drive has said that, and then deleting is off for this folder.
+		t.now(library + "/" + parent(p) + " deleting")
+		return
+	}
 	if drive.Off(err) {
 		if p = parent(p); !t.now(library + "/" + p + " deleting") {
 			return
 		}
+		err = fmt.Errorf("%w. To turn that on: spoondrive write on --delete %s", err, system.Quoted(path.Join(library, p)))
 	}
 	t.trouble(library, p, err)
 }
