@@ -1169,3 +1169,49 @@ func TestALargeCopyBreaksOff(t *testing.T) {
 		}
 	}
 }
+
+// TestTheCopyTakesTheNameOfAnother has a program make something new out of a file, delete that, and give the new one the name of a file that
+// is on the server already. The server does not take that one, because somebody has it open.
+func TestTheCopyTakesTheNameOfAnother(t *testing.T) {
+	const at, tmp, to = "open/in/old.txt", "open/out/all.new", "open/out/all.zip"
+	synctest.Test(t, func(t *testing.T) {
+		p := waitsStill(t, to)
+		defer p.over()
+		p.c.with(func() {
+			p.c.slow = 2 * time.Second
+			p.c.fail = func(what, at string) error {
+				if what == "put" && strings.Contains(at, "all.") {
+					return ErrLocked
+				}
+				return nil
+			}
+		})
+		f, _ := p.opens(saver, at)
+		p.reads(f)
+		f.Done()
+		for i := range 40 {
+			time.Sleep(50 * time.Millisecond)
+			p.writes(saver, fmt.Sprintf("open/out/photo%03d.jpg", i), "a photo")
+		}
+		p.writes(saver, tmp, "made of it")
+		began := time.Now()
+		err := p.d.Remove(p.by(saver), at, nil)
+		t.Logf("the program hears %v after %v", err, time.Since(began))
+		if err != nil {
+			if !errors.Is(err, ErrBusy) {
+				t.Error(err)
+			}
+		}
+		p.renames(saver, tmp, to)
+		for range 30 * 60 {
+			time.Sleep(time.Second)
+			if p.c.has(at) == "nothing" {
+				break
+			}
+		}
+		if p.c.has(at) == "nothing" && !p.c.got("made of it") {
+			t.Errorf("after %v it is deleted, and the server has %q in the other one", time.Since(began), p.c.has(to))
+		}
+		t.Logf("the server has %q, back %v", p.c.has(at), p.back(at))
+	})
+}

@@ -655,12 +655,18 @@ type source struct {
 	since time.Time
 	// drafts and places are the new files that this has waited for, by themselves and by where they are in which library. What becomes of
 	// them there still counts: somebody can write to one, or save it with a backup. They have true for what may be made of the file.
-	drafts map[*draft]bool
-	places map[*outbox]map[string]bool
+	drafts map[*draft]noted
+	places map[*outbox]map[string]noted
+}
+
+// noted is what is known of such a file: made is whether it may be made of the one that is deleted, and since is when its first version was here.
+type noted struct {
+	made  bool
+	since time.Time
 }
 
 func (o *outbox) source(ctx context.Context, p string) *source {
-	return &source{path: p, program: asks(ctx), since: time.Now(), drafts: map[*draft]bool{}, places: map[*outbox]map[string]bool{}}
+	return &source{path: p, program: asks(ctx), since: time.Now(), drafts: map[*draft]noted{}, places: map[*outbox]map[string]noted{}}
 }
 
 // readers returns the programs that have read a file, with 0 for those that nobody knows. mu is held.
@@ -725,15 +731,21 @@ func (o *outbox) copiesOf(ctx context.Context, until time.Time, of *source, fail
 		}
 		places := of.places[other]
 		if places == nil {
-			places = map[string]bool{}
+			places = map[string]noted{}
 			of.places[other] = places
 		}
 		wanted[other] = func(d *draft) bool {
-			made, was := of.drafts[d]
+			one, was := of.drafts[d]
 			if !was {
-				made, was = places[d.path]
+				one, was = places[d.path]
 			}
-			if d.folder || d.to != nil && d.to.arrived() || !was && (d.to == nil || d.first().After(began)) {
+			made, there := one.made, d.to != nil && d.to.arrived()
+			if there && was {
+				// It counted, and can have got the name of a file that was there before. Only what came from here since then is a version of it.
+				v, some := other.fromUs[d.path]
+				there = some && !v.at.Before(one.since)
+			}
+			if d.folder || there || !was && (d.to == nil || d.first().After(began)) {
 				return false
 			}
 			d.mu.Lock()
@@ -748,7 +760,10 @@ func (o *outbox) copiesOf(ctx context.Context, until time.Time, of *source, fail
 			if !made && !(closed && lately && (was || by || of.program == 0)) || !closed && !was {
 				return false
 			}
-			of.drafts[d], places[d.path] = made, made
+			if one.made = made; !was {
+				one.since = d.first()
+			}
+			of.drafts[d], places[d.path] = one, one
 			return true
 		}
 		// All libraries are looked at before anybody waits for one of them. What is in the others can change meanwhile.
