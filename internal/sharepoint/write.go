@@ -177,7 +177,8 @@ func (l *Files) Stat(ctx context.Context, p string) (e drive.Entry, err error) {
 			return err
 		}
 		if len(list.Responses) == 0 {
-			return drive.ErrNotFound
+			// For what is not there the server has another answer.
+			return errOdd
 		}
 		e, _ = list.Responses[0].entry(hrefPath(list.Responses[0].Href))
 		return nil
@@ -192,8 +193,11 @@ func (l *Files) MakeFolder(ctx context.Context, p string) error {
 			return err
 		}
 		switch got.status {
-		case http.StatusCreated, http.StatusOK:
+		case http.StatusCreated:
 			return nil
+		case http.StatusOK:
+			// SharePoint does not say this. Something on the way may have, and then there is no folder.
+			return l.arrived(ctx, p, "", nil)
 		case http.StatusMethodNotAllowed:
 			return drive.ErrExists
 		case http.StatusConflict:
@@ -238,8 +242,22 @@ func (l *Files) put(ctx context.Context, file string, content io.ReaderAt, size 
 		return tag, nil
 	}
 	// Without it the next version could not say which one it takes the place of.
-	e, err := l.Stat(ctx, file)
-	return e.ETag, err
+	var tag string
+	err = l.arrived(ctx, file, base, &tag)
+	return tag, err
+}
+
+// arrived looks whether a change is on the server that somebody said yes to. If nothing is there, or still the version before,
+// something on the way said so.
+func (l *Files) arrived(ctx context.Context, p, before string, tag *string) error {
+	e, err := l.Stat(ctx, p)
+	if errors.Is(err, drive.ErrNotFound) || err == nil && before != "" && e.ETag == before {
+		return errOdd
+	}
+	if tag != nil && err == nil {
+		*tag = e.ETag
+	}
+	return err
 }
 
 // inPieces sends a file with several requests. Until the last one everybody else sees what was there before.

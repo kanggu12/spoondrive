@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -473,5 +475,83 @@ func TestTheStandInWritesIntoDocuments(t *testing.T) {
 	r, err := zip.NewReader(bytes.NewReader(got), int64(len(got)))
 	if err != nil || len(got) <= doc.Len() || !slices.ContainsFunc(r.File, func(f *zip.File) bool { return f.Name == "word/document.xml" }) {
 		t.Errorf("%d bytes became %d: %v", doc.Len(), len(got), err)
+	}
+}
+
+// between puts something between the program and the server, as the proxy of a company is that looks into everything.
+func between(t *testing.T, does func(w http.ResponseWriter, r *http.Request, next http.Handler)) (*fakepoint.Server, *Server, *Files) {
+	t.Helper()
+	fake := fakepoint.New().Sample().Abroad()
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { does(w, r, fake) }))
+	t.Cleanup(web.Close)
+	s := &Sessions{Path: filepath.Join(t.TempDir(), "sessions.json")}
+	if err := s.Save(web.URL, "FedAuth="+fake.SignIn()); err != nil {
+		t.Fatal(err)
+	}
+	c := NewServer(web.URL, s, "test")
+	files := c.Files(docs, "/sites/finance")
+	files.Allow([]string{"Quarter 4"})
+	return fake, c, files
+}
+
+// TestSomethingElseSaysYes has something on the way answer changes, which SharePoint never gets then.
+func TestSomethingElseSaysYes(t *testing.T) {
+	for _, kind := range []string{"text/html", "text/plain", "application/json", ""} {
+		fake, _, files := between(t, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+			if r.Method != http.MethodPut && r.Method != "MKCOL" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			w.Header()["Content-Type"] = nil
+			if kind != "" {
+				w.Header().Set("Content-Type", kind)
+			}
+			fmt.Fprint(w, "Your company has looked at this.")
+		})
+		before, err := files.Stat(t.Context(), "Quarter 4/empty.csv")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tag, err := put(files, "Quarter 4/empty.csv", "what a person saved", before.ETag); err == nil {
+			t.Errorf("%q: a new version counts as sent, as %s", kind, tag)
+		}
+		if tag, err := put(files, "Quarter 4/new.txt", "what a person saved", ""); err == nil || errors.Is(err, drive.ErrNotFound) {
+			t.Errorf("%q: a new file counts as sent, as %s: %v", kind, tag, err)
+		}
+		if err := files.MakeFolder(t.Context(), "Quarter 4/x"); err == nil || errors.Is(err, drive.ErrNotFound) {
+			t.Errorf("%q: a folder counts as made: %v", kind, err)
+		}
+		if data, _ := fake.Has(docs + "/Quarter 4/empty.csv"); len(data) != 0 {
+			t.Errorf("%q: the server has it after all: %q", kind, data)
+		}
+	}
+}
+
+// TestAListingOfNothing has answers in the right form that are not about the folder. An empty folder would be a lie, and so would a
+// file that is not there.
+func TestAListingOfNothing(t *testing.T) {
+	for name, inside := range map[string]string{"empty": "", "another folder": `<D:response><D:href>/sites/other</D:href></D:response>`} {
+		_, _, files := between(t, func(w http.ResponseWriter, r *http.Request, _ http.Handler) {
+			w.Header().Set("Content-Type", "text/xml")
+			w.WriteHeader(http.StatusMultiStatus)
+			fmt.Fprintf(w, `<?xml version="1.0"?><D:multistatus xmlns:D="DAV:">%s</D:multistatus>`, inside)
+		})
+		if all, err := files.List(t.Context(), "Quarter 4"); err == nil || errors.Is(err, drive.ErrNotFound) {
+			t.Errorf("%s: the folder looks as if it had %d files in it: %v", name, len(all), err)
+		}
+		if _, err := files.Stat(t.Context(), "Notes.txt"); name == "empty" && (err == nil || errors.Is(err, drive.ErrNotFound)) {
+			t.Errorf("%s: a file: %v", name, err)
+		}
+	}
+}
+
+// TestAPauseEnds has the server name pauses that nobody would wait for.
+func TestAPauseEnds(t *testing.T) {
+	for says, most := range map[string]time.Duration{"120": 2 * time.Minute, "4000000000": time.Hour, "9223372037": time.Hour, "9223372036854775807": time.Hour, "Fri, 31 Dec 2099 23:59:59 GMT": time.Hour} {
+		c := NewServer("https://contoso.sharepoint.com", &Sessions{}, "test")
+		c.beQuiet(says, 0)
+		if rests := c.Resting(); rests > most || rests < most-time.Minute {
+			t.Errorf("%s: nothing goes out for %s", says, rests)
+		}
 	}
 }

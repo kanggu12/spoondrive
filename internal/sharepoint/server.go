@@ -598,15 +598,19 @@ func (c *Server) keepRenewed(sent string, resp *http.Response) {
 	}
 }
 
+// longestPause is after how long the server is asked again in any case. SharePoint itself names minutes. Something on the way can
+// name years, and nobody would find out why the drive is silent.
+const longestPause = time.Hour
+
 // beQuiet notes how long the server wants no requests. It counts for all of them: requests sent
 // during the pause are refused and still counted, which makes the pause longer.
 func (c *Server) beQuiet(retryAfter string, try int) {
 	wait := time.Duration(2<<try) * time.Second
 	if s, err := strconv.Atoi(retryAfter); err == nil && s >= 0 {
-		wait = time.Duration(s) * time.Second
+		wait = time.Duration(min(s, int(longestPause/time.Second))) * time.Second
 	} else if at, err := http.ParseTime(retryAfter); err == nil {
 		// The standard allows a time of day as well, and what stands between may write one.
-		wait = time.Until(at)
+		wait = min(time.Until(at), longestPause)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -790,6 +794,8 @@ func (c *Server) Files(root, web string) *Files {
 var (
 	errTooLong = errors.New("the server sent more than an answer can have")
 	errSilent  = errors.New("the server took the request and sent nothing")
+	// errOdd means that something on the way seems to have answered, such as a proxy that inspects what goes out.
+	errOdd = errors.New("the answer does not seem to come from SharePoint")
 )
 
 // question asks for the four things a file manager shows, and for what Windows would hide.
@@ -874,9 +880,10 @@ func (l *Files) list(ctx context.Context, folder string) ([]drive.Entry, error) 
 	if err != nil {
 		return nil, err
 	}
-	entries := make([]drive.Entry, 0, len(list.Responses))
+	entries, about := make([]drive.Entry, 0, len(list.Responses)), false
 	for _, r := range list.Responses {
 		p := hrefPath(r.Href)
+		about = about || strings.EqualFold(p, at) || strings.EqualFold(path.Dir(p), at)
 		// The folder itself is in its own listing. SharePoint takes names without regard to case
 		// and answers in the case it stores, so the address given by hand may differ in it.
 		if !strings.EqualFold(path.Dir(p), at) {
@@ -899,6 +906,10 @@ func (l *Files) list(ctx context.Context, folder string) ([]drive.Entry, error) 
 			continue
 		}
 		entries = append(entries, e)
+	}
+	if !about {
+		// The folder itself is always there. Without it this is no empty folder, and all files in it would seem to be gone.
+		return nil, errOdd
 	}
 	return entries, nil
 }
