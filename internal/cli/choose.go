@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -58,10 +59,16 @@ func (a *app) choose(all []config.Known) error {
 		a.say("")
 	}
 	if len(shown) > few {
-		// What people work with now is most likely what they want here.
-		slices.SortStableFunc(shown, func(x, y config.Known) int { return y.Changed.Compare(x.Changed) })
+		// What people work with now is most likely what they want here, and above all what they have changed themselves.
+		slices.SortStableFunc(shown, func(x, y config.Known) int {
+			return cmp.Or(y.Edited.Compare(x.Edited), y.Changed.Compare(x.Changed))
+		})
 		shown = shown[:newest]
-		a.say("  %s", a.paint(dim, fmt.Sprintf("The %d that changed last, of %s. A word finds the others.", newest, count(len(all)))))
+		which := "The %d that changed last, of %s."
+		if !shown[0].Edited.IsZero() {
+			which = "The %d that changed last, of %s, yours first."
+		}
+		a.say("  %s", a.paint(dim, fmt.Sprintf(which+" A word finds the others.", newest, count(len(all)))))
 		a.say("")
 	}
 	wanted := fmt.Sprintf("Which ones do you want in %s?", a.places.Short(c.Folder))
@@ -196,7 +203,16 @@ func (a *app) meant(line string, all, shown []config.Known) (want []config.Libra
 	if wrong != "" && !inNames.MatchString(line) {
 		return nil, nil, missing
 	}
-	switch found = config.Match(all, line); {
+	found = config.Match(all, line)
+	if len(found) == 0 && wrong == "" && a.now().Sub(config.LoadFound(a.places).At) > fresh {
+		// It may be new.
+		now, err := a.known(true)
+		if err != nil {
+			return nil, nil, err
+		}
+		found = config.Match(now, line)
+	}
+	switch {
 	case len(found) == 1:
 		return []config.Library{found[0].Library}, nil, nil
 	case len(found) > 1:

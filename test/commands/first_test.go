@@ -147,6 +147,8 @@ func TestManyLibraries(t *testing.T) {
 		p.fake.Library("/sites/finance", "Finance", root, root[len("/sites/finance/"):])
 		p.fake.Put(root+"/a.txt", fakepoint.File{Size: 10, Modified: time.Now().AddDate(-1, 0, i)})
 	}
+	// The one where this person works comes first, however long ago others have changed something in it.
+	p.fake.Put("/sites/finance/Archive 07/mine.txt", fakepoint.File{Size: 10, Modified: time.Now().AddDate(-1, 0, 0), Mine: true})
 	p.signIn()
 	bin := p.home + "/bin"
 	if err := errors.Join(os.Mkdir(bin, 0o755), os.WriteFile(bin+"/xdg-open", []byte("#!/bin/sh\necho \"$1\" > "+p.home+"/opened\n"), 0o755)); err != nil {
@@ -154,6 +156,8 @@ func TestManyLibraries(t *testing.T) {
 	}
 	x := p.terminal(program, "DISPLAY=:9", "PATH="+bin+":"+os.Getenv("PATH"))
 	x.sees("The 10 that changed last, of ")
+	x.sees("yours first.")
+	x.sees("1  Finance/Archive 07 ")
 	if list := x.sees("Which ones do you want in ~/SharePoint?"); !strings.Contains(list, "\n  10  ") || strings.Contains(list, "\n  11  ") || strings.Contains(list, "Reports") {
 		t.Errorf("%s", list)
 	}
