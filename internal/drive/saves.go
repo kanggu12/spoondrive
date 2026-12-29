@@ -143,7 +143,7 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 		}
 		next := v.next
 		next.mu.Lock()
-		settled, dead := next.settled, next.dead
+		settled, dead, ready := next.settled, next.dead, next.ready
 		next.mu.Unlock()
 		if err := o.mayTake(p); err != nil {
 			o.unhide(p, a, err)
@@ -154,9 +154,15 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 			break
 		}
 		if left := time.Until(until); left <= 0 {
-			if next.to == nil || !next.to.busy {
+			// A program that writes much has others before this one. With one that SharePoint does not take the wait is over.
+			queued := next.to != nil && ready && !next.refused && time.Since(a.at) < patient
+			if !queued && (next.to == nil || !next.to.busy) {
 				o.unhide(p, a, errors.New("the program did not finish saving"))
 				return
+			}
+			if queued && !next.rush {
+				next.rush = true
+				o.kick()
 			}
 			// A large one takes its time.
 			until = time.Now().Add(lately)
@@ -164,10 +170,10 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 		_ = o.pause(ctx, until, o.moved, nil)
 	}
 	o.mu.Unlock()
-	until := time.Now().Add(awaited)
-	err := o.copies(ctx, until, p, asks(ctx))
+	// The program went on long ago, and has heard that the file is deleted. It is better late than there again.
+	err := o.copies(ctx, time.Now().Add(patient), p, asks(ctx))
 	if err == nil {
-		_, err = o.recycle(ctx, until, p, v.have, v.tag)
+		_, err = o.recycle(ctx, time.Now().Add(awaited), p, v.have, v.tag)
 	}
 	if errors.Is(err, ErrLocked) {
 		err = o.whose(ctx, p, err, 1)

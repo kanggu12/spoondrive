@@ -70,6 +70,8 @@ var (
 const (
 	// awaited is how long a program waits for something to be deleted or moved, with all that has to come before.
 	awaited = 20 * time.Second
+	// patient is how long that may take behind the scenes, where no program waits for it.
+	patient = 10 * time.Minute
 	// justNow is how long a version is new after a program has got to know it. A person needs a moment to see it too.
 	justNow = 5 * time.Second
 	// buried is how long something that was deleted stays hidden, whatever a listing says.

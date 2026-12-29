@@ -1449,7 +1449,7 @@ func TestNothingComesBack(t *testing.T) {
 // TestDeletedWhileWriting has a program delete old files while it goes on with new ones, as one that keeps the last few reports. Whatever it
 // has deleted stays away, also when each new file takes the server longer than the program takes for the next one.
 func TestDeletedWhileWriting(t *testing.T) {
-	for _, one := range []struct{ every, slow time.Duration }{{time.Second, time.Second}, {2 * time.Second, 3 * time.Second}, {5 * time.Second, 8 * time.Second}} {
+	for _, one := range []struct{ every, slow time.Duration }{{time.Second, time.Second}, {2 * time.Second, 3 * time.Second}, {5 * time.Second, 8 * time.Second}, {time.Second, 5 * time.Second}} {
 		synctest.Test(t, func(t *testing.T) {
 			p := &played{T: t, c: newCabinet()}
 			const most = 4

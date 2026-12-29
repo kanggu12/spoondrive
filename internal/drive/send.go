@@ -103,7 +103,16 @@ func (o *outbox) choose(now time.Time) (jobs []job, next time.Time, more bool) {
 			}
 		}
 	}
-	slices.SortFunc(due, func(a, b *draft) int { return cmp.Or(a.made.Compare(b.made), strings.Compare(a.path, b.path)) })
+	// What somebody waits for goes first, and otherwise what was there first.
+	first := func(d *draft) int {
+		if d.rush || d.urgent {
+			return 0
+		}
+		return 1
+	}
+	slices.SortFunc(due, func(a, b *draft) int {
+		return cmp.Or(first(a)-first(b), a.made.Compare(b.made), strings.Compare(a.path, b.path))
+	})
 	for _, d := range due {
 		if o.busy+len(jobs) >= sendingAtOnce {
 			break
