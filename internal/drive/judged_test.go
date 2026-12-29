@@ -264,3 +264,188 @@ func TestTheEndWithoutANetwork(t *testing.T) {
 		})
 	}
 }
+
+// copies has a program save so many files one after the other, as a file manager does that copies a folder. The server takes two seconds
+// for each.
+func (p *played) copies(n int) {
+	p.Helper()
+	p.c.with(func() { p.c.slow = 2 * time.Second })
+	for i := range n {
+		time.Sleep(50 * time.Millisecond)
+		p.writes(saver, fmt.Sprintf("open/out/photo%03d.jpg", i), "a photo")
+	}
+}
+
+// TestDeletedWhileManyGoOut has a file manager delete files while many go out that it has just copied. That takes longer than anybody
+// waits. The files are hidden after a moment, and go once the copies are there.
+func TestDeletedWhileManyGoOut(t *testing.T) {
+	const many, old = 60, mostPutOff + 2
+	begin := func(t *testing.T) *played {
+		p := play(t, t.TempDir())
+		p.c.with(func() { p.c.folders["open/in"], p.c.folders["open/out"] = true, true })
+		for i := range old {
+			p.c.save(fmt.Sprintf("open/in/old%02d.txt", i), "old")
+		}
+		looks(t, p.d)
+		if _, err := p.d.List(t.Context(), "open/in"); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	one := func(i int) string { return fmt.Sprintf("open/in/old%02d.txt", i) }
+
+	t.Run("they arrive", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			p := begin(t)
+			p.copies(many)
+			for i, most := range []time.Duration{brief, 0, 0} {
+				began := time.Now()
+				if err := p.d.Remove(p.by(saver), one(i), nil); err != nil {
+					t.Fatal(err)
+				}
+				if took := time.Since(began); took > most {
+					t.Errorf("deletion %d took %v", i, took)
+				}
+				if _, err := p.d.Lookup(t.Context(), one(i)); !errors.Is(err, ErrNotFound) {
+					t.Errorf("it is still shown: %v", err)
+				}
+				expect(t, "the server meanwhile", p.c.has(one(i)), "old")
+			}
+			// Another program has nothing to do with that.
+			began := time.Now()
+			if err := p.d.Remove(p.by(another), one(3), nil); err != nil {
+				t.Error(err)
+			}
+			if took := time.Since(began); took > 10*time.Second {
+				t.Errorf("another program waited for %v", took)
+			}
+			expect(t, "what another program deleted", p.c.has(one(3)), "nothing")
+			// The end waits for all of it.
+			if left := p.d.Settle(t.Context()); left != 0 {
+				t.Errorf("%d are left", left)
+			}
+			for i := range 4 {
+				expect(t, "the server in the end", p.c.has(one(i)), "nothing")
+			}
+			// None went before the last copy was there.
+			last, first := -1, -1
+			for i, what := range p.c.changes() {
+				if strings.HasPrefix(what, "put open/out/photo") {
+					last = i
+				} else if strings.HasSuffix(what, one(0)) && first < 0 {
+					first = i
+				}
+			}
+			if first < last {
+				t.Errorf("deleted as change %d, and the last copy was change %d", first, last)
+			}
+			p.mu.Lock()
+			if len(p.heard) > 0 {
+				t.Errorf("heard %+v", p.heard)
+			}
+			p.mu.Unlock()
+			stops(t, p.d)
+		})
+	})
+
+	// A copy may have been made of a file that the program has read, and so that one waits for all of them. Any other one waits for a minute.
+	for _, read := range []bool{false, true} {
+		t.Run(fmt.Sprintf("they take minutes, and it has read the file: %v", read), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := begin(t)
+				if read {
+					f, _ := p.opens(saver, one(0))
+					p.reads(f)
+					f.Done()
+				}
+				p.copies(5 * many)
+				p.removes(saver, one(0))
+				time.Sleep(time.Minute + 10*time.Second)
+				there := p.c.has("open/out/photo299.jpg")
+				if read {
+					expect(t, "after a minute", p.c.has(one(0)), "old")
+				} else {
+					expect(t, "after a minute", p.c.has(one(0)), "nothing")
+				}
+				expect(t, "the last copy after a minute", there, "nothing")
+				time.Sleep(5 * time.Minute)
+				expect(t, "in the end", p.c.has(one(0)), "nothing")
+				expect(t, "the last copy in the end", p.c.has("open/out/photo299.jpg"), "a photo")
+				all := p.c.changes()
+				gone := slices.IndexFunc(all, func(what string) bool { return strings.HasSuffix(what, one(0)) })
+				if read && gone != len(all)-1 {
+					t.Errorf("it went as change %d of %d", gone+1, len(all))
+				}
+				stops(t, p.d)
+			})
+		})
+	}
+
+	t.Run("one is refused", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			p := begin(t)
+			p.copies(many)
+			if err := p.d.Remove(p.by(saver), one(0), nil); err != nil {
+				t.Fatal(err)
+			}
+			p.c.with(func() {
+				p.c.fail = func(what, at string) error {
+					if what == "put" {
+						return ErrFull
+					}
+					return nil
+				}
+			})
+			time.Sleep(10 * time.Second)
+			expect(t, "the server", p.c.has(one(0)), "old")
+			if _, err := p.d.Lookup(t.Context(), one(0)); err != nil {
+				t.Errorf("it is not there again: %v", err)
+			}
+			p.mu.Lock()
+			if !slices.ContainsFunc(p.heard, func(h Trouble) bool { return h.Path == one(0) && h.Stays != "" }) {
+				t.Errorf("nobody heard of it: %+v", p.heard)
+			}
+			p.mu.Unlock()
+			// From now on the program hears it itself.
+			cannot(t, "the next one", p.d.Remove(p.by(saver), one(1), nil), ErrBusy)
+			expect(t, "the server", p.c.has(one(1)), "old")
+			p.c.with(func() { p.c.fail = nil })
+			stops(t, p.d)
+			// What is on its way gets there.
+			time.Sleep(time.Minute)
+		})
+	})
+
+	t.Run("too many", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			p := begin(t)
+			p.copies(many)
+			for i := range mostPutOff {
+				if err := p.d.Remove(p.by(saver), one(i), nil); err != nil {
+					t.Fatal(i, err)
+				}
+			}
+			cannot(t, "one more", p.d.Remove(p.by(saver), one(mostPutOff), nil), ErrBusy)
+			time.Sleep(5 * time.Minute)
+			expect(t, "the last of them", p.c.has(one(mostPutOff-1)), "nothing")
+			expect(t, "the one that was refused", p.c.has(one(mostPutOff)), "old")
+			if err := p.d.Remove(p.by(saver), one(mostPutOff), nil); err != nil {
+				t.Error(err)
+			}
+			stops(t, p.d)
+		})
+	})
+
+	t.Run("the drive ends", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			p := begin(t)
+			p.copies(many)
+			if err := p.d.Remove(p.by(saver), one(0), nil); err != nil {
+				t.Fatal(err)
+			}
+			stops(t, p.d)
+			time.Sleep(time.Hour)
+			expect(t, "the server", p.c.has(one(0)), "old")
+		})
+	})
+}

@@ -17,10 +17,14 @@ import (
 
 // verdict is what a file waits for that a program has deleted here.
 type verdict struct {
-	// next is what may take its place, tag the version that was deleted, and have what the program saw.
+	// next is what may take its place, or nil if it only waits for other new files of that program. tag is the version that was deleted, and
+	// have what the program saw.
 	next *draft
 	tag  string
 	have Entry
+	// since is when the program deleted it, and by which one that was.
+	since time.Time
+	by    int
 	// files are those that had it open.
 	files map[*File]bool
 	// stuck is whether something that has to go out before that has failed, and waits for the next try.
@@ -91,10 +95,30 @@ func (o *outbox) waitsFor(ctx context.Context, until time.Time, p string, have E
 	if next == nil {
 		return false, nil
 	}
-	if err := o.rests(ctx, until, p, have); err != nil {
-		return false, err
+	err := o.putsOff(ctx, until, p, have, &verdict{next: next, tag: tag, since: time.Now()})
+	return err == nil, err
+}
+
+// putOff counts what is deleted only after other files have gone out, and how much of that this program has deleted. mu is held.
+func (o *outbox) putOff(program int) (all, own int) {
+	for _, a := range o.aways {
+		if a.verdict == nil || a.verdict.next != nil {
+			continue
+		}
+		all++
+		if a.verdict.by == program {
+			own++
+		}
 	}
-	v := &verdict{next: next, tag: tag, have: have}
+	return all, own
+}
+
+// putsOff hides a file that a program deletes, and goes on with that behind the scenes. mu is held, and free meanwhile.
+func (o *outbox) putsOff(ctx context.Context, until time.Time, p string, have Entry, v *verdict) error {
+	if err := o.rests(ctx, until, p, have); err != nil {
+		return err
+	}
+	v.by, v.have = asks(ctx), have
 	v.have.draft = nil
 	if have.draft == nil {
 		v.files = o.opened(p, have)
@@ -102,16 +126,18 @@ func (o *outbox) waitsFor(ctx context.Context, until time.Time, p string, have E
 	for f := range v.files {
 		f.gone.Store(true)
 	}
-	next.pledged = true
+	if v.next != nil {
+		v.next.pledged = true
+	}
 	// A listing out of an index has no tags.
-	have.ETag = cmp.Or(have.ETag, tag)
+	have.ETag = cmp.Or(have.ETag, v.tag)
 	d := o.putAside(have.draft, p, have, asks(ctx))
 	// There is no other name under which anybody finds it. Whoever has it open can write to it, and that counts if the file stays.
 	o.take(d)
 	a := o.aways[p]
 	a.verdict = v
 	go o.judge(context.WithoutCancel(ctx), p, a)
-	return true, nil
+	return nil
 }
 
 // unsure says at the end of the drive which files a program has deleted, and SharePoint may have still. Nothing is deleted after another
@@ -139,7 +165,7 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 			o.bury(a.d)
 		}
 	}()
-	for until := a.at.Add(aside); ; {
+	for until := a.at.Add(aside); v.next != nil; {
 		if o.aways[p] != a {
 			// Its place is taken, and what was there is the version before that.
 			return
@@ -179,7 +205,7 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 	if least := time.Now().Add(awaited); until.Before(least) {
 		until = least
 	}
-	err := o.copies(ctx, until, p, asks(ctx), a.at, func(failed bool) {
+	err := o.copies(ctx, until, p, asks(ctx), v.since, func(failed bool) {
 		if v.stuck.Swap(failed) != failed {
 			// The locks of two libraries are never held together, and this can be about a file in another one.
 			go func() {
@@ -250,7 +276,7 @@ func (o *outbox) unhide(p string, a *absent, why error) {
 func (o *outbox) untaken(from, to string, why error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if a := o.aways[to]; a != nil && a.verdict != nil && a.verdict.next == o.at(from) {
+	if a := o.aways[to]; a != nil && a.verdict != nil && a.verdict.next != nil && a.verdict.next == o.at(from) {
 		o.unhide(to, a, why)
 	}
 }

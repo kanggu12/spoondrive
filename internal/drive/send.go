@@ -732,7 +732,7 @@ func (d *Drive) Settle(ctx context.Context) int {
 		for _, a := range o.aways {
 			// It is about to move, or to be deleted once the new files of that program are there. If one of those has failed, that takes as
 			// long as the next try, and nobody waits for that here.
-			if v := a.verdict; a.backup || v != nil && v.next.why == nil && !o.unmade(v.next.path) && !v.stuck.Load() {
+			if v := a.verdict; a.backup || v != nil && !v.stuck.Load() && (v.next == nil || v.next.why == nil && !o.unmade(v.next.path)) {
 				left++
 			}
 		}

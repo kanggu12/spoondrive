@@ -37,6 +37,9 @@ large libraries.
 - A new file that got another name at the very moment its upload ended could have its old name again later.
 - A file that a program deleted came back after 20 seconds if that program went on writing new files, as one that keeps the
   last few reports or backups does. The same happened when many files waited to go out.
+- While a file manager copied a folder of 40 files or more into the drive, it could not delete another file: after 20
+  seconds that was "in use". Now the file is gone from the folder after 3 seconds at most, and goes from SharePoint once
+  the copies are there.
 - If a program saved a few files all the time, faster than the connection could send them, other files did not go out
   until it stopped. Now what waits longest goes first.
 - If something on the way to SharePoint stops uploads and lets everything else through, as some proxies do, a notification

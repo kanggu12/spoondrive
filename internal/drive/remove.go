@@ -57,8 +57,11 @@ type Brake interface {
 
 // The reasons for which something is in use.
 var (
-	errNewer   = fmt.Errorf("%w: somebody else has just saved it", ErrBusy)
-	errUnsent  = fmt.Errorf("%w: what was saved here is not on SharePoint yet", ErrBusy)
+	errNewer  = fmt.Errorf("%w: somebody else has just saved it", ErrBusy)
+	errUnsent = fmt.Errorf("%w: what was saved here is not on SharePoint yet", ErrBusy)
+	// errLate is errUnsent for what is only behind other files, and errSlow for what has failed before and is on its way once more.
+	errLate    = fmt.Errorf("%w", errUnsent)
+	errSlow    = fmt.Errorf("%w", errUnsent)
 	errWriting = fmt.Errorf("%w: a program is writing to it", ErrBusy)
 	// errUnread is said of a large one whose contents say whether somebody has saved it.
 	errUnread = fmt.Errorf("%w: it takes long to find out whether somebody else has just saved it", ErrBusy)
@@ -72,6 +75,11 @@ var (
 const (
 	// awaited is how long a program waits for something to be deleted or moved, with all that has to come before.
 	awaited = 20 * time.Second
+	// brief is how long a program waits for its other files to go out before one that it deletes. After that it goes on without that.
+	brief = 3 * time.Second
+	// mostPutOff is how many files are hidden at a time that are deleted only after that. Of much more than that, the brake would bring
+	// most back later. A program that deletes more waits for each.
+	mostPutOff = 50
 	// patient is how long that may take behind the scenes, where no program waits for it.
 	patient = 10 * time.Minute
 	// justNow is how long a version is new after a program has got to know it. A person needs a moment to see it too.
@@ -243,7 +251,7 @@ func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) 
 		}
 	}()
 	for {
-		left, fail := false, false
+		left, fail, late := false, false, errLate
 		for _, some := range o.in {
 			for _, d := range some {
 				if d.to == nil || !wanted(d) {
@@ -256,6 +264,9 @@ func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) 
 					continue
 				}
 				left = true
+				if d.why != nil {
+					late = errSlow
+				}
 				fails, asked := before[d]
 				switch {
 				case !ready:
@@ -287,7 +298,7 @@ func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) 
 		if !left {
 			return nil
 		}
-		if err := o.pause(ctx, until, o.moved, errUnsent); err != nil {
+		if err := o.pause(ctx, until, o.moved, late); err != nil {
 			return err
 		}
 	}
@@ -466,10 +477,33 @@ func (o *outbox) removeFile(ctx context.Context, until time.Time, p string, have
 	if waits, err := o.waitsFor(ctx, until, p, have, tag); waits || err != nil {
 		return err
 	}
-	if err := o.copies(ctx, until, p, asks(ctx), time.Now(), nil); err != nil {
+	began := time.Now()
+	soon := began.Add(brief)
+	o.mu.Lock()
+	switch all, own := o.putOff(asks(ctx)); {
+	case all >= mostPutOff:
+		soon = until
+	case own > 0:
+		// The one before had to wait already. Someone who deletes many files does not wait for each of them.
+		soon = began
+	}
+	o.mu.Unlock()
+	err := o.copies(ctx, soon, p, asks(ctx), began, nil)
+	if errors.Is(err, errSlow) && soon.Before(until) {
+		// Nobody knows whether these arrive at all, and the program hears of it if they do not.
+		soon = until
+		err = o.copies(ctx, soon, p, asks(ctx), began, nil)
+	}
+	if errors.Is(err, errLate) && soon.Before(until) {
+		// They are behind many others, as when a file manager copies a folder. The file is hidden until they are there, and then it goes.
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return o.putsOff(ctx, until, p, have, &verdict{tag: tag, since: began})
+	}
+	if err != nil {
 		return err
 	}
-	_, err := o.recycle(ctx, until, p, have, tag)
+	_, err = o.recycle(ctx, until, p, have, tag)
 	return err
 }
 
