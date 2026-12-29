@@ -3,6 +3,7 @@ package drive
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -448,4 +449,72 @@ func TestDeletedWhileManyGoOut(t *testing.T) {
 			expect(t, "the server", p.c.has(one(0)), "old")
 		})
 	})
+}
+
+// TestSavedAnewWhileItGoes has a program save a file anew right when its deletion has gone out at last, and the drive ends in the seconds
+// after that. The new version is on the disk, and arrives after the next start, whether the server deletes the old one before or after that.
+func TestSavedAnewWhileItGoes(t *testing.T) {
+	for _, takes := range []time.Duration{time.Second, 6 * time.Second, 20 * time.Second} {
+		for after := time.Duration(0); after <= 8*time.Second; after += time.Second {
+			t.Run(fmt.Sprintf("it takes %v, and the drive ends after %v", takes, after), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					dir := t.TempDir()
+					p := play(t, dir)
+					p.c.with(func() { p.c.folders["open/in"], p.c.folders["open/out"] = true, true })
+					p.c.save("open/in/old.txt", "old")
+					looks(t, p.d)
+					p.copies(20)
+					p.removes(saver, "open/in/old.txt")
+					goes := make(chan bool)
+					p.c.with(func() {
+						p.c.delays = func(what, _ string) time.Duration {
+							if what == "recycle" {
+								close(goes)
+								return takes
+							}
+							return 0
+						}
+					})
+					<-goes
+					p.c.with(func() { p.c.delays = nil })
+					if err := saves(t, p.d, "open/in/old.txt", "the work of a day", 0, saver); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(after)
+					synctest.Wait()
+					was := map[string][]byte{}
+					for _, at := range left(t, dir) {
+						was[at], _ = os.ReadFile(at)
+					}
+					// Whatever it does after this moment does not count, but for what the server has got already.
+					old := p.d
+					p.c.with(func() { p.c.fail = func(string, string) error { return ErrOffline } })
+					stops(t, old)
+					for _, at := range left(t, dir) {
+						os.Remove(at)
+					}
+					for at, data := range was {
+						if err := os.WriteFile(at, data, 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					p.c.with(func() { p.c.fail = nil })
+					p.start(dir)
+					time.Sleep(time.Hour)
+					// If the server deletes the old one only after the next start, the new one has gone beside it by then.
+					found := 0
+					p.c.with(func() {
+						for at, f := range p.c.files {
+							if strings.HasPrefix(at, "open/in/old") && string(f.data) == "the work of a day" {
+								found++
+							}
+						}
+					})
+					expect(t, "how often the server has what was saved", found, 1)
+					stops(t, p.d)
+					time.Sleep(time.Minute)
+				})
+			})
+		}
+	}
 }

@@ -26,6 +26,8 @@ type shredder struct {
 	numbers map[string]string
 	// unseen are files that this person does not see.
 	unseen map[string]bool
+	// on is how many of these requests are on their way.
+	on int
 	// delays returns how much later something is done of which nobody hears, or 0.
 	delays func(what, p string) time.Duration
 	// asked are the requests that delete, move or restore, also those that came to nothing.
@@ -127,6 +129,8 @@ func (c *cabinet) does(what, p string, folders []string, do func() error) error 
 	if !Inside(folders, p) {
 		panic(what + " outside: " + p)
 	}
+	c.with(func() { c.on++ })
+	defer c.with(func() { c.on-- })
 	c.takes()
 	c.with(func() { c.asked = append(c.asked, what+" "+p) })
 	if err := c.trouble(what, p); err != nil {

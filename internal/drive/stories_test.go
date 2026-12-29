@@ -802,6 +802,10 @@ func (s *story) again() {
 		}
 		<-moved
 	}
+	for on := 1; on > 0; time.Sleep(time.Second) {
+		// So does a deletion that is on its way when a program saves something new in its place, and nothing above knows of that one any more.
+		s.c.with(func() { on = s.c.on })
+	}
 	synctest.Wait()
 	for _, at := range left(s.T, s.dir) {
 		os.Remove(at)
