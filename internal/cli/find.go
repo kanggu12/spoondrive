@@ -342,7 +342,9 @@ func (a *app) contents(words []string) error {
 		}
 		a.say("%s  %s", a.paint(bold, clean(f.Path)), a.paint(dim, bytes(f.Size)+", "+a.day(f.Modified)))
 		if f.Summary != "" {
-			a.say("  %s", a.marked(a.wrap(clean(f.Summary), 2), words))
+			// SharePoint leaves something out at both ends, and a terminal with ASCII alone shows that sign as three wrong ones.
+			some := strings.ReplaceAll(clean(f.Summary), "…", a.either("…", "..."))
+			a.say("  %s", a.marked(a.wrap(some, 2), words))
 		}
 	}
 	a.ending(got, 500)

@@ -61,8 +61,8 @@ func init() {
 	// which are the parameters that say which files are meant, beside the words.
 	which := []mcp.Param{{Name: "in", Kind: mcp.Text, What: "only in this library or folder, as a path from another answer"},
 		{Name: "types", Kind: mcp.Texts, What: "only these endings, such as docx; or folder, or file"},
-		{Name: "newer", Kind: mcp.Text, What: "changed since then: 2026-12-19, or 7d, 2w, 3m, 1y ago"},
-		{Name: "older", Kind: mcp.Text, What: "not changed since then"},
+		{Name: "newer", Kind: mcp.Text, What: "changed since then: a day such as 2026-12-19 or yesterday, or 7d, 2w, 3m, 1y ago"},
+		{Name: "older", Kind: mcp.Text, What: "not changed since then, with the same words"},
 		{Name: "larger", Kind: mcp.Text, What: "at least so large, such as 10M"},
 		{Name: "smaller", Kind: mcp.Text, What: "at most so large"},
 		{Name: "wait_seconds", Kind: mcp.Number, What: "how long to wait for the names in a library that was never looked at, at most 600; 50 if left out"}}

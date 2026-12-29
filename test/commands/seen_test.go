@@ -217,3 +217,23 @@ func TestRenewOff(t *testing.T) {
 	}
 	p.want(0, "signed out", "status")
 }
+
+// TestSearchWithASCIIAlone searches in a terminal that knows no other characters.
+func TestSearchWithASCIIAlone(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.fake.Put("/sites/finance/Shared Documents/Hint.txt", fakepoint.File{Data: []byte("the harbour opens\n"), Size: 18, Modified: time.Now()})
+	p.want(0, "", "on", "finance/documents")
+	for locale, sign := range map[string]string{"C": "...", "C.UTF-8": "…"} {
+		c := p.command("search", "harbour")
+		// The last one of a name counts.
+		c.Env = append(c.Env, "LC_ALL="+locale)
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatal(err, string(out))
+		}
+		if other := map[string]string{"...": "…", "…": "..."}[sign]; !strings.Contains(string(out), sign) || strings.Contains(string(out), other) {
+			t.Errorf("with %s, want %q and no %q:\n%s", locale, sign, other, out)
+		}
+	}
+}

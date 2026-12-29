@@ -375,3 +375,11 @@ func TestExamples(t *testing.T) {
 		t.Errorf("%q", word)
 	}
 }
+
+func TestBack(t *testing.T) {
+	for n, want := range map[int]string{1: "Your library is back in ~/SharePoint", 2: "Your libraries are back in ~/SharePoint"} {
+		if got := back(n, "~/SharePoint"); got != want {
+			t.Errorf("%d: %q, want %q", n, got, want)
+		}
+	}
+}

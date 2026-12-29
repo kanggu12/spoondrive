@@ -421,6 +421,14 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 	return at, cookie, who, err
 }
 
+// back says where the libraries are again.
+func back(libraries int, folder string) string {
+	if libraries == 1 {
+		return "Your library is back in " + folder
+	}
+	return "Your libraries are back in " + folder
+}
+
 // after says in the window what there is for the person once the sign-in is done, or "".
 func (a *app) after(host string) string {
 	c, err := config.Load(a.places)
@@ -429,7 +437,7 @@ func (a *app) after(host string) string {
 	}
 	if a.done != nil && slices.ContainsFunc(c.On, func(l config.Library) bool { return l.Host == host }) {
 		if _, err := a.client.Status(); err == nil {
-			return "Your libraries are back in " + a.places.Short(c.Folder)
+			return back(len(c.On), a.places.Short(c.Folder))
 		}
 	}
 	switch {
