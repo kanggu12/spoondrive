@@ -451,7 +451,13 @@ func TestRequestsAreRemembered(t *testing.T) {
 		t.Error("it is written down before there was a request")
 	}
 	c.Resume(sharepoint.Allowance{Left: 200, At: time.Now()})
-	s.note(false)
+	noted := func() {
+		s.note(false)
+		// It goes to the disk behind the scenes.
+		s.writing.Lock()
+		defer s.writing.Unlock()
+	}
+	noted()
 	again := func(at time.Duration) float64 {
 		if at != 0 {
 			was := s.left[host]
@@ -481,7 +487,7 @@ func TestRequestsAreRemembered(t *testing.T) {
 	}
 	// So is a pause that the server has asked for, and what it told about how much is too much.
 	c.Resume(sharepoint.Allowance{Left: 50, At: time.Now(), Share: 0.5, Until: time.Now().Add(time.Minute)})
-	s.note(false)
+	noted()
 	next := &service{places: s.places, sessions: s.sessions, servers: map[string]*sharepoint.Server{}}
 	if rest := next.server(host).Resting(); rest < 55*time.Second || rest > time.Minute {
 		t.Errorf("it rests for %v after a restart", rest)

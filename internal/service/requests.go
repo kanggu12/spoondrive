@@ -38,8 +38,15 @@ func (s *service) resume(host string, c *sharepoint.Server) {
 	}
 }
 
-// note writes down how many requests may go out at once, when that has changed by much or in any case. mu is held.
+// note writes down how many requests may go out at once, when that has changed by much or in any case. Only in the second case it waits for
+// the disk: everybody else waits for the lock meanwhile, and a disk can stand still. mu is held.
 func (s *service) note(always bool) {
+	if always {
+		s.writing.Lock()
+	} else if !s.writing.TryLock() {
+		// The last one is still on its way to the disk, and the next round looks again.
+		return
+	}
 	now := maps.Clone(s.left)
 	if now == nil {
 		now = map[string]sharepoint.Allowance{}
@@ -54,14 +61,23 @@ func (s *service) note(always bool) {
 		}
 	}
 	if !changed {
+		s.writing.Unlock()
 		return
 	}
-	data, err := json.Marshal(now)
-	if err == nil {
-		err = place.Write(s.places.Requests(), data)
-	}
-	if err != nil {
-		s.log.Again("The number of requests cannot be written down: %v", err)
-	}
 	s.left = now
+	write := func() {
+		defer s.writing.Unlock()
+		data, err := json.Marshal(now)
+		if err == nil {
+			err = place.Write(s.places.Requests(), data)
+		}
+		if err != nil {
+			s.log.Again("The number of requests cannot be written down: %v", err)
+		}
+	}
+	if always {
+		write()
+		return
+	}
+	go write()
 }

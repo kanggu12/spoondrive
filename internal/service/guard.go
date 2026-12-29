@@ -34,6 +34,8 @@ func guard(rounds *atomic.Int64, over <-chan struct{}, end func()) {
 
 // give ends a service that hangs. Whatever keeps it up starts a new one, which goes on with what is on the disk.
 func (s *service) give() {
+	// The log can be on the disk that keeps everybody waiting, and then what follows takes for ever too.
+	time.AfterFunc(5*time.Second, func() { os.Exit(1) })
 	s.log.Say("The drive hangs, and ends. What is not on SharePoint yet goes there after the next start")
 	// Where everybody waits is what somebody needs who looks for the reason. It goes to the journal of systemd, or to a container's.
 	where := make([]byte, 256<<10)

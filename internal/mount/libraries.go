@@ -177,14 +177,19 @@ func (t *tree) contents() map[string][]string {
 
 // room says how much fits into the folder, and whether anything does.
 func (t *tree) room() (free int64, may bool) {
+	var all []*drive.Drive
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, all := range t.sites {
-		for _, l := range all {
-			if free, may = l.Drive.Room(); may {
-				// All of them are on the same disk here first.
-				return free, true
-			}
+	for _, some := range t.sites {
+		for _, l := range some {
+			all = append(all, l.Drive)
+		}
+	}
+	t.mu.Unlock()
+	// This asks the disk, which can take long, and every program waits for that lock.
+	for _, d := range all {
+		if free, may = d.Room(); may {
+			// All of them are on the same disk here first.
+			return free, true
 		}
 	}
 	return 0, false

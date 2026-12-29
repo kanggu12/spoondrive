@@ -81,6 +81,8 @@ type service struct {
 	servers map[string]*sharepoint.Server
 	// left is what the file says about how many requests may go out, or nil before it was read.
 	left map[string]sharepoint.Allowance
+	// writing is held while that file is written, and is taken after mu.
+	writing sync.Mutex
 	// drives has those that were on since the start. The ones that are off are closed.
 	drives map[string]*drive.Drive
 	// shelves are the libraries that are on, for the drives, which ask about each other.
