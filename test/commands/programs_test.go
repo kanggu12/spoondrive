@@ -462,6 +462,38 @@ func TestAFileManagerThatStays(t *testing.T) {
 	}
 }
 
+// TestOpenTakesThePathThatFindPrints opens a folder in a library, from a shell that is somewhere else.
+func TestOpenTakesThePathThatFindPrints(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	bin := p.home + "/bin"
+	if err := errors.Join(os.Mkdir(bin, 0o755), os.WriteFile(bin+"/xdg-open", []byte("#!/bin/sh\n"), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	open := func(words ...string) string {
+		run := p.command(append([]string{"open"}, words...)...)
+		run.Env = append(run.Env, "DISPLAY=:9", "PATH="+bin+":"+os.Getenv("PATH"))
+		out, _ := run.CombinedOutput()
+		return string(out)
+	}
+	// Also while there is no drive that could say whether it is there.
+	p.want(0, "", "down")
+	for at, want := range map[string]string{
+		"Finance/Documents/Quarter 3":         "Opened ~/SharePoint/Finance/Documents/Quarter 3\n",
+		p.file("Finance/Documents/Quarter 3"): "Opened ~/SharePoint/Finance/Documents/Quarter 3\n",
+		p.file("Finance"):                     "Opened ~/SharePoint/Finance\n",
+		"Finance/Documents":                   "Opened ~/SharePoint/Finance/Documents\n",
+		"Finance/Documents/Notes.txt":         "Finance/Documents/Notes.txt is a file\nTry: spoondrive open Finance/Documents\n",
+		"Finance/Documents/Nothing here":      "there is no folder Finance/Documents/Nothing here\nTry: spoondrive find \"Nothing here\"\n",
+		"nothing":                             "no library is called \"nothing\"",
+	} {
+		if out := open(at); !strings.Contains(out, want) {
+			t.Errorf("%s: %s", at, out)
+		}
+	}
+}
+
 // TestAnOldProgramWithANewDrive goes on with the one from before an update, as clients do for days.
 func TestAnOldProgramWithANewDrive(t *testing.T) {
 	p := newPerson(t)

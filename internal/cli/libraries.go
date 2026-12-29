@@ -685,10 +685,19 @@ func (a *app) open(words []string) error {
 			return err
 		}
 		word := strings.Join(words, " ")
-		if at := a.inside(c, word); at != word {
-			// A folder of the drive, by its path or from the one that the shell is in.
-			if is, err := os.Stat(filepath.Join(folder, at)); err == nil && is.IsDir() {
+		at := a.inside(c, word)
+		if _, rest, in := inLibrary(c.On, at); at != word || in && rest != "" {
+			// A folder of the drive, by its path, by the one that find prints, or from the one that the shell is in.
+			if err := a.running(); err != nil {
+				return err
+			}
+			switch is, err := os.Stat(filepath.Join(folder, at)); {
+			case err == nil && is.IsDir():
 				return a.opens(c, filepath.Join(folder, at))
+			case err == nil && in:
+				return wrong("spoondrive open "+quoted(path.Dir(at)), "%s is a file", at)
+			case errors.Is(err, os.ErrNotExist) && in:
+				return wrong("spoondrive find "+quoted(path.Base(at)), "there is no folder %s", at)
 			}
 		}
 		if at, err := filepath.Abs(word); err == nil && at == filepath.Clean(c.Folder) {
@@ -710,13 +719,18 @@ func (a *app) open(words []string) error {
 	return a.opens(c, folder)
 }
 
+// running starts the drive if there is none.
+func (a *app) running() error {
+	_, err := a.client.Status()
+	if errors.Is(err, service.ErrDown) {
+		_, err = a.start()
+	}
+	return err
+}
+
 // opens shows the folder of the libraries, or one in it.
 func (a *app) opens(c config.Config, folder string) error {
-	if _, err := a.client.Status(); errors.Is(err, service.ErrDown) {
-		if _, err := a.start(); err != nil {
-			return err
-		}
-	} else if err != nil {
+	if err := a.running(); err != nil {
 		return err
 	}
 	if err := a.reveal(folder); err != nil {
