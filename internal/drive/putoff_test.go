@@ -560,6 +560,63 @@ func TestTheCopyIsInAnotherLibrary(t *testing.T) {
 	}
 }
 
+// TestTheCopyIsThereAndGetsABackup has the copy arrive while another file still waits. Then an editor saves the copy and keeps a backup as copy~, as emacs
+// does. All of it is on SharePoint, and so the old file goes.
+func TestTheCopyIsThereAndGetsABackup(t *testing.T) {
+	const at, to = "open/in/old.txt", "open/out/copy.txt"
+	for name, does := range map[string]func(p *played){
+		"nothing": func(p *played) {},
+		"a backup stays": func(p *played) {
+			p.renames(another, to, to+"~")
+			p.writes(another, to, "edited")
+		},
+		"a backup goes": func(p *played) {
+			p.renames(another, to, to+"~")
+			p.writes(another, to, "edited")
+			p.removes(another, to+"~")
+		},
+		"a backup.bak": func(p *played) {
+			p.renames(another, to, to+".bak")
+			p.writes(another, to, "edited")
+		},
+		"put away": func(p *played) {
+			p.renames(another, to, to+"~")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := waitsStill(t)
+				defer p.over()
+				p.c.with(func() {
+					p.c.arrives = func(what, at string) {
+						if strings.Contains(at, "large") {
+							time.Sleep(3 * time.Minute)
+						}
+					}
+				})
+				f, _ := p.opens(saver, at)
+				p.reads(f)
+				f.Done()
+				p.writes(saver, "open/out/large.iso", "large")
+				p.c.with(func() { p.c.slow = 5 * time.Second })
+				p.writes(saver, to, "made of it")
+				p.removes(saver, at)
+				time.Sleep(20 * time.Second)
+				expect(t, "the copy", p.c.has(to), "made of it")
+				does(p)
+				time.Sleep(20 * time.Minute)
+				expect(t, "the large one", p.c.has("open/out/large.iso"), "large")
+				expect(t, "the old one", p.c.has(at), "nothing")
+				p.mu.Lock()
+				for _, h := range p.heard {
+					t.Errorf("a person hears %+v", h)
+				}
+				p.mu.Unlock()
+			})
+		})
+	}
+}
+
 // TestTheCopyChangesWhileTheNextWaits has a program make an archive of a file and a list in its folder, and delete the file. The list may be the
 // next version of the file, and until that has arrived something happens to the archive.
 func TestTheCopyChangesWhileTheNextWaits(t *testing.T) {

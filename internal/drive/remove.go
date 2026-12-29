@@ -261,15 +261,15 @@ func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) 
 				if !wanted(d) {
 					continue
 				}
-				if d.to == nil {
-					// It counted, and has a name now with which it does not go out. Nobody knows whether it gets another one.
-					left, fail, late = true, true, errSlow
-					continue
-				}
 				d.mu.Lock()
 				settled, ready := d.settled, d.ready || d.folder
 				d.mu.Unlock()
 				if settled {
+					continue
+				}
+				if d.to == nil {
+					// It counted, and has a name now with which it does not go out. Nobody knows whether it gets another one.
+					left, fail, late = true, true, errSlow
 					continue
 				}
 				left = true
