@@ -385,7 +385,8 @@ In a folder that you opened with `--delete`, this happens on SharePoint before t
 - **Nothing is deleted or moved later.** Without a network or a sign-in the program gets an error, and everything stays as
   it is. Only a file that gets the name of a backup beside it, such as `Plan.bak` or `Plan.docx.old`, has its new name on
   SharePoint up to a minute later: many programs save like that, and a new `Plan.docx` in that minute is its next version.
-  If SharePoint cannot do it then, the file has its old name again, and a notification says so.
+  If SharePoint cannot do it then, the file has its old name again, and a notification says so. And if you delete or
+  rename a new file while nobody knows whether SharePoint received it, it is deleted there once the network is back.
 - **Moving keeps the history.** A file that gets another name or another folder in the same library stays the same file,
   with its versions, links and permissions. Between two libraries, programs copy it and delete the old one.
 - **Moving writes over nothing.** If a file on SharePoint has the new name, delete that one first.
@@ -437,8 +438,9 @@ seconds for it to close the file.
 
 ## spoondrive open
 
-Opens the folder in the file manager. With a name, it opens the folder of that library. A path works too, and `.` is the
-folder that you are in. On WSL the folder opens in Windows Explorer.
+Opens the folder in the file manager. With a name, it opens the folder of that library. A path works too, also one as
+[`spoondrive find`](#spoondrive-find) prints it, and `.` is the folder that you are in. On WSL the folder opens in
+Windows Explorer.
 
 ## spoondrive find
 

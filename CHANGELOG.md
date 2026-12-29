@@ -16,7 +16,8 @@ fails.
 - A library that was deleted, or that you have no right to any more, has the state `no access`. `spoondrive doctor` and
   all commands that look into it name it.
 - In a folder of the drive, commands take names from there: `spoondrive read May.txt`, `spoondrive find --in Plans` and
-  `spoondrive write on Plans`. `spoondrive find --here` lists that folder, and `spoondrive open .` opens it.
+  `spoondrive write on Plans`. `spoondrive find --here` lists that folder, and `spoondrive open .` opens it. Elsewhere,
+  `spoondrive open` takes the path of a folder as `find` prints it.
 - `spoondrive find --newer yesterday`, and `today`.
 - `spoondrive log` says why a program could not save: which folder is not open for changes, which program tried it, and
   the command that opens the folder.
@@ -41,14 +42,17 @@ fails.
 - When one program has used up the requests that SharePoint allows, a file that you open meanwhile comes earlier, after
   1.3 seconds instead of 2.1.
 - Writing over a large file while its last version is being sent no longer copies it first.
-- `spoondrive find`, `search`, `read` and `send` say after some seconds that the drive does not answer, if it hangs.
+- `spoondrive find`, `search`, `read` and `send` say within half a minute that the drive does not answer, if it hangs.
 - The first start asks for a missing `fuse3` before it shows the steps.
 - When SharePoint asks for a pause, commands say so and when it ends, instead of that it does not answer.
 
 ### Fixed
 
 - A saved file that was not on SharePoint yet could be lost if a program wrote over it and the drive was killed in the
-  middle. The version before now stays until the program is done, also when a shell writes it with `>`.
+  middle. The version before now stays until the program is done or SharePoint has the next one, also when a shell writes
+  it with `>`.
+- If a program began to write over a file in the moment in which its last version was about to be sent, half of the new
+  version went to SharePoint, and the last one never did.
 - After a program had read more than a thousand files, the next file could take 25 seconds to open while folders were
   listed. Now it takes about one second.
 - A new file that was deleted or renamed right after the network had failed could come back under its old name, if
