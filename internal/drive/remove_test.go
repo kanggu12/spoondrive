@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -1237,6 +1239,100 @@ func TestReadIsSeen(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestNothingComesBackLater does something more before or after a new file is deleted that has arrived without an answer.
+func TestNothingComesBackLater(t *testing.T) {
+	const in, p = "open/Sub", "open/Sub/New.txt"
+	for _, one := range []struct {
+		name string
+		// does is all that happens after the file is saved, and ends with the network there. It returns the drive that runs then.
+		does func(t *testing.T, d *Drive, begin func() *Drive, online func()) *Drive
+		want []string
+	}{
+		{"saved again and deleted again", func(t *testing.T, d *Drive, _ func() *Drive, online func()) *Drive {
+			d.delete(t, p)
+			d.make(t, p, "mine")
+			d.delete(t, p)
+			online()
+			return d
+		}, []string{"Plan.txt", "Sub/"}},
+		{"deleted after a restart", func(t *testing.T, d *Drive, begin func() *Drive, online func()) *Drive {
+			stops(t, d)
+			d = begin()
+			d.delete(t, p)
+			online()
+			return d
+		}, []string{"Plan.txt", "Sub/"}},
+		{"in a folder with another name", func(t *testing.T, d *Drive, _ func() *Drive, online func()) *Drive {
+			d.delete(t, p)
+			// It is back right when nobody asks for the file.
+			time.Sleep(time.Minute)
+			online()
+			d.move(t, in, "open/Other")
+			return d
+		}, []string{"Other/", "Plan.txt"}},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, dir := newCabinet(), t.TempDir()
+				c.folders[in] = true
+				begin := func() *Drive {
+					d := New(c, NewMemory(1<<20), nil, "x")
+					d.Brake = &counter{}
+					if err := d.Allow([]string{"open"}, dir, t.Logf); err != nil {
+						t.Fatal(err)
+					}
+					d.AllowDeleting([]string{"open"})
+					d.names(t, "open")
+					return d
+				}
+				d := begin()
+				d.names(t, in)
+				went := false
+				c.with(func() {
+					c.lose = func(string, string) bool { return true }
+					c.fail = func(what, _ string) error {
+						if !went && what == "put" {
+							went = true
+							return nil
+						}
+						if what == "list" {
+							return nil
+						}
+						return ErrOffline
+					}
+				})
+				d.make(t, p, "mine")
+				time.Sleep(5 * time.Second)
+				expect(t, "the server has it", c.has(p), "mine")
+				d = one.does(t, d, begin, func() { c.with(func() { c.fail, c.lose = nil, nil }) })
+				time.Sleep(time.Hour)
+				expect(t, "the server", c.names(), one.want)
+				finish(t, d)
+				expect(t, "notes", slices.ContainsFunc(left(t, dir), func(at string) bool { return strings.HasSuffix(at, gone) }), false)
+			})
+		})
+	}
+}
+
+// TestANoteThatCannotBeRead has a fault of the disk in a note about a deleted file. What waits goes out all the same.
+func TestANoteThatCannotBeRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, dir := newCabinet(), t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, "1-1"+gone), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		d := New(c, NewMemory(1<<20), nil, "x")
+		d.Brake = &counter{}
+		if err := d.Allow([]string{"open"}, dir, t.Logf); err != nil {
+			t.Fatal(err)
+		}
+		d.make(t, "open/New.txt", "mine")
+		time.Sleep(time.Minute)
+		expect(t, "the server", c.has("open/New.txt"), "mine")
+		finish(t, d)
+	})
 }
 
 // TestNothingComesBack loses the answer to a new file that has arrived, and a program deletes it or gives it another name while there is no

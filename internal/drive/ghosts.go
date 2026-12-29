@@ -55,9 +55,8 @@ func (o *outbox) haunts(p string, to *target) {
 	if len(tried) == 0 {
 		return
 	}
-	o.last++
 	now := time.Now()
-	g := &ghost{Path: p, Tried: tried, Unheard: to.silences(), At: now, key: strconv.FormatInt(now.UnixNano(), 16) + "-" + strconv.Itoa(o.last) + gone}
+	g := &ghost{Path: p, Tried: tried, Unheard: to.silences(), At: now, key: o.noteKey()}
 	if len(g.Unheard) > 0 && now.Sub(g.Unheard[0]) > giveUp {
 		g.Unheard = nil
 	}
@@ -66,6 +65,24 @@ func (o *outbox) haunts(p string, to *target) {
 		g.Tried, g.Unheard = append(old.Tried, tried...), append(old.Unheard, g.Unheard...)
 	}
 	o.ghosts[p] = g
+	o.follows(g, true)
+}
+
+// noteKey is a name for the note about one. mu is held.
+func (o *outbox) noteKey() string {
+	o.last++
+	return strconv.FormatInt(time.Now().UnixNano(), 16) + "-" + strconv.Itoa(o.last) + gone
+}
+
+// wanders has a ghost go along with the folder that it is in. mu is held.
+func (o *outbox) wanders(old *ghost, to string) {
+	delete(o.ghosts, old.Path)
+	if o.ghosts[to] != nil {
+		return
+	}
+	// Whoever looks after the old one finds that it is not there any more, and goes away.
+	g := &ghost{Path: to, Tried: old.Tried, Unheard: old.Unheard, At: old.At, key: o.noteKey()}
+	o.ghosts[to] = g
 	o.follows(g, true)
 }
 
@@ -201,25 +218,24 @@ func (o *outbox) laid(g *ghost) (over, answered bool) {
 }
 
 // revisit takes up what the last run has noted about a file. mu is held.
-func (o *outbox) revisit(name string) error {
+func (o *outbox) revisit(name string) {
+	// It only helps to clean up. Without it the file is there again, and somebody can delete it once more.
 	data, err := os.ReadFile(o.file(name))
 	if err != nil {
-		return err
+		o.tell("a note about a file that was deleted here cannot be read: %v", err)
+		return
 	}
 	g := &ghost{key: name}
 	if json.Unmarshal(data, g) != nil || g.Path == "" || len(g.Tried) == 0 {
-		// It only helps to clean up. Without it the file is there again, and somebody can delete it once more.
-		return system.Remove(o.file(name))
+		_ = system.Remove(o.file(name))
+		return
 	}
 	// The request can have gone out right before the end, and the clock may have been wrong.
 	g.At = time.Now()
 	if old := o.ghosts[g.Path]; old != nil {
 		// The last run ended while one took the place of the other.
 		g.Tried, g.Unheard = append(old.Tried, g.Tried...), append(old.Unheard, g.Unheard...)
-		if err := system.Remove(o.file(old.key)); err != nil {
-			return err
-		}
+		_ = system.Remove(o.file(old.key))
 	}
 	o.ghosts[g.Path] = g
-	return nil
 }

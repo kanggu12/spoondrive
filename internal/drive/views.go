@@ -38,8 +38,9 @@ type view struct {
 	// past is whether the file went elsewhere from here, and this is what programs that know only its old name have there. It counts for
 	// nobody else, and only when another file is there.
 	past bool
-	// tried are the sums of what went out from there without an answer, for one that was new.
-	tried []string
+	// tried are the sums of what went out from there without an answer, for one that was new, and unheard the moments of that.
+	tried   []string
+	unheard []time.Time
 	// same is the one that this turned out to be, under another tag. Files that are open at this one count there.
 	same *view
 }
@@ -404,7 +405,7 @@ func (o *outbox) leaves(p string, programs map[int]bool, to *target) {
 	if len(tried) == 0 {
 		return
 	}
-	v := &view{Entry: Entry{ETag: outdated}, of: tried[len(tried)-1], at: time.Now(), left: time.Now(), read: true, past: true, tried: tried}
+	v := &view{Entry: Entry{ETag: outdated}, of: tried[len(tried)-1], at: time.Now(), left: time.Now(), read: true, past: true, tried: tried, unheard: to.silences()}
 	o.views[p] = append(slices.DeleteFunc(o.views[p], func(one *view) bool { return one.past && one.ETag == outdated }), v)
 	for program := range programs {
 		o.goes(p, program, v)
@@ -476,7 +477,7 @@ func (o *outbox) sent(d *draft, p, base, tag, of string) {
 	v.of, v.at, v.left = of, time.Now(), time.Now()
 	v.beside, v.copy = "", nil
 	// It is what is there, also when it follows one that was gone.
-	v.past, v.tried = false, nil
+	v.past, v.tried, v.unheard = false, nil, nil
 	if t := d.to; t != nil && t.made != nil {
 		t.mixed = t.mixed || !subset(d.writers(), t.made)
 	}

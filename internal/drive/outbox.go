@@ -229,16 +229,19 @@ func (t *target) unanswered() []string {
 	return slices.Clone(t.tried)
 }
 
-// lost notes when something went out that nobody answered, if the error of a request says so.
-func (t *target) lost(err error) {
+// lost notes when something went out that nobody answered, if the error of a request says so. news is whether the disk should know that:
+// once a file is given up, it makes no difference any more.
+func (t *target) lost(err error) (news bool) {
 	var one *Unheard
-	if !errors.As(err, &one) {
-		return
+	if !errors.As(err, &one) || len(one.At) == 0 {
+		return false
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	news = t.tag == "" && (len(t.unheard) == 0 || t.unheard[len(t.unheard)-1].Sub(t.unheard[0]) <= giveUp)
 	// The first ones say how long this has been going on, and so they stay.
 	t.unheard = append(t.unheard, one.At[:min(len(one.At), max(0, mostTried-len(t.unheard)))]...)
+	return news
 }
 
 // silences are the moments that lost has noted.
@@ -402,10 +405,12 @@ type record struct {
 	Tag    string   `json:",omitempty"`
 	Of     string   `json:",omitempty"`
 	Tried  []string `json:",omitempty"`
-	Blind  bool     `json:",omitempty"`
-	Was    *version `json:",omitempty"`
-	Origin string   `json:",omitempty"`
-	Data   string   `json:",omitempty"`
+	// Unheard are the moments at which that went out.
+	Unheard []time.Time `json:",omitempty"`
+	Blind   bool        `json:",omitempty"`
+	Was     *version    `json:",omitempty"`
+	Origin  string      `json:",omitempty"`
+	Data    string      `json:",omitempty"`
 	// Half is what there is of the next version, which a program is writing. All else is about the one before it.
 	Half string `json:",omitempty"`
 	// next is set for a record that was made out of that.
@@ -889,7 +894,7 @@ func (d *draft) recordAs(ready bool) (r record, needed bool) {
 		r.Part = d.part
 	}
 	if d.to != nil {
-		r.Tag, r.Of, r.Tried, r.Blind = d.to.now(), d.to.contents(), d.to.unanswered(), d.to.blind
+		r.Tag, r.Of, r.Tried, r.Unheard, r.Blind = d.to.now(), d.to.contents(), d.to.unanswered(), d.to.silences(), d.to.blind
 		if was := d.to.before(); was.ETag != "" && was.ETag == r.Tag {
 			r.Was = &version{was.Size, was.Modified}
 		}
@@ -1158,7 +1163,7 @@ func (o *outbox) revive(key string, r record) (d *draft, changed bool, err error
 			d.size, d.ready, changed = has.Size(), true, true
 		}
 		if (half || twice) && ours {
-			d.path, d.part, r.Tag, r.Of, r.Tried, changed = o.free(r.Path, "recovered", r.Touched), Part{}, "", "", nil, true
+			d.path, d.part, r.Tag, r.Of, r.Tried, r.Unheard, changed = o.free(r.Path, "recovered", r.Touched), Part{}, "", "", nil, nil, true
 			o.tell("%s was being written when the drive ended. What there is of it is now %s", r.Path, path.Base(d.path))
 		}
 	}
@@ -1166,7 +1171,7 @@ func (o *outbox) revive(key string, r record) (d *draft, changed bool, err error
 		return nil, false, nil
 	}
 	if d.folder || ours {
-		d.to = &target{tag: r.Tag, of: r.Of, tried: r.Tried, blind: r.Blind}
+		d.to = &target{tag: r.Tag, of: r.Of, tried: r.Tried, unheard: r.Unheard, blind: r.Blind}
 		if r.Was != nil && r.Tag != "" {
 			d.to.was = Entry{Name: name, Size: r.Was.Size, Modified: r.Was.Modified, ETag: r.Tag}
 		}

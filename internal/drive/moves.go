@@ -489,6 +489,11 @@ func (o *outbox) relocate(v *voyage, now Entry, sure bool) (drafts []*draft) {
 			one.mu.Unlock()
 		}
 	}
+	for p, g := range maps.Clone(o.ghosts) {
+		if below(v.From, p) {
+			o.wanders(g, at(p))
+		}
+	}
 	o.takeAlong(v.From, at)
 	rekey(o.aways, v.From, at)
 	rekey(o.fromUs, v.From, at)
@@ -639,9 +644,7 @@ func (o *outbox) resume() error {
 	}
 	for _, e := range all {
 		if strings.HasSuffix(e.Name(), gone) {
-			if err := o.revisit(e.Name()); err != nil {
-				return err
-			}
+			o.revisit(e.Name())
 			continue
 		}
 		if !strings.HasSuffix(e.Name(), sails) {

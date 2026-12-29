@@ -228,7 +228,11 @@ func (o *outbox) place(p string, programs ...int) *target {
 	}
 	for _, v := range o.views[p] {
 		// What has arrived of the last one after all is from here too, and nobody else's.
-		t.tried = append(t.tried, v.tried...)
+		t.tried, t.unheard = append(t.tried, v.tried...), append(t.unheard, v.unheard...)
+	}
+	if g := o.ghosts[p]; g != nil && len(t.tried) == 0 {
+		// The same, when nobody knows which program that was.
+		t.tried, t.unheard = slices.Clone(g.Tried), slices.Clone(g.Unheard)
 	}
 	return t
 }
