@@ -31,7 +31,7 @@ spoondrive runs as an ordinary user. For a whole server or a cluster there are a
 In an ordinary PowerShell window, not one that runs as an administrator:
 
 ```powershell
-irm https://github.com/kanggu12/spoondrive/releases/download/v0.11.0/spoondrive-0.11.0-windows-installer.ps1 | iex
+irm https://github.com/kanggu12/spoondrive/releases/download/v0.12.0/spoondrive-0.12.0-windows-installer.ps1 | iex
 ```
 
 The script downloads the archive for the computer's processor, checks its SHA-256 against the list in the release, and
@@ -51,7 +51,7 @@ computer has a drive of their own, and nobody else can read it.
 | Variable | What it does |
 |:---|:---|
 | `$env:SPOONDRIVE_BIN_DIR` | another folder for the program |
-| `$env:SPOONDRIVE_VERSION` | another release, such as `v0.11.0` |
+| `$env:SPOONDRIVE_VERSION` | another release, such as `v0.12.0` |
 | `$env:SPOONDRIVE_BASE_URL` | another place to download from, for a mirror |
 | `$env:SPOONDRIVE_SETUP` | `no` ends after the installation |
 
@@ -65,7 +65,7 @@ managers, starts one anywhere.
 ## The install script for Linux
 
 ```sh
-curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.11.0/spoondrive-0.11.0-linux-installer.sh | sh
+curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.12.0/spoondrive-0.12.0-linux-installer.sh | sh
 ```
 
 The script downloads the archive for the machine's processor, checks its SHA-256 against the list in the release, and
@@ -79,14 +79,14 @@ the line that adds it.
 | Variable | What it does |
 |:---|:---|
 | `SPOONDRIVE_BIN_DIR` | another folder for the program |
-| `SPOONDRIVE_VERSION` | another release, such as `v0.11.0` |
+| `SPOONDRIVE_VERSION` | another release, such as `v0.12.0` |
 | `SPOONDRIVE_BASE_URL` | another place to download from, for a mirror |
 | `SPOONDRIVE_SETUP` | `no` ends after the installation. Without a terminal it always ends there |
 
 The variables have to reach the shell that runs the script, so put them after the pipe:
 
 ```sh
-curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.11.0/spoondrive-0.11.0-linux-installer.sh | SPOONDRIVE_BIN_DIR=~/bin sh
+curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.12.0/spoondrive-0.12.0-linux-installer.sh | SPOONDRIVE_BIN_DIR=~/bin sh
 ```
 
 ## Packages
@@ -95,11 +95,11 @@ Download the file for your system from the [releases](https://github.com/kanggu1
 
 | System | Command |
 |:---|:---|
-| Debian, Ubuntu | `sudo apt install ./spoondrive-0.11.0-linux-x64.deb` |
-| Fedora, RHEL, Rocky Linux | `sudo dnf install ./spoondrive-0.11.0-linux-x64.rpm` |
-| openSUSE | `sudo zypper install --allow-unsigned-rpm ./spoondrive-0.11.0-linux-x64.rpm` |
-| Alpine | `sudo apk add --allow-untrusted ./spoondrive-0.11.0-linux-x64.apk` |
-| Arch Linux | `sudo pacman -U ./spoondrive-0.11.0-linux-x64.pkg.tar.zst` |
+| Debian, Ubuntu | `sudo apt install ./spoondrive-0.12.0-linux-x64.deb` |
+| Fedora, RHEL, Rocky Linux | `sudo dnf install ./spoondrive-0.12.0-linux-x64.rpm` |
+| openSUSE | `sudo zypper install --allow-unsigned-rpm ./spoondrive-0.12.0-linux-x64.rpm` |
+| Alpine | `sudo apk add --allow-untrusted ./spoondrive-0.12.0-linux-x64.apk` |
+| Arch Linux | `sudo pacman -U ./spoondrive-0.12.0-linux-x64.pkg.tar.zst` |
 
 On an arm64 machine, the names end in `arm64` instead of `x64`. The packages also install `fuse3`, the manual page, and
 the completions for bash, zsh and fish. Then run `spoondrive`.
@@ -108,7 +108,7 @@ Every file of a release is signed with its build record. With the [GitHub CLI](h
 that a file was built from this repository:
 
 ```sh
-gh attestation verify spoondrive-0.11.0-linux-x64.deb --repo kanggu12/spoondrive
+gh attestation verify spoondrive-0.12.0-linux-x64.deb --repo kanggu12/spoondrive
 ```
 
 ## From source
@@ -166,11 +166,11 @@ a code on the clipboard once you are signed in.
 
   On Windows:
 
-    powershell -c "irm https://raw.githubusercontent.com/kanggu12/spoondrive/v0.11.0/scripts/signin.ps1 | iex"
+    powershell -c "irm https://raw.githubusercontent.com/kanggu12/spoondrive/v0.12.0/scripts/signin.ps1 | iex"
 
   On macOS or Linux:
 
-    curl -fsSL https://raw.githubusercontent.com/kanggu12/spoondrive/v0.11.0/scripts/signin.sh | bash
+    curl -fsSL https://raw.githubusercontent.com/kanggu12/spoondrive/v0.12.0/scripts/signin.sh | bash
 
   With spoondrive, also on WSL:
 
@@ -187,8 +187,9 @@ The code contains the two session cookies of your sign-in. Until they expire, an
 open, so handle the code like a password. The server keeps them in a file that only you can read.
 
 The two scripts, [signin.ps1](../scripts/signin.ps1) and [signin.sh](../scripts/signin.sh), install nothing. They open
-Chrome, Edge, Brave, Vivaldi or Chromium with a profile of its own, and never see your password. On Windows the code
-stays out of the clipboard history.
+Chrome, Edge, Brave, Vivaldi or Chromium with a profile of its own, and never see your password. At the end the window
+says that you are signed in, and the script ends when you close it. On Windows the code stays out of the clipboard
+history.
 
 ### With nothing but a browser
 
@@ -214,13 +215,13 @@ too:
 From macOS or Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kanggu12/spoondrive/v0.11.0/scripts/signin.sh | bash -s -- --print | ssh server spoondrive login --stdin
+curl -fsSL https://raw.githubusercontent.com/kanggu12/spoondrive/v0.12.0/scripts/signin.sh | bash -s -- --print | ssh server spoondrive login --stdin
 ```
 
 From Windows:
 
 ```powershell
-powershell -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kanggu12/spoondrive/v0.11.0/scripts/signin.ps1))) -Print" | ssh server spoondrive login --stdin
+powershell -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kanggu12/spoondrive/v0.12.0/scripts/signin.ps1))) -Print" | ssh server spoondrive login --stdin
 ```
 
 ## Behind a company proxy

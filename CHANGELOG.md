@@ -4,6 +4,28 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [0.12.0] - 2026-12-29
+
+On Windows, the sign-in is encrypted on the disk, and the window for signing in on another computer stays until you close
+it.
+
+### Changed
+
+- On Windows, spoondrive encrypts the sign-in that it keeps with the key of your Windows account. A copy of the file is of
+  no use to another account or on another computer. The update encrypts the one that is there, and you stay signed in. If
+  you go back to 0.11, you have to sign in again.
+- The scripts that sign in for a server no longer close the window by themselves. The window says that you are signed in,
+  that the code is copied, and that you can close it.
+- `spoondrive login --stdin` goes on as soon as the line with the sign-in is there, and does not wait for the end of the
+  pipe.
+
+### Fixed
+
+- When a file cannot be deleted, moved or renamed because it is open elsewhere, the notification and the log say who has it
+  open, as they do for saving. If that was you, in another window, they said "somebody else".
+- On Windows, a request at the moment in which the sign-in was renewed could find the file of the sign-in busy, and take it
+  for signed out. It reads the file again now. The same goes for the other files that spoondrive keeps.
+
 ## [0.11.0] - 2026-12-29
 
 The list of libraries is there in seconds, the status says more, and saved files are safer when the network or the computer
@@ -455,6 +477,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.12.0]: https://github.com/kanggu12/spoondrive/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/kanggu12/spoondrive/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/kanggu12/spoondrive/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/kanggu12/spoondrive/compare/v0.9.0...v0.10.0

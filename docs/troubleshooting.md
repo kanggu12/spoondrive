@@ -136,8 +136,8 @@ Programs show an error of the system when they cannot read a file. The line in `
 - **Thousands of files take long to arrive**: each needs one request, and spoondrive stays below what Microsoft takes from
   one person. The first 1,200 go out at once, and after that about 14,000 in an hour. You can go on working, and stop
   the computer: the rest follows when it is on again.
-- **"Sora Lee has it open", or "somebody else has it open"**: SharePoint lets nobody change a file that somebody has open
-  in Word or Excel on the desktop. It goes out when they close it.
+- **"Sora Lee has it open", or "somebody else has it open"**: SharePoint lets nobody change, delete or move a file that
+  somebody has open in Word or Excel on the desktop. What you saved goes out when they close it.
 - **"you have it open somewhere else"**: the same, and it is you, in a browser or on another computer. Close it there.
   SharePoint can take some minutes to notice that.
 - **"there is no room left for it on SharePoint"**: the site has reached its limit. Delete something there, and run

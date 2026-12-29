@@ -85,9 +85,12 @@ A lock keeps the service and a `spoondrive login` from opening the same profile 
 
 `scripts/signin.sh` and `scripts/signin.ps1` do the same on a computer without spoondrive. There, the page itself asks
 SharePoint who is signed in, so the request takes the same way through the network as the browser. The result is one
-line with the server and its two cookies, the same as from `login --print`. A company can forbid this with the browser
-policy `RemoteDebuggingAllowed`. The browser then opens its window but answers nothing, and spoondrive continues without
-a window.
+line with the server and its two cookies, the same as from `login --print`. After that the window shows a page that the
+script has in itself, and stays until the person closes it. The line is out before that, and `login --stdin` does not
+wait for the end of the pipe once it has a whole line. Only Windows PowerShell 5.1 hands on what a program says when that
+program has ended, and so the line arrives there after the window is closed. A company can forbid all of this with the
+browser policy `RemoteDebuggingAllowed`. The browser then opens its window but answers nothing, and spoondrive continues
+without a window.
 
 ### When a sign-in has ended
 
@@ -454,7 +457,7 @@ fail if the broken mount were the volume itself.
 | `~/SharePoint` | the folder |
 | `~/.config/spoondrive/config.json` | the settings: the folder, the limit of the copies, the accounts, which libraries are on, and which folders are open for changes |
 | `~/.config/systemd/user/spoondrive.service` | the unit for systemd, while the drive is up |
-| `~/.local/state/spoondrive/sessions.json` | the cookies |
+| `~/.local/state/spoondrive/sessions.json` | the cookies, on Windows encrypted |
 | `~/.local/state/spoondrive/browser` | the browser profile. On WSL it is `%LOCALAPPDATA%\spoondrive\browser` on Windows, and for the Chromium snap of Ubuntu `~/snap/chromium/common/spoondrive` |
 | `~/.local/state/spoondrive/libraries.json` | the last list of libraries |
 | `~/.local/state/spoondrive/renewal.json` | when the drive signed in by itself, and when it asked somebody, so that the limits hold after a restart. The sign-in is in it as a checksum only |
@@ -470,6 +473,13 @@ fail if the broken mount were the volume itself.
 
 On Windows, all of it is in `%LOCALAPPDATA%\spoondrive`, which only you and the administrators can read. The browser profile
 is `profile` there, so that a spoondrive on WSL, which has `browser`, can sign in at the same time.
+
+The cookies are encrypted there with the data protection of Windows (DPAPI), whose key belongs to your account on this
+computer. That helps when somebody gets a copy of the file, from a backup or a disk. It does not stop a program that runs
+as you, because Windows decrypts the file for it as it does for spoondrive. When Windows cannot decrypt it any more, for
+example after an administrator has reset your password, the drive stays as it is without a sign-in, and you sign in again.
+If you had signed in to two companies, the first new sign-in begins the file anew, and the libraries of the other company
+leave the folder until you sign in there too.
 
 Only the owner can read these files. `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` move them, and
 `SPOONDRIVE_FOLDER` sets the folder for a drive that has no settings yet. In the image, everything is in
