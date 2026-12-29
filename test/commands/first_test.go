@@ -166,9 +166,10 @@ func TestManyLibraries(t *testing.T) {
 	x.sees("and 20 more. Another word narrows it down.")
 	x.sees("› ")
 	x.types("1-2, 20\n")
-	x.sees("Finance/Archive 00 is on")
-	x.sees("Finance/Archive 01 is on")
-	x.sees("Finance/Archive 19 is on")
+	// The own one, the newest of the others, and so on down to the twentieth.
+	x.sees("Finance/Archive 07 is on")
+	x.sees("Finance/Archive 39 is on")
+	x.sees("Finance/Archive 21 is on")
 	x.sees("› ")
 	x.types(p.host + "/sites/finance/Archive%2035\n")
 	x.sees("Finance/Archive 35 is on")
