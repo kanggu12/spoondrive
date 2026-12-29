@@ -527,7 +527,7 @@ func (o *outbox) removeFile(ctx context.Context, until time.Time, p string, have
 	if err != nil {
 		return err
 	}
-	_, err = o.recycle(ctx, until, p, have, tag)
+	_, err = o.recycle(ctx, until, p, have, tag, nil)
 	return err
 }
 
@@ -547,7 +547,7 @@ func (o *outbox) removeBackup(ctx context.Context, until time.Time, p string, a 
 			return err
 		}
 	}
-	if _, err := o.recycle(ctx, until, p, have, a.to.now()); err != nil {
+	if _, err := o.recycle(ctx, until, p, have, a.to.now(), nil); err != nil {
 		if errors.Is(err, ErrLocked) {
 			// Whoever asked knows it under the other name, and the server under this one.
 			err = o.whose(ctx, p, err, 1)
@@ -809,8 +809,9 @@ func (o *outbox) rests(ctx context.Context, until time.Time, p string, have Entr
 	return nil
 }
 
-// recycle deletes a version of a file. If it was there as have, all that programs save there from now on is a new file.
-func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have Entry, tag string) (bin string, err error) {
+// recycle deletes a version of a file. If it was there as have, all that programs save there from now on is a new file. a is not nil when the
+// file is hidden here because of that, and then it goes only if that is still so.
+func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have Entry, tag string, a *absent) (bin string, err error) {
 	one, writes := have.draft, 0
 	o.mu.Lock()
 	if err = o.rests(ctx, until, p, have); err != nil {
@@ -822,10 +823,15 @@ func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have En
 		writes = one.writes
 		one.mu.Unlock()
 	}
-	h := o.hold(false, p)
-	if a := o.aways[p]; a != nil && a.verdict != nil {
+	if a != nil {
+		if o.aways[p] != a {
+			// Somebody turned deleting off while this waited for the place, or saved a new version.
+			o.mu.Unlock()
+			return "", errTurned
+		}
 		a.verdict.goes = true
 	}
+	h := o.hold(false, p)
 	o.mu.Unlock()
 	defer func() {
 		o.mu.Lock()

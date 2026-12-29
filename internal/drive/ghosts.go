@@ -202,7 +202,7 @@ func (o *outbox) laid(g *ghost) (over, answered bool) {
 		return true, true
 	}
 	if err = may; err == nil {
-		_, err = o.recycle(ctx, time.Now().Add(awaited), g.Path, now, now.ETag)
+		_, err = o.recycle(ctx, time.Now().Add(awaited), g.Path, now, now.ETag, nil)
 	}
 	switch {
 	case err == nil, errors.Is(err, ErrNotFound):

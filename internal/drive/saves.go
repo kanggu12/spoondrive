@@ -240,7 +240,7 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 		}
 	}
 	if err == nil {
-		_, err = o.recycle(ctx, until, p, v.have, v.tag)
+		_, err = o.recycle(ctx, until, p, v.have, v.tag, a)
 	}
 	if errors.Is(err, ErrLocked) {
 		err = o.whose(ctx, p, err, 1)

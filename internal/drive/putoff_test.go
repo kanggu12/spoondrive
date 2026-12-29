@@ -239,6 +239,35 @@ func TestTurnedOffWhileItWaits(t *testing.T) {
 	}
 }
 
+// TestTurnedOffRightBeforeItGoes turns deleting off and on when all is ready, and the request only waits for something else at that place.
+func TestTurnedOffRightBeforeItGoes(t *testing.T) {
+	const at = "open/in/old.txt"
+	synctest.Test(t, func(t *testing.T) {
+		p := waitsStill(t)
+		p.copies(60)
+		p.removes(saver, at)
+		o := p.d.out.Load()
+		o.mu.Lock()
+		a, h := o.aways[at], o.hold(false, at)
+		o.mu.Unlock()
+		over := make(chan error, 1)
+		go func() {
+			_, err := o.recycle(t.Context(), time.Now().Add(awaited), at, a.verdict.have, a.verdict.tag, a)
+			over <- err
+		}()
+		time.Sleep(time.Second)
+		p.d.AllowDeleting(nil)
+		p.d.AllowDeleting([]string{"open"})
+		o.mu.Lock()
+		o.letGo(h)
+		o.mu.Unlock()
+		cannot(t, "deleting", <-over, errTurned)
+		time.Sleep(20 * time.Minute)
+		expect(t, "the server", p.c.has(at), "old")
+		p.over()
+	})
+}
+
 // TestTurnedOffWhileItGoes turns deleting off when the request is on its way. The file is not shown again only to go after that, and it is if
 // the server says no.
 func TestTurnedOffWhileItGoes(t *testing.T) {
