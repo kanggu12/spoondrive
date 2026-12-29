@@ -338,6 +338,10 @@ func (d *Drive) remove(ctx context.Context, p string, shown *Entry, really bool)
 	until := time.Now().Add(awaited)
 	for {
 		if have, err = o.remove(ctx, until, p, shown, really); !errors.Is(err, errAgain) {
+			if really && !have.Folder && errors.Is(err, ErrLocked) {
+				// Mostly it is open in another window of the same person, and only they can close that.
+				err = o.whose(ctx, p, err, 1)
+			}
 			o.off(p, err)
 			return have, err
 		}
@@ -473,6 +477,10 @@ func (o *outbox) removeBackup(ctx context.Context, until time.Time, p string, a 
 		}
 	}
 	if _, err := o.recycle(ctx, until, p, have, a.to.now()); err != nil {
+		if errors.Is(err, ErrLocked) {
+			// Whoever asked knows it under the other name, and the server under this one.
+			err = o.whose(ctx, p, err, 1)
+		}
 		return err
 	}
 	o.mu.Lock()

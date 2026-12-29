@@ -171,6 +171,9 @@ func (o *outbox) transfer(ctx context.Context, until time.Time, from, to string,
 	err := o.sail(ctx, v, have)
 	if !errors.Is(err, ErrUnsure) {
 		o.land(ctx, v, err)
+		if !v.Folder && errors.Is(err, ErrLocked) {
+			err = o.whose(ctx, from, err, 1)
+		}
 		return err
 	}
 	o.mu.Lock()

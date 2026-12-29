@@ -55,8 +55,8 @@ func (h openBy) Error() string {
 
 func (h openBy) Unwrap() error { return ErrLocked }
 
-// whose finds out who has a file open that the server did not take for that reason. was is what is known from the try before.
-func (o *outbox) whose(p string, was error, tries int) error {
+// whose finds out who has a file open that the server did not take, delete or move for that reason. was is what is known from the try before.
+func (o *outbox) whose(ctx context.Context, p string, was error, tries int) error {
 	var known openBy
 	if errors.As(was, &known) && tries%askAgain != 0 {
 		return known
@@ -65,7 +65,7 @@ func (o *outbox) whose(p string, was error, tries int) error {
 	if !can {
 		return ErrLocked
 	}
-	ctx, stop := context.WithTimeout(context.Background(), asking)
+	ctx, stop := context.WithTimeout(ctx, asking)
 	defer stop()
 	by, err := remote.Holder(ctx, p)
 	if err != nil || !by.Me && by.Name == "" {

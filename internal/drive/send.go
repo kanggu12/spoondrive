@@ -208,7 +208,7 @@ func (o *outbox) send(j job) {
 		o.mu.Lock()
 		was, tries := d.why, d.fails
 		o.mu.Unlock()
-		err = o.whose(j.path, was, tries)
+		err = o.whose(context.Background(), j.path, was, tries)
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()

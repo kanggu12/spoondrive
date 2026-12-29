@@ -3,7 +3,9 @@ package drive
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -168,6 +170,82 @@ func TestItWaitsForSomebodyWithAName(t *testing.T) {
 		time.Sleep(time.Minute)
 		if left := d.Changes(); len(left) != 0 {
 			t.Errorf("all have closed them, and %+v waits", left)
+		}
+	})
+}
+
+// TestWhoKeepsItFromGoing deletes and moves files that are open elsewhere. Whoever has them can be the same person, in another window.
+func TestWhoKeepsItFromGoing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, d, heard := inOffice(t)
+		defer finish(t, d)
+		d.Brake = &counter{}
+		d.AllowDeleting([]string{"open"})
+		for _, name := range []string{"hers", "mine", "whose"} {
+			c.save("open/"+name+".txt", "one")
+		}
+		c.with(func() {
+			c.folders["open/in"] = true
+			c.fail = func(what, _ string) error {
+				if strings.HasPrefix(what, "recycle") || strings.HasPrefix(what, "move") {
+					return ErrLocked
+				}
+				return nil
+			}
+		})
+		c.set(func() {
+			c.by["open/hers.txt"] = Holder{Name: "Sora Lee"}
+			c.by["open/mine.txt"] = Holder{Name: "Minji Kim", Me: true}
+		})
+		for name, want := range map[string]string{"hers": "Sora Lee has it open", "mine": "you have it open somewhere else", "whose": "somebody else has it open"} {
+			p := "open/" + name + ".txt"
+			for what, err := range map[string]error{"delete": d.Remove(t.Context(), p, nil), "move": d.Rename(t.Context(), p, "open/in/"+name+".txt", false)} {
+				if !errors.Is(err, ErrLocked) || err.Error() != want {
+					t.Errorf("%s %s: %v, want %s", what, p, err, want)
+				}
+			}
+			if _, err := d.Lookup(t.Context(), p); err != nil {
+				t.Errorf("%s: %v", p, err)
+			}
+		}
+		// A file that has the name of a backup only here has its own on the server, and one that an editor deletes goes after the new one.
+		by := By(t.Context(), 7)
+		if err := d.Rename(by, "open/mine.txt", "open/mine.bak", false); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Remove(by, "open/mine.bak", nil); !errors.Is(err, ErrLocked) || err.Error() != "you have it open somewhere else" {
+			t.Errorf("a backup: %v", err)
+		}
+		heard()
+		f, err := d.Create(by, "open/new.tmp", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteAt(by, []byte("two"), 0); err != nil {
+			t.Fatal(err)
+		}
+		shut(t, f)
+		if err := errors.Join(d.Remove(by, "open/hers.txt", nil), d.Rename(by, "open/new.tmp", "open/Other.txt", false)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(3 * time.Minute)
+		why := map[string]string{}
+		for _, one := range heard() {
+			why[one.Path] = one.Stays
+		}
+		if want := map[string]string{"open/hers.txt": "Sora Lee has it open", "open/mine.txt": "you have it open somewhere else"}; !maps.Equal(why, want) {
+			t.Errorf("an editor and a backup: %v", why)
+		}
+		// Nobody has a folder open, and so nobody is asked.
+		c.set(func() { c.asked = 0 })
+		if err := d.Rename(t.Context(), "open/in", "open/out", false); !errors.Is(err, ErrLocked) {
+			t.Errorf("a folder: %v", err)
+		}
+		if err := d.Remove(t.Context(), "open/in", nil); !errors.Is(err, ErrLocked) {
+			t.Errorf("a folder: %v", err)
+		}
+		if c.asked != 0 {
+			t.Errorf("%d questions about a folder", c.asked)
 		}
 	})
 }

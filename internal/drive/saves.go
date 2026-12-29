@@ -153,6 +153,9 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 	if err == nil {
 		_, err = o.recycle(ctx, until, p, v.have, v.tag)
 	}
+	if errors.Is(err, ErrLocked) {
+		err = o.whose(ctx, p, err, 1)
+	}
 	o.mu.Lock()
 	switch {
 	case o.aways[p] != a:
