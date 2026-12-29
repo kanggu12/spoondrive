@@ -1488,3 +1488,49 @@ func TestClosedWhileItWasHidden(t *testing.T) {
 		})
 	}
 }
+
+// TestALargeCopyBreaksOffBeforeTheEnd is the same with a drive that ends when only the empty file is there. The next one knows from the disk that
+// this is not the copy yet.
+func TestALargeCopyBreaksOffBeforeTheEnd(t *testing.T) {
+	const at, to = "open/in/old.txt", "open/out/old.txt"
+	synctest.Test(t, func(t *testing.T) {
+		c, dir := newCabinet(), t.TempDir()
+		c.with(func() { c.folders["open/in"], c.folders["open/out"] = true, true })
+		c.save(at, "old")
+		breaks := func() error { return fmt.Errorf("the connection broke off: %w", ErrOffline) }
+		r := &inParts{cabinet: c, large: func(p string) bool { return p == to }, slowly: 5 * time.Second, breaks: breaks}
+		start := func() *played {
+			d := New(r, NewMemory(1<<20), nil, "x")
+			p := &played{T: t, c: c, d: d}
+			d.Brake, d.Trouble = &counter{}, func(tr Trouble) { p.mu.Lock(); p.heard = append(p.heard, tr); p.mu.Unlock() }
+			if err := d.Allow([]string{"open"}, dir, t.Logf); err != nil {
+				t.Fatal(err)
+			}
+			d.AllowDeleting([]string{"open"})
+			looks(t, d)
+			d.names(t, "open/in")
+			return p
+		}
+		p := start()
+		p.writes(saver, to, "made of it")
+		time.Sleep(20 * time.Second)
+		if got := c.has(to); got != "" {
+			t.Fatalf("the server has %q, and not only the empty file", got)
+		}
+		stops(t, p.d)
+		p = start()
+		if err := p.d.Remove(p.by(another), at, nil); err != nil {
+			t.Logf("the program hears %v", err)
+		}
+		for range 30 * 60 {
+			time.Sleep(time.Second)
+			if c.has(at) == "nothing" && c.has(to) == "" {
+				t.Fatal("it is deleted, and the server has only the empty file")
+			}
+		}
+		c.with(func() { r.breaks = func() error { return nil } })
+		time.Sleep(time.Hour)
+		expect(t, "the copy", c.has(to), "made of it")
+		p.over()
+	})
+}

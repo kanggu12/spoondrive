@@ -1262,6 +1262,8 @@ func (o *outbox) revive(key string, r record) (d *draft, changed bool, err error
 	}
 	if d.folder || ours {
 		d.to = &target{tag: r.Tag, of: r.Of, tried: r.Tried, unheard: r.Unheard, blind: r.Blind}
+		// The version there is only the empty file that went before a large one, which broke off. That one has not arrived with it.
+		d.to.empty = r.Tag != "" && r.Tag == r.Part.Tag && r.Of == "" && r.Was == nil
 		if r.Was != nil && r.Tag != "" {
 			d.to.was = Entry{Name: name, Size: r.Was.Size, Modified: r.Was.Modified, ETag: r.Tag}
 		}
