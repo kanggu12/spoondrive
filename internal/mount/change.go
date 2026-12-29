@@ -46,6 +46,17 @@ func (n *node) may(ctx context.Context, p string) bool {
 	return n.library.Drive.May(p) && n.tree.owner(ctx)
 }
 
+// closed is the answer to a program that may not change what is at a path, and has the log say why.
+func (n *node) closed(ctx context.Context, p string) syscall.Errno {
+	program := programOf(processOf(ctx))
+	if n.tree.windows && ofExplorer(ctx) {
+		// The name of what brings it here says nothing to anybody.
+		program = "a program on Windows"
+	}
+	n.tree.refused(n.library, p, program)
+	return no
+}
+
 // Mknod is what the herald does. Programs make files in another way, and SharePoint has nothing else that this could make.
 func (n *node) Mknod(ctx context.Context, name string, mode, _ uint32, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	if e, is := n.tree.herald.changes(ctx); is && mode&syscall.S_IFMT == syscall.S_IFREG {
@@ -57,7 +68,7 @@ func (n *node) Mknod(ctx context.Context, name string, mode, _ uint32, out *fuse
 func (n *node) Create(ctx context.Context, name string, how, _ uint32, out *fuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
 	p := n.where(name)
 	if !n.may(ctx, p) {
-		return nil, nil, 0, no
+		return nil, nil, 0, n.closed(ctx, p)
 	}
 	wait, stop := n.tree.patient(ctx)
 	defer stop()
@@ -82,7 +93,7 @@ func (n *node) Mkdir(ctx context.Context, name string, _ uint32, out *fuse.Entry
 	}
 	p := n.where(name)
 	if !n.may(ctx, p) {
-		return nil, no
+		return nil, n.closed(ctx, p)
 	}
 	wait, stop := n.tree.patient(ctx)
 	defer stop()
@@ -104,7 +115,7 @@ func (n *node) remove(ctx context.Context, name string) syscall.Errno {
 	}
 	p := n.where(name)
 	if !n.may(ctx, p) {
-		return no
+		return n.closed(ctx, p)
 	}
 	wait, stop := n.tree.patient(ctx)
 	defer stop()
@@ -138,8 +149,11 @@ const keepOther = 1
 func (n *node) Rename(ctx context.Context, name string, into fs.InodeEmbedder, newName string, how uint32) syscall.Errno {
 	to, ok := into.(*node)
 	from := n.where(name)
-	if !ok || !n.may(ctx, from) {
+	if !ok {
 		return no
+	}
+	if !n.may(ctx, from) {
+		return n.closed(ctx, from)
 	}
 	wait, stop := n.tree.patient(ctx)
 	defer stop()
@@ -153,7 +167,7 @@ func (n *node) Rename(ctx context.Context, name string, into fs.InodeEmbedder, n
 	p := to.where(newName)
 	switch {
 	case !to.may(ctx, p):
-		return no
+		return to.closed(ctx, p)
 	case how&^keepOther != 0:
 		// To swap two files in one step takes a server that does that.
 		return syscall.EINVAL

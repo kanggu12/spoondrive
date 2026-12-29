@@ -488,7 +488,7 @@ func (l *letters) Access(p string, want uint32) int {
 	}
 	lib, rest, no := l.mine(p)
 	if no != 0 {
-		return no
+		return l.closed(lib, rest, no)
 	}
 	e, err := lib.Drive.MayRemove(l.ctx, rest)
 	if err == nil {
@@ -727,11 +727,19 @@ func (l *letters) mine(p string) (lib Library, rest string, no int) {
 	return lib, rest, no
 }
 
+// closed is the answer to a program that may not change what is at a path, and has the log say why.
+func (l *letters) closed(lib Library, rest string, no int) int {
+	if lib.Drive != nil && rest != "" {
+		l.tree.refused(lib, rest, programOf(uint32(process())))
+	}
+	return no
+}
+
 // Create is asked only for a name that was not there a moment ago.
 func (l *letters) Create(p string, _ int, _ uint32) (int, uint64) {
 	lib, rest, no := l.mine(p)
 	if no != 0 {
-		return no, none
+		return l.closed(lib, rest, no), none
 	}
 	f, err := lib.Drive.Create(drive.By(l.ctx, process()), rest, true)
 	if err != nil {
@@ -743,7 +751,7 @@ func (l *letters) Create(p string, _ int, _ uint32) (int, uint64) {
 func (l *letters) Mkdir(p string, _ uint32) int {
 	lib, rest, no := l.mine(p)
 	if no != 0 {
-		return no
+		return l.closed(lib, rest, no)
 	}
 	_, err := lib.Drive.Mkdir(l.ctx, rest)
 	return l.failed(lib, rest, err)
@@ -771,7 +779,7 @@ func (l *letters) Rmdir(p string) int { return l.Unlink(p) }
 func (l *letters) Rename(from, to string) int {
 	lib, old, no := l.mine(from)
 	if no != 0 {
-		return no
+		return l.closed(lib, old, no)
 	}
 	into, fresh, no := l.mine(to)
 	switch {
@@ -782,7 +790,7 @@ func (l *letters) Rename(from, to string) int {
 		}
 		return -fuse.EXDEV
 	case no != 0:
-		return no
+		return l.closed(into, fresh, no)
 	case fresh == old:
 		// Only the case of its letters changes.
 		fresh = path.Join(path.Dir(old), path.Base(to))

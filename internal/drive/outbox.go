@@ -134,6 +134,9 @@ func scratch(name string) bool {
 	return len(name) > 2 && name[0] == '#' && name[len(name)-1] == '#'
 }
 
+// ForPrograms says whether a program gives a file this name for itself, and not for a person.
+func ForPrograms(name string) bool { return scratch(name) }
+
 // doubtful says whether a name can be one that Excel gives a file while it saves: eight digits, some of which can be letters, and
 // nothing else. People have such names too. Excel is done with its file in a moment, so one that stays is theirs, and one with
 // a date is at once.

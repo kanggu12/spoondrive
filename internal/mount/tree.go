@@ -296,6 +296,10 @@ func (n *node) Open(ctx context.Context, how uint32) (fs.FileHandle, uint32, sys
 	p, e := n.now()
 	writes := how&syscall.O_ACCMODE != syscall.O_RDONLY || how&syscall.O_TRUNC != 0
 	if writes && !n.may(ctx, p) {
+		if how&syscall.O_ACCMODE != syscall.O_RDWR {
+			// Many programs ask for both, and open the file for reading after this answer. This one wants to write.
+			return nil, 0, n.closed(ctx, p)
+		}
 		return nil, 0, no
 	}
 	wait, stop := n.tree.patient(ctx)

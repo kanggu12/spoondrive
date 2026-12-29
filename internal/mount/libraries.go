@@ -4,7 +4,9 @@ package mount
 
 import (
 	"errors"
+	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -64,9 +66,42 @@ type tree struct {
 	//lint:ignore U1000 on Windows that is nothing
 	own
 
-	// mu guards sites.
+	// mu guards these.
 	mu    sync.Mutex
 	sites map[string]map[string]Library
+	// shut is when somebody last heard of a folder that a program was not let into to change something there.
+	shut map[string]time.Time
+}
+
+// often is how long nobody hears of the same folder again after that. Some programs try every few seconds.
+const often = time.Hour
+
+// refused tells that a program wanted to change something in a folder that is not open for changes. All that the program says is
+// that it has no permission, and people look for the fault on SharePoint then.
+func (t *tree) refused(l Library, p, program string) {
+	folder, name := path.Split(p)
+	folder = strings.TrimSuffix(folder, "/")
+	if l.Drive.May(p) || drive.ForPrograms(name) {
+		// A person who may not change anything here at all has the folder of somebody else.
+		return
+	}
+	now, key := time.Now(), l.Name+"/"+folder
+	t.mu.Lock()
+	last, known := t.shut[key]
+	if known && now.Sub(last) < often {
+		t.mu.Unlock()
+		return
+	}
+	if t.shut == nil || len(t.shut) >= 1000 {
+		// A program that goes through all folders does not make this grow without end.
+		t.shut = map[string]time.Time{}
+	}
+	t.shut[key] = now
+	t.mu.Unlock()
+	if program == "" {
+		program = "a program"
+	}
+	t.trouble(l.Name, folder, fmt.Errorf("%w, and %s wanted to change %s. spoondrive write on opens it", drive.ErrClosed, program, name))
 }
 
 // set replaces the libraries. Files that are open stay readable until they are closed, because

@@ -310,7 +310,8 @@ Finance/Documents/Plans is for reading only again.
 ```
 
 Everything is for reading only until you open a folder with `write on`. Then every program can add files and folders in
-it and in the folders below it, and change the files that are there. All other folders stay for reading only.
+it and in the folders below it, and change the files that are there. All other folders stay for reading only. A program
+that wants to save there gets "permission denied", and `spoondrive log` has the folder and the name of the program.
 
 A folder is its whole path as [`find`](#spoondrive-find) prints it, the same path on this computer, `.` for the one that
 you are in, or an address copied from the browser, in quotes. Other commands take parts of names, and `write on` does

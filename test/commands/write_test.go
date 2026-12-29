@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -528,5 +529,31 @@ func TestSomebodyHearsOfTrouble(t *testing.T) {
 	}
 	if said := told(folder, "notices"); strings.Count(said, "not on SharePoint") != 1 {
 		t.Errorf("%s", said)
+	}
+}
+
+// TestWhyNothingCanBeSaved has programs change something in a folder that is not open for that. They say "Permission denied", and the
+// log says why, once for each folder and not for each file.
+func TestWhyNothingCanBeSaved(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	if err := os.WriteFile(p.file("Finance/Documents/.~lock.Notes.txt#"), nil, 0o600); err == nil {
+		t.Fatal("it was saved")
+	}
+	if out, _ := p.run("log"); strings.Contains(out, "not open for changes") {
+		t.Errorf("nobody asked for a file that a program makes for itself: %s", out)
+	}
+	for i := range 20 {
+		if out, err := exec.Command("touch", p.file("Finance/Documents/New "+strconv.Itoa(i)+".txt")).CombinedOutput(); err == nil || !strings.Contains(string(out), "Permission denied") {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	if err := exec.Command("sh", "-c", `echo x >> "$0"`, p.file("Finance/Documents/Quarter 3/Plan.txt")).Run(); err == nil {
+		t.Fatal("it was saved")
+	}
+	out, _ := p.run("log")
+	if n := strings.Count(out, "Finance/Documents: this folder is not open for changes, and touch wanted to change New 0.txt"); n != 1 || strings.Contains(out, "New 1.txt") {
+		t.Errorf("the log has it %d times: %s", n, out)
 	}
 }
