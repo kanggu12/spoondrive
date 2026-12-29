@@ -25,12 +25,15 @@ func (p *played) packed(from, to string) {
 	p.writes(saver, to, "made of it")
 }
 
-// waitsStill starts the drive with a file and with the folders that the tests need.
-func waitsStill(t *testing.T) *played {
+// waitsStill starts the drive with the folders that the tests need, and with some files. All of them are there before anybody looks.
+func waitsStill(t *testing.T, more ...string) *played {
 	p := play(t, t.TempDir())
 	p.c.with(func() { p.c.folders["open/in"], p.c.folders["open/out"] = true, true })
 	p.c.save("open/in/old.txt", "old")
 	p.c.save("open/in/next.txt", "next")
+	for _, at := range more {
+		p.c.save(at, "old")
+	}
 	looks(t, p.d)
 	return p
 }
@@ -309,17 +312,16 @@ func TestTheFolderOfTheCopyIsNotMade(t *testing.T) {
 // TestManyDeletionsSideBySide has a program delete more files at a time than may wait.
 func TestManyDeletionsSideBySide(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := waitsStill(t)
-		one := func(i int) string { return fmt.Sprintf("open/in/%03d.txt", i) }
+		var old []string
 		for i := range 3 * mostPutOff {
-			p.c.save(one(i), "old")
+			old = append(old, fmt.Sprintf("open/in/%03d.txt", i))
 		}
-		looks(t, p.d)
+		p := waitsStill(t, old...)
 		p.copies(120)
 		var all sync.WaitGroup
-		for i := range 3 * mostPutOff {
+		for _, at := range old {
 			all.Go(func() {
-				if err := p.d.Remove(p.by(saver), one(i), nil); err != nil && !errors.Is(err, ErrBusy) {
+				if err := p.d.Remove(p.by(saver), at, nil); err != nil && !errors.Is(err, ErrBusy) {
 					t.Error(err)
 				}
 			})
