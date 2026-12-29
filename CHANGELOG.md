@@ -21,11 +21,14 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 ### Fixed
 
+- If somebody else saved a file at the moment at which spoondrive read the index of names, a program here that went on to
+  save the same file could write over that version without a copy of its own beside it. An ETag is now only taken over
+  with the size, the time and the revision that belong to it.
 - A file that was saved here, sent, and then renamed within 10 minutes went out once more after the next start. If somebody
   else had deleted it meanwhile, it came back, and if they had changed it, there was a copy beside it for nothing.
   `spoondrive down` said that such files are not on SharePoint yet.
 - A file that a program deleted came back after 20 seconds if that program went on writing new files, as one that keeps the
-  last few reports or backups does.
+  last few reports or backups does. The same happened when many files waited to go out.
 - If something on the way to SharePoint stops uploads and lets everything else through, as some proxies do, a notification
   now says so after a quarter of an hour. Before, only `spoondrive status` had it, and the file went out several times a
   minute for nothing.
@@ -38,9 +41,6 @@ fixes raises the patch number. Each release's section here is its release notes.
 - The limit of the copies now counts the room that they take on the disk. Thousands of small ones took more than it said.
 - Files that programs had left behind, such as a download that broke off, stayed on the disk for good when somebody deleted
   their folder elsewhere. They now go after a week.
-- If somebody else saved a file at the moment at which spoondrive read the index of names, a program here that went on to
-  save the same file could write over that version without a copy of its own beside it. An ETag is now only taken over
-  with the size, the time and the revision that belong to it.
 - No sign-in window opens for the index after the program that needed it has ended.
 
 ## [0.13.0] - 2026-12-29
