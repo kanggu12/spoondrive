@@ -184,16 +184,17 @@ func (a *app) nowhere(host string) bool {
 	}
 	ctx, stop := context.WithTimeout(a.ctx, 3*time.Second)
 	defer stop()
-	known := make(chan bool, 1)
+	known, ask := make(chan bool, 1), address
 	go func() {
-		_, err := address(ctx, "login.microsoftonline.com")
+		// Nobody waits for this one if the server is there.
+		_, err := ask(ctx, "login.microsoftonline.com")
 		known <- err == nil
 	}()
 	name := bare(host)
 	if at, _, err := net.SplitHostPort(name); err == nil {
 		name = at
 	}
-	_, err := address(ctx, name)
+	_, err := ask(ctx, name)
 	var lookup *net.DNSError
 	return errors.As(err, &lookup) && lookup.IsNotFound && <-known
 }
