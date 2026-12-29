@@ -825,16 +825,18 @@ func (f *File) leave() {
 	if o != nil {
 		o.mu.Lock()
 		o.overlooked(f)
-		o.mu.Unlock()
-	}
-	if d == nil {
-		if o != nil && number != 0 {
-			o.mu.Lock()
+		if number != 0 {
 			if delete(o.files[number], f); len(o.files[number]) == 0 {
 				delete(o.files, number)
 			}
-			o.mu.Unlock()
 		}
+		if a := o.aways[f.here().path]; a != nil && a.verdict != nil {
+			// It is hidden. If it is there again later, this one does not have it open any more, whether it has written to it or not.
+			delete(a.verdict.files, f)
+		}
+		o.mu.Unlock()
+	}
+	if d == nil {
 		return
 	}
 	if err != nil {

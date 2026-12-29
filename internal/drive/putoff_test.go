@@ -1441,3 +1441,50 @@ func TestDeletedAfterItWasSavedHere(t *testing.T) {
 		}
 	}
 }
+
+// TestClosedWhileItWasHidden has a program close a file that it could write to while that is hidden, since another one was about to save
+// the next version of it. SharePoint does not delete it, and it is there again. Nobody has it open then.
+func TestClosedWhileItWasHidden(t *testing.T) {
+	const at, next = "open/in/old.txt", "open/in/old.new"
+	for _, how := range []string{"it closes", "it writes and closes", "it writes, and closes once it is there again"} {
+		t.Run(how, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := waitsStill(t)
+				defer p.over()
+				f, _ := p.opens(another, at)
+				g, _ := p.opens(saver, at)
+				g.Done()
+				p.writes(saver, next, "the next one")
+				if err := p.d.Remove(p.by(saver), at, nil); err != nil {
+					t.Fatal(err)
+				}
+				p.c.with(func() {
+					p.c.fail = func(what, _ string) error {
+						if what == "recycle" {
+							return ErrLocked
+						}
+						return nil
+					}
+				})
+				if how != "it closes" {
+					p.overwrites(f, "the work of a day")
+				}
+				if how != "it writes, and closes once it is there again" {
+					f.Done()
+				}
+				time.Sleep(20 * time.Minute)
+				if !p.back(at) {
+					t.Fatal("it is not there again")
+				}
+				p.c.with(func() { p.c.fail = nil })
+				if how == "it writes, and closes once it is there again" {
+					f.Done()
+					time.Sleep(20 * time.Minute)
+				}
+				if users, hands, hides := p.inHand(at); !hides {
+					t.Errorf("nobody has it open: %d have, %d can write to it, and it is not hidden", users, hands)
+				}
+			})
+		})
+	}
+}
