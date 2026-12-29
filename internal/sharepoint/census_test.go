@@ -37,7 +37,7 @@ func counted(t *testing.T, l *Files) map[string]drive.Entry {
 	if err := l.All(context.Background(), func(some []drive.Item) { all = append(all, some...) }); err != nil {
 		t.Fatal(err)
 	}
-	tags := map[int64]string{}
+	tags := map[int64]drive.Item{}
 	for some := range slices.Chunk(all, 3) {
 		got, err := l.Tags(context.Background(), some[0].ID, some[len(some)-1].ID)
 		if err != nil {
@@ -49,7 +49,11 @@ func counted(t *testing.T, l *Files) map[string]drive.Entry {
 	for _, i := range all {
 		e := drive.Entry{Name: path.Base(i.Path), Folder: i.Folder}
 		if !i.Folder {
-			e.Size, e.Modified, e.ETag = i.Size, i.Modified, tags[i.ID]
+			e.Size, e.Modified, e.ETag = i.Size, i.Modified, tags[i.ID].Tag
+			// Both say the same of a version, or its tag would not be taken for the one in the census.
+			if is := tags[i.ID]; is.Size != i.Size || is.Revision != i.Revision || !is.Modified.Equal(i.Modified) {
+				t.Errorf("%+v in the census, and %+v with the tags", i, is)
+			}
 		}
 		into[i.Path] = e
 	}

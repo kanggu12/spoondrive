@@ -14,9 +14,17 @@ fixes raises the patch number. Each release's section here is its release notes.
 - A pause that SharePoint asks for goes on when spoondrive starts again.
 - The first walk through a large library, as with `ls -R`, `du` or a search in Explorer, takes about half as long. A folder
   comes from the index of names as soon as its own files are known, and not only once all files of the library are.
-- With more than 8 folders in view, as in an editor that listens to a whole project, changes of other people arrive within
-  half a minute in libraries of up to 10,000 files and folders. For 100 folders it was more than 3 minutes. spoondrive asks
-  for the names of everything in one or two requests, and lists only the folders in which something is new.
+- With more than 8 folders in view, as in an editor that listens to a whole project, changes of other people arrive sooner in
+  libraries of up to 10,000 files and folders. In a simulation with 100 folders it was 14 seconds in place of more than 3
+  minutes, and up to a minute and a half while others always work in the library. spoondrive asks for the names of
+  everything in one or two requests, and lists only the folders in which something is new.
+
+### Fixed
+
+- If somebody else saved a file at the moment at which spoondrive read the index of names, a program here that went on to
+  save the same file could write over that version without a copy of its own beside it. An ETag is now only taken over
+  with the size, the time and the revision that belong to it.
+- No sign-in window opens for the index after the program that needed it has ended.
 
 ## [0.13.0] - 2026-12-29
 

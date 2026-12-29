@@ -105,12 +105,13 @@ func (c *city) All(_ context.Context, part func([]Item)) error {
 	return nil
 }
 
-func (c *city) Tags(_ context.Context, first, last int64) (map[int64]string, error) {
+func (c *city) Tags(_ context.Context, first, last int64) (map[int64]Item, error) {
 	c.turn(&c.tags, 100*time.Millisecond+time.Duration(last-first+1)*c.each)
-	tags := map[int64]string{}
+	tags := map[int64]Item{}
 	for id := first; id <= last; id++ {
-		if c.tag[id] != "" {
-			tags[id] = c.tag[id]
+		if one := c.items[id-1]; !one.Folder {
+			one.Tag = c.tag[id]
+			tags[id] = one
 		}
 	}
 	return tags, nil

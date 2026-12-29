@@ -142,16 +142,17 @@ func (w *town) All(_ context.Context, part func([]Item)) error {
 	return w.noCensus
 }
 
-func (w *town) Tags(_ context.Context, first, last int64) (map[int64]string, error) {
+func (w *town) Tags(_ context.Context, first, last int64) (map[int64]Item, error) {
 	if err := cmp.Or(w.answer(&w.tags, time.Second), w.noTags); err != nil {
 		return nil, err
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	tags := map[int64]string{}
+	tags := map[int64]Item{}
 	for _, i := range w.items {
 		if i.ID >= first && i.ID <= last && !i.Folder {
-			tags[i.ID] = w.tag(i)
+			i.Tag = w.tag(i)
+			tags[i.ID] = i
 		}
 	}
 	return tags, nil

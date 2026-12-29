@@ -20,8 +20,9 @@ type Census interface {
 	Mark(ctx context.Context) (Mark, error)
 	// All hands on everything there is, in parts.
 	All(ctx context.Context, part func([]Item)) error
-	// Tags returns the ETags of the files whose numbers are from first to last.
-	Tags(ctx context.Context, first, last int64) (map[int64]string, error)
+	// Tags returns the files whose numbers are from first to last, by number and without their paths. Each has its ETag, and what the
+	// census says of it at the same moment.
+	Tags(ctx context.Context, first, last int64) (map[int64]Item, error)
 }
 
 // Mark is how a library stands.
@@ -52,6 +53,16 @@ type Item struct {
 	Modified time.Time
 	// Revision grows with every change.
 	Revision int64
+	// Tag is the ETag of a file, and only there in an answer to Tags.
+	Tag string
+}
+
+// seconds is the time of the last change as an index has it, or 0 without one.
+func (i Item) seconds() int64 {
+	if i.Modified.IsZero() {
+		return 0
+	}
+	return i.Modified.Unix()
 }
 
 const (
@@ -74,8 +85,10 @@ const (
 	inMemory = 5 * time.Minute
 	// tagged is how many files and folders one request for tags is about.
 	tagged = 500
-	// nameless stands for the tag of a file for which the server had none.
-	nameless = "-"
+	// nameless stands for the tag of a file for which the server had none, and overtaken for that of one which has changed since the
+	// census. With the size and the time from before, the new tag would say that a program here has seen the new version.
+	nameless  = "-"
+	overtaken = "?"
 	// prompt is how long a listing waits for the mark. Then it goes to the server by itself.
 	prompt = 2 * time.Second
 	// A storm is a program that goes through many folders: so many listings within that time.
@@ -141,7 +154,7 @@ type stored struct {
 }
 
 // form is the number of the format. One with another number is made anew.
-const form = 1
+const form = 2
 
 // Len is how many files and folders there are.
 func (x *Index) Len() int { return len(x.ids) }
@@ -181,9 +194,7 @@ func newIndex(mark Mark, swept time.Time, items []Item, before *Index) *Index {
 	for i, one := range items {
 		x.ids[i], x.in[i], x.names[i] = one.ID, x.at[parent(one.Path)], one.Path[strings.LastIndexByte(one.Path, '/')+1:]
 		x.isFolder[i], x.sizes[i], x.revision[i] = one.Folder, one.Size, one.Revision
-		if !one.Modified.IsZero() {
-			x.modified[i] = one.Modified.Unix()
-		}
+		x.modified[i] = one.seconds()
 	}
 	x.finish()
 	x.keepTags(before)
@@ -224,7 +235,7 @@ func (x *Index) keepTags(before *Index) {
 	}
 	at := make(map[int64]int, len(before.ids))
 	for i, id := range before.ids {
-		if before.tags[i] != "" {
+		if before.tags[i] != "" && before.tags[i] != overtaken {
 			at[id] = i
 		}
 	}
@@ -241,7 +252,9 @@ func (x *Index) entry(i int, tag string) Entry {
 	e := Entry{Name: x.names[i], Folder: x.isFolder[i]}
 	// The server says neither of a folder.
 	if !e.Folder {
-		e.Size, e.ETag = x.sizes[i], strings.TrimPrefix(tag, nameless)
+		if e.Size = x.sizes[i]; tag != nameless && tag != overtaken {
+			e.ETag = tag
+		}
 		if x.modified[i] != 0 {
 			e.Modified = time.Unix(x.modified[i], 0).UTC()
 		}
@@ -258,7 +271,7 @@ func (x *Index) list(p string, tags []string) (entries []Entry, whole, found boo
 	entries, whole = make([]Entry, 0, x.first[n+1]-x.first[n]), true
 	for i := x.first[n]; i < x.first[n+1]; i++ {
 		entries = append(entries, x.entry(int(i), tags[i]))
-		whole = whole && (tags[i] != "" || x.isFolder[i])
+		whole = whole && (x.isFolder[i] || tags[i] != "" && tags[i] != overtaken)
 	}
 	return entries, whole, true
 }
@@ -700,7 +713,7 @@ func (x *indexer) known() []string {
 
 // learn takes over the tag of an entry when it has none yet. mu is held.
 func (x *indexer) learn(i int, tag string) {
-	if x.have.isFolder[i] || tag == "" || x.known()[i] != "" {
+	if has := x.known()[i]; x.have.isFolder[i] || tag == "" || has != "" && has != overtaken {
 		return
 	}
 	if x.came == nil {
@@ -833,15 +846,21 @@ func (x *indexer) tag(old *Index) {
 			continue
 		}
 		began := time.Now()
-		var got map[int64]string
-		if got, err = x.census.Tags(context.Background(), old.ids[some[0]], old.ids[some[len(some)-1]]); err != nil {
+		var got map[int64]Item
+		// Nobody is asked to sign in for it. The program can be done long since.
+		if got, err = x.census.Tags(Unattended(context.Background()), old.ids[some[0]], old.ids[some[len(some)-1]]); err != nil {
 			break
 		}
 		x.mu.Lock()
 		if x.have == old {
 			for _, i := range some {
-				// Without one it left since the census, or the server has no name for it. Asking again brings no more.
-				x.learn(i, cmp.Or(got[old.ids[i]], nameless))
+				// The tag of a file that has changed since the census, or left, belongs to no version that is known here. Asking again
+				// brings no more. Its folder is listed.
+				tag := overtaken
+				if is, there := got[old.ids[i]]; there && is.Revision == old.revision[i] && is.Size == old.sizes[i] && is.seconds() == old.modified[i] {
+					tag = cmp.Or(is.Tag, nameless)
+				}
+				x.learn(i, tag)
 			}
 		}
 		x.mu.Unlock()

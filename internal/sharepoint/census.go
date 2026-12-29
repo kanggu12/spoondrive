@@ -73,6 +73,16 @@ type item struct {
 	File     struct{ ETag string }
 }
 
+// entry is the item as an index has it, with its path in the library.
+func (i item) entry(p string) drive.Item {
+	one := drive.Item{ID: i.ID, Path: p, Folder: i.Kind == 1, Size: int64(i.Size), Revision: int64(i.Revision)}
+	// The same second as in a WebDAV listing. The field Modified is another one, which people can set.
+	if t, err := time.Parse(time.RFC3339, i.Modified); err == nil {
+		one.Modified = t
+	}
+	return one
+}
+
 // number is one that the server writes with quotes or without, depending on the field, and as null where
 // there is none.
 type number int64
@@ -136,12 +146,7 @@ func (l *Files) All(ctx context.Context, part func([]drive.Item)) error {
 			if !inside || i.Size > largestFile {
 				continue
 			}
-			one := drive.Item{ID: i.ID, Path: p, Folder: i.Kind == 1, Size: int64(i.Size), Revision: int64(i.Revision)}
-			// The same second as in a WebDAV listing. The field Modified is another one, which people can set.
-			if t, err := time.Parse(time.RFC3339, i.Modified); err == nil {
-				one.Modified = t
-			}
-			some = append(some, one)
+			some = append(some, i.entry(p))
 		}
 		part(some)
 	})
@@ -174,15 +179,17 @@ func (l *Files) below(ref string) (string, bool) {
 	return ref[len(l.root)+1:], true
 }
 
-// Tags returns the ETags of the files with numbers from first to last. This is what the server has to look
-// into each file for.
-func (l *Files) Tags(ctx context.Context, first, last int64) (map[int64]string, error) {
-	tags := map[int64]string{}
+// Tags returns the files with numbers from first to last, with their ETags. This is what the server has to look into each file for. The
+// rest is what a census says of them, and tells whether the tag is that of the version in the census.
+func (l *Files) Tags(ctx context.Context, first, last int64) (map[int64]drive.Item, error) {
+	tags := map[int64]drive.Item{}
 	filter := url.QueryEscape(fmt.Sprintf("Id ge %d and Id le %d", first, last))
-	err := l.items(ctx, "$select=Id,File/ETag&$expand=File&$filter="+filter, func(got []item) {
+	err := l.items(ctx, "$select=Id,FSObjType,FileSizeDisplay,Last_x0020_Modified,owshiddenversion,File/ETag&$expand=File&$filter="+filter, func(got []item) {
 		for _, i := range got {
-			if i.File.ETag != "" {
-				tags[i.ID] = i.File.ETag
+			if i.Kind != 1 {
+				one := i.entry("")
+				one.Tag = i.File.ETag
+				tags[i.ID] = one
 			}
 		}
 	})
