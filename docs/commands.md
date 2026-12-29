@@ -429,8 +429,8 @@ seconds for it to close the file.
 
 ## spoondrive open
 
-Opens the folder in the file manager. With a name, it opens the folder of that library. On WSL the folder opens in
-Windows Explorer.
+Opens the folder in the file manager. With a name, it opens the folder of that library. A path works too, and `.` is the
+folder that you are in. On WSL the folder opens in Windows Explorer.
 
 ## spoondrive find
 
@@ -472,7 +472,7 @@ error: `50 of 120. More with -n 500`.
 | `--sort ORDER` | `best`, `newest`, `oldest`, `largest`, `smallest` or `name`. It is `best` with words, and `newest` without |
 | `-n COUNT`, `--offset COUNT` | show so many instead of the first 50, at most 5,000 at a time, and pass over so many |
 | `--count-by WHAT` | count the files and add up their sizes, by `type`, `folder`, `month` or `year` |
-| `--here` | list what is in one folder, as it is on SharePoint now |
+| `--here` | list what is in one folder, as it is on SharePoint now: the one of `--in`, or the one that you are in |
 | `--wait SECONDS` | wait at most so long for names that are not here yet. Without it, a script waits up to 50 seconds, and `find` in a terminal until they are here |
 
 ## spoondrive search

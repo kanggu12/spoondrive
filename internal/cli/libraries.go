@@ -647,6 +647,15 @@ func (a *app) open(words []string) error {
 			return err
 		}
 		word := strings.Join(words, " ")
+		if at := a.inside(c, word); at != word {
+			// A folder of the drive, by its path or from the one that the shell is in.
+			if is, err := os.Stat(filepath.Join(folder, at)); err == nil && is.IsDir() {
+				return a.opens(c, filepath.Join(folder, at))
+			}
+		}
+		if at, err := filepath.Abs(word); err == nil && at == filepath.Clean(c.Folder) {
+			return a.opens(c, folder)
+		}
 		found := amongOn(c.On, word)
 		if len(found) == 0 && len(config.Match(config.LoadFound(a.places).Libraries, word)) > 0 {
 			return wrong("spoondrive on "+quoted(word), "%q is not on", word)
@@ -660,6 +669,11 @@ func (a *app) open(words []string) error {
 		}
 		folder = filepath.Join(folder, l.Name)
 	}
+	return a.opens(c, folder)
+}
+
+// opens shows the folder of the libraries, or one in it.
+func (a *app) opens(c config.Config, folder string) error {
 	if _, err := a.client.Status(); errors.Is(err, service.ErrDown) {
 		if _, err := a.start(); err != nil {
 			return err

@@ -251,6 +251,18 @@ func (a *app) led(address string) (string, error) {
 	return to, nil
 }
 
+// below is the path in the folder of the libraries that the shell is in, or "" when it is in none of them.
+func (a *app) below(c config.Config) string {
+	here, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	if at := a.inside(c, here); at != filepath.ToSlash(here) {
+		return at
+	}
+	return ""
+}
+
 // inside takes the folder of the libraries off a path on this computer, and leaves every other name as it is.
 func (a *app) inside(c config.Config, name string) string {
 	if at, err := filepath.Abs(name); err == nil && !filepath.IsAbs(name) {

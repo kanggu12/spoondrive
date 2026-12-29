@@ -179,6 +179,11 @@ func (a *app) find(words []string) error {
 			return &problem{code: misused, text: "--here lists a folder, and words do not go with it", try: "spoondrive find --here --in " + quoted(cmp.Or(a.flags["in"], strings.Join(words, " ")))}
 		}
 		names = map[string]string{"in": "in", "n": "limit", "offset": "offset"}
+		if c, err := config.Load(a.places); err == nil && !a.has("in") {
+			if at := a.below(c); at != "" {
+				a.flags["in"] = at
+			}
+		}
 	case a.has("count-by"):
 		for _, f := range []string{"sort", "n", "offset"} {
 			if a.has(f) {
