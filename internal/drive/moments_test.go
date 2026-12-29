@@ -1466,3 +1466,26 @@ func TestSentAndThenATemporaryName(t *testing.T) {
 		})
 	}
 }
+
+// TestSentAndThenANameOfNumbers is the same with a name that Excel uses for a moment, and that people give a file too. It goes out under that
+// when nobody else has done anything with it for a while.
+func TestSentAndThenANameOfNumbers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := play(t, t.TempDir())
+		looks(t, p.d)
+		p.writes(saver, "open/notes.txt", "my notes")
+		time.Sleep(time.Minute)
+		p.renames(saver, "open/notes.txt", "open/12345678")
+		for range 3600 {
+			// The service does that all the time.
+			time.Sleep(2 * time.Second)
+			p.d.Rest()
+			if got := p.d.has(t, "open/12345678"); got != "my notes" {
+				t.Fatalf("%v: %s", time.Now(), got)
+			}
+		}
+		expect(t, "the server", p.c.has("open/12345678"), "my notes")
+		finish(t, p.d)
+		time.Sleep(3 * time.Hour)
+	})
+}

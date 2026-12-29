@@ -164,6 +164,8 @@ func (o *outbox) due(d *draft, now time.Time) (at time.Time, waits bool) {
 		}
 		// Excel would have given it another name long ago.
 		d.to = &target{}
+		// The server can have it under the name from before, and does not have it under this one.
+		d.settled = false
 	}
 	settled, ready, touched, size, over := d.settled, d.ready, d.touched, d.size, d.spare != nil
 	d.mu.Unlock()

@@ -62,6 +62,8 @@ large libraries.
   next `up`. `down` and `send` now wait for that too.
 - If an error in spoondrive itself left a part of it locked, the drive hung for good, and nothing started it again. It now
   ends after 50 seconds, and systemd, Windows or the container starts it again. The log names such an error.
+- A file that was saved here and then got a name of eight digits, as with `mv notes.txt 12345678`, had its old name again
+  after 10 minutes.
 - Without a network, `spoondrive send` waited for its full 10 minutes if there was a file in a new folder. It now ends
   as soon as nothing more can go out.
 - After the clock of a computer that was ahead was set back, the drive listed folders one by one until the clock had caught
