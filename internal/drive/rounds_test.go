@@ -2,6 +2,7 @@ package drive
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -169,6 +170,8 @@ func TestManyWindows(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const many = 3 * mostWatched
 		w := &busyTown{town: newTown()}
+		// Otherwise the names of everything tell which of them has something new.
+		w.noCensus = errors.New("HTTP 500")
 		name := func(i int) string { return fmt.Sprintf("many/%02d", i) }
 		for i := range many {
 			w.put(name(i)+"/file", 1)

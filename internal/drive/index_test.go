@@ -137,6 +137,8 @@ func (w *town) All(_ context.Context, part func([]Item)) error {
 		part(some)
 	}
 	time.Sleep(w.long)
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	return w.noCensus
 }
 

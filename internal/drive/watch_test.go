@@ -193,12 +193,12 @@ func TestWatchBusy(t *testing.T) {
 		time.Sleep(5 * time.Minute)
 		w.counts()
 		time.Sleep(5 * time.Minute)
-		// Each folder every 80 seconds at the most, and not more than 8 of them at a time.
-		if got := w.counts(); got[0] > 21*5 || got[2] != 0 {
+		// The names of everything say that nothing is new in the folders, and nobody asks for them more often than twice in a minute.
+		if got := w.counts(); got[0] > 20 || got[2] > 10 {
 			t.Errorf("in five busy minutes it asked %v", got)
 		}
 		w.put("a/two", 1)
-		time.Sleep(130 * time.Second)
+		time.Sleep(time.Minute)
 		if got := shownIn(t, d, "a"); !slices.Equal(got, []string{"one", "two"}) {
 			t.Errorf("there is %q", got)
 		}

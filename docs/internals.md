@@ -108,7 +108,7 @@ spoondrive repeats this one request every minute.
 | A name that is not in the listing | if the listing is older than 30 seconds, the folder is listed again before the answer is that there is no such file. That takes 2 seconds at most, and happens 4 times in 10 seconds. It does not happen for names that programs only try, such as `desktop.ini` and those with a dot in front |
 | A file | pieces of 2 MB. If a program reads a file in order, the next 3 are fetched ahead. If several programs want the same piece, it is fetched once |
 | A long file from start to end | after 16 MB in order, one request brings 4 pieces, and three such requests are ahead of the program |
-| Many small files | once a program has read 3 files in the order of the folder, the next ones are fetched ahead: 4 at a time, and at most 16 in total. The same goes for folders. While requests wait for their turn, it is one file at a time |
+| Many small files | once a program has read 3 files in the order of the folder, the next ones are fetched ahead: 4 at a time, and at most 16 in total. The same goes for folders. While requests wait for their turn, it is one at a time |
 | Requests at the same time | 6 for each server. 5 of them are for files, so a folder still opens quickly while large files are read, and one of the 5 is kept free of the requests with several pieces, for small files |
 | Requests in 5 minutes | at most 2,400 for each server. Microsoft takes 3,000 from one person, and slows down or blocks whoever sends more. The first 1,200 go out as fast as they can, and then 4 each second. Folders go before the contents of files. The count goes on after a restart |
 | A pause that the server asks for (429, 503) | all requests to this server wait, also after a restart. Nothing is saved up meanwhile |
@@ -306,6 +306,7 @@ costs nothing.
 | After 10 minutes, 1 hour and 3 hours without anybody | every 30 seconds, every minute and every 5 minutes |
 | After a request that failed | every 30 seconds. When signed out, no window opens because of this, and the old sign-in is tried again after 5 minutes |
 | Folders that are listed after one change | at most 8 for each library, and the one that you used last comes first |
+| More than 8 folders at once, as in an editor with a project | in a library of up to 10,000 files and folders, the names, sizes and times of everything, in one or two requests. Only the folders in which something is new are listed. The next time is after 10 times as long as this took. In a larger library, the folders take turns |
 | The same folder again | after 10 times as long as its listing took. If the changes were always elsewhere, or the folder cannot be listed, after 20, 40 and then 80 seconds |
 | No folder is open | never |
 
@@ -409,6 +410,11 @@ The index is kept on this disk, and used again while the mark of the library is 
 with every change, and asking for it takes one small request, at most every 30 seconds. An index of 100,000 names takes
 24 MB of memory, is read from the disk in 12 ms, and answers in 4 ms. When SharePoint does not answer, the index also says
 what is in a folder that nobody opened before.
+
+A program that goes through many folders, such as `ls -R`, gets them from the index too. For that the index needs the
+ETag of each file, and SharePoint looks into every file to tell it. So these come afterwards, 500 in one request, and a
+folder is taken from the index as soon as its own files have theirs. In a simulation with 2,000 folders, 20,000 files and
+the limit of Microsoft, the first walk through all of them takes one to two minutes, and each one after that a second.
 
 **Words.** Office files and PDFs have a table that says where each part is. spoondrive reads this table and then only
 the parts with words in them, through the same pieces and copies as every program. The text is kept beside the copies

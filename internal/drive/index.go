@@ -60,6 +60,9 @@ const (
 	mostItems = 300_000
 	// trusted is how long an index is good while the mark stays the same. Not every change may show in it.
 	trusted = 5 * time.Minute
+	// fewItems is how many files and folders a library has at most in which a census tells what is new in many folders. That is two
+	// requests, and some seconds of the server's time.
+	fewItems = 10_000
 	// rests is how many times as long as the last census took nobody asks for another one.
 	rests = 4
 	// futile is how long after a failure, or a change that has to wait for its census, nobody asks again. After
@@ -344,8 +347,9 @@ type indexer struct {
 	tagging bool
 	fails   int
 	tags    time.Time
-	// saved is whether the index was written once more, because it was not on the disk any longer.
-	saved bool
+	// saved is whether the index was written once more, because it was not on the disk any longer. unwritten is whether it was made for
+	// folders in view: there can be another one every half minute, and the disk gets the last of them.
+	saved, unwritten bool
 	// begun counts the times that all was forgotten. What was asked for before does not count after it.
 	begun int
 	// listings are the times of the last ones that went to the server or would have.
@@ -361,7 +365,9 @@ type check struct {
 	marked, over chan struct{}
 	// done and of say how far the census is.
 	done, of int
-	err      error
+	// passing is whether the index does not go to the disk yet.
+	passing bool
+	err     error
 }
 
 // load takes the index from the disk, once. mu is held, but not while the disk is asked.
@@ -409,10 +415,15 @@ func newCheck() *check { return &check{marked: make(chan struct{}), over: make(c
 func (x *indexer) run(c *check, begun int, mark *Mark) {
 	began := time.Now()
 	hidden := mark != nil
+	ctx := context.Background()
+	if hidden {
+		// Nobody is asked to sign in for it.
+		ctx = Unattended(ctx)
+	}
 	x.mu.Lock()
 	have, took, busy := x.have, x.took, x.behind != nil && !hidden
 	x.mu.Unlock()
-	made, mark, err := x.compare(c, began, mark, have, took, busy)
+	made, mark, err := x.compare(ctx, c, began, mark, have, took, busy)
 	spent := time.Since(began)
 	x.mu.Lock()
 	if x.begun != begun {
@@ -442,7 +453,7 @@ func (x *indexer) run(c *check, begun int, mark *Mark) {
 			// Tags came meanwhile.
 			made.keepTags(x.have)
 		}
-		x.have, x.took, x.saved = made, spent, false
+		x.have, x.took, x.saved, x.unwritten = made, spent, false, c.passing
 		// What was not as it said since the census began can be missing in the new one too.
 		maps.DeleteFunc(x.doubts, func(_ string, since time.Time) bool { return since.Before(began) })
 	}
@@ -456,7 +467,7 @@ func (x *indexer) run(c *check, begun int, mark *Mark) {
 	}
 	x.mu.Unlock()
 	c.end(err)
-	if made != nil {
+	if made != nil && !c.passing {
 		x.keep(made)
 	}
 }
@@ -472,8 +483,7 @@ func (c *check) end(err error) {
 
 // compare returns a new index, or none when the one that is here is still true. busy is whether a census goes
 // on already.
-func (x *indexer) compare(c *check, began time.Time, mark *Mark, have *Index, took time.Duration, busy bool) (*Index, *Mark, error) {
-	ctx := context.Background()
+func (x *indexer) compare(ctx context.Context, c *check, began time.Time, mark *Mark, have *Index, took time.Duration, busy bool) (*Index, *Mark, error) {
 	if mark == nil {
 		now, err := x.census.Mark(ctx)
 		if err != nil {
@@ -507,10 +517,45 @@ func (x *indexer) compare(c *check, began time.Time, mark *Mark, have *Index, to
 	return newIndex(*mark, began.Round(0), items, have), mark, nil
 }
 
+// upTo returns an index of the library as it stands with this mark, for somebody who wants to know in which of many folders something is
+// new. It is nil when there is none, and later is whether it is only too early for one. Nobody waits for that one.
+func (x *indexer) upTo(mark Mark) (have *Index, later bool) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if mark.Items > fewItems {
+		return nil, false
+	}
+	x.load()
+	if x.have != nil && x.have.mark.same(mark) && x.have.mark.settled() {
+		return x.have, false
+	}
+	if x.under != nil || x.behind != nil {
+		return nil, true
+	}
+	if time.Now().Before(x.calm) {
+		// The last one failed.
+		return nil, false
+	}
+	if x.have != nil && age(x.have.swept) < share*x.took {
+		return nil, true
+	}
+	c := newCheck()
+	c.passing, x.behind = true, c
+	go x.run(c, x.begun, &mark)
+	x.mu.Unlock()
+	<-c.over
+	x.mu.Lock()
+	if c.err != nil {
+		return nil, false
+	}
+	return x.have, x.have == nil
+}
+
 // keep puts the index on the disk.
 func (x *indexer) keep(index *Index) {
 	x.mu.Lock()
 	checked, took := x.checked, x.took
+	x.unwritten = x.unwritten && x.have != index
 	x.mu.Unlock()
 	data, err := index.encode(checked, took)
 	if err != nil || x.copies == nil {
@@ -824,8 +869,8 @@ func (x *indexer) rest() {
 	if x.have == nil || x.under != nil || x.behind != nil || x.tagging || time.Since(x.used) <= inMemory || x.copies == nil {
 		return
 	}
-	if !x.saved && !x.copies.Has(x.name) {
-		// It had to make room there, or somebody cleared the copies.
+	if x.unwritten || !x.saved && !x.copies.Has(x.name) {
+		// Otherwise it had to make room there, or somebody cleared the copies.
 		x.saved = true
 		go x.keep(x.have)
 		return
@@ -852,6 +897,6 @@ func (x *indexer) forget() {
 	x.begun++
 	x.under, x.behind = nil, nil
 	x.came = nil
-	x.have, x.looked, x.checked, x.failed, x.took, x.calm, x.saved = nil, false, time.Time{}, nil, 0, time.Time{}, false
+	x.have, x.looked, x.checked, x.failed, x.took, x.calm, x.saved, x.unwritten = nil, false, time.Time{}, nil, 0, time.Time{}, false, false
 	clear(x.doubts)
 }

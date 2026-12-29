@@ -240,7 +240,12 @@ func (d *Drive) look() error {
 	l := &d.lookout
 	l.mu.Lock()
 	var due []*Watched
+	// front is the one that somebody touched last.
+	var front *Watched
 	for w := range l.watched {
+		if front == nil || w.touched.After(front.touched) {
+			front = w
+		}
 		if can && w.known && w.mark.same(mark) && w.mark.settled() {
 			continue
 		}
@@ -260,6 +265,9 @@ func (d *Drive) look() error {
 		if !slices.Contains(folders, w.p) {
 			folders = append(folders, w.p)
 		}
+	}
+	if len(folders) > mostWatched && can {
+		folders = d.differing(folders, front.p, mark)
 	}
 	for _, p := range folders[:min(len(folders), mostWatched)] {
 		began := time.Now()
@@ -300,6 +308,41 @@ func (d *Drive) look() error {
 		}
 	}
 	return nil
+}
+
+// differing returns those of many folders in which something is new, by the names, sizes and times of everything in the library. That is one
+// request or two in a small one, where the folders one by one would be as many as there are of them, and take many rounds.
+func (d *Drive) differing(folders []string, front string, mark Mark) (some []string) {
+	x, later := d.index.upTo(mark)
+	if later {
+		// One of the next rounds has it. Until then only the folder in front is worth a listing of its own.
+		return slices.DeleteFunc(folders, func(p string) bool { return p != front })
+	}
+	if x == nil {
+		return folders
+	}
+	alike := map[string]bool{}
+	for _, p := range folders {
+		d.mu.Lock()
+		have := d.remembered(p)
+		d.mu.Unlock()
+		if now, _, there := x.list(p, x.tags); there && have != nil {
+			gone, came, changed := Difference(have.entries, now)
+			alike[p] = len(gone)+len(came)+len(changed) == 0
+		}
+		if !alike[p] {
+			some = append(some, p)
+		}
+	}
+	l := &d.lookout
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for w := range l.watched {
+		if alike[w.p] {
+			w.mark, w.known, w.missing = x.mark, true, 0
+		}
+	}
+	return some
 }
 
 // renew asks the server for a folder, whatever is known of it, and says whether there is something else in it than before.
