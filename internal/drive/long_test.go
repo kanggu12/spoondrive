@@ -78,10 +78,10 @@ func TestJumpsInALongFile(t *testing.T) {
 				}
 				synctest.Wait()
 			}
-			if s.reads > 16 {
+			if s.reads > 17 {
 				t.Errorf("%d requests for 20 blocks after jump %d", s.reads, jump)
 			}
-			if n := early(); n < together || n > 2*together+ahead {
+			if n := early(); n < together || n > 3*together+ahead {
 				t.Errorf("%d blocks are here early after jump %d", n, jump)
 			}
 		}

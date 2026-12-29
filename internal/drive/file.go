@@ -571,11 +571,12 @@ func (f *File) readAhead(index, to int64) {
 		f.coming = append(slices.DeleteFunc(f.coming, func(n *block) bool { return n.key.index <= index }), more...)
 	}()
 	if through {
-		// What is left of the four that this one belongs to, and the next two times four. The second four are
-		// not for a time when many programs do the same: with one request each on its way all of them get on.
+		// What is left of the four that this one belongs to, and the next three times four, so that a far server has something to do all
+		// the time. All but the first four are not for a time when many programs do the same: with one request each on its way all of
+		// them get on.
 		room := f.drive.blocks.room
 		next := (index/together + 1) * together
-		for from, end := index+1, next; from < next+2*together; from, end = end, end+together {
+		for from, end := index+1, next; from < next+3*together; from, end = end, end+together {
 			var keys []blockKey
 			for i := from; i < end && i*blockSize < f.here().entry.Size; i++ {
 				keys = append(keys, f.key(i))
