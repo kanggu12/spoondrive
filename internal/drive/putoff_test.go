@@ -46,6 +46,11 @@ func (p *played) over() {
 	time.Sleep(2 * time.Hour)
 }
 
+// anywhere says whether a text is in any file on the server.
+func (p *played) anywhere(text string) bool {
+	return p.c.some(func(data string) bool { return data == text })
+}
+
 // back says whether a person has heard that a file was not deleted.
 func (p *played) back(at string) bool {
 	p.mu.Lock()
@@ -378,6 +383,95 @@ func TestTheNameOfWhatIsDeleted(t *testing.T) {
 					}
 					expect(t, "the server", p.c.has(at), want)
 					p.over()
+				})
+			})
+		}
+	}
+}
+
+// TestSavedAfterItWasCalledOff turns deleting off and on while a deletion waits, so that the file is there again with a program in it. Later somebody else
+// saves the file, and the drive lets go of its draft while the program still has it open. What the program writes after that has to be somewhere.
+func TestSavedAfterItWasCalledOff(t *testing.T) {
+	const at = "open/in/old.txt"
+	for _, deleted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deleted %v", deleted), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := waitsStill(t)
+				defer p.over()
+				f, _ := p.opens(another, at)
+				p.packed(at, "open/pack.zip")
+				p.slowly(5 * time.Minute)
+				if deleted {
+					p.removes(saver, at)
+				}
+				p.overwrites(f, "first")
+				p.d.AllowDeleting(nil)
+				time.Sleep(time.Second)
+				p.d.AllowDeleting([]string{"open"})
+				time.Sleep(3 * time.Minute)
+				expect(t, "the server, after it was called off", p.c.has(at), "first")
+				p.c.save(at, "theirs")
+				for range 8 {
+					time.Sleep(time.Minute)
+					p.d.Rest()
+					p.d.names(t, "open/in")
+				}
+				expect(t, "the archive", p.c.has("open/pack.zip"), "made of it")
+				p.overwrites(f, "the work of a day")
+				f.Done()
+				time.Sleep(10 * time.Minute)
+				if !p.anywhere("the work of a day") {
+					t.Errorf("what was saved is nowhere: %q", p.c.names())
+				}
+			})
+		})
+	}
+}
+
+// TestDeletedOnceMore has a file deleted, called off, and deleted once more while the first judge is still waiting. What was saved in it has
+// to be there if the second deletion fails.
+func TestDeletedOnceMore(t *testing.T) {
+	const at = "open/in/old.txt"
+	for _, off := range []bool{false, true} {
+		for _, after := range []time.Duration{4 * time.Minute, 5 * time.Minute, 330 * time.Second} {
+			t.Run(fmt.Sprintf("called off in between %v, once more after %v", off, after), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					p := waitsStill(t)
+					defer p.over()
+					f, _ := p.opens(another, at)
+					p.packed(at, "open/pack.zip")
+					p.slowly(5 * time.Minute)
+					if off {
+						p.removes(saver, at)
+					}
+					p.overwrites(f, "first")
+					if off {
+						p.d.AllowDeleting(nil)
+						time.Sleep(time.Second)
+						p.d.AllowDeleting([]string{"open"})
+					}
+					time.Sleep(after)
+					// The program goes on with others.
+					for i := range 90 {
+						p.writes(saver, fmt.Sprintf("open/out/later%03d.jpg", i), "a photo")
+					}
+					p.removes(saver, at)
+					p.c.with(func() {
+						p.c.fail = func(what, _ string) error {
+							if what == "recycle" {
+								return ErrLocked
+							}
+							return nil
+						}
+					})
+					p.overwrites(f, "the work of a day")
+					f.Done()
+					time.Sleep(20 * time.Minute)
+					if !p.back(at) {
+						t.Errorf("nobody heard: %+v", p.heard)
+					}
+					expect(t, "here", p.d.has(t, at), "the work of a day")
+					expect(t, "the server", p.c.has(at), "the work of a day")
 				})
 			})
 		}

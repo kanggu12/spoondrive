@@ -171,7 +171,8 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	defer func() {
-		if !a.d.here {
+		if !a.d.here && !a.back {
+			// One that is back is what it was before, and can wait here for another deletion by now, or be open without a name.
 			o.bury(a.d)
 		}
 	}()
@@ -280,6 +281,7 @@ func (o *outbox) unhide(p string, a *absent, why error) {
 	if why != nil && a.verdict != nil && o.at(p) == nil && (a.d.users > 0 || !a.d.rested()) {
 		// A program goes on with it, or has written to it meanwhile. It goes where it went before.
 		a.d.was = nil
+		a.back = true
 		o.put(a.d)
 	}
 	if v := a.verdict; v != nil && len(v.files) > 0 {
