@@ -3,10 +3,14 @@
 package commands
 
 import (
+	"fmt"
+	"net/http"
 	"os"
+	"os/exec"
 	"path"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kanggu12/spoondrive/internal/fakepoint"
 	"github.com/kanggu12/spoondrive/internal/service"
@@ -37,6 +41,9 @@ func TestFromTheFolder(t *testing.T) {
 		{"Finance/Documents/Plans", "all about May", []string{"read", "Finance/Documents/Plans/May.txt"}},
 		{"Finance/Documents/Plans", "Plans/May.txt", []string{"find", "may", "--in", "."}},
 		{"Finance/Documents", "Plans/May.txt", []string{"find", "--here", "--in", "Plans"}},
+		// Without a word it is the folder itself, and not all libraries.
+		{"Finance/Documents/Plans", "Plans/May.txt", []string{"find", "--here"}},
+		{"Finance/Documents/Quarter 3", "Plans/May.txt", []string{"find", "--here", "--in", "../Plans"}},
 		{"Finance/Documents", "can now save in ~/SharePoint/Finance/Documents/Quarter 3", []string{"write", "on", "Quarter 3"}},
 		{"Finance/Documents", "Quarter 3 is for reading only again", []string{"write", "off", "Quarter 3"}},
 	} {
@@ -134,4 +141,75 @@ func TestSharePointAskedForAPause(t *testing.T) {
 	p.want(0, "asked for a pause. Reading goes on in 2", "status")
 	x.types("\x03")
 	x.sees("stopped")
+}
+
+// TestALibraryIsGone deletes a library on SharePoint. It must not look like an empty one.
+func TestALibraryIsGone(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "Design/Assets is on", "on", "finance/doc", "design/assets")
+	gone := func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasPrefix(r.URL.Path, "/sites/design/") {
+			return false
+		}
+		w.WriteHeader(http.StatusNotFound)
+		return true
+	}
+	p.way.Store(&gone)
+	if out, err := exec.Command("ls", p.file("Design/Assets")).CombinedOutput(); err == nil || !strings.Contains(string(out), "No such device") {
+		t.Errorf("%v %s", err, out)
+	}
+	p.want(0, "no access", "status")
+	p.want(1, "you cannot open Design/Assets", "doctor")
+	p.want(1, "Try: spoondrive off Design/Assets\n", "find", "--here", "--in", "Design/Assets")
+	p.want(0, "Design/Assets", "log")
+	if _, err := os.ReadDir(p.file("Finance/Documents")); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestOpeningWhatSomebodyHasJustSaved opens a file right after somebody has saved it, while the listing is still the one before.
+func TestOpeningWhatSomebodyHasJustSaved(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	texts := []string{"longer than it has been before, and by somebody else\n", "short\n", ""}
+	at := func(i int) string { return fmt.Sprintf("Finance/Documents/News %d.txt", i) }
+	put := func(i int, text string, ago time.Duration) {
+		p.fake.Put(strings.Replace(at(i), "Finance/", "/sites/finance/Shared ", 1), fakepoint.File{Data: []byte(text), Modified: time.Now().Add(-ago)})
+	}
+	for i := range texts {
+		put(i, "as it was at first\n", time.Hour)
+	}
+	for i, text := range texts {
+		if _, err := os.ReadDir(p.file("Finance/Documents")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(p.file(at(i))); err != nil {
+			t.Fatal(err)
+		}
+		// Longer than a listing is beyond doubt.
+		time.Sleep(3 * time.Second)
+		put(i, text, 0)
+		if got, err := os.ReadFile(p.file(at(i))); err != nil || string(got) != text {
+			t.Errorf("%d: %q %v", i, got, err)
+		}
+	}
+}
+
+// TestRenewOff has a person who wants no help. A program hears at once that the sign-in has ended.
+func TestRenewOff(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	p.want(0, "", "renew", "off")
+	if _, err := os.ReadDir(p.file("Finance/Documents")); err != nil {
+		t.Fatal(err)
+	}
+	p.fake.SignOut()
+	began := time.Now()
+	if _, err := os.ReadFile(p.file("Finance/Documents/Notes.txt")); err == nil || time.Since(began) > 20*time.Second {
+		t.Errorf("%v after %s", err, time.Since(began))
+	}
+	p.want(0, "signed out", "status")
 }

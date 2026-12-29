@@ -15,7 +15,7 @@ fails.
   the two is gone. Before, only a notification and the log had them.
 - A library that you may not open any more, or that is gone, has the state `no access`, and `spoondrive doctor` names it.
 - In a folder of the drive, commands take names from there: `spoondrive read May.txt`, `spoondrive find --in Plans` and
-  `spoondrive write on Plans`.
+  `spoondrive write on Plans`. `spoondrive find --here` lists that folder, and `spoondrive open .` opens it.
 - `spoondrive find --newer yesterday`, and `today`.
 - `spoondrive log` says why a program could not save: which folder is not open for changes, and which program tried it.
 
@@ -23,7 +23,7 @@ fails.
 
 - `spoondrive on` and `ls` ask SharePoint a few requests for the list of libraries instead of hundreds. In a large
   company that takes about 5 seconds instead of 15, and libraries of sites inside other sites are in it.
-- That list begins with the libraries where you or your colleagues have worked lately.
+- That list, and what a word finds in it, begins with the libraries where you or your colleagues have worked lately.
 - `spoondrive login contosoo` says at once that there is no such SharePoint, instead of opening a page that leads nowhere.
 - `spoondrive login` without an address signs in to the server that needs it.
 - Notifications about files of one kind no longer hold back those of another for 10 minutes.
@@ -42,6 +42,10 @@ fails.
   SharePoint had received it after all.
 - If something between this computer and SharePoint, such as a proxy, answered an upload with a page of its own, the file
   could count as sent. It could also make a folder look empty.
+- A library that was deleted on SharePoint looked like an empty folder. Programs get an error now.
+- The first program on Linux that opened a file right after somebody else had saved it could get "Stale file handle". It gets
+  the new version now.
+- With `spoondrive renew off`, a program that read a file after the sign-in had ended waited for 2 minutes for its error.
 - One damaged file in the folder of waiting changes kept all others in that library from being sent.
 - A pause that SharePoint asks for ends after an hour at most, whatever number the answer has.
 
