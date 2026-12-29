@@ -39,6 +39,8 @@ fixes raises the patch number. Each release's section here is its release notes.
   next `up`. `down` and `send` now wait for that too.
 - If an error in spoondrive itself left a part of it locked, the drive hung for good, and nothing started it again. It now
   ends after 50 seconds, and systemd, Windows or the container starts it again. The log names such an error.
+- Without a network, `spoondrive send` waited for its full 10 minutes if there was a file in a new folder. It now says at
+  once that nothing can go out.
 - After the clock of a computer that was ahead was set back, the drive listed folders one by one until the clock had caught
   up.
 - The limit of the copies now counts the room that they take on the disk. Thousands of small ones took more than it said.

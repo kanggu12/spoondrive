@@ -693,6 +693,16 @@ func (o *outbox) same(ctx context.Context, p string, e Entry, data *os.File, siz
 	return true, nil
 }
 
+// unmade says whether something waits for a folder above it that could not be made at the last try. mu is held.
+func (o *outbox) unmade(p string) bool {
+	for up := parent(p); up != ""; up = parent(up) {
+		if d := o.at(up); d != nil && d.folder && d.to != nil && d.to.now() == "" && d.why != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // Settle sends what is whole at once, also what failed before, and returns how much the server does not have when ctx ends or
 // nothing more can go.
 func (d *Drive) Settle(ctx context.Context) int {
@@ -716,7 +726,7 @@ func (d *Drive) Settle(ctx context.Context) int {
 		for _, a := range o.aways {
 			// It is about to move, or to be deleted once the new files of that program are there. If one of those has failed, that takes as
 			// long as the next try, and nobody waits for that here.
-			if v := a.verdict; a.backup || v != nil && v.next.why == nil && !v.stuck.Load() {
+			if v := a.verdict; a.backup || v != nil && v.next.why == nil && !o.unmade(v.next.path) && !v.stuck.Load() {
 				left++
 			}
 		}
@@ -735,7 +745,7 @@ func (d *Drive) Settle(ctx context.Context) int {
 					if d.ready && d.users == 0 && doubtful(path.Base(d.path)) {
 						left++
 					}
-				case d.to.busy, d.going, d.why == nil && (d.ready || d.folder):
+				case d.to.busy, d.going, d.why == nil && (d.ready || d.folder) && !o.unmade(d.path):
 					left++
 				}
 				d.mu.Unlock()

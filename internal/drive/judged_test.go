@@ -217,7 +217,9 @@ func TestTheEndWithoutANetwork(t *testing.T) {
 		name string
 		// arrived is whether the list has arrived before the network went away, so that only the archive holds up the deletion.
 		arrived bool
-	}{{"at once", false}, {"after the first file", true}} {
+		// folder is whether the program has made a folder too, with a file in it.
+		folder bool
+	}{{"at once", false, false}, {"after the first file", true, false}, {"with a new folder", false, true}} {
 		t.Run(one.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				p, away := play(t, t.TempDir()), !one.arrived
@@ -232,6 +234,12 @@ func TestTheEndWithoutANetwork(t *testing.T) {
 						return nil
 					}
 				})
+				if one.folder {
+					if _, err := p.d.Mkdir(p.by(saver), "open/new"); err != nil {
+						t.Fatal(err)
+					}
+					p.writes(saver, "open/new/first.txt", "in a new folder")
+				}
 				p.packs("open/old.txt")
 				if one.arrived {
 					time.Sleep(30 * time.Second)
@@ -248,6 +256,9 @@ func TestTheEndWithoutANetwork(t *testing.T) {
 				p.d.Awake()
 				time.Sleep(5 * time.Minute)
 				expect(t, "the deleted file", p.c.has("open/old.txt"), "nothing")
+				if one.folder {
+					expect(t, "the file in the new folder", p.c.has("open/new/first.txt"), "in a new folder")
+				}
 				stops(t, p.d)
 			})
 		})
