@@ -347,7 +347,7 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 			if !there && g.err != nil {
 				// It can be a new one, and nobody knows yet: these names are old.
 				unfinished = true
-				gaps = append(gaps, Gap{Library: t.Name, Why: why(g.err), AsOf: seconds(g.at)})
+				gaps = append(gaps, Gap{Library: t.Name, Why: because(g.err), AsOf: seconds(g.at)})
 				continue
 			}
 			if !there {
@@ -359,9 +359,9 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 		}
 		switch {
 		case g.err != nil && g.index != nil:
-			gaps = append(gaps, Gap{Library: t.Name, Why: why(g.err), AsOf: seconds(g.at)})
+			gaps = append(gaps, Gap{Library: t.Name, Why: because(g.err), AsOf: seconds(g.at)})
 		case g.err != nil:
-			gaps = append(gaps, Gap{Library: t.Name, Why: why(g.err)})
+			gaps = append(gaps, Gap{Library: t.Name, Why: because(g.err)})
 		case g.index == nil:
 			unfinished = true
 			done, of := t.drive.Making()
@@ -372,6 +372,14 @@ func (s *service) indexes(ctx context.Context, all []target, wait time.Duration)
 		err = nil
 	}
 	return have, gaps, err
+}
+
+// because is why for a gap. Somebody reads that, and nothing follows from it.
+func because(err error) string {
+	if pause := new(sharepoint.Pause); errors.As(err, &pause) {
+		return "SharePoint asked for a pause"
+	}
+	return why(err)
 }
 
 // why says in a line what went wrong. The log has the rest, such as the address that did not answer.
@@ -558,7 +566,7 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 		// Above the libraries there is nothing but them.
 		for _, t := range all {
 			if t.drive == nil {
-				gaps = append(gaps, Gap{Library: t.Name, Why: why(drive.ErrSignedOut)})
+				gaps = append(gaps, Gap{Library: t.Name, Why: because(drive.ErrSignedOut)})
 				continue
 			}
 			files = append(files, File{Path: t.Name, Type: "folder"})
@@ -588,7 +596,7 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 			return Files{}, err
 		}
 		if old != nil {
-			gaps = append(gaps, Gap{Library: t.Name, Why: why(old), AsOf: seconds(at)})
+			gaps = append(gaps, Gap{Library: t.Name, Why: because(old), AsOf: seconds(at)})
 		}
 		for _, e := range entries {
 			files = append(files, file(t.name(path.Join(p, e.Name)), e))
@@ -783,7 +791,7 @@ func (s *service) search(ctx context.Context, q question) (Files, error) {
 	var gaps []Gap
 	for _, t := range all {
 		if t.drive == nil {
-			gaps = append(gaps, Gap{Library: t.Name, Why: why(drive.ErrSignedOut)})
+			gaps = append(gaps, Gap{Library: t.Name, Why: because(drive.ErrSignedOut)})
 			continue
 		}
 		root := t.Root
@@ -841,7 +849,7 @@ func (s *service) search(ctx context.Context, q question) (Files, error) {
 		if p.err != nil {
 			err = p.err
 			for _, t := range p.of {
-				out.Gaps = append(out.Gaps, Gap{Library: t.Name, Why: why(p.err)})
+				out.Gaps = append(out.Gaps, Gap{Library: t.Name, Why: because(p.err)})
 			}
 			continue
 		}

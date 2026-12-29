@@ -11,6 +11,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/mount"
 	"github.com/kanggu12/spoondrive/internal/service"
+	"github.com/kanggu12/spoondrive/internal/sharepoint"
 	"github.com/kanggu12/spoondrive/internal/signin"
 	"github.com/kanggu12/spoondrive/internal/system"
 	"github.com/kanggu12/spoondrive/internal/version"
@@ -122,7 +123,12 @@ func (a *app) doctor([]string) error {
 		case errors.Is(err, drive.ErrSignedOut):
 			add("Account", false, "signed out of "+bare(one.Host), again)
 		default:
-			add("Account", false, away(one.Host, err), curl+" -I "+one.Host)
+			try := curl + " -I " + one.Host
+			if pause := new(sharepoint.Pause); errors.As(err, &pause) {
+				// It would answer, and there is nothing to do.
+				try = ""
+			}
+			add("Account", false, away(one.Host, err), try)
 		}
 	}
 

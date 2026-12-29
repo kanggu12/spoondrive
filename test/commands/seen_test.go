@@ -139,6 +139,10 @@ func TestSharePointAskedForAPause(t *testing.T) {
 		t.Error("there is nothing to try:", out)
 	}
 	p.want(0, "asked for a pause. Reading goes on in 2", "status")
+	if out := p.want(1, "asked for a pause, which ends in ", "doctor"); strings.Contains(out, "Try:") {
+		t.Error("there is nothing to try:", out)
+	}
+	p.want(1, says, "find", "--here", "--in", "finance/documents/Quarter 3")
 	x.types("\x03")
 	x.sees("stopped")
 }

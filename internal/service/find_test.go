@@ -479,3 +479,15 @@ func TestRequestsAreRemembered(t *testing.T) {
 		t.Errorf("%v at once with a damaged file", left)
 	}
 }
+
+func TestWhyALibraryIsMissing(t *testing.T) {
+	for want, err := range map[string]error{
+		"SharePoint asked for a pause": errors.Join(drive.ErrOffline, &sharepoint.Pause{For: time.Minute}),
+		"no answer from the server":    errors.Join(drive.ErrOffline, errors.New("connection refused")),
+		"the disk is full":             errors.New("the disk is full\nand more"),
+	} {
+		if got := because(err); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
