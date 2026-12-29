@@ -19,6 +19,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // Account is a server that somebody signed in to.
@@ -249,7 +250,7 @@ func Load(p place.Places) (Config, error) {
 	if f := os.Getenv("SPOONDRIVE_FOLDER"); filepath.IsAbs(f) {
 		c.Folder = filepath.Clean(f)
 	}
-	data, err := os.ReadFile(p.Config)
+	data, err := system.ReadFile(p.Config)
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, nil
 	}
@@ -314,7 +315,7 @@ func Change(p place.Places, f func(*Config) error) (Config, error) {
 // because the next search writes another.
 func LoadFound(p place.Places) Found {
 	var f Found
-	if data, err := os.ReadFile(p.Libraries()); err != nil || json.Unmarshal(data, &f) != nil {
+	if data, err := system.ReadFile(p.Libraries()); err != nil || json.Unmarshal(data, &f) != nil {
 		return Found{}
 	}
 	return f

@@ -2,7 +2,6 @@ package service
 
 import (
 	"encoding/json"
-	"os"
 	"path"
 	"slices"
 	"sync"
@@ -11,6 +10,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/place"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // Conflict is a file that somebody else changed at the same time as somebody here, so that there are two versions of it.
@@ -49,7 +49,7 @@ type pairs struct {
 // openPairs reads what the last run knew. If that is damaged, there is nothing to say about old ones.
 func openPairs(at string) *pairs {
 	p := &pairs{path: at}
-	if data, err := os.ReadFile(at); err == nil {
+	if data, err := system.ReadFile(at); err == nil {
 		_ = json.Unmarshal(data, &p.all)
 	}
 	return p

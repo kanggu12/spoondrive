@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"os"
 	"path"
 	"slices"
 	"sync"
@@ -13,6 +12,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/place"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // So many files and folders can be deleted in that time, in all libraries together. More is mostly a slip: rm in the wrong folder, a
@@ -108,7 +108,7 @@ func (b *brake) release() {
 func (b *brake) lately(now time.Time) (at []time.Time) {
 	if !b.read {
 		b.read = true
-		data, err := os.ReadFile(b.path)
+		data, err := system.ReadFile(b.path)
 		if err == nil {
 			err = json.Unmarshal(data, &b.at)
 		}

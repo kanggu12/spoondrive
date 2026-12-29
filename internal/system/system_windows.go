@@ -71,6 +71,13 @@ func Unnamed() (*os.File, error) {
 // Remove deletes a file, also one that somebody reads at this moment.
 func Remove(path string) error { return patient(func() error { return os.Remove(path) }) }
 
+// ReadFile reads a file that another program, or another part of this one, can be putting something new in the place of at this moment.
+// Windows refuses it then, and that means nothing.
+func ReadFile(path string) (data []byte, err error) {
+	err = patient(func() (err error) { data, err = os.ReadFile(path); return err })
+	return data, err
+}
+
 func patient(do func() error) error {
 	for until := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		err := do()

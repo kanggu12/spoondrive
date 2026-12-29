@@ -650,7 +650,7 @@ func (o *outbox) resume() error {
 		if !strings.HasSuffix(e.Name(), sails) {
 			continue
 		}
-		data, err := os.ReadFile(o.file(e.Name()))
+		data, err := system.ReadFile(o.file(e.Name()))
 		if err != nil {
 			return err
 		}

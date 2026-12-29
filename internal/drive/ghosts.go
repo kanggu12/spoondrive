@@ -220,7 +220,7 @@ func (o *outbox) laid(g *ghost) (over, answered bool) {
 // revisit takes up what the last run has noted about a file. mu is held.
 func (o *outbox) revisit(name string) {
 	// It only helps to clean up. Without it the file is there again, and somebody can delete it once more.
-	data, err := os.ReadFile(o.file(name))
+	data, err := system.ReadFile(o.file(name))
 	if err != nil {
 		o.tell("a note about a file that was deleted here cannot be read: %v", err)
 		return

@@ -3,11 +3,11 @@ package service
 import (
 	"encoding/json"
 	"maps"
-	"os"
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // A service that starts anew has not forgotten how many requests the one before sent: Microsoft has not either.
@@ -20,7 +20,7 @@ func (s *service) resume(host string, c *sharepoint.Server) {
 	if s.left == nil {
 		s.left = map[string]sharepoint.Allowance{}
 		// A file that says nothing is as good as none.
-		if data, err := os.ReadFile(s.places.Requests()); err == nil {
+		if data, err := system.ReadFile(s.places.Requests()); err == nil {
 			_ = json.Unmarshal(data, &s.left)
 		}
 	}

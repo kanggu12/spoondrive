@@ -14,6 +14,7 @@ import (
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/place"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // Again is how the service gets a new sign-in when one has ended while programs read. All of it runs
@@ -336,7 +337,7 @@ func (s *service) keep() {
 
 // recall reads what an earlier service wrote down. A file that says nothing is as good as none.
 func (s *service) recall() {
-	data, err := os.ReadFile(s.places.Renewal())
+	data, err := system.ReadFile(s.places.Renewal())
 	if err != nil {
 		return
 	}

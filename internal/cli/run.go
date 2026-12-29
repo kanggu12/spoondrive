@@ -391,7 +391,7 @@ const left = "left "
 // leftOnPurpose keeps a file that was taken from being taken again. Only something new in it signs in
 // after a logout.
 func (a *app) leftOnPurpose() error {
-	was, err := os.ReadFile(a.given())
+	was, err := system.ReadFile(a.given())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -415,7 +415,7 @@ func (k *keeper) enter() {
 	}
 	sum := sha256.Sum256([]byte(text))
 	name := hex.EncodeToString(sum[:]) + "\n" + k.host
-	was, err := os.ReadFile(k.given())
+	was, err := system.ReadFile(k.given())
 	if _, before, _ := strings.Cut(string(was), "\n"); before != "" && before != k.host {
 		// It was started for another server until now, and what came from that one goes.
 		c, err := config.Load(k.places)

@@ -1088,11 +1088,7 @@ func recorded(dir string) (records map[string]record, contents, bad []string, er
 			continue
 		}
 		at := filepath.Join(dir, e.Name())
-		data, err := os.ReadFile(at)
-		for until := time.Now().Add(2 * time.Second); system.Busy(err) && time.Now().Before(until); data, err = os.ReadFile(at) {
-			// On Windows a scanner can have it for a moment.
-			time.Sleep(10 * time.Millisecond)
-		}
+		data, err := system.ReadFile(at)
 		var r record
 		if err == nil {
 			err = json.Unmarshal(data, &r)

@@ -150,5 +150,8 @@ func Unnamed() (*os.File, error) {
 // Remove deletes a file.
 func Remove(path string) error { return os.Remove(path) }
 
+// ReadFile reads a file. Here it is the old one or the new one while somebody puts something else in its place.
+func ReadFile(path string) ([]byte, error) { return os.ReadFile(path) }
+
 // Busy says whether a file was refused because somebody has it at this moment. Only Windows does that.
 func Busy(error) bool { return false }
