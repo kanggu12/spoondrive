@@ -23,6 +23,9 @@ if [ $# -gt 0 ]; then
   grep -qxE "## \[$version\] - [0-9]{4}-[0-9]{2}-[0-9]{2}" CHANGELOG.md || bad "the section of $version in CHANGELOG.md has no day"
 fi
 
+# Without its link the heading of the section leads nowhere.
+grep -qE "^\[$version\]: https://github\.com/kanggu12/spoondrive/.*v$version\$" CHANGELOG.md || bad "CHANGELOG.md has no link for $version at its end"
+
 # others looks at a file: every number that a pattern finds in it, at %s, has to be this one.
 number='[0-9]+\.[0-9]+\.[0-9]+'
 others() {
