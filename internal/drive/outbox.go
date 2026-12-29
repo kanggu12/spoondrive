@@ -898,9 +898,12 @@ func (o *outbox) unused(p string) uint64 {
 
 // load takes up what the last run left.
 func (o *outbox) load() error {
-	records, contents, err := recorded(o.dir)
+	records, contents, bad, err := recorded(o.dir)
 	if err != nil {
 		return err
+	}
+	for _, key := range bad {
+		o.tell("%s is damaged. It describes a file that is not on SharePoint yet", o.file(key))
 	}
 	_ = place.Sweep(o.dir)
 	var useless []string
@@ -939,21 +942,25 @@ func (o *outbox) load() error {
 			changed = append(changed, d)
 		}
 	}
-	// Contents without a record are on the server, or nobody ever finished them.
+	// Contents without a record are on the server, or nobody ever finished them. But a damaged record may have been about any of them,
+	// and Rescue brings them to a person at the next start.
 	for _, name := range contents {
-		if !kept[name] {
+		if !kept[name] && len(bad) == 0 {
 			useless = append(useless, name)
 		}
 	}
 	return nil
 }
 
+// damaged is the ending that a record gets which nobody can read. It stays for a person to look at, and nothing here takes it up again.
+const damaged = ".damaged"
+
 // recorded reads the records in the folder of an outbox, and returns them by the names of their files. contents are the names of
-// all other files, and most of them belong to a record.
-func recorded(dir string) (records map[string]record, contents []string, err error) {
+// all other files, and most of them belong to a record. bad are the records that say nothing. The others are as good as ever.
+func recorded(dir string) (records map[string]record, contents, bad []string, err error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	records = map[string]record{}
 	for _, e := range entries {
@@ -966,11 +973,14 @@ func recorded(dir string) (records map[string]record, contents []string, err err
 		}
 		at := filepath.Join(dir, e.Name())
 		data, err := os.ReadFile(at)
-		if err != nil {
-			return nil, nil, err
+		for until := time.Now().Add(2 * time.Second); system.Busy(err) && time.Now().Before(until); data, err = os.ReadFile(at) {
+			// On Windows a scanner can have it for a moment.
+			time.Sleep(10 * time.Millisecond)
 		}
 		var r record
-		err = json.Unmarshal(data, &r)
+		if err == nil {
+			err = json.Unmarshal(data, &r)
+		}
 		if full := strings.TrimSuffix(e.Name(), ".begun") + ".json"; begun {
 			// Next to a record it says nothing, and after a power cut there may be nothing in it.
 			if _, has := slices.BinarySearchFunc(entries, full, func(e os.DirEntry, name string) int { return strings.Compare(e.Name(), name) }); has || err != nil || r.Path == "" {
@@ -979,12 +989,13 @@ func recorded(dir string) (records map[string]record, contents []string, err err
 			}
 		}
 		if err != nil || r.Path == "" {
-			// It is written in one step, so this is a fault of the disk. All stays as it is, for a person to look at.
-			return nil, nil, fmt.Errorf("%s, which describes a file that is not on SharePoint yet, cannot be read", at)
+			// It is written in one step, so this is a fault of the disk.
+			bad = append(bad, e.Name())
+			continue
 		}
 		records[e.Name()] = r
 	}
-	return records, contents, nil
+	return records, contents, bad, nil
 }
 
 // revive makes a draft out of its record, or returns nil when there is no use in it. changed is whether the record is not right
@@ -1027,6 +1038,10 @@ func (o *outbox) revive(key string, r record) (d *draft, changed bool, err error
 		// Somebody wrote to it when everything ended. Half a file must not take the place of a whole one.
 		half := !r.Ready || has.Size() != r.Size
 		if half && has.Size() == 0 {
+			if r.Ready && r.Size > 0 {
+				// The disk had all of it once, so this is a fault of the disk.
+				o.tell("%s was not on SharePoint yet, and its contents are gone from this disk", r.Path)
+			}
 			return nil, false, nil
 		}
 		if half {

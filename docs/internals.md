@@ -202,6 +202,10 @@ stop there, and with `--now` the files move to `~/spoondrive-unsent`. The same h
 the first person saved never goes out in the name of the second. A file that cannot be moved stays in the outbox and in the
 status. The drive tries again when it starts, and with `spoondrive send`.
 
+**A note that the disk has damaged.** Beside each file that waits is a note with its name. If a note cannot be read, the
+other files still go out. The next start puts the contents without a name into `~/spoondrive-unsent`, as `recovered` and
+a number, and the log says so.
+
 ## Deleting and moving
 
 **Where.** Only in folders that were opened with `write on --delete`. The same three places check that. For each request

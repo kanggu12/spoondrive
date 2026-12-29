@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1289,10 +1290,11 @@ func TestARecordThatCannotBeReadIsLeftAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	d := New(c, NewMemory(1<<20), nil, "x")
-	if err := d.Allow([]string{"open"}, dir, t.Logf); err == nil {
-		t.Error("nobody heard of it")
+	d, heard := New(c, NewMemory(1<<20), nil, "x"), 0
+	if err := d.Allow([]string{"open"}, dir, func(string, ...any) { heard++ }); err != nil {
+		t.Errorf("nothing can be changed because of one file: %v", err)
 	}
+	expect(t, "how often the log has it", heard, 1)
 	expect(t, "what is there", len(left(t, dir)), 2)
 }
 
@@ -1672,6 +1674,78 @@ func TestNothingIsTakenAwayThatWasNotKept(t *testing.T) {
 		all, err := Unsent(dir, []string{"open"})
 		expect(t, "what is on the disk", []any{len(all), err}, []any{1, nil})
 	})
+}
+
+// TestADamagedRecord has three files wait, and the disk loses what one of them is called. The other two go out all the same, and the
+// contents of the third are where a person finds them.
+func TestADamagedRecord(t *testing.T) {
+	for how, damage := range map[string]func(at string) error{
+		"empty": func(at string) error { return os.WriteFile(at, nil, 0o600) },
+		"cut": func(at string) error {
+			data, err := os.ReadFile(at)
+			return errors.Join(err, os.WriteFile(at, data[:len(data)/2], 0o600))
+		},
+		"zeros":    func(at string) error { return os.WriteFile(at, make([]byte, 300), 0o600) },
+		"a folder": func(at string) error { return errors.Join(os.Remove(at), os.Mkdir(at, 0o700)) },
+	} {
+		t.Run(how, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, dir, to := newCabinet(), t.TempDir(), t.TempDir()
+				d := desk(t, c, dir)
+				d.names(t, "open")
+				c.with(func() { c.fail = func(string, string) error { return ErrOffline } })
+				d.make(t, "open/One.txt", "first")
+				time.Sleep(time.Hour)
+				first, err := filepath.Glob(filepath.Join(dir, "*.json"))
+				if err != nil || len(first) != 1 {
+					t.Fatal(first, err)
+				}
+				d.make(t, "open/Two.txt", "second")
+				d.make(t, "open/Three.txt", "third")
+				time.Sleep(time.Hour)
+				finish(t, d)
+				if err := damage(first[0]); err != nil {
+					t.Fatal(err)
+				}
+
+				// A library that is turned on again gets here without Rescue. Nothing is lost then either.
+				var heard atomic.Int32
+				d = New(c, NewMemory(1<<20), nil, "x")
+				if err := d.Allow([]string{"open"}, dir, func(format string, args ...any) {
+					// What waits is tried at the same time, and says so too.
+					if strings.HasPrefix(fmt.Sprintf(format, args...), first[0]+" is damaged") {
+						heard.Add(1)
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				expect(t, "what waits", len(d.Changes()), 2)
+				expect(t, "how often the log has it", int(heard.Load()), 1)
+				stops(t, d)
+
+				saved, err := Rescue(dir, []string{"open"}, to)
+				if err != nil || len(saved) != 1 || !strings.HasPrefix(filepath.Base(saved[0]), "recovered ") {
+					t.Fatalf("%q %v", saved, err)
+				}
+				data, _ := os.ReadFile(saved[0])
+				expect(t, "what is in it", string(data), "first")
+				saved, err = Rescue(dir, []string{"open"}, to)
+				expect(t, "saved again", []any{len(saved), err}, []any{0, nil})
+
+				c.with(func() { c.fail = nil })
+				d = desk(t, c, dir)
+				d.Rest()
+				time.Sleep(time.Hour)
+				names := c.names()
+				slices.Sort(names)
+				expect(t, "on the server", names, []string{"Plan.txt", "Three.txt", "Two.txt"})
+				finish(t, d)
+				// The contents of what went out may stay until the next start.
+				notes := slices.DeleteFunc(left(t, dir), func(at string) bool { return strings.HasSuffix(at, ".data") })
+				expect(t, "the records that are left", notes, []string{first[0] + damaged})
+			})
+		})
+	}
 }
 
 // TestAllSeeTheSameVersion opens a file twice, and one of the two begins to write. The system has one set of pages for both.

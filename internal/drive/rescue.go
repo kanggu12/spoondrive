@@ -16,7 +16,7 @@ import (
 // Unsent returns what is in the folder of an outbox while no drive is there that has it open. What is not in one of the folders that are
 // open for changes cannot go to the server.
 func Unsent(dir string, open []string) (all []Change, err error) {
-	records, _, err := recorded(dir)
+	records, _, _, err := recorded(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -41,14 +41,18 @@ func theirs(p, origin string) bool { return origin != "" || doubtful(path.Base(p
 
 // Rescue takes what is not on the server out of the folder of an outbox, apart from what may still go there, and puts it into the
 // folder to. It is for the time while no drive has the outbox open. It returns where the files are now.
+//
+// If a record is damaged, all contents that no other record is about go there too. One of them is the file, and nobody knows its name
+// any more.
 func Rescue(dir string, open []string, to string) (saved []string, err error) {
-	records, contents, err := recorded(dir)
+	records, contents, bad, err := recorded(dir)
 	if err != nil {
 		return nil, err
 	}
 	var errs []error
-	stays := map[string]bool{}
+	stays, known := map[string]bool{}, map[string]bool{}
 	for key, r := range records {
+		known[r.Data] = true
 		if Inside(open, r.Path) {
 			stays[r.Data] = true
 			continue
@@ -79,9 +83,29 @@ func Rescue(dir string, open []string, to string) (saved []string, err error) {
 		}
 	}
 	for _, name := range contents {
+		if number, is := strings.CutSuffix(name, ".data"); is && len(bad) > 0 && !known[name] {
+			from, modified := filepath.Join(dir, name), time.Now()
+			if i, err := os.Stat(from); err == nil {
+				modified = i.ModTime()
+			}
+			at, err := keep(from, to, "recovered "+number, modified)
+			if err != nil {
+				stays[name] = true
+				errs = append(errs, err)
+			} else if at != "" {
+				saved = append(saved, at)
+			}
+		}
 		if !stays[name] {
 			_ = system.Remove(filepath.Join(dir, name))
 		}
+	}
+	if len(errs) > 0 {
+		// The next start has to try once more what did not work.
+		return saved, errors.Join(errs...)
+	}
+	for _, key := range bad {
+		errs = append(errs, system.Replace(filepath.Join(dir, key), filepath.Join(dir, key+damaged)))
 	}
 	return saved, errors.Join(errs...)
 }
