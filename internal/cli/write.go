@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -252,9 +253,10 @@ func (a *app) led(address string) (string, error) {
 
 // inside takes the folder of the libraries off a path on this computer, and leaves every other name as it is.
 func (a *app) inside(c config.Config, name string) string {
-	if name == "." || strings.HasPrefix(filepath.ToSlash(name), "./") || strings.HasPrefix(filepath.ToSlash(name), "../") {
-		// From the folder that the shell is in.
-		if at, err := filepath.Abs(name); err == nil {
+	if at, err := filepath.Abs(name); err == nil && !filepath.IsAbs(name) {
+		// From the folder that the shell is in: always if it begins with a dot, and otherwise if there is something of that name.
+		slashed := filepath.ToSlash(name)
+		if name == "." || name == ".." || strings.HasPrefix(slashed, "./") || strings.HasPrefix(slashed, "../") || a.isBelow(c, at) {
 			name = at
 		}
 	}
@@ -270,6 +272,20 @@ func (a *app) inside(c config.Config, name string) string {
 		}
 	}
 	return name
+}
+
+// isBelow says whether something is in the folder of the libraries under this path, as programs see it.
+func (a *app) isBelow(c config.Config, at string) bool {
+	here, err := os.Getwd()
+	if err != nil {
+		return false
+	}
+	// Elsewhere this would only ask the disk for a name that has nothing to do with it.
+	if rest, err := filepath.Rel(c.Folder, here); err != nil || rest == ".." || strings.HasPrefix(rest, ".."+string(filepath.Separator)) {
+		return false
+	}
+	_, err = os.Lstat(at)
+	return err == nil
 }
 
 // inLibrary finds the library that a path begins with, and returns what comes after its name.
@@ -465,7 +481,11 @@ func (a *app) settled(in func(path string) bool) error {
 	}
 	p := a.notSent(files)
 	p.try = "spoondrive send"
-	p.more = append(p.more, "With --now this goes on, and they go to "+a.places.Short(a.places.Unsent())+" and not to SharePoint.")
+	what := "the files go"
+	if len(files) == 1 {
+		what = "the file goes"
+	}
+	p.more = append(p.more, "To go on without SharePoint, add --now. Then "+what+" to "+a.places.Short(a.places.Unsent())+".")
 	return p
 }
 

@@ -71,7 +71,7 @@ func TestFindAndRead(t *testing.T) {
 	p.want(2, "no unit", "find", "--larger", "10")
 	p.want(2, "--in is empty", "find", "--in", "")
 	p.want(1, `there is no "Nowhere" in Finance/Documents`, "find", "--in", "Finance/Documents/Nowhere")
-	p.want(1, "nothing that is on is called", "find", "--in", "Design/Assets")
+	p.want(1, "Design/Assets is not on", "find", "--in", "Design/Assets")
 	p.want(2, "does not go with it", "find", "--here", "--type", "docx")
 
 	var got service.Files
@@ -258,7 +258,7 @@ func TestFindForAgents(t *testing.T) {
 		t.Errorf("%v", fault)
 	}
 	fault = nil
-	if !c.call(&fault, "find_files", object{"words": "x", "in": "Nowhere/Else"}) || fault["tool"] != "get_status" {
+	if !c.call(&fault, "find_files", object{"words": "x", "in": "Nowhere/Else"}) || fault["tool"] != "find_files" {
 		t.Errorf("%v", fault)
 	}
 }

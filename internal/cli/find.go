@@ -15,6 +15,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/service"
+	"github.com/kanggu12/spoondrive/internal/sharepoint"
 	"github.com/kanggu12/spoondrive/internal/text"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
@@ -40,8 +41,20 @@ func (a *app) asking(command string, words []string, names map[string]string) (u
 			}
 		}
 		q.Set(name, a.flags[option])
+		if name == "in" {
+			q.Set(name, a.place(a.flags[option]))
+		}
 	}
 	return q, nil
+}
+
+// place is what somebody calls a folder or a file, for the drive. It does not know in which folder the shell is.
+func (a *app) place(name string) string {
+	c, err := config.Load(a.places)
+	if err != nil || sharepoint.IsAddress(name) {
+		return name
+	}
+	return a.inside(c, name)
 }
 
 // answered turns what the drive said into a problem that says what helps.
@@ -314,7 +327,7 @@ func (a *app) read(words []string) error {
 	if err != nil {
 		return err
 	}
-	q.Set("path", path)
+	q.Set("path", a.place(path))
 	if !q.Has("limit") && !a.has("about") {
 		q.Set("limit", strconv.Itoa(text.Most+1<<20))
 	}

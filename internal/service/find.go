@@ -257,9 +257,15 @@ func (s *service) targets(place string) ([]target, error) {
 		return []target{all[slices.IndexFunc(all, func(t target) bool { return t.Library == found[0].Library })]}, nil
 	}
 	r := &Refusal{Text: fmt.Sprintf("nothing that is on is called %q", given), Kind: "failed", Try: "spoondrive status"}
-	if path.Ext(clean) != "" {
+	switch off := s.isOff(clean); {
+	case len(found) > 1:
+	case off != "":
+		r.Text, r.Try = off+" is not on", "spoondrive on "+system.Quoted(off)
+	case path.Ext(clean) != "":
 		// Somebody gave the name of a file without the library that it is in.
 		r.Try = finding(clean)
+	default:
+		r.Try = strings.Replace(finding(clean), "find ", "find --type folder ", 1)
 	}
 	if len(found) > 1 {
 		r.Text = fmt.Sprintf("%d libraries match %q", len(found), given)
@@ -268,6 +274,16 @@ func (s *service) targets(place string) ([]target, error) {
 		}
 	}
 	return nil, r
+}
+
+// isOff returns the library that a path is in when that is known and not on, or "".
+func (s *service) isOff(p string) string {
+	for _, k := range config.LoadFound(s.places).Libraries {
+		if _, in := below(p, k.Name); in {
+			return k.Name
+		}
+	}
+	return ""
 }
 
 // below returns what of a path comes after a folder. SharePoint knows no difference between large and small
@@ -952,6 +968,12 @@ func Size(text string) (int64, error) {
 // 3m or 1y. A day begins when it does here.
 func When(text string, now time.Time) (time.Time, error) {
 	text = strings.TrimSpace(text)
+	switch strings.ToLower(text) {
+	case "today":
+		return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()), nil
+	case "yesterday":
+		return time.Date(now.Year(), now.Month(), now.Day()-1, 0, 0, 0, 0, now.Location()), nil
+	}
 	for _, form := range []string{"2006-01-02", "2006-01", "2006", "2006-01-02 15:04", "2006-01-02T15:04", "2006-01-02T15:04:05"} {
 		if t, err := time.ParseInLocation(form, text, now.Location()); err == nil {
 			return t, nil
