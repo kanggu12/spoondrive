@@ -219,12 +219,12 @@ func (s *story) note(format string, args ...any) {
 	s.log = append(s.log, time.Now().Format("15:04:05.0 ")+fmt.Sprintf(format, args...))
 }
 
-// unsaved says whether a program has heard that a file is not there when it wanted to save it.
+// unsaved says whether a program has heard that a file is not there when it wanted to save it. Its folder can have another name by now.
 func (s *story) unsaved(p string) bool {
 	s.said.Lock()
 	defer s.said.Unlock()
 	return slices.ContainsFunc(s.log, func(line string) bool {
-		return strings.Contains(line, " "+p+" is saved by ") && strings.HasSuffix(line, ErrNotFound.Error())
+		return strings.Contains(line, "/"+path.Base(p)+" is saved by ") && strings.HasSuffix(line, ErrNotFound.Error())
 	})
 }
 
