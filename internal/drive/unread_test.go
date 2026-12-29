@@ -61,7 +61,8 @@ func (n *newsroom) opens() {
 	synctest.Wait()
 }
 
-// many lists so many other folders that there is no room in the memory for all listings.
+// many lists so many other folders that there is no room in the memory for all listings. As with a server far away, the disk has written
+// one down by the time the next one comes. If it had none of them, the drive would have to let go of the oldest one all the same.
 func (n *newsroom) many(in string) {
 	n.Helper()
 	n.with(func() {
@@ -71,6 +72,7 @@ func (n *newsroom) many(in string) {
 	})
 	for i := range manyFolders + 10 {
 		n.d.names(n.T, fmt.Sprintf("%s/%04d", in, i))
+		synctest.Wait()
 	}
 }
 
