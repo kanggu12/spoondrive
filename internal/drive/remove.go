@@ -609,7 +609,7 @@ func (o *outbox) copies(ctx context.Context, until time.Time, p string, program 
 			continue
 		}
 		if err := other.push(ctx, until, func(d *draft) bool {
-			if d.folder || d.to.now() != "" || d.made.After(began) {
+			if d.folder || d.to.now() != "" || d.first().After(began) {
 				return false
 			}
 			d.mu.Lock()

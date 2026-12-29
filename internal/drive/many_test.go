@@ -415,3 +415,37 @@ func TestOthersGoOutToo(t *testing.T) {
 		stops(t, p.d)
 	})
 }
+
+// TestReplacedAllTheTime has a program save a few files every five seconds, each under another name first and then in the place of the last
+// one, faster than the connection takes them. What a person saves is not behind all of these for ever.
+func TestReplacedAllTheTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, saved := play(t, t.TempDir()), time.Time{}
+		p.c.with(func() { p.c.slow = 10 * time.Second })
+		for i := range 100 {
+			for one := range 4 {
+				at := fmt.Sprintf("open/state%d.json", one)
+				p.writes(saver, at+".tmp", fmt.Sprint("state ", i))
+				p.renames(saver, at+".tmp", at)
+			}
+			if i == 20 {
+				saved = time.Now()
+				p.writes(another, "open/Letter.txt", "dear all")
+			}
+			if i > 20 && p.c.has("open/Letter.txt") != "nothing" {
+				break
+			}
+			time.Sleep(5 * time.Second)
+		}
+		if took := time.Since(saved); took > 2*time.Minute {
+			t.Errorf("the letter waited for %v", took)
+		}
+		time.Sleep(time.Hour)
+		for one := range 4 {
+			if got := p.c.has(fmt.Sprintf("open/state%d.json", one)); got == "nothing" {
+				t.Errorf("one of the files of the program never went out")
+			}
+		}
+		stops(t, p.d)
+	})
+}
