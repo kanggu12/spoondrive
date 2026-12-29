@@ -254,7 +254,12 @@ func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) 
 		left, fail, late := false, false, errLate
 		for _, some := range o.in {
 			for _, d := range some {
-				if d.to == nil || !wanted(d) {
+				if !wanted(d) {
+					continue
+				}
+				if d.to == nil {
+					// It counted, and has a name now with which it does not go out. Nobody knows whether it gets another one.
+					left, fail, late = true, true, errSlow
 					continue
 				}
 				d.mu.Lock()
@@ -269,6 +274,10 @@ func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) 
 				}
 				fails, asked := before[d]
 				switch {
+				case !ready && failed != nil:
+					// It counted, and somebody goes on writing to it.
+					fail = true
+					continue
 				case !ready:
 					return errWriting
 				case o.may(d.path) != nil:
@@ -456,7 +465,7 @@ func (o *outbox) removeFile(ctx context.Context, until time.Time, p string, have
 	one, tag := have.draft, ""
 	if one != nil {
 		// What was saved here is a version of the file too, and a person may want it back.
-		if err := o.push(ctx, until, func(d *draft) bool { return d == one }, nil); err != nil {
+		if err := o.push(ctx, until, func(d *draft) bool { return d == one && d.to != nil }, nil); err != nil {
 			return err
 		}
 		o.mu.Lock()
@@ -477,28 +486,33 @@ func (o *outbox) removeFile(ctx context.Context, until time.Time, p string, have
 	if waits, err := o.waitsFor(ctx, until, p, have, tag); waits || err != nil {
 		return err
 	}
-	began := time.Now()
-	soon := began.Add(brief)
+	of := o.source(ctx, p)
+	soon := of.since.Add(brief)
 	o.mu.Lock()
 	switch all, own := o.putOff(asks(ctx)); {
 	case all >= mostPutOff:
 		soon = until
 	case own > 0:
 		// The one before had to wait already. Someone who deletes many files does not wait for each of them.
-		soon = began
+		soon = of.since
 	}
 	o.mu.Unlock()
-	err := o.copies(ctx, soon, p, asks(ctx), began, nil)
+	err := o.copies(ctx, soon, of, nil)
 	if errors.Is(err, errSlow) && soon.Before(until) {
 		// Nobody knows whether these arrive at all, and the program hears of it if they do not.
 		soon = until
-		err = o.copies(ctx, soon, p, asks(ctx), began, nil)
+		err = o.copies(ctx, soon, of, nil)
 	}
 	if errors.Is(err, errLate) && soon.Before(until) {
-		// They are behind many others, as when a file manager copies a folder. The file is hidden until they are there, and then it goes.
 		o.mu.Lock()
-		defer o.mu.Unlock()
-		return o.putsOff(ctx, until, p, have, &verdict{tag: tag, since: began})
+		if all, _ := o.putOff(asks(ctx)); all < mostPutOff {
+			// They are behind many others, as when a file manager copies a folder. The file is hidden until they are there, and then it goes.
+			defer o.mu.Unlock()
+			return o.putsOff(ctx, until, p, have, &verdict{tag: tag, of: of})
+		}
+		o.mu.Unlock()
+		// Others were put off in the meantime.
+		err = o.copies(ctx, until, of, nil)
 	}
 	if err != nil {
 		return err
@@ -621,14 +635,63 @@ func (o *outbox) untouched(ctx context.Context, until time.Time, p string, now, 
 	return of != "", err
 }
 
+// source is a file that a program deletes, for the sake of what may have been made of it.
+type source struct {
+	path    string
+	program int
+	// since is when it was deleted.
+	since time.Time
+	// drafts and places are the new files that this has waited for, by themselves and by where they are in which library. What becomes of
+	// them there still counts: somebody can write to one, or save it with a backup. They have true for what may be made of the file.
+	drafts map[*draft]bool
+	places map[*outbox]map[string]bool
+}
+
+func (o *outbox) source(ctx context.Context, p string) *source {
+	return &source{path: p, program: asks(ctx), since: time.Now(), drafts: map[*draft]bool{}, places: map[*outbox]map[string]bool{}}
+}
+
+// readers returns the programs that have read a file, with 0 for those that nobody knows. mu is held.
+func (o *outbox) readers(p string) map[int]bool {
+	all := map[int]bool{}
+	for _, v := range o.views[p] {
+		if !v.read {
+			continue
+		}
+		if v.unknown {
+			all[0] = true
+		}
+		for program := range v.by {
+			all[program] = true
+		}
+	}
+	return all
+}
+
+// madeBy says whether one of these programs has written a draft. The lock of its outbox is held.
+func (d *draft) madeBy(programs map[int]bool) bool {
+	known := false
+	for program, wrote := range d.programs {
+		if wrote && programs[program] {
+			return true
+		}
+		known = known || wrote
+	}
+	return !known && programs[0]
+}
+
 // copies sends new files that may be what a program has made of the one that it deletes now: it moves something to another library,
-// or packs it. If one of them could not be sent after all, the last one would be gone. Those that are still open do not count. since is
-// when the program deleted it, and failed is as for push.
-func (o *outbox) copies(ctx context.Context, until time.Time, p string, program int, since time.Time, failed func(bool)) error {
-	name := path.Base(p)
+// or packs it. If one of them could not be sent after all, the last one would be gone. Those that are still open do not count, unless this
+// has waited for them before. failed is as for push.
+func (o *outbox) copies(ctx context.Context, until time.Time, of *source, failed func(bool)) error {
+	name := path.Base(of.path)
 	o.mu.Lock()
-	// from is whether the program has read what it deletes, and so may have made the new file of it.
-	from := program != 0 && o.own(p, []int{program}) != nil
+	// from is whether the program has read what it deletes, and so may have made the new file of it. Windows does not say which program
+	// deletes. Then those count that have read it, whoever they are.
+	from, readers := of.program != 0 && o.own(of.path, []int{of.program}) != nil, map[int]bool{}
+	if of.program == 0 {
+		readers = o.readers(of.path)
+	}
 	o.mu.Unlock()
 	all := []*Drive{o.drive}
 	if o.drive.Others != nil {
@@ -642,18 +705,33 @@ func (o *outbox) copies(ctx context.Context, until time.Time, p string, program 
 		if other == nil {
 			continue
 		}
+		places := of.places[other]
+		if places == nil {
+			places = map[string]bool{}
+			of.places[other] = places
+		}
 		if err := other.push(ctx, until, func(d *draft) bool {
-			if d.folder || d.to.now() != "" || d.first().After(began) {
+			made, was := of.drafts[d]
+			if !was {
+				made, was = places[d.path]
+			}
+			if d.folder || d.to != nil && d.to.now() != "" || !was && (d.to == nil || d.first().After(began)) {
 				return false
 			}
 			d.mu.Lock()
 			closed, lately := d.ready, time.Since(d.touched) < aside
 			d.mu.Unlock()
-			_, by := d.programs[program]
+			_, by := d.programs[of.program]
+			same := strings.EqualFold(path.Base(d.path), name)
+			made = made || same || from && by || d.madeBy(readers)
 			// A large one takes longer than that to arrive. One that SharePoint did not take before that is not in the way for ever. If it
 			// says so only now, the program has deleted the file in the belief that the other one is safe.
-			lately = lately || from && (!d.refused || d.turned.After(since))
-			return closed && (strings.EqualFold(path.Base(d.path), name) || lately && (by || program == 0))
+			made = made && (same || !d.refused || d.turned.After(of.since))
+			if !made && !(lately && (was || by || of.program == 0)) || !closed && !was {
+				return false
+			}
+			of.drafts[d], places[d.path] = made, made
+			return true
 		}, failed); err != nil {
 			return err
 		}

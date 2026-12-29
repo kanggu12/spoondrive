@@ -22,9 +22,8 @@ type verdict struct {
 	next *draft
 	tag  string
 	have Entry
-	// since is when the program deleted it, and by which one that was.
-	since time.Time
-	by    int
+	// of says what the program may have made of it.
+	of *source
 	// files are those that had it open.
 	files map[*File]bool
 	// stuck is whether something that has to go out before that has failed, and waits for the next try.
@@ -95,7 +94,7 @@ func (o *outbox) waitsFor(ctx context.Context, until time.Time, p string, have E
 	if next == nil {
 		return false, nil
 	}
-	err := o.putsOff(ctx, until, p, have, &verdict{next: next, tag: tag, since: time.Now()})
+	err := o.putsOff(ctx, until, p, have, &verdict{next: next, tag: tag, of: o.source(ctx, p)})
 	return err == nil, err
 }
 
@@ -106,7 +105,7 @@ func (o *outbox) putOff(program int) (all, own int) {
 			continue
 		}
 		all++
-		if a.verdict.by == program {
+		if a.verdict.of.program == program {
 			own++
 		}
 	}
@@ -118,7 +117,7 @@ func (o *outbox) putsOff(ctx context.Context, until time.Time, p string, have En
 	if err := o.rests(ctx, until, p, have); err != nil {
 		return err
 	}
-	v.by, v.have = asks(ctx), have
+	v.have = have
 	v.have.draft = nil
 	if have.draft == nil {
 		v.files = o.opened(p, have)
@@ -205,7 +204,7 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 	if least := time.Now().Add(awaited); until.Before(least) {
 		until = least
 	}
-	err := o.copies(ctx, until, p, asks(ctx), v.since, func(failed bool) {
+	err := o.copies(ctx, until, v.of, func(failed bool) {
 		if v.stuck.Swap(failed) != failed {
 			// The locks of two libraries are never held together, and this can be about a file in another one.
 			go func() {

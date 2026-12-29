@@ -1,8 +1,11 @@
 package drive
 
 import (
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -96,4 +99,124 @@ func TestSavedInWhatIsDeleted(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestTheCopyChangesWhileItWaits does something to what was made of a file, before that is on SharePoint and the file is deleted there. The
+// file does not go without it.
+func TestTheCopyChangesWhileItWaits(t *testing.T) {
+	const at = "open/in/old.txt"
+	for name, does := range map[string]func(p *played, to string){
+		"somebody writes to it": func(p *played, to string) {
+			f, _ := p.opens(another, to)
+			p.overwrites(f, "more")
+			time.AfterFunc(20*time.Minute, f.Done)
+		},
+		"it gets a name of programs": func(p *played, to string) { p.renames(another, to, to+"~") },
+		"it gets another name":       func(p *played, to string) { p.renames(another, to, "open/out/else.bin") },
+		"it is replaced": func(p *played, to string) {
+			p.writes(another, to+".tmp", "another")
+			p.renames(another, to+".tmp", to)
+		},
+		"it is saved with a backup": func(p *played, to string) {
+			p.renames(another, to, to+"~")
+			p.writes(another, to, "edited")
+			p.removes(another, to+"~")
+		},
+	} {
+		for _, to := range []string{"open/out/old.txt", "open/out/pack.zip"} {
+			for _, after := range []time.Duration{time.Second, 5 * time.Second} {
+				t.Run(fmt.Sprintf("%s, %s, after %v", name, to, after), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						p := waitsStill(t)
+						p.packed(at, to)
+						p.c.with(func() {
+							p.c.fail = func(what, at string) error {
+								if what == "put" && !strings.Contains(at, "photo") {
+									return ErrOffline
+								}
+								return nil
+							}
+						})
+						go p.d.Remove(p.by(saver), at, nil)
+						time.Sleep(after)
+						does(p, to)
+						time.Sleep(9 * time.Minute)
+						expect(t, "the server, without what was made of it", p.c.has(at), "old")
+						// The end does not wait for what cannot go out.
+						began := time.Now()
+						p.d.Settle(t.Context())
+						if took := time.Since(began); took > time.Minute {
+							t.Errorf("the end waited for %v", took)
+						}
+						time.Sleep(10 * time.Minute)
+						if _, err := p.d.Lookup(t.Context(), at); err != nil {
+							t.Errorf("it is not there again: %v", err)
+						}
+						p.over()
+					})
+				})
+			}
+		}
+	}
+}
+
+// TestNobodyKnowsWhoDeletes has a file packed and deleted on Windows, which does not say which program deletes. The archive takes minutes. A
+// file that nobody has read does not wait for that.
+func TestNobodyKnowsWhoDeletes(t *testing.T) {
+	for _, after := range []time.Duration{time.Second, 30 * time.Second} {
+		t.Run(after.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := waitsStill(t)
+				p.packed("open/in/old.txt", "open/pack.zip")
+				p.slowly(5 * time.Minute)
+				time.Sleep(after)
+				for _, at := range []string{"open/in/old.txt", "open/in/next.txt"} {
+					if err := p.d.Remove(t.Context(), at, nil); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for i := range 12 {
+					// Others go on working.
+					time.Sleep(10 * time.Second)
+					p.writes(another, fmt.Sprintf("open/out/note%d.txt", i), "a note")
+				}
+				expect(t, "the archive after 2 minutes", p.c.has("open/pack.zip"), "nothing")
+				expect(t, "what it was made of", p.c.has("open/in/old.txt"), "old")
+				expect(t, "what nobody has read", p.c.has("open/in/next.txt"), "nothing")
+				time.Sleep(10 * time.Minute)
+				expect(t, "the archive in the end", p.c.has("open/pack.zip"), "made of it")
+				expect(t, "what it was made of, in the end", p.c.has("open/in/old.txt"), "nothing")
+				p.over()
+			})
+		})
+	}
+}
+
+// TestManyDeletionsSideBySide has a program delete more files at a time than may wait.
+func TestManyDeletionsSideBySide(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := waitsStill(t)
+		one := func(i int) string { return fmt.Sprintf("open/in/%03d.txt", i) }
+		for i := range 3 * mostPutOff {
+			p.c.save(one(i), "old")
+		}
+		looks(t, p.d)
+		p.copies(120)
+		var all sync.WaitGroup
+		for i := range 3 * mostPutOff {
+			all.Go(func() {
+				if err := p.d.Remove(p.by(saver), one(i), nil); err != nil && !errors.Is(err, ErrBusy) {
+					t.Error(err)
+				}
+			})
+		}
+		time.Sleep(brief + time.Second)
+		o := p.d.out.Load()
+		o.mu.Lock()
+		waits, _ := o.putOff(saver)
+		o.mu.Unlock()
+		expect(t, "how many wait", waits, mostPutOff)
+		all.Wait()
+		p.over()
+	})
 }

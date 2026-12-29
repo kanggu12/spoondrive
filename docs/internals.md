@@ -245,7 +245,9 @@ into the file if only its tag is new.
 
 **What comes before.** What was saved in the file goes to SharePoint first. So do new files of the same name, and new
 files that the same program closed within the last minute, in all libraries: it may have made them out of the one that it
-deletes. If the program has read that one, they count for as long as they are on their way, as a large ZIP file is.
+deletes. If the program has read that one, they count for as long as they are on their way, as a large ZIP file is. Windows
+does not say which program deletes a file. There, what counts for that long is what any program has written that has read
+the file.
 
 If they are only behind others, as when a file manager copies a folder, the program goes on after 3 seconds. The file is
 hidden, and deleted once they are all there, or after a minute if the program has never read it. If one of them is refused,
