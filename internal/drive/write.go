@@ -788,8 +788,20 @@ func (d *draft) replaced() {
 	ready := d.ready
 	d.mu.Unlock()
 	if ready {
-		// The record still names it, and nobody minds that it is not there.
-		d.spent()
+		d.outlived()
+	}
+}
+
+// outlived lets go of the version before this one, which is whole. io is held.
+func (d *draft) outlived() {
+	d.mu.Lock()
+	leaving := d.spare != nil && d.spare.id == d.sends
+	d.mu.Unlock()
+	d.spent()
+	if leaving {
+		// It is on its way still, and goes from the disk after that. If the drive ends sooner, the next start must not take it for one that
+		// somebody wants. In all other cases the record still names it, and nobody minds that it is not there.
+		_ = d.note()
 	}
 }
 

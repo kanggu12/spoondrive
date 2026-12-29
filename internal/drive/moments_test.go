@@ -1426,6 +1426,40 @@ func TestToldOnceThatItIsNewer(t *testing.T) {
 	}
 }
 
+// TestDownRightAfterTheLastWrite has a program keep a new file open until the drive sends what there is of it, write the rest, and close it.
+// The first part is on its way still when the drive ends. It is no version that anybody wants, and the next start does not bring it back.
+func TestDownRightAfterTheLastWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const at, first, all = "open/new.txt", "the first part", "the first part, and the rest"
+		dir, again := t.TempDir(), t.TempDir()
+		p := play(t, dir)
+		p.c.with(func() { p.c.slow = time.Hour })
+		f := create(t, p.d, at, first)
+		if err := f.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(heldNew + time.Minute)
+		if all := p.d.Changes(); len(all) != 1 || all[0].State != Sending {
+			t.Fatalf("the first part is not on its way: %+v", all)
+		}
+		p.overwrites(f, all)
+		f.Done()
+		time.Sleep(time.Second)
+		// The drive ends here, and the next one starts with what is on the disk.
+		if err := os.CopyFS(again, os.DirFS(dir)); err != nil {
+			t.Fatal(err)
+		}
+		q := &played{T: t, c: newCabinet()}
+		q.start(again)
+		time.Sleep(time.Hour)
+		expect(t, "the server", q.c.names(), []string{"Plan.txt", "new.txt"})
+		expect(t, "the file", q.c.has(at), all)
+		finish(t, q.d)
+		time.Sleep(3 * time.Hour)
+		finish(t, p.d)
+	})
+}
+
 // TestSentAndThenATemporaryName saves a file, waits until the server has it, and gives it a name that programs use for themselves. The server
 // never hears of such a name. Then the drive starts anew, and the file is still there under it.
 func TestSentAndThenATemporaryName(t *testing.T) {

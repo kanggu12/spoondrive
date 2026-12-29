@@ -478,7 +478,7 @@ func (d *draft) unused() {
 	d.mu.Unlock()
 	if ready {
 		// The disk may have been full when the last program closed it.
-		d.spent()
+		d.outlived()
 	}
 }
 
