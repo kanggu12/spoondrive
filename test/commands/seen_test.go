@@ -66,7 +66,7 @@ func TestFromTheFolder(t *testing.T) {
 
 // TestTwoVersionsAreInTheStatus has somebody else change a file at the same moment. A notification about that is easy to miss.
 func TestTwoVersionsAreInTheStatus(t *testing.T) {
-	const says = "SOMEBODY ELSE CHANGED IT TOO"
+	const says = "CHANGED BY SOMEBODY ELSE TOO"
 	p := newWriter(t)
 	p.save("Budget.txt", "one\n")
 	p.has("Budget.txt", "one\n")
@@ -82,7 +82,7 @@ func TestTwoVersionsAreInTheStatus(t *testing.T) {
 		}
 		return yours != ""
 	})
-	if out := p.want(0, says, "status"); !strings.Contains(out, "Budget (conflict ") {
+	if out := p.want(0, says, "status"); !strings.Contains(out, "Finance/Documents/Plans/Budget.txt  ") || !strings.Contains(out, "with (conflict ...) in its name") {
 		t.Error(out)
 	}
 	p.has(path.Base(yours), "mine\n")
@@ -167,9 +167,61 @@ func TestALibraryIsGone(t *testing.T) {
 	p.want(1, "you cannot open Design/Assets", "doctor")
 	p.want(1, "Try: spoondrive off Design/Assets\n", "find", "--here", "--in", "Design/Assets")
 	p.want(0, "Design/Assets", "log")
+	p.want(1, "you cannot open Design/Assets", "read", "Design/Assets/Logo.svg")
+	p.want(1, "you cannot open Design/Assets", "write", "on", "Design/Assets/Logos")
+	if out := p.want(0, "no access", "ls", "design"); strings.Contains(out, "on\n") {
+		t.Error(out)
+	}
 	if _, err := os.ReadDir(p.file("Finance/Documents")); err != nil {
 		t.Error(err)
 	}
+}
+
+// TestClosedBeforeAnybodyLooked has no program open a library since it was closed. Whoever asks hears it all the same.
+func TestClosedBeforeAnybodyLooked(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "Finance/Documents", "ls")
+	// The list is from before that.
+	p.fake.Close("/sites/finance", true)
+	p.want(0, "is on", "on", "finance/doc")
+	p.want(1, "you cannot open Finance/Documents", "doctor")
+	if out := p.want(1, "you cannot open Finance/Documents", "find", "budget"); !strings.Contains(out, "Try: spoondrive off Finance/Documents\n") {
+		t.Error(out)
+	}
+	p.want(0, "no access", "status")
+	// With another library there is an answer, and it says what is missing in it.
+	p.want(0, "Design/Assets is on", "on", "design/assets")
+	p.want(0, "Finance/Documents: no access", "find", "logo")
+}
+
+// TestWhatToTry types what each of these commands says next, or finds that there is nothing to type.
+func TestWhatToTry(t *testing.T) {
+	p := newPerson(t)
+	for _, words := range [][]string{{"find", "x"}, {"write", "on", "Finance/Documents"}} {
+		p.want(3, "Try: spoondrive login\n", words...)
+	}
+	p.want(0, "", "up")
+	for _, words := range [][]string{{"find", "x"}, {"search", "x"}, {"read", "x.txt"}, {"write", "on", "Finance/Documents"}} {
+		if out := p.want(3, "nobody is signed in", words...); !strings.Contains(out, "Try: spoondrive login\n") {
+			t.Error(out)
+		}
+	}
+	p.signIn()
+	p.want(0, "is on", "on", "finance/documents", "finance/reports")
+	p.want(1, "Try: spoondrive write on Finance/Documents\n", "write", "on", "finance")
+	p.want(1, "Try: spoondrive on Design/Documents\n", "write", "on", "design/doc")
+	if out := p.want(1, `no library is called "nothing"`, "open", "nothing"); strings.Contains(out, "address") {
+		t.Error(out)
+	}
+	p.want(0, "Write      nowhere. spoondrive write on FOLDER opens a folder\n", "status")
+	if out := p.want(0, "", "find", "--count-by", "folder"); strings.Contains(out, " in ") {
+		t.Error(out)
+	}
+	// What a folder in a library is, also the other way round.
+	p.want(0, "Finance/Quarter 3 is also in Finance/Documents, which is on.", "on", p.host+"/sites/finance/Shared%20Documents/Quarter%203")
+	p.want(0, "", "off", "Finance/Documents")
+	p.want(0, "Finance/Quarter 3, which is on, is also in Finance/Documents.", "on", "Finance/Documents")
 }
 
 // TestOpeningWhatSomebodyHasJustSaved opens a file right after somebody has saved it, while the listing is still the one before.

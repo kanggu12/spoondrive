@@ -57,6 +57,7 @@ own.
 |:---|:---|
 | a library, copied from the browser | that library |
 | a folder in a library | only that folder, as `Site/Folder`. `spoondrive status` lists it; `ls` does not, because it lists whole libraries |
+| a file | the folder that it is in |
 | a link from **Share** or **Copy link** | the library or folder that the link opens |
 | your own OneDrive for work, `https://contoso-my.sharepoint.com/...` | your files. This is a separate server, so you sign in to it once |
 | a site, or a page in it | its library. If the site has several, the command lists them for you to choose |
@@ -124,9 +125,9 @@ At `Your choice` you can type:
 | an address from the browser | that library is on, or that folder: [Names and addresses](#names-and-addresses) |
 | nothing, or `no` | you are done |
 
-With more than 20 libraries, the list has the 10 that changed last, first those where you have changed something yourself,
-and a word finds the others. In a script, or when
-the output goes to a file, spoondrive asks nothing. `spoondrive on` without a name brings the list back at any time.
+With more than 20 libraries, the list has the 10 that changed last. Those where you have changed something come first,
+and a word finds the others. In a script, or when the output goes to a file, spoondrive asks nothing. `spoondrive on`
+without a name brings the list back at any time.
 
 ## spoondrive login
 
@@ -257,8 +258,8 @@ $ spoondrive ls finance
   Finance/Reports    Dec 19
 ```
 
-With one or more words, only libraries whose names contain all of them are listed. CHANGED is when anybody changed
-something there last, if the search has it among the newest.
+With one or more words, only libraries whose names contain all of them are listed. CHANGED is the day of the last change
+in the library, by anybody. It is empty if that was long ago.
 
 The list comes from the search of SharePoint, with the sites that are in other sites, and is kept for a day. If no name
 in it has your words, `ls` and `on` get a new one, which takes a few seconds in a company with thousands of libraries.
@@ -313,10 +314,17 @@ Everything is for reading only until you open a folder with `write on`. Then eve
 it and in the folders below it, and change the files that are there. All other folders stay for reading only. A program
 that wants to save there gets "permission denied", and `spoondrive log` has the folder and the name of the program.
 
-A folder is its whole path as [`find`](#spoondrive-find) prints it, the same path on this computer, its name in the folder
-that you are in, `.` for that one itself, or an address copied from the browser, in quotes. Other commands take parts of names, and `write on` does
-not, so that it never opens more than you meant. The whole name of a library opens all of it. An address does not: one
-that names no folder is refused.
+FOLDER can be:
+
+- its whole path, as [`find`](#spoondrive-find) prints it
+- the same path on this computer
+- its name, if it is in the folder that you are in, and `.` for that one itself
+- an address copied from the browser, in quotes
+
+Other commands take parts of names. `write on` does not, so that it never opens more than you meant. The whole name of a
+library opens all of it. An address does not: one that names no folder is refused.
+
+If a library is on, and a folder in it is on by its own address as well, each of the two has settings of its own.
 
 `write on` alone lets programs save. With `--delete` they can also rename, move and delete what is on SharePoint, in this
 folder and in the folders below it. `write on` without it takes that away again:
@@ -539,12 +547,13 @@ $ spoondrive status
 | `signed out` | the sign-in has ended. Files that you read before still open. The next program that reads something else [renews it](#spoondrive-renew), and so does `spoondrive login` |
 | `offline` | SharePoint does not answer. Files that you read before still open, and the rest continues when it is back |
 | `waiting` | SharePoint asked for a pause, and all requests wait until it is over |
-| `no access` | you may not open this library, or it is not there any more |
+| `no access` | the library was deleted, or you have no right to it any more |
 | `down` | the drive is down. `spoondrive up` brings the library back |
 
-`Write` names the folders that are [open for changes](#spoondrive-write). If something that you saved there is not on
-SharePoint yet, [a third table](#files-that-are-not-on-sharepoint-yet) lists it, and another one lists your versions of
-files that [somebody else changed too](#spoondrive-write), for 14 days or until one of the two is gone.
+`Write` names the folders that are [open for changes](#spoondrive-write), and says so if there are none. If something
+that you saved there is not on SharePoint yet, [a third table](#files-that-are-not-on-sharepoint-yet) lists it, and
+another one lists files that [somebody else changed too](#spoondrive-write), for 14 days or until one of the two versions
+is gone. Yours is next to the other one.
 
 The second table lists the files that are open or were read in the last minute. PARTS shows a file from its start to its
 end: `█` was read, `▒` was read in part, and `░` was not read. BY names the programs that have it open. In a narrow

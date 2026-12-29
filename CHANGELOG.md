@@ -11,13 +11,16 @@ fails.
 
 ### Added
 
-- `spoondrive status` lists files that somebody else changed at the same time, with the name of your version, until one of
-  the two is gone. Before, only a notification and the log had them.
-- A library that you may not open any more, or that is gone, has the state `no access`, and `spoondrive doctor` names it.
+- `spoondrive status` lists files that somebody else changed at the same time, until one of the two versions is gone.
+  Before, only a notification and the log had them. It also says when no folder is open for changes.
+- A library that was deleted, or that you have no right to any more, has the state `no access`. `spoondrive doctor` and
+  all commands that look into it name it.
 - In a folder of the drive, commands take names from there: `spoondrive read May.txt`, `spoondrive find --in Plans` and
   `spoondrive write on Plans`. `spoondrive find --here` lists that folder, and `spoondrive open .` opens it.
 - `spoondrive find --newer yesterday`, and `today`.
-- `spoondrive log` says why a program could not save: which folder is not open for changes, and which program tried it.
+- `spoondrive log` says why a program could not save: which folder is not open for changes, which program tried it, and
+  the command that opens the folder.
+- `spoondrive on` says when a folder is also in a library that is on.
 
 ### Changed
 
@@ -26,15 +29,17 @@ fails.
 - That list, and what a word finds in it, begins with the libraries where you or your colleagues have worked lately.
 - `spoondrive ls` no longer counts what is in a library, because that took a request for each. `--json` and the API have
   `edited`, when you changed something there last, in the place of `items`.
-- `spoondrive login contosoo` says at once that there is no such SharePoint, instead of opening a page that leads nowhere.
+- `spoondrive login contosoo` says at once that there is no such SharePoint, instead of opening a page that leads nowhere,
+  and so does `spoondrive on` with a wrong address.
+- A sign-in that was pasted without its address is no longer refused. spoondrive asks for the address.
 - `spoondrive login` without an address signs in to the server that needs it.
 - Notifications about files of one kind no longer hold back those of another for 10 minutes.
 - When a folder is not found, the command to try is one that finds it, or that turns its library on.
 - After deleting has stopped because of too many files, `spoondrive status` names the folder in the command to go on.
 - Large files come faster from a server that is far away: with an answer after 300 ms, 1 GB takes 12 seconds instead of 15.
 - Copying thousands of files into a folder takes a third less of the processor.
-- When a program has used up the requests that SharePoint allows, a file that somebody else opens comes earlier, after 1.3
-  seconds instead of 2.1.
+- When one program has used up the requests that SharePoint allows, a file that you open meanwhile comes earlier, after
+  1.3 seconds instead of 2.1.
 - Writing over a large file while its last version is being sent no longer copies it first.
 - `spoondrive find`, `search`, `read` and `send` say after some seconds that the drive does not answer, if it hangs.
 - The first start asks for a missing `fuse3` before it shows the steps.
@@ -53,7 +58,7 @@ fails.
   the new version now.
 - With `spoondrive renew off`, a program that read a file after the sign-in had ended waited for 2 minutes for its error.
 - One damaged file in the folder of waiting changes kept all others in that library from being sent.
-- A pause that SharePoint asks for ends after an hour at most, whatever number the answer has.
+- spoondrive waits an hour at most when SharePoint asks for a pause.
 
 ## [0.10.1] - 2026-12-29
 
