@@ -156,7 +156,7 @@ func TestManyLibraries(t *testing.T) {
 	}
 	x := p.terminal(program, "DISPLAY=:9", "PATH="+bin+":"+os.Getenv("PATH"))
 	x.sees("The 10 that changed last, of ")
-	x.sees("yours first.")
+	x.sees("Those where you worked come first.")
 	x.sees("1  Finance/Archive 07 ")
 	if list := x.sees("Which ones do you want in ~/SharePoint?"); !strings.Contains(list, "\n  10  ") || strings.Contains(list, "\n  11  ") || strings.Contains(list, "Reports") {
 		t.Errorf("%s", list)

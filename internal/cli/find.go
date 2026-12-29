@@ -69,6 +69,14 @@ func (a *app) answered(command string, err error) error {
 		}
 		return wrong("spoondrive up", "the drive is down")
 	case errors.Is(err, drive.ErrSignedOut):
+		if c, err := config.Load(a.places); err == nil {
+			if len(c.Accounts) == 0 {
+				return &problem{code: needLogin, text: "nobody is signed in", try: "spoondrive login"}
+			}
+			if host := a.signedOutOf(c); host != "" {
+				return a.signedOut(host)
+			}
+		}
 		return &problem{code: needLogin, text: "signed out", try: "spoondrive login"}
 	case errors.Is(err, drive.ErrOffline):
 		if st, no := a.client.Status(); no == nil {
@@ -86,8 +94,11 @@ func (a *app) answered(command string, err error) error {
 			// An update was installed, and what runs knows nothing of this command yet.
 			return wrong("spoondrive up", "version %s of the drive still runs, and %s is installed", st.Version, version.Version)
 		}
-		if r.Kind == "usage" {
+		switch r.Kind {
+		case "usage":
 			p.code, p.try = misused, "spoondrive help "+command
+		case "sign-in":
+			p.code = needLogin
 		}
 		return p
 	}
@@ -315,6 +326,11 @@ func (a *app) counted(words []string, names map[string]string) error {
 		a.say("%s", a.paint(dim, "and "+count(got.More)+" more"))
 	}
 	a.missing(got.Gaps)
+	if a.flags["count-by"] == "folder" {
+		// The rows are folders too, and these would be all that are in them.
+		a.say("%s, %s", plural(got.Files, "file", "files"), bytes(got.Bytes))
+		return nil
+	}
 	a.say("%s, %s, in %s", plural(got.Files, "file", "files"), bytes(got.Bytes), plural(got.Folders, "folder", "folders"))
 	return nil
 }
@@ -409,7 +425,7 @@ func (a *app) read(words []string) error {
 			if i > 0 {
 				a.say("")
 			}
-			a.say("%s", a.paint(dim, fmt.Sprintf("--- from %s of %s ---", count(p.Offset), count(got.Length))))
+			a.say("%s", a.paint(dim, fmt.Sprintf("--- from byte %s of %s ---", count(p.Offset), count(got.Length))))
 			show(p.Text)
 		}
 		if got.Cut {

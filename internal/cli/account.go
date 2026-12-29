@@ -343,7 +343,7 @@ func (a *app) obtain(host string) (at, cookie string, who sharepoint.Person, err
 		return "", "", who, err
 	}
 	before, _ := a.sessions().Cookie(host)
-	leave, waited, err := a.onlyWindow(again)
+	leave, waited, err := a.onlyWindow()
 	if err != nil {
 		return "", "", who, err
 	}
@@ -457,7 +457,7 @@ func (a *app) hold(words []string) error {
 
 // onlyWindow waits until no other command, and not the drive, has the browser of the sign-in open. The
 // function that it returns lets the next one in.
-func (a *app) onlyWindow(again string) (leave func(), waited bool, err error) {
+func (a *app) onlyWindow() (leave func(), waited bool, err error) {
 	if err := os.MkdirAll(a.places.State, 0o700); err != nil {
 		return nil, false, err
 	}
@@ -489,7 +489,7 @@ func (a *app) onlyWindow(again string) (leave func(), waited bool, err error) {
 		}
 		if !errors.Is(err, system.ErrLocked) || time.Since(began) > most || a.ctx.Err() != nil {
 			f.Close()
-			return nil, false, wrong(again, "a sign-in window is open already. Go on in that one, or close it")
+			return nil, false, &problem{code: failed, text: "a sign-in window is open already. Go on in that one, or close it"}
 		}
 		a.wait("Window", what)
 		select {
@@ -709,7 +709,7 @@ func (a *app) logout(words []string) error {
 		errs = append(errs, err)
 	}
 	// The drive has just been told to stop signing in again, and its browser needs a moment to close.
-	if leave, _, err := a.onlyWindow(""); err == nil {
+	if leave, _, err := a.onlyWindow(); err == nil {
 		defer leave()
 	}
 	signin.Dismiss(a.places.Left())

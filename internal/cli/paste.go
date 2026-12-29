@@ -142,12 +142,36 @@ func (a *app) byHand(host string) (at, cookie string, who sharepoint.Person, err
 			continue
 		}
 		at, cookie, who, again, err := a.understand(host, text)
+		if err == error(whose) {
+			// Only the sign-in itself was copied, and that is enough once somebody says where it is from.
+			if of := a.whose(); of != "" {
+				at, cookie, who, again, err = a.understand(of, text)
+			}
+		}
 		a.erase()
 		if !again {
 			a.say("")
 			return at, cookie, who, err
 		}
 		fmt.Fprintf(a.err, "\n%s %s\nPaste it again, or press Ctrl-C to stop.\n", a.mark(red, "spoondrive:"), clean(err.Error()))
+	}
+}
+
+// whose is said of a sign-in without an address.
+var whose = &problem{code: misused, text: "the text does not say which SharePoint it is for", try: "spoondrive login contoso.sharepoint.com --stdin"}
+
+// whose asks which SharePoint a sign-in is for, and returns "" when nobody says it.
+func (a *app) whose() string {
+	for {
+		said, ok := a.ask("\n  Which SharePoint is it for, such as contoso.sharepoint.com? ")
+		if !ok {
+			return ""
+		}
+		host, err := sharepoint.ParseHost(strings.TrimSpace(said))
+		if err == nil {
+			return host
+		}
+		a.say("  %s", a.paint(yellow, a.fit(clean(err.Error()), 2, 0)))
 	}
 }
 
@@ -166,7 +190,7 @@ func (a *app) understand(host, text string) (at, cookie string, who sharepoint.P
 		return "", "", who, true, &problem{code: misused, text: fmt.Sprintf("this sign-in is for %s, and not for %s", bare(at), bare(host)),
 			try: "spoondrive login " + short(at) + " --stdin"}
 	case at == "" && host == "":
-		return "", "", who, false, &problem{code: misused, text: "the text does not say which SharePoint it is for", try: "spoondrive login contoso.sharepoint.com --stdin"}
+		return "", "", who, false, whose
 	case at == "":
 		at = host
 	}

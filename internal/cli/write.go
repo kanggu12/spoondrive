@@ -211,7 +211,11 @@ func (a *app) oneFolder(folder string) (string, error) {
 	defer a.erase()
 	var got service.Files
 	if err := a.client.Ask(a.ctx, "folder", url.Values{"in": {folder}, "limit": {"1"}}, &got); err != nil {
-		return "", a.answered("write", err)
+		err = a.answered("write", err)
+		if several := (*problem)(nil); errors.As(err, &several) && len(several.more) > 0 && several.try == "spoondrive status" {
+			several.try = "spoondrive write on " + quoted(several.more[0])
+		}
+		return "", err
 	}
 	if got.In == "" {
 		return "", &problem{code: misused, text: "write on needs a library or a folder in one", try: "spoondrive find --type folder"}
@@ -492,13 +496,23 @@ func (a *app) settled(in func(path string) bool) error {
 		return nil
 	}
 	p := a.notSent(files)
-	p.try = "spoondrive send"
+	switch {
+	case !running:
+		p.try = "spoondrive up"
+	case !reasons(files):
+		p.try = "spoondrive send"
+	}
 	what := "the files go"
 	if len(files) == 1 {
 		what = "the file goes"
 	}
 	p.more = append(p.more, "To go on without SharePoint, add --now. Then "+what+" to "+a.places.Short(a.places.Unsent())+".")
 	return p
+}
+
+// reasons says whether it is known of each file why it is not on SharePoint. Sending all of them once more brings nothing new then.
+func reasons(left []drive.Change) bool {
+	return !slices.ContainsFunc(left, func(c drive.Change) bool { return c.Why == "" })
 }
 
 // notSent is the problem that something is not on SharePoint, with the names of what that is.
@@ -579,7 +593,9 @@ func (a *app) send([]string) error {
 	}
 	if len(got.Unsent) > 0 {
 		p := a.notSent(got.Unsent)
-		p.try, p.told = "spoondrive status", true
+		if p.told = true; !reasons(got.Unsent) {
+			p.try = "spoondrive status"
+		}
 		if slices.ContainsFunc(got.Unsent, func(c drive.Change) bool { return c.Why == drive.ErrSignedOut.Error() }) {
 			p.code, p.try = needLogin, "spoondrive login"
 		}

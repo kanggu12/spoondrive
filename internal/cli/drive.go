@@ -194,6 +194,10 @@ func (a *app) tell(st service.Status) (next string) {
 		}
 		a.line(name, plain, one.Path+can)
 	}
+	if len(open) == 0 && len(st.Libraries) > 0 {
+		// Whoever wonders why a program cannot save looks here first.
+		a.line("Write", plain, a.typed(dim, "nowhere. spoondrive write on FOLDER opens a folder"))
+	}
 	if !st.Braked.IsZero() {
 		a.line("Deleting", yellow, "off, because too much was deleted at once")
 		if next == "" {
@@ -342,14 +346,15 @@ func (a *app) showConflicts(st service.Status) {
 	}
 	var rows [][]cell
 	for _, c := range all[:min(most, len(all))] {
-		// Its name begins with that of the other one, which is next to it.
-		rows = append(rows, []cell{{c.Yours, plain}, {a.day(c.Since), plain}})
+		// The name of the other one begins with this, and is so long that the end would be missing.
+		rows = append(rows, []cell{{c.Path, plain}, {a.day(c.Since), plain}})
 	}
 	a.say("")
-	a.table([]column{{title: "SOMEBODY ELSE CHANGED IT TOO, AND THIS IS YOURS", shrink: true}, {title: "SINCE", drop: 1}}, rows)
+	a.table([]column{{title: "CHANGED BY SOMEBODY ELSE TOO", shrink: true}, {title: "SINCE", drop: 1}}, rows)
 	if more := len(all) - most; more > 0 {
 		a.say("  and %d more", more)
 	}
+	a.say("  %s", a.paint(dim, a.fit("Your version is next to it, with (conflict ...) in its name.", 2, 0)))
 }
 
 func (a *app) up([]string) error {

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -33,6 +34,10 @@ func (a *app) welcome(c config.Config) error {
 	a.banner()
 	// Before anybody reads what the steps are.
 	if err := a.prepare(); err != nil {
+		if p := (*problem)(nil); errors.As(err, &p) && strings.HasPrefix(p.try, "sudo ") {
+			// That is not the end of it.
+			p.try += " && spoondrive"
+		}
 		return err
 	}
 	a.say("")
@@ -47,7 +52,10 @@ func (a *app) welcome(c config.Config) error {
 		a.next("spoondrive")
 		return nil
 	}
-	return a.login(nil)
+	if err := a.login(nil); !errors.Is(err, context.Canceled) {
+		return err
+	}
+	return &problem{code: failed, text: "stopped", try: "spoondrive"}
 }
 
 // choose lets somebody pick libraries until they have what they want: by their number in a list, by a
@@ -67,7 +75,7 @@ func (a *app) choose(all []config.Known) error {
 		shown = shown[:newest]
 		which := "The %d that changed last, of %s."
 		if !shown[0].Edited.IsZero() {
-			which = "The %d that changed last, of %s, yours first."
+			which = "The %d that changed last, of %s. Those where you worked come first."
 		}
 		a.say("  %s", a.paint(dim, fmt.Sprintf(which+" A word finds the others.", newest, count(len(all)))))
 		a.say("")

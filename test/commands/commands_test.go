@@ -1215,6 +1215,26 @@ func TestWithoutAScreen(t *testing.T) {
 	p.want(0, "is on", "on", "finance/doc")
 }
 
+// TestPastedWithoutAnAddress has somebody copy only the cookies out of the browser, which do not say where they are from.
+func TestPastedWithoutAnAddress(t *testing.T) {
+	p := newPerson(t)
+	x := p.terminal(program)
+	x.sees("to begin.")
+	x.types("\n")
+	x.sees("Paste the code here and press Enter")
+	x.types("Cookie: FedAuth=" + p.fake.SignIn() + "; other=1\n")
+	x.sees("Which SharePoint is it for, such as contoso.sharepoint.com?")
+	x.types("some words\n")
+	x.sees("Which SharePoint is it for, such as contoso.sharepoint.com?")
+	x.types(p.host + "\n")
+	x.sees("Which ones do you want")
+	x.sees("› ")
+	x.types("\n")
+	if !x.ends(20 * time.Second) {
+		t.Errorf("it goes on: %s", x.said)
+	}
+}
+
 // TestHandOver brings a sign-in from one computer to another.
 func TestHandOver(t *testing.T) {
 	p := newPerson(t)
