@@ -196,7 +196,7 @@ func TestNothingIsLostOnTheWay(t *testing.T) {
 	for _, command := range [][]string{{"write", "off"}, {"write", "off", "Finance/Documents/Plans"}, {"off", "finance/doc"}, {"logout"}, {"logout", p.host}, {"reset", "--yes"}} {
 		began := time.Now()
 		out := p.want(1, "1 file is not on SharePoint yet", command...)
-		if !strings.Contains(out, "open.txt") || !strings.Contains(out, "Try: spoondrive send") || !strings.Contains(out, "~/spoondrive-unsent") {
+		if !strings.Contains(out, "open.txt") || strings.Contains(out, "Try:") || !strings.Contains(out, "~/spoondrive-unsent") {
 			t.Errorf("%v: %s", command, out)
 		}
 		if took := time.Since(began); took > 15*time.Second {
@@ -343,8 +343,9 @@ func TestKilledWhileWriting(t *testing.T) {
 
 // TestKilledWhileWritingOver has a program write over a file that SharePoint does not have yet, and the drive is killed in the middle.
 func TestKilledWhileWritingOver(t *testing.T) {
+	const first, second = "the first version, which is longer\n", "the second"
 	t.Run("a program", func(t *testing.T) {
-		killedWhileWritingOver(t, func(at string) (ends func()) {
+		killedWhileWritingOver(t, first, second, func(at string) (ends func()) {
 			f, err := os.OpenFile(at, os.O_WRONLY|os.O_TRUNC, 0)
 			if err != nil {
 				t.Fatal(err)
@@ -355,35 +356,46 @@ func TestKilledWhileWritingOver(t *testing.T) {
 			return func() { _ = f.Close() }
 		})
 	})
-	// The shell closes the file before the first command has written anything, and that one closes it before the second begins.
+	// The shell closes the file before the command has written anything.
 	t.Run("a shell", func(t *testing.T) {
-		killedWhileWritingOver(t, func(at string) (ends func()) {
-			c := exec.Command("sh", "-c", `{ /bin/echo -n "the second"; sleep 60; } > "$1"`, "sh", at)
-			c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-			if err := c.Start(); err != nil {
-				t.Fatal(err)
-			}
-			for until := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-				if i, err := os.Stat(at); err == nil && i.Size() == int64(len("the second")) {
-					break
-				}
-				if time.Now().After(until) {
-					t.Fatal("the first command has written nothing")
-				}
-			}
-			// The second one runs by then, and so the first one has closed it.
-			time.Sleep(200 * time.Millisecond)
-			return func() { _ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL); _ = c.Wait() }
-		})
+		killedWhileWritingOver(t, first, second, shell(t, `{ printf "the second"; exec sleep 60; } > "$1"`))
+	})
+	// The first command closes it before the next one begins, and nobody knows whether there is more to come.
+	t.Run("a shell with two commands", func(t *testing.T) {
+		killedWhileWritingOver(t, second, first, shell(t, `{ /bin/echo -n "the second"; sleep 60; } > "$1"`))
+	})
+	t.Run("a program that is done", func(t *testing.T) {
+		killedWhileWritingOver(t, second, "", shell(t, `/bin/echo -n "the second" > "$1"; sleep 60`))
 	})
 }
 
-// killedWhileWritingOver has writes begin to write over a file.
-func killedWhileWritingOver(t *testing.T, writes func(at string) (ends func())) {
+// shell has a shell write over a file, and returns once that is there.
+func shell(t *testing.T, line string) func(at string) (ends func()) {
+	return func(at string) (ends func()) {
+		c := exec.Command("sh", "-c", line, "sh", at)
+		c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		for until := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if i, err := os.Stat(at); err == nil && i.Size() == int64(len("the second")) {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal("the first command has written nothing")
+			}
+		}
+		// Whatever comes after that runs by then, and what was before it has closed the file.
+		time.Sleep(200 * time.Millisecond)
+		return func() { _ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL); _ = c.Wait() }
+	}
+}
+
+// killedWhileWritingOver has writes begin to write over a file. After that, name is in the file, and beside in one next to it.
+func killedWhileWritingOver(t *testing.T, name, beside string, writes func(at string) (ends func())) {
 	p := newWriter(t)
 	p.fake.Break(fakepoint.Faults{Slow: 20 * time.Second})
-	first := strings.Repeat("the first version\n", 1000)
-	p.save("report.txt", first)
+	p.save("report.txt", "the first version, which is longer\n")
 	ends := writes(p.file("Finance/Documents/Plans/report.txt"))
 	for _, pid := range p.services() {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
@@ -391,14 +403,18 @@ func killedWhileWritingOver(t *testing.T, writes func(at string) (ends func())) 
 	ends()
 	p.fake.Break(fakepoint.Faults{})
 	p.want(0, "", "up")
-	p.has("report.txt", first)
-	p.soon("what there was of the second one is next to it", func() bool {
-		return slices.ContainsFunc(p.fake.Names(plans), func(at string) bool {
-			data, _ := p.fake.Has(at)
-			return strings.HasPrefix(at, plans+"/report (recovered ") && string(data) == "the second"
+	p.has("report.txt", name)
+	want := 1
+	if beside != "" {
+		want = 2
+		p.soon("the other one is next to it", func() bool {
+			return slices.ContainsFunc(p.fake.Names(plans), func(at string) bool {
+				data, _ := p.fake.Has(at)
+				return strings.HasPrefix(at, plans+"/report (recovered ") && string(data) == beside
+			})
 		})
-	})
-	if all := p.fake.Names(plans); len(all) != 2 {
+	}
+	if all := p.fake.Names(plans); len(all) != want {
 		t.Errorf("there is something else: %q", all)
 	}
 	p.only()
@@ -448,10 +464,10 @@ func TestWritingForPrograms(t *testing.T) {
 	if c.call(&sent, "send_changes", object{"wait_seconds": 10}) || len(sent.Unsent) != 1 || sent.Unsent[0]["path"] != "Finance/Documents/Plans/b.txt" || sent.Unsent[0]["why"] == "" {
 		t.Errorf("%+v", sent)
 	}
-	if fault = (object{}); !c.call(&fault, "close_for_changes", nil) || fault["tool"] != "send_changes" || !strings.Contains(asText(fault), "Plans/b.txt") {
+	if fault = (object{}); !c.call(&fault, "close_for_changes", nil) || fault["tool"] != nil || !strings.Contains(asText(fault), "Plans/b.txt") {
 		t.Errorf("%v", fault)
 	}
-	if fault = (object{}); !c.call(&fault, "turn_off", object{"names": []string{"finance/doc"}}) || fault["tool"] != "send_changes" {
+	if fault = (object{}); !c.call(&fault, "turn_off", object{"names": []string{"finance/doc"}}) || fault["tool"] != nil {
 		t.Errorf("%v", fault)
 	}
 	socket := p.status().Socket

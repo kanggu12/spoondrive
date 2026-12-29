@@ -206,6 +206,12 @@ func (d *draft) rescue(to string, written bool) (at []string, err error) {
 		}
 		return err
 	}
+	if old := d.spare; old != nil && ready {
+		// The program is not done with the new one, or it was a moment ago.
+		if err := keeps(old.id, beside(p, "recovered", old.touched), old.modified); err != nil {
+			return nil, err
+		}
+	}
 	if !ready {
 		if old := d.spare; old != nil {
 			if err := keeps(old.id, p, old.modified); err != nil {

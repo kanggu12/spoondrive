@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -2179,6 +2180,56 @@ func TestSavedAgainBeforeTheAnswerCame(t *testing.T) {
 	})
 }
 
+// closes is a close after which the program still has the file open.
+func closes(t *testing.T, _ *Drive, f *File) {
+	t.Helper()
+	if err := f.Closes(); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestClosingSaysThatNothingIsSaved has no room on the disk when a program closes what it has written over a saved version.
+func TestClosingSaysThatNothingIsSaved(t *testing.T) {
+	if os.Getuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("nothing is refused")
+	}
+	const p = "open/New.txt"
+	synctest.Test(t, func(t *testing.T) {
+		c, dir := newCabinet(), t.TempDir()
+		d := desk(t, c, dir)
+		d.names(t, "open")
+		c.with(func() { c.fail = func(string, string) error { return ErrOffline } })
+		d.make(t, p, "the first version")
+		f, err := d.Open(t.Context(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(t.Context(), 0); err != nil {
+			t.Fatal(err)
+		}
+		put(t, f, "the second")
+		// A folder that takes no new file is as good as a full disk.
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Closes(); err == nil {
+			t.Error("the program hears nothing")
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Closes(); err != nil {
+			t.Error(err)
+		}
+		f.Done()
+		c.with(func() { c.fail = nil })
+		d.Retry()
+		time.Sleep(20 * time.Minute)
+		expect(t, "the server", c.has(p), "the second")
+		finish(t, d)
+	})
+}
+
 // TestASavedVersionStaysUntilTheNextOne writes over a version that the server does not have yet, and everything ends in the middle.
 func TestASavedVersionStaysUntilTheNextOne(t *testing.T) {
 	const p, first, half = "open/New.txt", "all of the first version", "half of"
@@ -2217,8 +2268,23 @@ func TestASavedVersionStaysUntilTheNextOne(t *testing.T) {
 		// sending is whether the first version is on its way at that moment, and refused whether it does not get there.
 		sending, refused bool
 		then             string
-		want             map[string]string
+		// next is what happens then, while the program still has it open another way.
+		next func(t *testing.T, d *Drive, f *File)
+		want map[string]string
 	}{
+		{name: "a shell has closed it before anything is in it", next: closes, want: map[string]string{"New.txt": first}},
+		{name: "one command is done", then: half, next: closes, want: map[string]string{"New.txt": half, "recovered": first}},
+		{name: "the next one writes", then: half, next: func(t *testing.T, d *Drive, f *File) {
+			closes(t, d, f)
+			if _, err := f.WriteAt(t.Context(), []byte(" the second"), int64(len(half))); err != nil {
+				t.Error(err)
+			}
+		}, want: map[string]string{"New.txt": first, "recovered": half + " the second"}},
+		{name: "somebody else has saved it since", then: half, next: func(t *testing.T, d *Drive, f *File) {
+			closes(t, d, f)
+			d.over(t, p, "another version")
+		}, want: map[string]string{"New.txt": "another version"}},
+		{name: "one command is done while the first version is on its way", sending: true, then: half, next: closes, want: map[string]string{"New.txt": half, "recovered": first}},
 		{name: "it waits", then: half, want: map[string]string{"New.txt": first, "recovered": half}},
 		{name: "nothing is written yet", then: "", want: map[string]string{"New.txt": first}},
 		{name: "it is on its way", sending: true, then: half, want: map[string]string{"New.txt": first, "recovered": half}},
@@ -2254,6 +2320,9 @@ func TestASavedVersionStaysUntilTheNextOne(t *testing.T) {
 				if one.then != "" {
 					put(t, f, one.then)
 				}
+				if one.next != nil {
+					one.next(t, d, f)
+				}
 				if one.refused {
 					time.Sleep(10 * time.Second)
 				}
@@ -2271,6 +2340,9 @@ func TestASavedVersionStaysUntilTheNextOne(t *testing.T) {
 				expect(t, "here after that", here, one.want)
 				expect(t, "the server after that", sent, one.want)
 				// Without such an end there is only the last version.
+				if err := f.Truncate(t.Context(), 0); err != nil {
+					t.Fatal(err)
+				}
 				put(t, f, "the second version")
 				if err := f.Flush(); err != nil {
 					t.Fatal(err)

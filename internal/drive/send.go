@@ -381,6 +381,8 @@ func (o *outbox) deliver(j job) (e Entry, err error) {
 			d.part, d.partTo = part, j.to
 		case mine:
 			d.part = Part{}
+			// Nothing here may come back over what the server has now.
+			d.spent()
 			d.settle()
 			o.mu.Lock()
 			// Some may have read it while the last of it was on its way.
@@ -416,8 +418,16 @@ func (d *draft) unused() {
 	d.out.mu.Lock()
 	users := d.users
 	d.out.mu.Unlock()
-	if users == 0 {
-		d.shut()
+	if users > 0 {
+		return
+	}
+	d.shut()
+	d.mu.Lock()
+	ready := d.ready
+	d.mu.Unlock()
+	if ready {
+		// The disk may have been full when the last program closed it.
+		d.spent()
 	}
 }
 

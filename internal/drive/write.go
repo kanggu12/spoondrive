@@ -411,6 +411,13 @@ func (d *draft) aside(anew bool) error {
 		}
 	}
 	d.shut()
+	d.mu.Lock()
+	ready := d.ready
+	d.mu.Unlock()
+	if anew && ready {
+		// Whoever wrote this one was done with it, and somebody else begins. Nobody needs the one before it then.
+		d.spent()
+	}
 	if d.spare == nil {
 		d.mu.Lock()
 		d.spare = &spare{d.id, d.size, d.modified, d.touched}
@@ -716,9 +723,9 @@ func (f *File) Flush() error {
 	return d.whole()
 }
 
-// Closes is called when a program closes the file, on a system on which it can still be open another way. A shell that writes the output of
-// a command into a file closes its own before the command has written anything, and with more commands each of them closes one at its end.
-// If a version before this one is only here, it must not go before the last of them is done, which Done says.
+// Closes is Flush on a system on which a program can close the file and still have it open another way. A shell that writes the output of
+// a command into a file does that before the command has written anything. If a version before this one is only here, an empty file does
+// not take its place yet. It does when the last of them has closed it, and leave sees to that.
 func (f *File) Closes() error {
 	f.mu.Lock()
 	d, wrote := f.draft, f.wrote
@@ -726,26 +733,33 @@ func (f *File) Closes() error {
 	if d == nil || !wrote {
 		return nil
 	}
-	if is, err := d.between(); is {
+	if is, err := d.blank(); is {
 		return err
 	}
 	return d.whole()
 }
 
-// between says whether somebody writes over a version that only this computer has. What there is of the new one is on the disk then.
-func (d *draft) between() (is bool, err error) {
+// blank says whether there is nothing yet in a file that takes the place of a version which only this computer has.
+func (d *draft) blank() (is bool, err error) {
 	d.io.RLock()
 	defer d.io.RUnlock()
 	d.mu.Lock()
-	done, broken := d.ready || d.settled || d.sealed || d.dead, d.broken
+	defer d.mu.Unlock()
+	done := d.ready || d.settled || d.sealed || d.dead
+	return d.spare != nil && d.data != nil && d.size == 0 && !done, d.broken
+}
+
+// replaced deletes the version before this one once a program is done with the new one, and not only one of the commands in a shell.
+func (d *draft) replaced() {
+	d.io.Lock()
+	defer d.io.Unlock()
+	d.mu.Lock()
+	ready := d.ready
 	d.mu.Unlock()
-	if d.spare == nil || d.data == nil || done {
-		return false, nil
+	if ready {
+		// The record still names it, and nobody minds that it is not there.
+		d.spent()
 	}
-	if broken != nil {
-		return true, broken
-	}
-	return true, d.out.sync(d.data)
 }
 
 // lets notes that one of the files which are about a draft is not open any more. mu is held.
@@ -771,9 +785,12 @@ func (f *File) leave() {
 	// What a program wrote through its memory can come after it closed the file.
 	err := f.Flush()
 	f.mu.Lock()
-	d, number := f.draft, f.number
+	d, number, wrote := f.draft, f.number, f.wrote
 	f.draft, f.plain = nil, true
 	f.mu.Unlock()
+	if d != nil && wrote {
+		d.replaced()
+	}
 	o := f.drive.out.Load()
 	if o != nil {
 		o.mu.Lock()
