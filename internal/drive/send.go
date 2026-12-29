@@ -476,7 +476,15 @@ func (o *outbox) upload(j job, id string, size int64, part *Part, of *string, ol
 	}
 	defer data.Close()
 	d.gone.Store(part.Sent)
+	sent := part.Sent
 	keep := func() {
+		if part.Sent > sent {
+			// The server has taken a piece of it, and that is an answer.
+			o.mu.Lock()
+			d.answered()
+			o.mu.Unlock()
+		}
+		sent = part.Sent
 		d.io.Lock()
 		defer d.io.Unlock()
 		if d.id == id {
