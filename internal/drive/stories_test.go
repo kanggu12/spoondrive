@@ -420,6 +420,11 @@ func (s *story) saves(who int, w *writer) {
 	w.text = text
 	s.read[fmt.Sprint(who, w.at)] = text
 	s.keeps(w.at, text, line)
+	if how < 0 {
+		// Its folder can have another name by now, also when the program that gave it that has heard of an error. Others who have the
+		// same version from there go on from this one.
+		s.under(w.open.here().path, line)
+	}
 }
 
 // makes has a program write a file that is not there yet, and hear it if there is one after all.
@@ -608,6 +613,14 @@ func (s *story) moves(from, to string, who int) error {
 	err = s.d.Rename(ctx, from, to, true)
 	s.note("%s is moved to %s by %d: %v", from, to, who, err)
 	if err != nil {
+		if _, there := s.d.Lookup(s.Context(), to); e.Folder && errors.Is(there, ErrNotFound) {
+			// The server can have done it all the same, and what was saved in it is under the new name after that.
+			for p, lines := range maps.Clone(s.was) {
+				if below(from, p) {
+					s.under(to+p[len(from):], slices.Collect(maps.Keys(lines))...)
+				}
+			}
+		}
 		return err
 	}
 	for key, text := range s.read {
@@ -781,10 +794,18 @@ func (s *story) again() {
 	}
 	s.c.requests()
 	s.start()
+	// A new file that somebody deleted before anybody knew whether it had arrived is still to go.
+	var late []string
+	next := s.d.out.Load()
+	next.mu.Lock()
+	for p := range next.ghosts {
+		late = append(late, "recycle "+p)
+	}
+	next.mu.Unlock()
 	s.looksIn()
 	time.Sleep([]time.Duration{time.Second, time.Minute, time.Hour}[s.r.IntN(3)])
 	for _, one := range s.c.requests() {
-		if !strings.HasPrefix(one, "restore ") {
+		if !strings.HasPrefix(one, "restore ") && !slices.Contains(late, one) {
 			s.fail("a new start did this: %s", one)
 		}
 	}
