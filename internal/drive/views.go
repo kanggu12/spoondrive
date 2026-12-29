@@ -84,6 +84,14 @@ func (f *File) By(program int) *File {
 	return f
 }
 
+// Reading says that the program has opened the file for reading only, before anybody else knows of it. Without this it may write to it.
+func (f *File) Reading() *File {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reads = true
+	return f
+}
+
 // by notes a program that has read a draft, or written something in it. The lock of the outbox is held.
 func (d *draft) by(program int, wrote bool) {
 	if has, known := d.programs[program]; program == 0 || known && (has || !wrote) {
@@ -808,7 +816,7 @@ func (f *File) apart(ctx context.Context, d *draft, keep bool) (*draft, error) {
 		n.empty()
 		return nil, nil
 	}
-	o.lets(d)
+	o.lets(d, f)
 	f.join(n)
 	n.by(who, true)
 	o.apart(n, p, v)

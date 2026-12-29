@@ -330,6 +330,8 @@ type File struct {
 	quiet bool
 	// plain is a file that is read as the server has it, whatever is here.
 	plain bool
+	// reads is whether the program that opened it can only read it. Nobody changes that once others know of the file.
+	reads bool
 	// draft is what is here in its place, or nil, and number finds that. wrote is whether anything was changed through this
 	// one. mu guards all three.
 	draft  *draft

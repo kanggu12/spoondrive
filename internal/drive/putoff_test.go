@@ -60,6 +60,88 @@ func (p *played) back(at string) bool {
 	return slices.ContainsFunc(p.heard, func(h Trouble) bool { return h.Path == at && h.Stays != "" })
 }
 
+// The tests that write to a hidden file do that through one that is open for reading only, as far as the drive knows. It hides no other, and
+// what they look at is only the net below that.
+
+// TestInTheHandsOfAnother has a program delete a file while many others go out, and another program can write to that. The file is not hidden,
+// and the first one hears that it is in use. With one that only reads, it goes.
+func TestInTheHandsOfAnother(t *testing.T) {
+	const at, work = "open/in/old.txt", "the work of a day"
+	for how, opens := range map[string]func(p *played) *File{
+		"to write": func(p *played) *File { f, _ := p.opens(another, at); return f },
+		"to read":  func(p *played) *File { f, _ := p.shows(another, at); return f },
+		"to write, an older version": func(p *played) *File {
+			f, _ := p.opens(another, at)
+			p.c.save(at, "theirs")
+			for range 5 {
+				time.Sleep(time.Minute)
+				p.d.Rest()
+				p.d.names(p.T, "open/in")
+			}
+			return f
+		},
+		"to write, and saved before": func(p *played) *File {
+			f, _ := p.opens(another, at)
+			p.overwrites(f, "saved before")
+			time.Sleep(time.Minute)
+			return f
+		},
+		"to write, and somebody else has saved since": func(p *played) *File {
+			f, _ := p.opens(another, at)
+			p.overwrites(f, "saved before")
+			time.Sleep(time.Minute)
+			p.c.save(at, "theirs")
+			for range 5 {
+				time.Sleep(time.Minute)
+				p.d.Rest()
+				p.d.names(p.T, "open/in")
+			}
+			return f
+		},
+		"to write, and it is closed": func(p *played) *File {
+			f, _ := p.opens(another, at)
+			f.Done()
+			return nil
+		},
+	} {
+		t.Run(how, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := waitsStill(t)
+				defer p.over()
+				f := opens(p)
+				p.copies(60)
+				began := time.Now()
+				err := p.d.Remove(p.by(saver), at, nil)
+				took := time.Since(began)
+				if f == nil || how == "to read" {
+					if err != nil || took > brief+time.Second {
+						t.Errorf("deleting: %v after %v", err, took)
+					}
+				} else if !errors.Is(err, ErrBusy) || took > awaited+time.Second {
+					t.Errorf("deleting: %v after %v", err, took)
+				}
+				if f != nil && how != "to read" {
+					p.overwrites(f, work)
+				}
+				if f != nil {
+					f.Done()
+				}
+				time.Sleep(20 * time.Minute)
+				if f != nil && how != "to read" {
+					if !p.anywhere(work) {
+						t.Errorf("what was saved is nowhere: %q", p.c.names())
+					}
+					if p.back(at) {
+						t.Errorf("a person hears of a deletion that nobody has begun: %+v", p.heard)
+					}
+				} else {
+					expect(t, "the server", p.c.has(at), "nothing")
+				}
+			})
+		})
+	}
+}
+
 // TestSavedInWhatIsDeleted has another program save something in a file that it has open, after the first one has deleted that. If the file
 // stays after all, that counts, also when nobody has the file open any more.
 func TestSavedInWhatIsDeleted(t *testing.T) {
@@ -74,7 +156,7 @@ func TestSavedInWhatIsDeleted(t *testing.T) {
 						if same {
 							p.writes(saver, "open/in/new.txt", "new")
 						}
-						f, _ := p.opens(another, at)
+						f, _ := p.shows(another, at)
 						p.removes(saver, at)
 						if stays {
 							p.c.with(func() {
@@ -122,7 +204,7 @@ func TestSavedInAnOlderVersion(t *testing.T) {
 				t.Run(fmt.Sprintf("changed %v, %s, closed %v", changed, does, closed), func(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {
 						p := waitsStill(t)
-						f, _ := p.opens(another, at)
+						f, _ := p.shows(another, at)
 						now := "old"
 						if changed {
 							now = "theirs"
@@ -502,7 +584,7 @@ func TestSavedAfterItWasCalledOff(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				p := waitsStill(t)
 				defer p.over()
-				f, _ := p.opens(another, at)
+				f, _ := p.shows(another, at)
 				p.packed(at, "open/pack.zip")
 				p.slowly(5 * time.Minute)
 				if deleted {
@@ -542,7 +624,7 @@ func TestDeletedOnceMore(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					p := waitsStill(t)
 					defer p.over()
-					f, _ := p.opens(another, at)
+					f, _ := p.shows(another, at)
 					p.packed(at, "open/pack.zip")
 					p.slowly(5 * time.Minute)
 					if off {
@@ -800,7 +882,7 @@ func TestKilledAfterASaveInWhatIsDeleted(t *testing.T) {
 					p.c.save(at, "old")
 					looks(t, p.d)
 					p.copies(60)
-					f, _ := p.opens(another, at)
+					f, _ := p.shows(another, at)
 					p.removes(saver, at)
 					p.overwrites(f, "the work of a day")
 					if closed {

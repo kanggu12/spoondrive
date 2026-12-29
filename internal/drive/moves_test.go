@@ -23,6 +23,17 @@ func (p *played) opens(program int, at string) (*File, string) {
 	return f, p.reads(f)
 }
 
+// shows is opens for a program that only wants to read, as far as the drive hears. The drive hides such a file, and nobody should write to it.
+func (p *played) shows(program int, at string) (*File, string) {
+	p.Helper()
+	f, err := p.d.Open(p.by(program), at)
+	if err != nil {
+		p.Fatalf("%s: %v", at, err)
+	}
+	f = f.By(program).Reading().Shared()
+	return f, p.reads(f)
+}
+
 func (p *played) reads(f *File) string {
 	p.Helper()
 	buf := make([]byte, 1000)

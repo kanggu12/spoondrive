@@ -500,7 +500,9 @@ func (o *outbox) removeFile(ctx context.Context, until time.Time, p string, have
 	soon := of.since.Add(brief)
 	o.mu.Lock()
 	switch all, own := o.putOff(asks(ctx)); {
-	case all >= mostPutOff:
+	case all >= mostPutOff || o.inHand(p, one):
+		// What somebody saves in a file that is hidden would have to be brought back with it. So one that a program may write to stays where
+		// it is, until it goes.
 		soon = until
 	case own > 0:
 		// The one before had to wait already. Someone who deletes many files does not wait for each of them.
@@ -515,13 +517,13 @@ func (o *outbox) removeFile(ctx context.Context, until time.Time, p string, have
 	}
 	if errors.Is(err, errLate) && soon.Before(until) {
 		o.mu.Lock()
-		if all, _ := o.putOff(asks(ctx)); all < mostPutOff {
+		if all, _ := o.putOff(asks(ctx)); all < mostPutOff && !o.inHand(p, one) {
 			// They are behind many others, as when a file manager copies a folder. The file is hidden until they are there, and then it goes.
 			defer o.mu.Unlock()
 			return o.putsOff(ctx, until, p, have, &verdict{tag: tag, of: of})
 		}
 		o.mu.Unlock()
-		// Others were put off in the meantime.
+		// Others were put off in the meantime, or somebody has opened it.
 		err = o.copies(ctx, until, of, nil)
 	}
 	if err != nil {

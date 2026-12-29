@@ -342,6 +342,9 @@ func (n *node) opened(ctx context.Context, f *drive.File, writes bool) *handle {
 	if c, ok := fuse.FromContext(ctx); ok {
 		program = programOf(int(c.Pid))
 	}
+	if !writes {
+		f.Reading()
+	}
 	h := &handle{node: n, file: f.By(processOf(ctx)).Shared()}
 	h.closed = n.library.Drive.Opened(n.where(""), f.Entry().Size, program)
 	if writes {

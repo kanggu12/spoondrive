@@ -335,7 +335,9 @@ type draft struct {
 	// here is whether it can be found under its path, and pledged whether a file that was deleted waits for what becomes of this one.
 	here, pledged bool
 	// users are the open files, and programs those that have read it or, if that is true, written it.
-	users    int
+	users int
+	// hands is how many of them can write to it.
+	hands    int
 	programs map[int]bool
 	// left is when the last of them was closed.
 	left time.Time

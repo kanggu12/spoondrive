@@ -23,6 +23,9 @@ func (f *File) join(d *draft) {
 	if d.users++; !d.here {
 		d.out.loose[d] = true
 	}
+	if !f.reads {
+		d.hands++
+	}
 	if f.wrote {
 		d.by(f.who, true)
 	}
@@ -109,6 +112,26 @@ func (o *outbox) opened(p string, e Entry) map[*File]bool {
 	all := o.files[number]
 	delete(o.files, number)
 	return all
+}
+
+// inHand says whether a program has a file open in any version, and can write to that. one is what is here of the file, or nil. mu is held.
+func (o *outbox) inHand(p string, one *draft) bool {
+	if one != nil && one.hands > 0 {
+		return true
+	}
+	for d := range o.loose {
+		if d.hands > 0 && !d.dead && strings.EqualFold(d.path, p) {
+			return true
+		}
+	}
+	for _, all := range o.files {
+		for f := range all {
+			if !f.reads && strings.EqualFold(f.here().path, p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // edits is edit for a program that writes. If that fails and the program goes on all the same, its file has a hole.
@@ -771,9 +794,12 @@ func (d *draft) replaced() {
 	}
 }
 
-// lets notes that one of the files which are about a draft is not open any more. mu is held.
-func (o *outbox) lets(d *draft) {
+// lets notes that f, one of the files which are about a draft, is not open any more. mu is held.
+func (o *outbox) lets(d *draft, f *File) {
 	d.left = time.Now()
+	if !f.reads {
+		d.hands--
+	}
 	if d.users--; d.users > 0 {
 		return
 	}
@@ -821,7 +847,7 @@ func (f *File) leave() {
 		o.tell("%s was not saved on this disk: %v", d.entry().Name, err)
 	}
 	o.mu.Lock()
-	o.lets(d)
+	o.lets(d, f)
 	o.mu.Unlock()
 	d.unused()
 }
@@ -1036,7 +1062,7 @@ func (o *outbox) create(p string, program, moves int) (*File, error) {
 	if err := n.begin(); err != nil {
 		o.mu.Lock()
 		defer o.mu.Unlock()
-		n.users = 0
+		n.users, n.hands = 0, 0
 		o.drop(n)
 		return nil, err
 	}

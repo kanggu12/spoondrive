@@ -672,7 +672,12 @@ func (l *letters) Open(p string, how int) (int, uint64) {
 		return -fuse.EACCES, none
 	}
 	h := &handle{path: rest, entry: e}
-	return 0, l.opened(lib, h, lib.Drive.OpenAt(rest, e, &h.seen))
+	f := lib.Drive.OpenAt(rest, e, &h.seen)
+	if how&fuse.O_ACCMODE == fuse.O_RDONLY {
+		// This is also how a program opens a file to delete it.
+		f.Reading()
+	}
+	return 0, l.opened(lib, h, f)
 }
 
 // none is the number of no open file.
