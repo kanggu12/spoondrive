@@ -60,8 +60,12 @@ func (p *pace) turn(ctx context.Context, file bool) error {
 		if p.turns.Before(now) {
 			p.turns = now
 		}
-		wait = min(wait, max(until(0), p.turns.Sub(now)))
-		p.turns = p.turns.Add(time.Duration(2 / p.each * float64(time.Second)))
+		// Only one that goes out sooner by this takes from what is spared. If the others counted too, turns would be far ahead after a
+		// minute of reading, and the first file after some folders would wait for all of that.
+		if sooner := max(until(0), p.turns.Sub(now)); sooner < wait {
+			wait = sooner
+			p.turns = p.turns.Add(time.Duration(2 / p.each * float64(time.Second)))
+		}
 	}
 	p.mu.Unlock()
 	if err := sleep(ctx, wait); err != nil {

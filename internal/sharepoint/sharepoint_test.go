@@ -1088,3 +1088,36 @@ func TestOldRequestsAreForgotten(t *testing.T) {
 		t.Errorf("after the clock was set back: %d", n)
 	}
 }
+
+// TestAFileAfterManyFolders has a program read files for a while after the burst is used up, and list folders then. The file that a person
+// opens next is one of every two requests, and does not wait until all that is spared for folders is there again.
+func TestAFileAfterManyFolders(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPace()
+		var wait sync.WaitGroup
+		for range 5 {
+			wait.Go(func() {
+				for range 240 {
+					if err := p.turn(t.Context(), true); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+		}
+		wait.Wait()
+		for range 100 {
+			if err := p.turn(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 5 {
+			began := time.Now()
+			if err := p.turn(t.Context(), true); err != nil {
+				t.Fatal(err)
+			}
+			if took := time.Since(began); took > time.Second {
+				t.Errorf("a file waits for %v", took)
+			}
+		}
+	})
+}
