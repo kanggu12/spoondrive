@@ -344,13 +344,21 @@ func TestKilledWhileWriting(t *testing.T) {
 // TestKilledWhileWritingOver has a program write over a file that SharePoint does not have yet, and the drive is killed in the middle.
 func TestKilledWhileWritingOver(t *testing.T) {
 	const first, second = "the first version, which is longer\n", "the second"
+	// It is a process of its own, since the other tests start programs out of this one.
 	t.Run("a program", func(t *testing.T) {
-		killedWhileWritingOver(t, first, second, func(at string) (ends func()) {
+		killedWhileWritingOver(t, first, second, shell(t, `{ printf "the second"; exec sleep 60; } | tee "$1"`))
+	})
+	// The system closes the file in the other program, and that looks like the end of it.
+	t.Run("a program that starts another one", func(t *testing.T) {
+		killedWhileWritingOver(t, second, first, func(at string) (ends func()) {
 			f, err := os.OpenFile(at, os.O_WRONLY|os.O_TRUNC, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if _, err := f.WriteString("the second"); err != nil {
+				t.Fatal(err)
+			}
+			if err := exec.Command("true").Run(); err != nil {
 				t.Fatal(err)
 			}
 			return func() { _ = f.Close() }
