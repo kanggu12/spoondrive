@@ -1445,3 +1445,53 @@ func TestNothingComesBack(t *testing.T) {
 		})
 	}
 }
+
+// TestDeletedWhileWriting has a program delete old files while it goes on with new ones, as one that keeps the last few reports. Whatever it
+// has deleted stays away, also when each new file takes the server longer than the program takes for the next one.
+func TestDeletedWhileWriting(t *testing.T) {
+	for _, one := range []struct{ every, slow time.Duration }{{time.Second, time.Second}, {2 * time.Second, 3 * time.Second}, {5 * time.Second, 8 * time.Second}} {
+		synctest.Test(t, func(t *testing.T) {
+			p := &played{T: t, c: newCabinet()}
+			const most = 4
+			p.c.with(func() {
+				p.c.slow = one.slow
+				for i := range most {
+					p.c.store(fmt.Sprintf("open/old%d.txt", i), []byte("old"))
+				}
+			})
+			p.d = New(p.c, NewMemory(1<<20), nil, "x")
+			p.d.Brake = &counter{most: 1 << 30}
+			if err := p.d.Allow([]string{"open"}, t.TempDir(), t.Logf); err != nil {
+				t.Fatal(err)
+			}
+			p.d.AllowDeleting([]string{"open"})
+			_, _ = p.d.List(t.Context(), "open")
+			over := make(chan struct{})
+			go func() {
+				for i := 0; ; i++ {
+					select {
+					case <-over:
+						return
+					case <-time.After(one.every):
+						p.writes(saver, fmt.Sprintf("open/new%d.txt", i), "new")
+					}
+				}
+			}()
+			time.Sleep(time.Minute)
+			for i := range most {
+				if err := p.d.Remove(p.by(saver), fmt.Sprintf("open/old%d.txt", i), nil); err != nil {
+					t.Error(err)
+				}
+				time.Sleep(30 * time.Second)
+			}
+			close(over)
+			time.Sleep(5 * time.Minute)
+			for i := range most {
+				if at := fmt.Sprintf("open/old%d.txt", i); p.c.has(at) != "nothing" {
+					t.Errorf("a file every %v, and %v for each request: %s is back", one.every, one.slow, at)
+				}
+			}
+			stops(t, p.d)
+		})
+	}
+}

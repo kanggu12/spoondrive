@@ -21,6 +21,8 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 ### Fixed
 
+- A file that a program deleted came back after 20 seconds if that program went on writing new files, as one that keeps the
+  last few reports or backups does.
 - If somebody else saved a file at the moment at which spoondrive read the index of names, a program here that went on to
   save the same file could write over that version without a copy of its own beside it. An ETag is now only taken over
   with the size, the time and the revision that belong to it.

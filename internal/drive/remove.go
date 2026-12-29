@@ -586,13 +586,16 @@ func (o *outbox) copies(ctx context.Context, until time.Time, p string, program 
 	if o.drive.Others != nil {
 		all = o.drive.Others()
 	}
+	// What the program begins from now on is no copy that it has made before. One that goes on with file after file would hold this up until
+	// it fails, and what it has deleted would be back.
+	began := time.Now()
 	for _, d := range all {
 		other := d.out.Load()
 		if other == nil {
 			continue
 		}
 		if err := other.push(ctx, until, func(d *draft) bool {
-			if d.folder || d.to.now() != "" {
+			if d.folder || d.to.now() != "" || d.made.After(began) {
 				return false
 			}
 			d.mu.Lock()
