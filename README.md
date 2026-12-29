@@ -102,7 +102,7 @@ spoondrive reset             # start over, as after the installation
 - **Finds files in large libraries.** `spoondrive find` goes through 100,000 names in 4 ms, `search` finds files by what
   is in them, and `read` prints the text of Office files and PDFs. None of them downloads more than it needs.
 - **Stays below the limits of Microsoft.** It never sends more than 2,400 requests in 5 minutes, whatever your programs
-  do. Microsoft takes 3,000 from one person before it slows them down.
+  do. Microsoft takes 3,000 from one person before it slows them down. Drives of yours on several computers share that.
 - **Saves where you allow it.** A file that you save is on this disk before the program goes on, and
   stays there until SharePoint has it, over a crash and without a network. If somebody else changed it meanwhile, both
   versions stay.

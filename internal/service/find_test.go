@@ -456,6 +456,9 @@ func TestRequestsAreRemembered(t *testing.T) {
 		if at != 0 {
 			was := s.left[host]
 			was.At = was.At.Add(-at)
+			if !was.Until.IsZero() {
+				was.Until = was.Until.Add(-at)
+			}
 			data, _ := json.Marshal(map[string]sharepoint.Allowance{host: was})
 			if err := os.WriteFile(s.places.Requests(), data, 0o600); err != nil {
 				t.Fatal(err)
@@ -475,6 +478,19 @@ func TestRequestsAreRemembered(t *testing.T) {
 	}
 	if left := again(time.Hour); left != full {
 		t.Errorf("%v at once after an hour", left)
+	}
+	// So is a pause that the server has asked for, and what it told about how much is too much.
+	c.Resume(sharepoint.Allowance{Left: 50, At: time.Now(), Share: 0.5, Until: time.Now().Add(time.Minute)})
+	s.note(false)
+	next := &service{places: s.places, sessions: s.sessions, servers: map[string]*sharepoint.Server{}}
+	if rest := next.server(host).Resting(); rest < 55*time.Second || rest > time.Minute {
+		t.Errorf("it rests for %v after a restart", rest)
+	}
+	if _, most := next.server(host).Requests(); most < 1190 || most > 1210 {
+		t.Errorf("%d requests in 5 minutes after a restart", most)
+	}
+	if left := again(-time.Hour); left > 51 {
+		t.Errorf("%v at once in a pause with the clock set back", left)
 	}
 	if err := os.WriteFile(s.places.Requests(), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)

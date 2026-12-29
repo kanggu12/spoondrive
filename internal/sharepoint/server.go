@@ -179,6 +179,7 @@ func (c *Server) Awake(stood time.Duration) {
 	if !c.quietUntil.IsZero() {
 		// The server counted that time too.
 		c.quietUntil = c.quietUntil.Add(-stood)
+		c.pace.slept(stood)
 	}
 	c.last = time.Now()
 	c.mu.Unlock()
@@ -337,7 +338,7 @@ func (c *Server) repeat(ctx context.Context, r request) (*answer, error) {
 	var last error
 	var pause time.Duration
 	for try := range most {
-		if err := errors.Join(sleep(ctx, pause), c.pace.turn(ctx, r.want != nil || r.may != nil), c.waitForQuiet(ctx)); err != nil {
+		if err := errors.Join(sleep(ctx, pause), c.turn(ctx, r.want != nil || r.may != nil)); err != nil {
 			return nil, err
 		}
 		// The connection may be good again. Half a second, then a second, and so on.
@@ -645,6 +646,10 @@ func (c *Server) beQuiet(retryAfter string, try int) {
 	if until := time.Now().Add(wait); until.After(c.quietUntil) {
 		c.quietUntil = until
 	}
+	// Without a time it is trouble of the server's own, and has nothing to do with how many requests there were.
+	if retryAfter != "" {
+		c.pace.rest(c.quietUntil)
+	}
 }
 
 // Pause means that the server is there and wants no requests for a while.
@@ -652,6 +657,19 @@ type Pause struct{ For time.Duration }
 
 func (p *Pause) Error() string {
 	return fmt.Sprintf("the server wants no requests for %s", p.For.Round(time.Second))
+}
+
+// turn waits until a request may go out. file is whether it is for what is in a file.
+func (c *Server) turn(ctx context.Context, file bool) error {
+	// In a long pause it fails at once, and takes nothing from those that come afterwards.
+	if err := c.waitForQuiet(ctx); err != nil {
+		return err
+	}
+	if err := c.pace.turn(ctx, file); err != nil {
+		return err
+	}
+	// The server can have asked for a pause while this one waited for its turn.
+	return c.waitForQuiet(ctx)
 }
 
 // waitForQuiet waits until the server takes requests again, unless that is too long.
@@ -753,7 +771,7 @@ func (c *Server) signedIn(ctx context.Context, web string) (bool, error) {
 	in := false
 	// The site first. It may be closed to this person by now, and the search is open to everyone.
 	for _, q := range []string{web + "/_api/web/currentuser?$select=Title", "/_api/search/query?querytext='a'&rowlimit=1"} {
-		if err := errors.Join(c.pace.turn(ctx, false), c.waitForQuiet(ctx)); err != nil {
+		if err := c.turn(ctx, false); err != nil {
 			return false, err
 		}
 		got, err := c.once(ctx, request{method: http.MethodGet, target: q, header: map[string]string{"Accept": asJSON}})

@@ -1,0 +1,170 @@
+package sharepoint
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/kanggu12/spoondrive/internal/drive"
+)
+
+// TestSeveralDrives has one person with several drives that read as much as they may, for two hours. The server counts all of them
+// together, and asks for a pause as soon as they go over the limit. Nobody tells one drive of the others.
+func TestSeveralDrives(t *testing.T) {
+	for drives, pauses := range map[int]int{1: 0, 2: 4, 3: 24, 4: 40} {
+		t.Run(strconv.Itoa(drives), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const long = 2 * time.Hour
+				ctx, stop := context.WithTimeout(t.Context(), long)
+				defer stop()
+				// What the server knows: the requests of the last 5 minutes. Those that it refuses count, too.
+				var mu sync.Mutex
+				var sent []time.Time
+				asked, read := 0, 0
+				refuses := func() bool {
+					mu.Lock()
+					defer mu.Unlock()
+					now := time.Now()
+					for len(sent) > 0 && now.Sub(sent[0]) > within {
+						sent = sent[1:]
+					}
+					if sent = append(sent, now); len(sent) <= allowed {
+						read++
+						return false
+					}
+					return true
+				}
+				var longest time.Duration
+				var all sync.WaitGroup
+				for n := range drives {
+					c := &Server{pace: newPace()}
+					one := func(file bool) bool {
+						if err := c.turn(ctx, file); errors.Is(err, drive.ErrOffline) {
+							// The program that reads gets an error in a long pause, and somebody tries again.
+							return sleep(ctx, time.Second) == nil
+						} else if err != nil {
+							return false
+						}
+						time.Sleep(150 * time.Millisecond)
+						if refuses() {
+							mu.Lock()
+							if c.Resting() == 0 {
+								asked++
+							}
+							mu.Unlock()
+							c.beQuiet("110", 0)
+						}
+						return true
+					}
+					for range 5 {
+						all.Go(func() {
+							for one(true) {
+							}
+						})
+					}
+					if n > 0 {
+						continue
+					}
+					// And somebody who opens a folder now and then.
+					all.Go(func() {
+						for sleep(ctx, 17*time.Second) == nil {
+							if c.Resting() > 0 {
+								continue
+							}
+							began := time.Now()
+							if one(false) && c.Resting() == 0 {
+								longest = max(longest, time.Since(began))
+							}
+						}
+					})
+				}
+				all.Wait()
+				t.Logf("%d drives: %d pauses, %d requests answered, and a folder waited for %v at most", drives, asked, read, longest)
+				if asked > pauses {
+					t.Errorf("%d drives were asked for %d pauses", drives, asked)
+				}
+				// 3,000 in 5 minutes would be 72,000.
+				if least := 40_000; drives > 1 && read < least {
+					t.Errorf("%d drives got only %d answers", drives, read)
+				}
+				if longest > 3*time.Second {
+					t.Errorf("a folder waited for %v", longest)
+				}
+			})
+		})
+	}
+}
+
+// TestAPauseIsNoRest looks at what goes out after a pause.
+func TestAPauseIsNoRest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := &Server{pace: newPace()}
+		c.beQuiet("100", 0)
+		// Six at the same time get the same answer, and that is one pause.
+		for range 5 {
+			c.beQuiet("100", 0)
+		}
+		if _, most := c.Requests(); most != 1200 {
+			t.Errorf("%d in 5 minutes", most)
+		}
+		began := time.Now()
+		n := 0
+		for time.Since(began) < 160*time.Second {
+			if err := c.turn(t.Context(), true); errors.Is(err, drive.ErrOffline) {
+				time.Sleep(time.Second)
+			} else if err != nil {
+				t.Fatal(err)
+			} else {
+				n++
+			}
+		}
+		// 2 a second for the minute after the pause.
+		if n < 100 || n > 130 {
+			t.Errorf("%d requests for files within a minute after the pause", n)
+		}
+		time.Sleep(3 * time.Hour)
+		if _, most := c.Requests(); most != 2400 {
+			t.Errorf("%d in 5 minutes, long after", most)
+		}
+		// The server has trouble of its own.
+		c.beQuiet("", 0)
+		if _, most := c.Requests(); most != 2400 {
+			t.Errorf("%d in 5 minutes, after an answer that names no time", most)
+		}
+	})
+}
+
+// TestAPauseOutlivesTheProgram starts again during a pause, and also with a clock that was set back.
+func TestAPauseOutlivesTheProgram(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := &Server{pace: newPace()}
+		c.beQuiet("100", 0)
+		time.Sleep(40 * time.Second)
+		a := c.Allowance()
+		next := &Server{pace: newPace()}
+		next.Resume(a)
+		if rest := next.Resting(); rest < 59*time.Second || rest > 61*time.Second {
+			t.Errorf("it rests for %v", rest)
+		}
+		if _, most := next.Requests(); most != 1200 {
+			t.Errorf("%d in 5 minutes", most)
+		}
+		a.Until = a.Until.Add(24 * time.Hour)
+		next = &Server{pace: newPace()}
+		if next.Resume(a); next.Resting() > longestPause {
+			t.Errorf("it rests for %v", next.Resting())
+		}
+		// After the pause, and from a version that knew nothing of all this.
+		time.Sleep(time.Hour)
+		for _, a := range []Allowance{c.Allowance(), {Left: 5, At: time.Now().Add(-time.Hour)}} {
+			next = &Server{pace: newPace()}
+			if next.Resume(a); next.Resting() != 0 || next.Allowance().Left < 600 {
+				t.Errorf("%v: %v, %+v", a, next.Resting(), next.Allowance())
+			}
+		}
+	})
+}

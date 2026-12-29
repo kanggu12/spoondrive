@@ -4,6 +4,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [Unreleased]
+
+### Changed
+
+- Two drives of the same person, such as one on Windows and one in WSL, share the requests that Microsoft allows. Both sent
+  as many as one alone may, so that when both were busy, SharePoint asked them for one pause after another. Now a drive
+  sends half as many after such a pause, and slowly more again.
+- A pause that SharePoint asks for goes on when spoondrive starts again.
+
 ## [0.13.0] - 2026-12-29
 
 A setup file for Windows: download it, open it with a double-click, and sign in.

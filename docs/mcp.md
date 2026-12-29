@@ -118,7 +118,7 @@ one request for each of them. The text of a presentation of 325 MB came with 8 r
 
 **It stays below the limits of Microsoft.** Microsoft takes 3,000 requests in 5 minutes from one person, and slows down
 or blocks whoever sends more. spoondrive never sends more than 2,400, whatever a client asks for and also over a restart,
-and stops when SharePoint asks for a pause. `get_status` says how many requests went out in the last 5 minutes.
+and stops when SharePoint asks for a pause. After one it sends less for a while, because another drive of yours may be busy too. `get_status` says how many requests went out in the last 5 minutes.
 
 The files are also ordinary files in the folder that `get_status` names, and a client can open them with its own tools.
 What it reads that way is downloaded at that moment. A `grep` through the contents of a whole library downloads all of

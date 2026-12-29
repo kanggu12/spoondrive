@@ -121,7 +121,7 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 | Field | What it is |
 |:---|:---|
 | `state` of an account | `ok`, `signed out`, `offline`, `waiting` or `checking`. While it is `waiting`, `wait` has the seconds that are left |
-| `requests` | how many requests went to this server in the last 5 minutes, and `requests_allowed` how many spoondrive lets through in that time. Microsoft takes 3,000 |
+| `requests` | how many requests went to this server in the last 5 minutes, and `requests_allowed` how many spoondrive lets through in that time: 2,400, and fewer for a while after SharePoint has asked for a pause. Microsoft takes 3,000 |
 | `state` of a library | `on`, `reading`, `no access` or `down`, or the state of its account if that is not `ok`: [what they mean](commands.md#spoondrive-status) |
 | `pace` | the `speed` in bytes per second, and how many bytes came from the server and from this disk since the start |
 | `parts` | a 1 or a 0 for each 2 MB of the file, in order: was it read? |

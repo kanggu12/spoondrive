@@ -987,7 +987,7 @@ func TestThePaceStaysBelowTheLimit(t *testing.T) {
 func TestManyRequestsGoOneByOne(t *testing.T) {
 	fake, server, _ := start(t)
 	// Every request is its own, and none of them comes out of memory.
-	server.pace = &pace{left: 30, at: time.Now(), most: 30, each: 40}
+	server.pace = &pace{left: 30, at: time.Now(), share: 1, most: 30, each: 40}
 	files := server.Files("/sites/finance/Shared Documents", "/sites/finance")
 	fake.Counts()
 	began := time.Now()

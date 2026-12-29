@@ -26,7 +26,11 @@ func (s *service) resume(host string, c *sharepoint.Server) {
 	}
 	if was, there := s.left[host]; there {
 		if now := time.Now(); was.At.After(now) {
-			// The clock was set back since. From now on it counts again, or the disk would never hear of it.
+			// The clock was set back since. From now on it counts again, or the disk would never hear of it. A pause lasts for as long as
+			// it did.
+			if !was.Until.IsZero() {
+				was.Until = was.Until.Add(now.Sub(was.At)).Round(0)
+			}
 			was.At = now.Round(0)
 			s.left[host] = was
 		}
@@ -43,7 +47,8 @@ func (s *service) note(always bool) {
 	changed := false
 	for host, c := range s.servers {
 		a := c.Allowance()
-		if was := now[host].By(a.At); a.Left < was-spent || always && a.Left < was {
+		// A pause goes to the disk at once: whoever starts again in it would break it.
+		if was := now[host].By(a.At); a.Left < was-spent || always && a.Left < was || a.Until.Sub(now[host].Until) > time.Second {
 			changed = true
 			now[host] = a
 		}

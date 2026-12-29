@@ -20,14 +20,23 @@ const (
 	// does not wait behind a program that reads thousands of them. When a program that lists thousands of
 	// folders has used up those too, every second request is for a file.
 	spared = 200
+	// least is the smallest share that a program goes down to, and regain is how long it takes from nothing to all of it.
+	least  = 0.25
+	regain = time.Hour
 )
 
 // pace counts the requests to a server.
 type pace struct {
 	mu sync.Mutex
-	// left is how many may go out now, and at is when that was counted. Below zero are those who wait.
+	// left is how many may go out now, and at is when that was counted. Below zero are those who wait. While the server wants a pause, at
+	// is its end: that time is no rest, and whoever saves up requests in it sends them all at once afterwards, into the next pause.
 	left float64
 	at   time.Time
+	// share is which part of most and each this program takes, 1 for all of it. The server counts all programs of a person together, and
+	// does not say how many there are: a drive on Windows and one in WSL, another on the laptop. When it asks for a pause, each of them
+	// takes half, and then slowly more again. halved is when that was.
+	share  float64
+	halved time.Time
 	// most and each are burst and steady. Tests make them small.
 	most, each float64
 	// turns is when the next one for a file may go out that takes from what is spared.
@@ -38,22 +47,62 @@ type pace struct {
 	newest  int64
 }
 
-func newPace() *pace { return &pace{left: burst, at: time.Now(), most: burst, each: steady} }
+func newPace() *pace { return &pace{left: burst, at: time.Now(), share: 1, most: burst, each: steady} }
+
+// fill adds what the time since the last count has brought. mu is held.
+func (p *pace) fill(now time.Time) {
+	d := now.Sub(p.at).Seconds()
+	if d <= 0 {
+		return
+	}
+	p.share = min(1, p.share+d/regain.Seconds())
+	p.left, p.at = min(p.most*p.share, p.left+d*p.each*p.share), now
+}
+
+// rest is told that the server wants no requests before a time.
+func (p *pace) rest(until time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	p.fill(now)
+	// Those that were under way at the same time get the same answer. And what went out before the last time still counts for 5 minutes, so
+	// that another pause meanwhile says nothing about the half.
+	if p.halved.IsZero() || now.Sub(p.halved) > within {
+		p.share, p.halved = max(least, p.share/2), now
+	}
+	// What is spared is enough for a person who opens folders, and the rest comes one by one.
+	p.left = min(p.left, p.most*p.share*spared/burst)
+	if until.After(p.at) {
+		p.at = until
+	}
+}
+
+// slept is told for how long the clock of this program stood still. The server counted that time, too.
+func (p *pace) slept(stood time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if now := time.Now(); p.at.After(now) {
+		p.at = p.at.Add(-stood)
+	}
+}
 
 // turn waits until a request may go out, and counts it. file is whether it is for what is in a file.
 func (p *pace) turn(ctx context.Context, file bool) error {
 	p.mu.Lock()
 	now := time.Now()
-	p.left = min(p.most, p.left+now.Sub(p.at).Seconds()*p.each)
-	p.at = now
-	keep := 0.0
+	p.fill(now)
+	each, keep := p.each*p.share, 0.0
 	if file {
-		keep = p.most * spared / burst
+		keep = p.most * p.share * spared / burst
 	}
 	p.left--
-	// Whoever comes later finds this one counted, and waits for longer.
+	// Whoever comes later finds this one counted, and waits for longer. During a pause nothing is added.
+	pause := max(0, p.at.Sub(now))
 	until := func(left float64) time.Duration {
-		return time.Duration((left - p.left) / p.each * float64(time.Second))
+		if left <= p.left {
+			return 0
+		}
+		return pause + time.Duration((left-p.left)/each*float64(time.Second))
 	}
 	wait := until(keep)
 	if file && wait > 0 {
@@ -64,7 +113,7 @@ func (p *pace) turn(ctx context.Context, file bool) error {
 		// minute of reading, and the first file after some folders would wait for all of that.
 		if sooner := max(until(0), p.turns.Sub(now)); sooner < wait {
 			wait = sooner
-			p.turns = p.turns.Add(time.Duration(2 / p.each * float64(time.Second)))
+			p.turns = p.turns.Add(time.Duration(2 / each * float64(time.Second)))
 		}
 	}
 	p.mu.Unlock()
@@ -116,40 +165,72 @@ func (l *Files) Thin() bool {
 	p := l.server.pace
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return min(p.most, p.left+time.Since(p.at).Seconds()*p.each) < p.most*spared/burst
+	p.fill(time.Now())
+	return p.left < p.most*p.share*spared/burst
 }
 
 // Allowance is how many requests may go out at once, and when that was so. More are added with the time.
 type Allowance struct {
 	Left float64
 	At   time.Time
+	// Share is which part of all requests this program takes, and 0 means all of them. Until is there while the server wants a pause.
+	Share float64   `json:",omitzero"`
+	Until time.Time `json:",omitzero"`
+}
+
+// pace is one that goes on from there, at a time on the clock of the wall.
+func (a Allowance) pace(now time.Time) *pace {
+	p := &pace{left: a.Left, at: a.At.Round(0), share: a.Share, most: burst, each: steady}
+	if p.share <= 0 || p.share > 1 {
+		p.share = 1
+	}
+	if a.Until.After(p.at) {
+		p.at = a.Until.Round(0)
+	}
+	p.fill(now.Round(0))
+	return p
 }
 
 // By returns how many it is at another time.
-func (a Allowance) By(at time.Time) float64 {
-	return min(burst, a.Left+max(0, at.Round(0).Sub(a.At.Round(0)).Seconds())*steady)
-}
+func (a Allowance) By(at time.Time) float64 { return a.pace(at).left }
 
 // Allowance returns how many requests may go out at once now.
 func (c *Server) Allowance() Allowance {
 	c.pace.mu.Lock()
 	defer c.pace.mu.Unlock()
 	now := time.Now()
-	return Allowance{Allowance{c.pace.left, c.pace.at}.By(now), now.Round(0)}
+	c.pace.fill(now)
+	a := Allowance{Left: c.pace.left, At: now.Round(0), Share: c.pace.share}
+	if c.pace.at.After(now) {
+		a.Until = c.pace.at.Round(0)
+	}
+	return a
 }
 
 // Resume goes on where another run of this program was. Without it, one that starts again and again would send as
 // many requests each time as one may after a rest.
 func (c *Server) Resume(a Allowance) {
+	now := time.Now()
+	was := a.pace(now)
+	// A pause goes on too. The clock may have been set back since, and no pause is longer than the longest.
+	rest := min(was.at.Sub(now.Round(0)), longestPause)
+	if rest > 0 {
+		c.mu.Lock()
+		c.quietUntil = now.Add(rest)
+		c.mu.Unlock()
+	}
 	c.pace.mu.Lock()
 	defer c.pace.mu.Unlock()
-	now := time.Now()
-	// The clock may have been set back since, and nobody waits for longer than from nothing.
-	c.pace.left, c.pace.at = min(c.pace.left, max(0, a.By(now))), now
+	// Nobody waits for longer than from nothing.
+	c.pace.left, c.pace.at, c.pace.share = min(c.pace.left, max(0, was.left)), now.Add(max(0, rest)), was.share
 }
 
 // Requests returns how many requests went to the server in the last 5 minutes, and how many this program
 // lets through in that time.
 func (c *Server) Requests() (lately, most int) {
-	return c.pace.lately(), burst + steady*int(within.Seconds())
+	c.pace.mu.Lock()
+	c.pace.fill(time.Now())
+	share := c.pace.share
+	c.pace.mu.Unlock()
+	return c.pace.lately(), int(share * (burst + steady*within.Seconds()))
 }
