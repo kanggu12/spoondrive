@@ -171,6 +171,13 @@ func (p *person) services() (pids []int) {
 	return pids
 }
 
+// alone waits until none of them is left. The drive is down when a service has let go of all that it had, and the process goes a moment
+// after that, or a longer one on a computer that is busy.
+func (p *person) alone() {
+	p.Helper()
+	p.within(5*time.Second, "the service is gone", func() bool { return len(p.services()) == 0 })
+}
+
 func TestFromNothingToAFile(t *testing.T) {
 	p := newPerson(t)
 	p.want(0, "spoondrive login")
@@ -196,9 +203,7 @@ func TestFromNothingToAFile(t *testing.T) {
 	})
 	p.want(0, "is down", "down")
 	p.want(0, "down already", "down")
-	if n := len(p.services()); n != 0 {
-		t.Errorf("%d services are left", n)
-	}
+	p.alone()
 	if n := p.fake.Counts()["write"]; n != 0 {
 		t.Errorf("%d requests that change something", n)
 	}
@@ -349,9 +354,10 @@ func TestServiceHangs(t *testing.T) {
 		}
 		p.want(0, way.says, strings.Fields(way.command)...)
 	}
-	if left, err := os.ReadDir(p.file("")); err != nil || len(left) != 0 || len(p.services()) != 0 {
-		t.Errorf("after down: %v %v, services %v", left, err, p.services())
+	if left, err := os.ReadDir(p.file("")); err != nil || len(left) != 0 {
+		t.Errorf("after down: %v %v", left, err)
 	}
+	p.alone()
 }
 
 func TestLogoutLeavesNothing(t *testing.T) {
@@ -532,9 +538,7 @@ func TestDownWaitsForPrograms(t *testing.T) {
 		t.Errorf("the folder moved: %s", out)
 	}
 	p.want(0, "is down", "down", "--now")
-	if n := len(p.services()); n != 0 {
-		t.Errorf("%d services are left", n)
-	}
+	p.alone()
 }
 
 func TestAnotherFolder(t *testing.T) {
@@ -895,9 +899,10 @@ func TestTwoShells(t *testing.T) {
 	}
 	c = p.command("down")
 	c.Env = slices.DeleteFunc(c.Env, func(v string) bool { return strings.HasPrefix(v, "XDG_RUNTIME_DIR=") })
-	if out, err := c.CombinedOutput(); err != nil || len(p.services()) != 0 {
+	if out, err := c.CombinedOutput(); err != nil {
 		t.Errorf("%v %s", err, out)
 	}
+	p.alone()
 }
 
 // TestDownInItsOwnFolder is typed in a shell that stands in the folder.
