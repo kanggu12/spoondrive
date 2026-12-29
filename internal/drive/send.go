@@ -724,6 +724,12 @@ func (d *Drive) Settle(ctx context.Context) int {
 			d.next, d.why, d.refused = time.Time{}, nil, false
 		}
 	}
+	for _, a := range o.aways {
+		if a.verdict != nil {
+			// So what waits for them begins anew too.
+			a.verdict.stuck.Store(false)
+		}
+	}
 	o.stir()
 	o.mu.Unlock()
 	for {

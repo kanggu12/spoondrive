@@ -272,6 +272,10 @@ func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) 
 				if d.why != nil {
 					late = errSlow
 				}
+				if o.unmade(d.path) {
+					// It waits for its folder, and that has failed.
+					fail, late = true, errSlow
+				}
 				fails, asked := before[d]
 				switch {
 				case !ready && failed != nil:

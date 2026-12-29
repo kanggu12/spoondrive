@@ -192,6 +192,44 @@ func TestNobodyKnowsWhoDeletes(t *testing.T) {
 	}
 }
 
+// TestTheFolderOfTheCopyIsNotMade has new files in a folder that SharePoint does not take, or without a network. The program hears that nothing
+// was deleted, and the end does not wait.
+func TestTheFolderOfTheCopyIsNotMade(t *testing.T) {
+	const at = "open/in/old.txt"
+	for _, why := range []error{ErrRefused, ErrOffline} {
+		t.Run(why.Error(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := waitsStill(t)
+				p.c.with(func() {
+					p.c.fail = func(what, _ string) error {
+						if what == "folder" || what == "put" {
+							return why
+						}
+						return nil
+					}
+				})
+				if _, err := p.d.Mkdir(p.by(saver), "open/new"); err != nil {
+					t.Fatal(err)
+				}
+				p.packed(at, "open/new/pack.zip")
+				time.Sleep(10 * time.Second)
+				cannot(t, "deleting", p.d.Remove(p.by(saver), at, nil), ErrBusy)
+				if _, err := p.d.Lookup(t.Context(), at); err != nil {
+					t.Errorf("it is hidden: %v", err)
+				}
+				// Each of the others gets one more try.
+				began := time.Now()
+				p.d.Settle(t.Context())
+				if took := time.Since(began); took > 5*time.Minute {
+					t.Errorf("the end waited for %v", took)
+				}
+				expect(t, "the server", p.c.has(at), "old")
+				p.over()
+			})
+		})
+	}
+}
+
 // TestManyDeletionsSideBySide has a program delete more files at a time than may wait.
 func TestManyDeletionsSideBySide(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
