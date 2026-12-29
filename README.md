@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/kanggu12/spoondrive/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/kanggu12/spoondrive/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/kanggu12/spoondrive/releases"><img alt="Release v0.12.0" src="docs/assets/badges/release.svg"></a>
+  <a href="https://github.com/kanggu12/spoondrive/releases"><img alt="Release v0.13.0" src="docs/assets/badges/release.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="docs/assets/badges/license.svg"></a>
   <a href="https://github.com/kanggu12/spoondrive/pkgs/container/spoondrive"><img alt="Container image for x64 and arm64" src="docs/assets/badges/image.svg"></a>
   <a href="docs/containers.md#kubernetes"><img alt="Helm chart" src="docs/assets/badges/chart.svg"></a>
@@ -41,26 +41,29 @@ everybody who can open the folder on SharePoint sees the files there a few secon
 
 ## Quick start
 
-Windows 10 or 11, in an ordinary PowerShell window (not as an administrator):
+Windows 10 or 11 (on arm64, Windows 11): download the
+[setup file](https://github.com/kanggu12/spoondrive/releases/download/v0.13.0/spoondrive-0.13.0-windows-setup.exe) and open
+it. It is not signed, so Windows asks first: choose **More info**, then **Run anyway**. The other way is this line in an
+ordinary PowerShell window (not as an administrator):
 
 ```powershell
-irm https://github.com/kanggu12/spoondrive/releases/download/v0.12.0/spoondrive-0.12.0-windows-installer.ps1 | iex
+irm https://github.com/kanggu12/spoondrive/releases/download/v0.13.0/spoondrive-0.13.0-windows-installer.ps1 | iex
 ```
 
 Linux on x64 or arm64, or WSL 2:
 
 ```sh
-curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.12.0/spoondrive-0.12.0-linux-installer.sh | sh
+curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.13.0/spoondrive-0.13.0-linux-installer.sh | sh
 ```
 
-Both install the program and take you through the rest: you sign in, in a window of your browser, and choose the
+Each of them installs the program and takes you through the rest: you sign in, in a window of your browser, and choose the
 libraries that you want on `S:` or in `~/SharePoint`. You can stop at any point, and `spoondrive` goes on from there.
 Windows asks once whether WinFsp may be installed, the driver that gives the drive its letter.
 
 Docker Compose, for everybody on a server:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.12.0/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/kanggu12/spoondrive/v0.13.0/compose.yaml
 docker compose up -d
 docker compose exec spoondrive spoondrive   # sign in, and choose what is in /srv/spoondrive/SharePoint
 ```
@@ -160,7 +163,7 @@ As of December 2026.
 
 | | |
 |:---|:---|
-| Windows | 10 (version 1803 or newer) and 11, on x64 or arm64, with WinFsp, which the installer brings along. An administrator is needed once, for that driver |
+| Windows | 10 (version 1803 or newer) and 11, on x64 or arm64, with WinFsp, which the setup file brings along. An administrator is needed once, for that driver |
 | Linux | x64 or arm64 with FUSE 3, also in WSL 2. It runs without root |
 | Browser | Chrome, Edge, Chromium, Brave or Vivaldi for the sign-in window. On a server none: any browser on another computer does |
 | SharePoint | SharePoint Online and OneDrive for work, where your company lets you open them in a browser |
@@ -170,7 +173,7 @@ As of December 2026.
 
 | Guide | What it covers |
 |:---|:---|
-| [Install](docs/install.md) | Windows, the script and packages for Linux, WSL, a server without a screen, company proxies, updating, removing |
+| [Install](docs/install.md) | the setup file and the script for Windows, the script and packages for Linux, WSL, a server without a screen, company proxies, updating, removing |
 | [Containers and Kubernetes](docs/containers.md) | Docker, Compose, a sign-in from a file, the Helm chart |
 | [Commands](docs/commands.md) | every command and option, names and addresses, exit codes |
 | [Agents and editors](docs/mcp.md) | the MCP server: connecting a client, and its tools |

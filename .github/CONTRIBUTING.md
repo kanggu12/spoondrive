@@ -86,10 +86,10 @@ section is the release's notes. `scripts/versions.sh` checks that every file nam
 builds the files in `dist/` as the release workflow does, and `make packages` installs them on seven distributions.
 Versions follow [semantic versioning](https://semver.org/).
 
-`.github/workflows/release.yml` runs all of CI. Then goreleaser builds the archives, the packages and the installer, and
-pushes the image to `ghcr.io/kanggu12/spoondrive`. The chart goes to `ghcr.io/kanggu12/charts/spoondrive`. The files,
-the image and the chart get build provenance. Last, the workflow installs the published release and runs the image, on
-x64 and arm64, the way people do.
+`.github/workflows/release.yml` runs all of CI. Then goreleaser builds the archives, the packages, the install
+scripts and the setup file for Windows, and pushes the image to `ghcr.io/kanggu12/spoondrive`. The chart goes to
+`ghcr.io/kanggu12/charts/spoondrive`. The files, the image and the chart get build provenance. Last, the workflow
+installs the published release and runs the image, on x64 and arm64, the way people do.
 
 ## Style
 

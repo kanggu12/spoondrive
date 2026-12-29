@@ -18,7 +18,7 @@
 | | |
 |:---|:---|
 | System | Windows 10 (version 1803 or newer) or 11, Linux, or WSL 2, on x64 or arm64 |
-| On Windows, WinFsp | the driver that gives the drive its letter. The installer brings it along |
+| On Windows, WinFsp | the driver that gives the drive its letter. The setup file and the script bring it along |
 | On Linux, FUSE 3 | the package `fuse3`, which provides `fusermount3`. The packages below install it |
 | A browser, for the sign-in window | Chrome, Edge, Chromium, Brave or Vivaldi. On WSL the one on Windows is used, and a [server without a screen](#a-server-without-a-screen) needs none |
 | On Linux, systemd | optional. With it, the drive starts by itself and is restarted after a crash |
@@ -28,19 +28,32 @@ spoondrive runs as an ordinary user. For a whole server or a cluster there are a
 
 ## Windows
 
-In an ordinary PowerShell window, not one that runs as an administrator:
+There are two ways to install it, with the same result.
+
+**The setup file.** Download
+[spoondrive-0.13.0-windows-setup.exe](https://github.com/kanggu12/spoondrive/releases/download/v0.13.0/spoondrive-0.13.0-windows-setup.exe)
+and open it with a double-click. It works on x64 and on Windows 11 on arm64. Everything is in it, so the installation
+needs no network. The file is not signed with a certificate, so your browser may ask whether to keep it, and Windows says
+that it protected your PC: choose **More info**, then **Run anyway**.
+
+**A line for PowerShell.** Paste it into an ordinary window, not one that runs as an administrator. Windows does not ask
+about the publisher then:
 
 ```powershell
-irm https://github.com/kanggu12/spoondrive/releases/download/v0.12.0/spoondrive-0.12.0-windows-installer.ps1 | iex
+irm https://github.com/kanggu12/spoondrive/releases/download/v0.13.0/spoondrive-0.13.0-windows-installer.ps1 | iex
 ```
 
-The script downloads the archive for the computer's processor, checks its SHA-256 against the list in the release, and
-puts the program into `%LOCALAPPDATA%\Programs\spoondrive`. It adds that folder to your `Path`, and `spoondrive` to the
-Start menu and to **Installed apps**.
+The script downloads the archive for the computer's processor, and checks its SHA-256 against the list in the release.
+
+Smart App Control, which is on in some installations of Windows 11, can refuse to run programs that are not signed,
+whichever way they were installed. It has no exception for a single program.
+
+Either way, the program goes into `%LOCALAPPDATA%\Programs\spoondrive`, that folder into your `Path`, and `spoondrive`
+into the Start menu and into **Installed apps**.
 
 If [WinFsp](https://github.com/winfsp/winfsp) is missing, Windows asks once whether it may be installed. That takes the
-rights of an administrator, and nothing else here does. The archive carries the installer of WinFsp as its author signed
-it, so nothing more is downloaded.
+rights of an administrator, and nothing else here does. The installer of WinFsp comes along as its author signed it, so
+nothing more is downloaded.
 
 Then it starts [`spoondrive`](commands.md#spoondrive), which signs you in and lets you choose libraries. They are on `S:`,
 or on another free letter if `S:` is taken. `spoondrive folder T:` changes it.
@@ -48,15 +61,28 @@ or on another free letter if `S:` is taken. `spoondrive folder T:` changes it.
 The drive starts each time you sign in to the computer, without a window, and again after a crash. Each person on a
 computer has a drive of their own, and nobody else can read it.
 
+The setup file takes two options, for scripts:
+
+| Option | What it does |
+|:---|:---|
+| `--quiet` | install, and end after that. It has no questions, and ends with 1 if something is in the way |
+| `--folder FOLDER` | another folder for the program, at the first installation |
+
+It installs for the person who runs it. A tool that installs programs has to run it as that person, and not as SYSTEM. If
+WinFsp is missing, Windows itself asks for an administrator even with `--quiet`, so let the tool install the `.msi` of
+[WinFsp](https://github.com/winfsp/winfsp/releases) first.
+
+The line for PowerShell takes variables. Set them before it:
+
 | Variable | What it does |
 |:---|:---|
-| `$env:SPOONDRIVE_BIN_DIR` | another folder for the program |
-| `$env:SPOONDRIVE_VERSION` | another release, such as `v0.12.0` |
+| `$env:SPOONDRIVE_BIN_DIR` | another folder for the program, at the first installation |
+| `$env:SPOONDRIVE_VERSION` | another release, such as `v0.13.0` |
 | `$env:SPOONDRIVE_BASE_URL` | another place to download from, for a mirror |
 | `$env:SPOONDRIVE_SETUP` | `no` ends after the installation |
 
-Set them before the line that installs. To install without the script, unpack the archive of a
-[release](https://github.com/kanggu12/spoondrive/releases) anywhere, run the `.msi` in it, and then `spoondrive.exe`.
+To install with neither of them, unpack the archive of a [release](https://github.com/kanggu12/spoondrive/releases)
+anywhere, run the `.msi` in it, and then `spoondrive.exe`.
 
 The drive belongs to the session that starts it. Windows gives a window that runs as an administrator drives of its own,
 which Explorer does not show, so spoondrive starts none there and says so. Only `spoondrive run`, which is for service
@@ -65,7 +91,7 @@ managers, starts one anywhere.
 ## The install script for Linux
 
 ```sh
-curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.12.0/spoondrive-0.12.0-linux-installer.sh | sh
+curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.13.0/spoondrive-0.13.0-linux-installer.sh | sh
 ```
 
 The script downloads the archive for the machine's processor, checks its SHA-256 against the list in the release, and
@@ -79,14 +105,14 @@ the line that adds it.
 | Variable | What it does |
 |:---|:---|
 | `SPOONDRIVE_BIN_DIR` | another folder for the program |
-| `SPOONDRIVE_VERSION` | another release, such as `v0.12.0` |
+| `SPOONDRIVE_VERSION` | another release, such as `v0.13.0` |
 | `SPOONDRIVE_BASE_URL` | another place to download from, for a mirror |
 | `SPOONDRIVE_SETUP` | `no` ends after the installation. Without a terminal it always ends there |
 
 The variables have to reach the shell that runs the script, so put them after the pipe:
 
 ```sh
-curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.12.0/spoondrive-0.12.0-linux-installer.sh | SPOONDRIVE_BIN_DIR=~/bin sh
+curl -fsSL https://github.com/kanggu12/spoondrive/releases/download/v0.13.0/spoondrive-0.13.0-linux-installer.sh | SPOONDRIVE_BIN_DIR=~/bin sh
 ```
 
 ## Packages
@@ -95,11 +121,11 @@ Download the file for your system from the [releases](https://github.com/kanggu1
 
 | System | Command |
 |:---|:---|
-| Debian, Ubuntu | `sudo apt install ./spoondrive-0.12.0-linux-x64.deb` |
-| Fedora, RHEL, Rocky Linux | `sudo dnf install ./spoondrive-0.12.0-linux-x64.rpm` |
-| openSUSE | `sudo zypper install --allow-unsigned-rpm ./spoondrive-0.12.0-linux-x64.rpm` |
-| Alpine | `sudo apk add --allow-untrusted ./spoondrive-0.12.0-linux-x64.apk` |
-| Arch Linux | `sudo pacman -U ./spoondrive-0.12.0-linux-x64.pkg.tar.zst` |
+| Debian, Ubuntu | `sudo apt install ./spoondrive-0.13.0-linux-x64.deb` |
+| Fedora, RHEL, Rocky Linux | `sudo dnf install ./spoondrive-0.13.0-linux-x64.rpm` |
+| openSUSE | `sudo zypper install --allow-unsigned-rpm ./spoondrive-0.13.0-linux-x64.rpm` |
+| Alpine | `sudo apk add --allow-untrusted ./spoondrive-0.13.0-linux-x64.apk` |
+| Arch Linux | `sudo pacman -U ./spoondrive-0.13.0-linux-x64.pkg.tar.zst` |
 
 On an arm64 machine, the names end in `arm64` instead of `x64`. The packages also install `fuse3`, the manual page, and
 the completions for bash, zsh and fish. Then run `spoondrive`.
@@ -108,7 +134,7 @@ Every file of a release is signed with its build record. With the [GitHub CLI](h
 that a file was built from this repository:
 
 ```sh
-gh attestation verify spoondrive-0.12.0-linux-x64.deb --repo kanggu12/spoondrive
+gh attestation verify spoondrive-0.13.0-linux-x64.deb --repo kanggu12/spoondrive
 ```
 
 ## From source
@@ -166,11 +192,11 @@ a code on the clipboard once you are signed in.
 
   On Windows:
 
-    powershell -c "irm https://raw.githubusercontent.com/kanggu12/spoondrive/v0.12.0/scripts/signin.ps1 | iex"
+    powershell -c "irm https://raw.githubusercontent.com/kanggu12/spoondrive/v0.13.0/scripts/signin.ps1 | iex"
 
   On macOS or Linux:
 
-    curl -fsSL https://raw.githubusercontent.com/kanggu12/spoondrive/v0.12.0/scripts/signin.sh | bash
+    curl -fsSL https://raw.githubusercontent.com/kanggu12/spoondrive/v0.13.0/scripts/signin.sh | bash
 
   With spoondrive, also on WSL:
 
@@ -215,13 +241,13 @@ too:
 From macOS or Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kanggu12/spoondrive/v0.12.0/scripts/signin.sh | bash -s -- --print | ssh server spoondrive login --stdin
+curl -fsSL https://raw.githubusercontent.com/kanggu12/spoondrive/v0.13.0/scripts/signin.sh | bash -s -- --print | ssh server spoondrive login --stdin
 ```
 
 From Windows:
 
 ```powershell
-powershell -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kanggu12/spoondrive/v0.12.0/scripts/signin.ps1))) -Print" | ssh server spoondrive login --stdin
+powershell -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kanggu12/spoondrive/v0.13.0/scripts/signin.ps1))) -Print" | ssh server spoondrive login --stdin
 ```
 
 ## Behind a company proxy
@@ -274,8 +300,9 @@ Add-Content $PROFILE 'spoondrive completion powershell | Out-String | Invoke-Exp
 
 ## Update
 
-Install the new version the same way as the first one. On Windows the drive comes back with it by itself. While a program
-has a file open there, the installer changes nothing and names the program.
+Install the new version the same way as the first one. On Windows the drive comes back with it by itself, and it does not
+matter whether you take the setup file or the line for PowerShell. While a program has a file open in the drive, nothing
+changes, and you are told which program that is. The setup file waits until you have closed it.
 
 On Linux, run `spoondrive up` afterwards. Until then the drive keeps running the old version, and `spoondrive` reminds you
 of it.

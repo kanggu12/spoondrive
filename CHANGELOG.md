@@ -4,6 +4,29 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [0.13.0] - 2026-12-29
+
+A setup file for Windows: download it, open it with a double-click, and sign in.
+
+### Added
+
+- `spoondrive-0.13.0-windows-setup.exe` installs spoondrive on Windows without PowerShell. It carries the programs for
+  x64 and arm64 and the driver WinFsp, needs no network until the sign-in, and goes on with the first steps in the same
+  window. For a program that is there already, it is the update: if a file is open in the drive, it names the program that
+  has it open, and waits until you have closed it.
+- The setup file has `--quiet` and `--folder`, for scripts.
+
+### Changed
+
+- On Windows, the line for PowerShell updates spoondrive in the folder where it is, also when that is not the usual one.
+  Before, it put a second one into the usual folder unless `SPOONDRIVE_BIN_DIR` was set again. With another folder in
+  that variable, it now says where spoondrive is installed, and changes nothing.
+
+### Fixed
+
+- On Windows, an update that was interrupted while it copied the new program could leave none at all. Now the new files
+  are complete before the drive stops, and then only their names change.
+
 ## [0.12.0] - 2026-12-29
 
 On Windows, the sign-in is encrypted on the disk, and the window for signing in on another computer stays until you close
@@ -477,6 +500,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.13.0]: https://github.com/kanggu12/spoondrive/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/kanggu12/spoondrive/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/kanggu12/spoondrive/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/kanggu12/spoondrive/compare/v0.10.0...v0.10.1

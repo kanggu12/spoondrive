@@ -29,6 +29,7 @@
 | `internal/mcp` | speaks MCP over standard input and output. It knows nothing about what the tools do |
 | `internal/config`, `internal/place` | the settings, and the paths of all files |
 | `internal/system` | what Linux and Windows do in different ways: locks, processes, terminals |
+| `internal/setup` | the setup file for Windows. It does the same as `scripts/install.ps1`, and a test compares what the two leave behind |
 | `internal/fakepoint` | a fake SharePoint for tests |
 
 Commands read and write the settings themselves. The service only reads them, when a command tells it to. The two talk
