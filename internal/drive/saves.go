@@ -245,6 +245,23 @@ func (o *outbox) judge(ctx context.Context, p string, a *absent) {
 	}
 }
 
+// vacates waits until a file is gone that is deleted here and still there on the server, for something else that is to get its name. A program
+// has heard that nothing is there. mu is held, and free meanwhile.
+func (o *outbox) vacates(ctx context.Context, p string) error {
+	for until := time.Now().Add(awaited); ; {
+		a := o.aways[p]
+		switch {
+		case a == nil:
+			return nil
+		case a.verdict == nil:
+			return errMoving
+		}
+		if err := o.pause(ctx, until, o.moved, errGoing); err != nil {
+			return err
+		}
+	}
+}
+
 // unhide shows a file again that was not deleted or moved after all, and has a person hear why, if there is a reason. mu is held.
 func (o *outbox) unhide(p string, a *absent, why error) {
 	delete(o.aways, p)

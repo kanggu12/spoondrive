@@ -70,6 +70,8 @@ var (
 	errMoving = fmt.Errorf("%w: it is being moved or deleted", ErrBusy)
 	// errJudged is said of a folder with a file in it that a program has deleted, while new files of that program go out first.
 	errJudged = fmt.Errorf("%w: a file in it is deleted as soon as what the same program has saved is on SharePoint", ErrBusy)
+	// errGoing is said of the name of such a file, when something else is to get it.
+	errGoing = fmt.Errorf("%w: what had that name is deleted as soon as what the same program has saved is on SharePoint", ErrBusy)
 )
 
 const (
@@ -913,7 +915,7 @@ func (o *outbox) removeFolder(ctx context.Context, until time.Time, p string, on
 	o.mu.Lock()
 	for err = o.clears(ctx, until, p); err == nil && o.judged(p); err = o.clears(ctx, until, p) {
 		// Something in it was deleted a moment ago, and is still there on the server.
-		if err = o.pause(ctx, until, o.moved, errMoving); err != nil {
+		if err = o.pause(ctx, until, o.moved, errJudged); err != nil {
 			break
 		}
 	}

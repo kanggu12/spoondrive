@@ -1068,10 +1068,11 @@ func (d *Drive) mkdir(ctx context.Context, p string) (Entry, error) {
 		return Entry{}, err
 	}
 	o.mu.Lock()
-	if o.aways[o.awayAs(p)] != nil {
+	if at := o.awayAs(p); o.aways[at] != nil {
 		// The file is still there on the server.
+		err := o.vacates(ctx, at)
 		o.mu.Unlock()
-		return Entry{}, errMoving
+		return Entry{}, cmp.Or(err, errAgain)
 	}
 	n := o.newDraft(p)
 	n.folder, n.to = true, &target{}
@@ -1309,7 +1310,7 @@ func (d *Drive) rename(ctx context.Context, from, to string, replace bool) error
 			// The server never hears of such a name.
 			err = ErrStays
 		case o.aways[to] != nil:
-			err = errMoving
+			err = cmp.Or(o.vacates(ctx, to), errAgain)
 		default:
 			o.mu.Unlock()
 			return o.transfer(ctx, time.Now().Add(awaited), from, to, have, nil)

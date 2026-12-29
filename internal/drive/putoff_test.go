@@ -258,3 +258,50 @@ func TestManyDeletionsSideBySide(t *testing.T) {
 		p.over()
 	})
 }
+
+// TestTheNameOfWhatIsDeleted gives the name of a file that waits for its deletion to something else. A program has heard that it is free.
+func TestTheNameOfWhatIsDeleted(t *testing.T) {
+	const at = "open/in/old.txt"
+	for name, takes := range map[string]func(p *played) error{
+		"a file of the server": func(p *played) error { return p.d.Rename(p.by(saver), "open/in/next.txt", at, true) },
+		"a folder": func(p *played) error {
+			_, err := p.d.Mkdir(p.by(saver), at)
+			return err
+		},
+	} {
+		for _, many := range []int{25, 100} {
+			t.Run(fmt.Sprintf("%s, %d files before it", name, many), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					p := waitsStill(t)
+					p.copies(many)
+					p.removes(saver, at)
+					began := time.Now()
+					err := takes(p)
+					if took := time.Since(began); took > awaited+15*time.Second {
+						t.Errorf("the answer took %v", took)
+					}
+					if many < 50 && err != nil {
+						t.Errorf("it is gone in a moment: %v", err)
+					}
+					if many > 50 {
+						cannot(t, "it takes too long", err, errGoing)
+					}
+					time.Sleep(10 * time.Minute)
+					if err != nil {
+						if err := takes(p); err != nil {
+							t.Errorf("after that: %v", err)
+						}
+					}
+					time.Sleep(time.Minute)
+					want := "next"
+					if name == "a folder" {
+						want = "nothing"
+						p.c.with(func() { expect(t, "the folder", p.c.folders[at], true) })
+					}
+					expect(t, "the server", p.c.has(at), want)
+					p.over()
+				})
+			})
+		}
+	}
+}
