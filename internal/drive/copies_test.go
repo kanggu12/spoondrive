@@ -14,7 +14,7 @@ func TestLittleRoom(t *testing.T) {
 	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
 		t.Skip("deletes files: scripts/throwaway.sh runs it")
 	}
-	c, err := OpenCopies(t.TempDir(), 5*(1000+tail))
+	c, err := OpenCopies(t.TempDir(), 5*taken(1000+tail))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestAWalkLeavesWhatPeopleUse(t *testing.T) {
 	dir := t.TempDir()
 	const one = 1000
 	open := func() *Copies {
-		c, err := OpenCopies(dir, 100*(one+tail))
+		c, err := OpenCopies(dir, 100*taken(one+tail))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +110,7 @@ func TestAWalkLeavesWhatPeopleUse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		size += i.Size()
+		size += taken(i.Size())
 	}
 	if has, _ := c.Size(); has != size {
 		t.Errorf("it counts %d bytes, and there are %d", has, size)

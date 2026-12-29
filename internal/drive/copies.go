@@ -65,7 +65,11 @@ const patience = 2 * time.Second
 // unfinished starts the name of a copy that is being written.
 const unfinished = ".new-"
 
-// copied is one part on the disk.
+// taken is what a file with that many bytes takes on most disks, which give it whole blocks of 4 KB. Listings and sums are far smaller than
+// that, and there are thousands of them.
+func taken(bytes int64) int64 { return (bytes + 4095) / 4096 * 4096 }
+
+// copied is one part on the disk. size is the room that it takes there.
 type copied struct {
 	id   string
 	size int64
@@ -146,7 +150,7 @@ func OpenCopies(dir string, limit int64) (*Copies, error) {
 				case err != nil:
 					// A file that left since the folder was read is no longer a copy.
 				case !fresh:
-					one := old{copied{id: e.Name(), size: i.Size()}, i.ModTime()}
+					one := old{copied{id: e.Name(), size: taken(i.Size())}, i.ModTime()}
 					one.stamped(one.at)
 					some = append(some, one)
 				case time.Since(i.ModTime()) > time.Hour:
@@ -365,7 +369,7 @@ func (c *Copies) put(name, etag string, data []byte, wanted func() bool, replace
 		return false
 	}
 	id := ident(name)
-	size := int64(len(data) + len(etag) + tail)
+	size := taken(int64(len(data) + len(etag) + tail))
 	c.mu.Lock()
 	skip := !replace && c.byID[id] != nil || size > c.limit
 	c.mu.Unlock()
