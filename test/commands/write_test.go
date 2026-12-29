@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -336,6 +337,38 @@ func TestKilledWhileWriting(t *testing.T) {
 	p.want(0, "SharePoint", "status")
 	if all := p.fake.Names(plans); len(all) != len(want) {
 		t.Errorf("there is more than was saved: %q", all)
+	}
+	p.only()
+}
+
+// TestKilledWhileWritingOver has a program write over a file that SharePoint does not have yet, and the drive is killed in the middle.
+func TestKilledWhileWritingOver(t *testing.T) {
+	p := newWriter(t)
+	p.fake.Break(fakepoint.Faults{Slow: 20 * time.Second})
+	first := strings.Repeat("the first version\n", 1000)
+	p.save("report.txt", first)
+	f, err := os.OpenFile(p.file("Finance/Documents/Plans/report.txt"), os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("the second"); err != nil {
+		t.Fatal(err)
+	}
+	for _, pid := range p.services() {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+	_ = f.Close()
+	p.fake.Break(fakepoint.Faults{})
+	p.want(0, "", "up")
+	p.has("report.txt", first)
+	p.soon("what there was of the second one is next to it", func() bool {
+		return slices.ContainsFunc(p.fake.Names(plans), func(at string) bool {
+			data, _ := p.fake.Has(at)
+			return strings.HasPrefix(at, plans+"/report (recovered ") && string(data) == "the second"
+		})
+	})
+	if all := p.fake.Names(plans); len(all) != 2 {
+		t.Errorf("there is something else: %q", all)
 	}
 	p.only()
 }

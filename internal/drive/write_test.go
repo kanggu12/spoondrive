@@ -402,6 +402,10 @@ func finish(t *testing.T, d *Drive) {
 	for _, all := range o.in {
 		for _, one := range all {
 			known[one.id] = true
+			if one.spare != nil {
+				// A program has not finished the version that takes its place.
+				known[one.spare.id] = true
+			}
 		}
 	}
 	for _, a := range o.aways {
@@ -2155,4 +2159,116 @@ func TestSavedAgainBeforeTheAnswerCame(t *testing.T) {
 		}
 		finish(t, d)
 	})
+}
+
+// TestASavedVersionStaysUntilTheNextOne writes over a version that the server does not have yet, and everything ends in the middle.
+func TestASavedVersionStaysUntilTheNextOne(t *testing.T) {
+	const p, first, half = "open/New.txt", "all of the first version", "half of"
+	// after returns what a new drive has in the folder that is open, and what the server gets from it.
+	after := func(t *testing.T, was map[string][]byte) (here, sent map[string]string) {
+		c, dir := newCabinet(), t.TempDir()
+		for name, data := range was {
+			if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// It is the same after another end, before anything went out.
+		c.fail = func(string, string) error { return ErrOffline }
+		stops(t, desk(t, c, dir))
+		c.with(func() { c.fail = nil })
+		d := desk(t, c, dir)
+		here, sent = map[string]string{}, map[string]string{}
+		name := func(name string) string {
+			if strings.HasPrefix(name, "New (recovered ") {
+				return "recovered"
+			}
+			return name
+		}
+		for _, one := range d.names(t, "open") {
+			here[name(one)] += d.has(t, "open/"+one)
+		}
+		time.Sleep(time.Minute)
+		for _, one := range c.names() {
+			sent[name(one)] += c.has("open/" + one)
+		}
+		finish(t, d)
+		return here, sent
+	}
+	for _, one := range []struct {
+		name string
+		// sending is whether the first version is on its way at that moment, and refused whether it does not get there.
+		sending, refused bool
+		then             string
+		want             map[string]string
+	}{
+		{name: "it waits", then: half, want: map[string]string{"New.txt": first, "recovered": half}},
+		{name: "nothing is written yet", then: "", want: map[string]string{"New.txt": first}},
+		{name: "it is on its way", sending: true, then: half, want: map[string]string{"New.txt": first, "recovered": half}},
+		{name: "it does not arrive", sending: true, refused: true, then: half, want: map[string]string{"New.txt": first, "recovered": half}},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, dir := newCabinet(), t.TempDir()
+				d := desk(t, c, dir)
+				d.names(t, "open")
+				c.with(func() {
+					c.fail = func(string, string) error {
+						if one.sending && !one.refused {
+							return nil
+						}
+						return ErrOffline
+					}
+					if one.sending {
+						c.slow = 10 * time.Second
+					}
+				})
+				d.make(t, p, first)
+				if one.sending {
+					time.Sleep(5 * time.Second)
+				}
+				f, err := d.Open(t.Context(), p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := f.Truncate(t.Context(), 0); err != nil {
+					t.Fatal(err)
+				}
+				if one.then != "" {
+					put(t, f, one.then)
+				}
+				if one.refused {
+					time.Sleep(10 * time.Second)
+				}
+				synctest.Wait()
+				was := map[string][]byte{}
+				for _, at := range left(t, dir) {
+					data, err := os.ReadFile(at)
+					if err != nil {
+						t.Fatal(err)
+					}
+					was[filepath.Base(at)] = data
+				}
+				here, sent := after(t, was)
+				one.want["Plan.txt"] = "the old plan"
+				expect(t, "here after that", here, one.want)
+				expect(t, "the server after that", sent, one.want)
+				// Without such an end there is only the last version.
+				put(t, f, "the second version")
+				if err := f.Flush(); err != nil {
+					t.Fatal(err)
+				}
+				f.Done()
+				c.with(func() { c.fail, c.slow = nil, 0 })
+				d.Retry()
+				time.Sleep(20 * time.Minute)
+				expect(t, "the server", c.names(), []string{"New.txt", "Plan.txt"})
+				expect(t, "contents", c.has(p), "the second version")
+				finish(t, d)
+				// The last version stays until a listing has it.
+				if on := left(t, dir); len(on) > 1 {
+					t.Errorf("on the disk is still %q", on)
+				}
+			})
+		})
+	}
 }

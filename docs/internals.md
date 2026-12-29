@@ -128,8 +128,9 @@ before the command is done.
 **The outbox.** What programs write goes into files in `~/.local/state/spoondrive/outbox`, and programs see it in the
 folder at once. When a program closes a file or calls `fsync`, its contents and a record of where it belongs are on the
 disk before the program goes on. Both are written side by side, and the record gets its name last. So a power cut leaves
-the whole new version or the one before it, and never half of one under the name of the file. After a crash the drive
-continues from the records. A file that no program had closed by then comes back as `Name (recovered …)`.
+the whole new version or the one before it, and never half of one under the name of the file. If a program writes a
+file anew that SharePoint does not have yet, the version before stays on the disk until the new one is whole. After a
+crash the drive continues from the records. What no program had closed by then comes back as `Name (recovered …)`.
 
 | When | What goes out |
 |:---|:---|

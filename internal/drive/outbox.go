@@ -321,6 +321,9 @@ type draft struct {
 	// far as somebody looked.
 	untold bool
 	summed summed
+	// sends is the file that is being sent, or "". spare is what was saved before, as long as a program writes over it.
+	sends string
+	spare *spare
 
 	// mu guards the rest.
 	mu   sync.Mutex
@@ -339,6 +342,14 @@ type draft struct {
 	broken error
 }
 
+// spare is a version that a program has saved, and that the server does not have. While a program writes the next one over it, that goes
+// into another file, and the record is about this one until the next one is whole: whatever ends in between, one of them is there.
+type spare struct {
+	id                string
+	size              int64
+	modified, touched time.Time
+}
+
 // summed is the sum of what was in a file after so many writes.
 type summed struct {
 	id     string
@@ -348,15 +359,19 @@ type summed struct {
 
 // record is a draft on the disk.
 type record struct {
-	Path     string
-	Folder   bool     `json:",omitempty"`
-	Tag      string   `json:",omitempty"`
-	Of       string   `json:",omitempty"`
-	Tried    []string `json:",omitempty"`
-	Blind    bool     `json:",omitempty"`
-	Was      *version `json:",omitempty"`
-	Origin   string   `json:",omitempty"`
-	Data     string   `json:",omitempty"`
+	Path   string
+	Folder bool     `json:",omitempty"`
+	Tag    string   `json:",omitempty"`
+	Of     string   `json:",omitempty"`
+	Tried  []string `json:",omitempty"`
+	Blind  bool     `json:",omitempty"`
+	Was    *version `json:",omitempty"`
+	Origin string   `json:",omitempty"`
+	Data   string   `json:",omitempty"`
+	// Half is what there is of the next version, which a program is writing. All else is about the one before it.
+	Half string `json:",omitempty"`
+	// next is set for a record that was made out of that.
+	next     bool
 	Size     int64
 	Modified time.Time
 	Made     time.Time
@@ -761,6 +776,8 @@ func (d *draft) erase() {
 	d.written = nil
 	_ = system.Remove(d.out.file(d.key))
 	d.finished()
+	// Without the record nobody would find it.
+	d.spent()
 }
 
 // quick is the name of the note for a file that somebody has only begun to write.
@@ -774,8 +791,18 @@ func (d *draft) finished() {
 	}
 }
 
+// spent deletes the version before this one, when it is of no use any more. io is held.
+func (d *draft) spent() {
+	old := d.spare
+	if d.spare = nil; old != nil && old.id != d.sends {
+		// Whoever sends it deletes it after that.
+		_ = system.Remove(d.out.file(old.id))
+	}
+}
+
 // empty deletes the contents. io is held.
 func (d *draft) empty() {
+	d.spent()
 	d.shut()
 	if d.id != "" {
 		_ = system.Remove(d.out.file(d.id))
@@ -807,8 +834,19 @@ func (d *draft) opened() (err error) {
 // record is what the disk has to know about a draft, or nothing for one that goes when the program ends. io is held.
 func (d *draft) record() (r record, needed bool) {
 	d.mu.Lock()
+	ready := d.ready
+	d.mu.Unlock()
+	return d.recordAs(ready)
+}
+
+// recordAs is record for the moment at which the contents are whole, or are not.
+func (d *draft) recordAs(ready bool) (r record, needed bool) {
+	d.mu.Lock()
 	defer d.mu.Unlock()
-	r = record{Path: d.path, Folder: d.folder, Data: d.id, Size: d.size, Modified: d.modified, Made: d.made, Touched: d.touched, Ready: d.ready || d.folder}
+	r = record{Path: d.path, Folder: d.folder, Data: d.id, Size: d.size, Modified: d.modified, Made: d.made, Touched: d.touched, Ready: ready || d.folder}
+	if old := d.spare; old != nil && !ready {
+		r.Data, r.Half, r.Size, r.Modified, r.Touched, r.Ready = old.id, d.id, old.size, old.modified, old.touched, true
+	}
 	if d.partTo == d.to {
 		r.Part = d.part
 	}
@@ -874,8 +912,12 @@ func (d *draft) noted(p *place.Pending, data []byte) error {
 	d.finished()
 	d.took()
 	d.mu.Lock()
-	dead := d.dead
+	dead, ready := d.dead, d.ready
 	d.mu.Unlock()
+	if ready {
+		// The disk has the next one now.
+		d.spent()
+	}
 	if dead {
 		d.erase()
 	}
@@ -920,7 +962,8 @@ func (o *outbox) load() error {
 	var useless []string
 	var changed []*draft
 	defer func() {
-		for _, d := range changed {
+		// What there is of a next version gets a record of its own before that of the one before it forgets about it.
+		for _, d := range slices.Backward(changed) {
 			d.io.Lock()
 			if err := d.note(); err != nil {
 				// The disk may be full. What it says leads to the same the next time, and what is there can go out until then.
@@ -1006,6 +1049,24 @@ func recorded(dir string) (records map[string]record, contents, bad []string, er
 		}
 		records[e.Name()] = r
 	}
+	named := map[string]bool{}
+	for _, r := range records {
+		named[r.Data] = true
+	}
+	for _, key := range slices.Collect(maps.Keys(records)) {
+		r := records[key]
+		if r.Half == "" || named[r.Half] {
+			// The last run can have ended after it had written down what there is of it.
+			continue
+		}
+		// It is there under a name of its own, next to the version before it. That one comes first, for being touched later.
+		r.Data, r.Half, r.Ready, r.Part, r.Back, r.Touched = r.Half, "", false, Part{}, nil, r.Touched.Add(-1)
+		r.next = true
+		if i, err := os.Stat(filepath.Join(dir, r.Data)); err == nil && i.Size() > 0 {
+			r.Size = i.Size()
+			records[strings.TrimSuffix(r.Data, ".data")+".json"] = r
+		}
+	}
 	return records, contents, bad, nil
 }
 
@@ -1029,7 +1090,7 @@ func (o *outbox) revive(key string, r record) (d *draft, changed bool, err error
 			*at = now
 		}
 	}
-	changed = d.begun
+	changed = d.begun || r.Half != ""
 	if r.Tag == "" {
 		// An empty file has taken the name for a large one.
 		r.Tag, r.Of = r.Part.Tag, ""

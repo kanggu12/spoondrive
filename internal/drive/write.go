@@ -393,8 +393,38 @@ func (d *draft) readAt(ctx context.Context, buf []byte, off int64) (int, error) 
 	return n, err
 }
 
-// change does something to what a draft has in it.
-func (d *draft) change(ctx context.Context, do func() error) (err error) {
+// aside has what a program writes now go into another file. The one from before stays, because it is being sent, or because it is all that
+// there is of a version that was saved. Unless anew, the new one begins with the same in it. io is held.
+func (d *draft) aside(anew bool) error {
+	data, id, err := d.out.fresh()
+	if err != nil {
+		return err
+	}
+	if !anew {
+		if _, err = d.data.Seek(0, io.SeekStart); err == nil {
+			_, err = io.Copy(data, d.data)
+		}
+		if err != nil {
+			data.Close()
+			_ = system.Remove(d.out.file(id))
+			return err
+		}
+	}
+	d.shut()
+	if d.spare == nil {
+		d.mu.Lock()
+		d.spare = &spare{d.id, d.size, d.modified, d.touched}
+		d.mu.Unlock()
+	} else if d.id != d.sends {
+		// The disk never took the record about this one, and still has that of the one before it.
+		_ = system.Remove(d.out.file(d.id))
+	}
+	d.data, d.id = data, id
+	return nil
+}
+
+// change does something to what a draft has in it. anew is whether nothing of that stays.
+func (d *draft) change(ctx context.Context, anew bool, do func() error) (err error) {
 	defer func() {
 		if err != nil && ctx.Err() == nil {
 			// The program can go on after that, and something of what it wrote is missing then.
@@ -417,22 +447,11 @@ func (d *draft) change(ctx context.Context, do func() error) (err error) {
 	d.mu.Lock()
 	sealed, ready, settled := d.sealed, d.ready, d.settled
 	d.mu.Unlock()
-	if sealed {
-		// What is on its way stays as it is, and whoever sends it deletes it after that. This goes on with a copy.
-		data, id, err := d.out.fresh()
-		if err != nil {
+	had := d.id
+	if sealed || anew && ready && !settled {
+		if err := d.aside(anew); err != nil {
 			return err
 		}
-		if _, err = d.data.Seek(0, io.SeekStart); err == nil {
-			_, err = io.Copy(data, d.data)
-		}
-		if err != nil {
-			data.Close()
-			_ = system.Remove(d.out.file(id))
-			return err
-		}
-		d.shut()
-		d.data, d.id = data, id
 	}
 	if sealed || ready || settled {
 		d.mu.Lock()
@@ -445,8 +464,20 @@ func (d *draft) change(ctx context.Context, do func() error) (err error) {
 		if err := d.note(); err != nil {
 			if ready || settled {
 				// Nothing has changed yet, and it is as whole as before.
+				switch {
+				case d.id == had:
+				case d.spare != nil && d.spare.id == had:
+					d.shut()
+					_ = system.Remove(d.out.file(d.id))
+					d.id, d.spare = had, nil
+				case anew:
+					// Not this one: the disk has only the version before it, and did not take this one either.
+					return err
+				default:
+					sealed = false
+				}
 				d.mu.Lock()
-				d.ready, d.settled = ready, settled
+				d.sealed, d.ready, d.settled = sealed, ready, settled
 				d.mu.Unlock()
 				d.untold = false
 			}
@@ -540,8 +571,8 @@ func (d *draft) whole() error {
 	}
 	// A power cut would otherwise leave a file of the right length with nothing in it. The disk takes the record in the same
 	// moment, and that gets its name after both are there.
-	r, _ := d.record()
-	r.Ready, r.Touched = true, time.Now()
+	r, _ := d.recordAs(true)
+	r.Touched = time.Now()
 	touched := r.Touched
 	first, err := json.Marshal(r)
 	if err != nil {
@@ -604,7 +635,7 @@ func (f *File) WriteAt(ctx context.Context, buf []byte, off int64) (n int, err e
 		return 0, err
 	}
 	who := f.changes()
-	err = d.change(ctx, func() (err error) {
+	err = d.change(ctx, false, func() (err error) {
 		n, err = d.data.WriteAt(buf, off)
 		d.has(who, false)
 		d.mu.Lock()
@@ -622,7 +653,7 @@ func (f *File) Truncate(ctx context.Context, size int64) error {
 		return err
 	}
 	who := f.changes()
-	return d.change(ctx, func() error {
+	return d.change(ctx, size == 0, func() error {
 		if err := d.data.Truncate(size); err != nil {
 			return err
 		}

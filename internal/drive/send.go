@@ -334,18 +334,27 @@ func (o *outbox) deliver(j job) (e Entry, err error) {
 		d.summed = summed{id: id, writes: writes}
 	}
 	of := d.summed.of
+	d.sends = id
 	d.io.Unlock()
 
 	tag, err := o.upload(j, id, e.Size, &part, &of)
 
 	d.io.Lock()
 	defer d.io.Unlock()
+	d.sends = ""
 	if d.summed.id == id && d.summed.writes == writes {
 		d.summed.of = of
 	}
 	if d.id != id {
 		// Somebody wrote to it meanwhile, and that is a file of its own, which follows.
-		_ = system.Remove(o.file(id))
+		d.mu.Lock()
+		there := err == nil && d.to == j.to
+		d.mu.Unlock()
+		if d.spare == nil || d.spare.id != id {
+			_ = system.Remove(o.file(id))
+		} else if there {
+			d.spent()
+		}
 	} else {
 		d.mu.Lock()
 		d.sealed = false

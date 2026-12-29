@@ -21,7 +21,7 @@ func Unsent(dir string, open []string) (all []Change, err error) {
 		return nil, err
 	}
 	for _, r := range records {
-		if !r.scratch() || theirs(r.Path, r.Origin) {
+		if !r.next && (!r.scratch() || theirs(r.Path, r.Origin)) {
 			c := Change{Path: r.Path, Folder: r.Folder, Size: r.Size, State: Waiting, Since: r.Touched.UTC().Truncate(time.Second)}
 			if !Inside(open, r.Path) {
 				c.State, c.Why = Refused, ErrClosed.Error()
@@ -77,7 +77,7 @@ func Rescue(dir string, open []string, to string) (saved []string, err error) {
 			}
 		}
 		// The record goes first. Contents without one are nobody's.
-		if err := system.Remove(filepath.Join(dir, key)); err != nil {
+		if err := system.Remove(filepath.Join(dir, key)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			stays[r.Data] = true
 			errs = append(errs, err)
 		}
@@ -148,8 +148,8 @@ func (d *Drive) Rescue(to string) (saved []string, err error) {
 		if o.may(d.path) == nil {
 			// Somebody opened the folder again meanwhile, and it goes out after all.
 			o.mu.Unlock()
-			if at != "" {
-				_ = system.Remove(at)
+			for _, one := range at {
+				_ = system.Remove(one)
 			}
 			continue
 		}
@@ -160,7 +160,7 @@ func (d *Drive) Rescue(to string) (saved []string, err error) {
 		}
 		// Whoever still has it open hears that nothing can be written there any more.
 		d.closed = true
-		if ours && !d.folder && d.to != nil && at != "" {
+		if ours && !d.folder && d.to != nil && len(at) > 0 {
 			// It never got to the server. Whoever has read it goes on from the version that it began with, and not from any newer one.
 			o.began(d, d.path, d.to.now(), d.to.contents())
 		} else if ours {
@@ -175,9 +175,7 @@ func (d *Drive) Rescue(to string) (saved []string, err error) {
 			o.drop(d)
 		}
 		o.mu.Unlock()
-		if at != "" {
-			saved = append(saved, at)
-		}
+		saved = append(saved, at...)
 		if ours {
 			// If this program ended now, the next one would put a second copy there.
 			d.clear(users == 0)
@@ -187,7 +185,8 @@ func (d *Drive) Rescue(to string) (saved []string, err error) {
 }
 
 // rescue keeps a copy of a draft, if there is anything in it that is only here. written says that there is, although it goes nowhere.
-func (d *draft) rescue(to string, written bool) (at string, err error) {
+// There can be two, if a program was writing over a version that nobody else has.
+func (d *draft) rescue(to string, written bool) (at []string, err error) {
 	d.out.mu.Lock()
 	p, stays := d.path, d.to == nil && !written && !theirs(d.path, d.origin)
 	d.out.mu.Unlock()
@@ -198,13 +197,32 @@ func (d *draft) rescue(to string, written bool) (at string, err error) {
 	settled, ready, modified, touched := d.settled, d.ready, d.modified, d.touched
 	d.mu.Unlock()
 	if d.folder || stays || settled || d.id == "" {
-		return "", nil
+		return nil, nil
+	}
+	keeps := func(id, p string, modified time.Time) error {
+		one, err := keep(d.out.file(id), to, p, modified)
+		if one != "" {
+			at = append(at, one)
+		}
+		return err
 	}
 	if !ready {
+		if old := d.spare; old != nil {
+			if err := keeps(old.id, p, old.modified); err != nil {
+				return nil, err
+			}
+		}
 		// Half a file under the right name would pass for all of it.
 		p = beside(p, "recovered", touched)
 	}
-	return keep(d.out.file(d.id), to, p, modified)
+	if err := keeps(d.id, p, modified); err != nil {
+		// All of it is tried once more.
+		for _, one := range at {
+			_ = system.Remove(one)
+		}
+		return nil, err
+	}
+	return at, nil
 }
 
 // errGone means that there is nothing to copy. It has to be told from a folder that cannot be made, for which Windows has the same
