@@ -481,7 +481,8 @@ func (x *indexer) run(c *check, begun int, mark *Mark) {
 		// What was not as it said since the census began can be missing in the new one too.
 		maps.DeleteFunc(x.doubts, func(_ string, since time.Time) bool { return since.Before(began) })
 	}
-	if err == nil && began.Round(0).After(x.checked) {
+	// After somebody set the clock back, the last time lies ahead. It would count as very old until the clock is there.
+	if err == nil && (began.Round(0).After(x.checked) || x.checked.After(time.Now().Round(0))) {
 		x.checked = began.Round(0)
 	}
 	if err == nil && !hidden {

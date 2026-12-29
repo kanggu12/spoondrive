@@ -892,3 +892,41 @@ func TestTheIndexIsNotLost(t *testing.T) {
 		time.Sleep(time.Minute)
 	})
 }
+
+// TestTheClockIsSetBack corrects a clock that was a day ahead. The index goes on at once, and not a day later.
+func TestTheClockIsSetBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTown()
+		for i := range 40 {
+			w.put(fmt.Sprintf("a%d/c.txt", i), 100)
+		}
+		d := New(w, NewMemory(1<<20), nil, "x")
+		round := func() {
+			for range 12 {
+				time.Sleep(5 * time.Minute)
+				for i := range 40 {
+					if _, err := d.List(t.Context(), fmt.Sprintf("a%d", i)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+		round()
+		w.counts()
+		round()
+		usual := w.counts()[0]
+		// Go cannot set the clock back in a test. The times that were noted before lie ahead then.
+		d.index.mu.Lock()
+		for _, at := range []*time.Time{&d.index.checked, &d.index.used} {
+			*at = at.Round(0).Add(24 * time.Hour)
+		}
+		d.index.mu.Unlock()
+		round()
+		w.counts()
+		round()
+		if now := w.counts()[0]; now > usual+40 {
+			t.Errorf("%d listings in an hour after the clock was set back, and %d before", now, usual)
+		}
+		time.Sleep(time.Hour)
+	})
+}
