@@ -729,8 +729,16 @@ func (d *Drive) replaced(ctx context.Context, p, id string) {
 		return
 	}
 	if now, err := d.whereabouts(ctx, finder, id, true); err == nil && now != p && o.fits(p, now) {
-		// If that fails, what is saved goes beside what the new folder has.
-		_ = d.along(ctx, p, now, id, true, moves)
+		if d.along(ctx, p, now, id, true, moves) != nil {
+			// What is saved goes beside what the new folder has.
+			return
+		}
+		// The old one is out of the listing above now, and that would say that there is none with this name. The next one has the new folder, and
+		// with that those who worked in the old one find what is in there too. Windows asks for a whole path at once, and never for the one above.
+		d.forget(p)
+		soon, cancel := context.WithTimeout(ctx, enough)
+		defer cancel()
+		_, _ = d.folder(soon, parent(p), 0)
 	}
 }
 

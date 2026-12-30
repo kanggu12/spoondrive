@@ -1175,6 +1175,15 @@ func alike(a, b Entry) bool {
 	return a.Size == b.Size && a.Modified.Equal(b.Modified) && (a.ETag == "" || b.ETag == "" || guid(a.ETag) == guid(b.ETag))
 }
 
+// without returns a listing that does not have a name. Others may be reading the one before.
+func (f *folder) without(name string) *folder {
+	next := &folder{done: f.done, at: f.at, asked: f.asked, began: f.began, missed: f.missed, why: f.why, self: f.self, byName: maps.Clone(f.byName), news: maps.Clone(f.news)}
+	next.entries = slices.DeleteFunc(slices.Clone(f.entries), func(o Entry) bool { return o.Name == name })
+	delete(next.byName, name)
+	delete(next.news, name)
+	return next
+}
+
 // unlist takes something out of all that is known of its folder, because it is not there any more. What is on its way was asked for
 // before that, and whoever waits for it gets it alone.
 func (d *Drive) unlist(p string, isFolder bool) {
@@ -1184,14 +1193,14 @@ func (d *Drive) unlist(p string, isFolder bool) {
 	delete(d.coming, above)
 	d.drops(p)
 	if have := d.folders[above]; have != nil {
-		next := &folder{done: have.done, at: have.at, asked: have.asked, began: have.began, missed: have.missed, why: have.why, self: have.self, byName: maps.Clone(have.byName), news: maps.Clone(have.news)}
-		next.entries = slices.DeleteFunc(slices.Clone(have.entries), func(o Entry) bool { return o.Name == path.Base(p) })
-		delete(next.byName, path.Base(p))
-		delete(next.news, path.Base(p))
-		d.folders[above] = next
+		d.folders[above] = have.without(path.Base(p))
 	}
 	var gone []string
 	if isFolder {
+		if have := d.forgotten[above]; have != nil {
+			// The next listing is held against this one, and what it has with that name is another folder.
+			d.forgotten[above] = have.without(path.Base(p))
+		}
 		for _, all := range []map[string]*folder{d.folders, d.coming, d.forgotten} {
 			for at := range all {
 				if below(p, at) {
