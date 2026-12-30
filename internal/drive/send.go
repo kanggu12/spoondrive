@@ -826,6 +826,8 @@ func (d *Drive) Settle(ctx context.Context) int {
 			a.verdict.stuck.Store(false)
 		}
 	}
+	// It can wait for a folder that has another name.
+	o.regains()
 	o.stir()
 	o.mu.Unlock()
 	if d.Others != nil {

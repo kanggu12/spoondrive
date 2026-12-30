@@ -1057,7 +1057,11 @@ func (o *outbox) until(of any, do func() error) {
 				err = do()
 			}
 			o.mu.Lock()
-			if o.lately == opened && (err == nil || n >= mostRegains) {
+			if n >= mostRegains {
+				// What waits is not forgotten. It is looked for as seldom as anything else is tried that was refused.
+				wait = stubborn
+			}
+			if o.lately == opened && err == nil {
 				// After a sign-in, or when a person has the drive send what waits, somebody looks again.
 				delete(o.regaining, of)
 				o.mu.Unlock()
@@ -1070,14 +1074,16 @@ func (o *outbox) until(of any, do func() error) {
 				// A person has opened another folder, and that can be the right one.
 				wait, n = soonest, 0
 			case <-pause.C:
-				wait = min(2*wait, latest)
+				if wait != stubborn {
+					wait = min(2*wait, latest)
+				}
 			}
 			pause.Stop()
 		}
 	}()
 }
 
-// mostRegains is how often somebody looks when there is no answer.
+// mostRegains is how often somebody looks one time soon after the other when that does not go well.
 const mostRegains = 12
 
 // marked returns a folder whose number is known because something was saved in it or below it, also before the drive started again: the one at a
