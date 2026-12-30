@@ -137,7 +137,7 @@ func (o *outbox) lookFor(ctx context.Context, m *minded) {
 	if !can || m.id == "" || m.gone {
 		return
 	}
-	now, err := finder.Whereabouts(ctx, m.id, false)
+	now, err := o.drive.whereabouts(ctx, finder, m.id, false)
 	// Of a folder that is gone with all that is in it somebody hears once.
 	kept := func() bool {
 		o.mu.Lock()

@@ -586,6 +586,31 @@ func (t tomb) another(id string) bool {
 	return id != "" && t.guid != "" && !strings.EqualFold(id, t.guid)
 }
 
+// whereabouts asks where something is. SharePoint takes a path in any case of its letters, and what is saved has to go to exactly the folder that a
+// person has named. So if only the case of that one has changed, all below it is where it was, and the answer has the name that they gave.
+func (d *Drive) whereabouts(ctx context.Context, finder Finder, id string, folder bool) (string, error) {
+	now, err := finder.Whereabouts(ctx, id, folder)
+	o := d.out.Load()
+	if err != nil || o == nil {
+		return now, err
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	is := now
+	for _, f := range o.open {
+		switch {
+		case f == "" || below(f, now) || below(now, f):
+			// This is how it is written there.
+			return now, nil
+		case under(f, now):
+			is = f + now[len(f):]
+		case under(now, f):
+			is = f[:len(now)]
+		}
+	}
+	return is, nil
+}
+
 // lostFolder finds out what became of a folder that the server does not have, if anybody here has something to do with it, and does what
 // follows from that. It returns ErrNotFound when it is not there, and errStill when it is, or when nobody knows.
 func (d *Drive) lostFolder(ctx context.Context, p string) error {
@@ -609,7 +634,7 @@ func (d *Drive) lostFolder(ctx context.Context, p string) error {
 	}
 	now, err := "", ErrNotFound
 	if id != "" {
-		now, err = finder.Whereabouts(ctx, id, true)
+		now, err = d.whereabouts(ctx, finder, id, true)
 	} else if _, e := o.remote.Stat(ctx, p); !errors.Is(e, ErrNotFound) {
 		// Once can be a mistake of the server.
 		return errStill
@@ -654,7 +679,7 @@ func (d *Drive) replaced(ctx context.Context, p, id string) {
 	if known || !h.some {
 		return
 	}
-	if now, err := finder.Whereabouts(ctx, id, true); err == nil && now != p && o.fits(p, now) {
+	if now, err := d.whereabouts(ctx, finder, id, true); err == nil && now != p && o.fits(p, now) {
 		// If that fails, what is saved goes beside what the new folder has.
 		_ = d.along(ctx, p, now, id, true, moves)
 	}
@@ -662,7 +687,7 @@ func (d *Drive) replaced(ctx context.Context, p, id string) {
 
 // onlySeen is lostFolder in a library from which nothing is saved. Only the windows go along there.
 func (d *Drive) onlySeen(ctx context.Context, finder Finder, p, id string) error {
-	now, err := finder.Whereabouts(ctx, id, true)
+	now, err := d.whereabouts(ctx, finder, id, true)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return ErrNotFound
@@ -695,7 +720,7 @@ func (d *Drive) lostFile(ctx context.Context, p, id string, moves int) error {
 	if !can || id == "" {
 		return ErrNotFound
 	}
-	now, err := finder.Whereabouts(ctx, id, false)
+	now, err := d.whereabouts(ctx, finder, id, false)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return ErrNotFound
@@ -799,7 +824,8 @@ func (d *Drive) missed(ctx context.Context, p string, entries []Entry, asked tim
 		d.mu.Lock()
 		if f := d.last(p); f != nil {
 			if e, was := f.byName[name]; was {
-				entries = append(entries, e)
+				// The listing can have it in another case.
+				entries = append(slices.DeleteFunc(entries, func(o Entry) bool { return strings.EqualFold(o.Name, name) }), e)
 			}
 		}
 		d.mu.Unlock()
@@ -876,7 +902,7 @@ func (o *outbox) fits(from, to string) bool {
 			continue
 		}
 		now := to + f[len(from):]
-		if named = strings.EqualFold(f, now) || slices.Contains(o.open, now) || Inside(o.open, now); !named {
+		if named = slices.Contains(o.open, now) || Inside(o.open, now); !named {
 			return false
 		}
 	}
@@ -897,7 +923,7 @@ func (o *outbox) regains() {
 		go func() {
 			ctx, stop := context.WithTimeout(context.Background(), awaited)
 			defer stop()
-			now, err := finder.Whereabouts(ctx, w.id, true)
+			now, err := o.drive.whereabouts(ctx, finder, w.id, true)
 			if err != nil || now == w.from || !o.fits(w.from, now) {
 				return
 			}
@@ -1324,7 +1350,7 @@ func (o *outbox) sought(ctx context.Context, p, id string, folder bool) error {
 	if id == "" || !can || ours {
 		return nil
 	}
-	now, err := finder.Whereabouts(ctx, id, folder)
+	now, err := o.drive.whereabouts(ctx, finder, id, folder)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return nil
@@ -1369,7 +1395,7 @@ func (o *outbox) goesAfter(ctx context.Context, j job) error {
 		defer j.to.mu.Unlock()
 		j.to.after, j.to.afterOf = was, of
 	}
-	now, err := finder.Whereabouts(ctx, id, false)
+	now, err := o.drive.whereabouts(ctx, finder, id, false)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return nil

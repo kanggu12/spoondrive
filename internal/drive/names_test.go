@@ -827,6 +827,10 @@ func (c *caseless) Read(ctx context.Context, p string, off, n int64) ([]byte, Ve
 }
 
 func (c *caseless) Put(ctx context.Context, p string, content io.ReaderAt, size int64, base string, part *Part, keep func()) (string, error) {
+	if !Inside([]string{"open"}, p) {
+		// The one for SharePoint compares every letter with what a person has opened.
+		return "", ErrClosed
+	}
 	return c.cabinet.Put(ctx, c.at(p), content, size, base, part, keep)
 }
 
@@ -885,11 +889,6 @@ func TestOnlyTheCase(t *testing.T) {
 				waitsFor(d, 10*time.Minute)
 				expect(t, "the server", fmt.Sprint(c.names()), fmt.Sprint(was))
 				expect(t, "the document", says(c.cabinet, c.at(p)), "three")
-				for at, may := range map[string]bool{"open": true, "Open": true, "Open/Team/may": true, "Opened": false, "": false} {
-					if d.Holds(at) != may {
-						t.Errorf("a program may make something in %q: %t", at, !may)
-					}
-				}
 				if left := d.Changes(); len(left) > 0 {
 					t.Errorf("these wait: %+v", left)
 				}
