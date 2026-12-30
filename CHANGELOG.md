@@ -4,6 +4,20 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [0.14.1] - 2026-12-30
+
+A correction for taking the drive down on Linux, which every update does.
+
+### Fixed
+
+- On Linux, `spoondrive down` and an update took the folder off the system and then waited for good if a container or a
+  service that started after the drive still had a copy of the folder. The folder stayed empty, and `spoondrive up` said that
+  the drive does not answer. Now the drive ends a second later, and the update goes on. Files that wait for SharePoint were
+  not lost.
+- An older drive that waits like this is ended by `spoondrive up` and `spoondrive down` of this version, after 15 seconds.
+- If the folder is taken off with another tool while a container has such a copy, the drive ends as it does otherwise.
+  `spoondrive status` went on saying that it is up.
+
 ## [0.14.0] - 2026-12-30
 
 Working in one folder with others: programs and windows go along when somebody else moves things, notifications say who does
@@ -610,6 +624,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.14.1]: https://github.com/kanggu12/spoondrive/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/kanggu12/spoondrive/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/kanggu12/spoondrive/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/kanggu12/spoondrive/compare/v0.12.0...v0.13.0
