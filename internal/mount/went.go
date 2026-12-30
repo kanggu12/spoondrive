@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/hanwen/go-fuse/v2/fs"
 
@@ -50,20 +49,13 @@ func (m *Mount) Went(d *drive.Drive, from, to string) {
 // mostTries is how often the kernel is asked to take a folder along.
 const mostTries = 5
 
-// patience is how long a program waits for that when it has just asked for something in the folder.
-const patience = time.Second
-
 // goes returns the new path of a name in a folder, when nothing was at the one before because the folder is on its way to somewhere else at this
 // moment. A program that is in there would find it empty otherwise, for once.
-func (n *node) goes(p, name string, err error) (now string, goes bool) {
-	if !errors.Is(err, drive.ErrNotFound) {
-		return "", false
+func (n *node) goes(name string, err error) (now string, goes bool) {
+	if errors.Is(err, drive.ErrNotFound) {
+		now, goes = n.library.Drive.Goes(n.where(""))
 	}
-	for until := time.Now().Add(patience); n.library.Drive.Goes(p) && time.Now().Before(until); {
-		time.Sleep(5 * time.Millisecond)
-	}
-	now = n.where(name)
-	return now, now != p
+	return path.Join(now, name), goes
 }
 
 // known returns what the kernel has of a folder in a library, or nil when that is nothing.

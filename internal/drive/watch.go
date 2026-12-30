@@ -68,6 +68,8 @@ type lookout struct {
 	failed bool
 	// going are both paths of the folders that somebody else has moved, for as long as the windows are being taken along.
 	going map[string]int
+	// goingTo is where those are that were at a path before.
+	goingTo map[string]string
 }
 
 // Watched is a folder that somebody has in view.
@@ -193,21 +195,35 @@ func (d *Drive) goes(p string, above bool) bool {
 	return false
 }
 
-// Goes says whether programs are being taken along from a path now, because somebody else has moved what was there.
-func (d *Drive) Goes(p string) bool { return d.goes(p, true) }
+// Goes returns where a folder is by now, while those who are in it are being taken along from this path.
+func (d *Drive) Goes(p string) (now string, goes bool) {
+	l := &d.lookout
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for from, to := range l.goingTo {
+		if below(from, p) {
+			return to + p[len(from):], true
+		}
+	}
+	return "", false
+}
 
-// setOff notes how many more folders are on their way between these paths.
-func (d *Drive) setOff(more int, paths ...string) {
+// setOff notes how many more folders are on their way from one path to another.
+func (d *Drive) setOff(more int, from, to string) {
 	l := &d.lookout
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.going == nil {
-		l.going = map[string]int{}
+		l.going, l.goingTo = map[string]int{}, map[string]string{}
 	}
-	for _, p := range paths {
+	for _, p := range []string{from, to} {
 		if l.going[p] += more; l.going[p] <= 0 {
 			delete(l.going, p)
+			delete(l.goingTo, p)
 		}
+	}
+	if more > 0 {
+		l.goingTo[from] = to
 	}
 }
 
