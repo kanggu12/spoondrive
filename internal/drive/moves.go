@@ -551,7 +551,7 @@ func (o *outbox) relocates(v *voyage, now Entry, sure bool) (drafts []*draft) {
 		}
 	}
 	if v.theirs {
-		o.strangers(drafts)
+		o.strangers(drafts, func(p string) string { return v.From + p[len(v.To):] })
 	}
 	o.takeAlong(v.From, at)
 	rekey(o.aways, v.From, at)

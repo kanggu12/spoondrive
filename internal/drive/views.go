@@ -227,6 +227,11 @@ func (f *File) goesBy(o *outbox) {
 	if f.opened.After(f.view.at) {
 		f.view.at = f.opened
 	}
+	if d := o.at(f.here().path); d != nil && d.brought && !d.rested() && d.to != nil && f.view.ETag != "" && f.view.ETag == d.to.base() {
+		// It was on its way to this one when that came here from another folder, and has not seen it.
+		f.view.ETag, f.view.of = outdated, ""
+		f.view.instead(d, o.views[f.here().path])
+	}
 	o.tidy(f.here().path)
 }
 
@@ -439,21 +444,50 @@ func (o *outbox) takeAlong(from string, at func(string) string) {
 }
 
 // strangers are the programs that have read a file under its new name, while something waited here under the old one. It comes there now, and none
-// of them knows what is in it: what they save goes beside it. mu is held.
-func (o *outbox) strangers(drafts []*draft) {
+// of them knows what is in it: what they save goes beside it. One that has saved what waits, and has opened the other one after that, goes on with
+// the other one. before returns the old path of a new one. mu is held.
+func (o *outbox) strangers(drafts []*draft, before func(string) string) {
 	for _, d := range drafts {
 		if d.dead || d.folder || d.to == nil {
 			continue
 		}
-		after, _ := d.to.follows()
-		base := cmp.Or(d.to.now(), after.ETag)
+		d.brought = true
+		base := d.to.base()
+		d.mu.Lock()
+		touched := d.touched
+		d.mu.Unlock()
 		for _, v := range present(o.views[d.path]) {
-			if base != "" && v.ETag == base && v.read && !subset(slices.Collect(maps.Keys(v.by)), slices.Collect(maps.Keys(d.programs))) {
-				// It is not there any more for them, and that is what this says.
-				v.ETag, v.of = outdated, ""
+			if base == "" || v.ETag != base || !v.read {
+				continue
+			}
+			since := !v.at.Before(touched)
+			if !since && subset(slices.Collect(maps.Keys(v.by)), slices.Collect(maps.Keys(d.programs))) {
+				continue
+			}
+			// It is not there any more for them, and that is what this says.
+			v.ETag, v.of = outdated, ""
+			if since {
+				v.instead(d, o.views[before(d.path)])
 			}
 		}
 	}
+}
+
+// instead notes that what the programs of a version have on the screen is not what they have saved before in a draft, and not one of these older
+// versions either. The lock of the outbox is held.
+func (v *view) instead(d *draft, older []*view) {
+	maps.DeleteFunc(d.programs, func(program int, _ bool) bool { _, is := v.by[program]; return is })
+	for _, old := range older {
+		if old != v {
+			maps.DeleteFunc(old.by, func(program, open int) bool { _, is := v.by[program]; return is && open == 0 })
+		}
+	}
+}
+
+// base is the version whose place something from here takes, or "".
+func (t *target) base() string {
+	after, _ := t.follows()
+	return cmp.Or(t.now(), after.ETag)
 }
 
 // leaves notes what programs have saved as a new file, when that goes away from there before anybody knows whether the server has it. If it

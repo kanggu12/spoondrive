@@ -357,6 +357,8 @@ type draft struct {
 
 	// The lock of the outbox guards these.
 	//
+	// brought is whether it came to its path from a folder that somebody else has moved.
+	brought bool
 	// was is where a file went before a program put it out of the way.
 	was *target
 	// home is the path that it gets back when the program is done, because the new version went elsewhere.
