@@ -231,8 +231,9 @@ func (s screen) shows(name string) bool {
 // windowGoesAlong has a window on a folder while somebody else moves that, or the one above it. root is the library.
 func windowGoesAlong(t *testing.T, fake *fakepoint.Server, root string) {
 	for _, c := range []struct{ name, moves, to, in, now string }{
-		{"another name", "Plans now", "Plans then", "Plans now", "Plans then"},
-		{"the one above", "Work", "Works", "Work/Today", "Works/Today"},
+		// In an address, # and % would be something else.
+		{"another name", "Plans now", "C# 100%20 then", "Plans now", "C# 100%20 then"},
+		{"the one above", "Work #1", "Works 50%", "Work #1/Today", "Works 50%/Today"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			put := func(p string) {
