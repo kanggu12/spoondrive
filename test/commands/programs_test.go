@@ -513,12 +513,13 @@ func TestInTheBrowser(t *testing.T) {
 		at, _ := os.ReadFile(opened)
 		return string(out), strings.TrimPrefix(string(at), p.web.URL)
 	}
-	view := docs + "/Forms/AllItems.aspx?id=%2Fsites%2Ffinance%2FShared%20Documents"
 	for _, c := range []struct{ in, word, said, to string }{
 		{p.home, "Finance/Documents/2026 budget.xlsx", "Opened Finance/Documents/2026 budget.xlsx in the browser\n", docs + "/2026%20budget.xlsx?web=1"},
-		{p.home, p.file("Finance/Documents/Notes.txt"), "Opened Finance/Documents/Notes.txt in the browser\n", view + "%2FNotes.txt&parent=%2Fsites%2Ffinance%2FShared%20Documents"},
-		{p.file("Finance/Documents/Quarter 3"), "", "Opened Finance/Documents/Quarter 3 in the browser\n", view + "%2FQuarter%203"},
-		{p.home, "finance/doc", "Opened Finance/Documents in the browser\n", view},
+		{p.home, p.file("Finance/Documents/Notes.txt"), "Opened Finance/Documents/Notes.txt in the browser\n", docs + "/Notes.txt?web=1"},
+		{p.file("Finance/Documents/Quarter 3"), "", "Opened Finance/Documents/Quarter 3 in the browser\n", docs + "/Quarter%203"},
+		{p.home, "finance/doc", "Opened Finance/Documents in the browser\n", docs},
+		// The folder of a site has its libraries in it.
+		{p.home, "Finance", "Opened Finance in the browser\n", "/sites/finance"},
 		{p.home, "Finance/Documents/Nothing here.txt", "there is no Finance/Documents/Nothing here.txt\n", ""},
 		{p.home, "", "this folder is in no library that is on\n", ""},
 	} {
@@ -537,7 +538,7 @@ func TestInTheBrowser(t *testing.T) {
 	}
 	c := p.start(p.command("mcp"))
 	one := object{}
-	if c.call(&one, "get_address", object{"path": "Finance/Documents/Notes.txt"}) || one["opened"] != false || one["address"] != p.web.URL+view+"%2FNotes.txt&parent=%2Fsites%2Ffinance%2FShared%20Documents" {
+	if c.call(&one, "get_address", object{"path": "Finance/Documents/Notes.txt"}) || one["opened"] != false || one["address"] != p.web.URL+docs+"/Notes.txt?web=1" {
 		t.Errorf("a program got %v", one)
 	}
 }

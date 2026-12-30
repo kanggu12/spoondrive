@@ -8,10 +8,13 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/config"
+	"github.com/kanggu12/spoondrive/internal/notice"
+	"github.com/kanggu12/spoondrive/internal/sharepoint"
 	"github.com/kanggu12/spoondrive/internal/signin"
 )
 
@@ -29,6 +32,7 @@ func (a *app) web(words []string) error {
 	if err != nil {
 		return err
 	}
+	// Without a path it is the folder that the shell is in.
 	word := "."
 	if len(words) > 0 {
 		if err := filled("web", words); err != nil {
@@ -36,36 +40,13 @@ func (a *app) web(words []string) error {
 		}
 		word = strings.Join(words, " ")
 	}
-	at := strings.TrimSuffix(a.inside(c, word), "/")
-	l, rest, in := inLibrary(c.On, at)
-	if !in {
+	to, err := a.pageOf(c, word)
+	if err != nil {
 		if len(words) == 0 {
-			return wrong("spoondrive web "+quoted("Finance/Documents/Plan.docx"), "this folder is in no library that is on")
+			return wrong("spoondrive help web", "this folder is in no library that is on")
 		}
-		if found := amongOn(c.On, word); len(found) > 0 {
-			if l, err = one(word, found, "web"); err != nil {
-				return err
-			}
-			rest, at = "", l.Name
-		} else {
-			return wrong("spoondrive find "+quoted(path.Base(filepath.ToSlash(word))), "there is no %s in a library that is on", word)
-		}
+		return err
 	}
-	folder := true
-	if rest != "" {
-		if err := a.running(); err != nil {
-			return err
-		}
-		is, err := os.Stat(filepath.Join(c.Folder, filepath.FromSlash(at)))
-		if errors.Is(err, fs.ErrNotExist) {
-			return wrong("spoondrive find "+quoted(path.Base(at)), "there is no %s", at)
-		}
-		if err != nil {
-			return err
-		}
-		folder = is.IsDir()
-	}
-	to := page{Path: at, Address: a.pageOf(a.ctx, l, rest, folder)}
 	if !a.has("print") {
 		to.Opened = a.browse(to.Address) == nil
 	}
@@ -75,24 +56,65 @@ func (a *app) web(words []string) error {
 		a.say("%s", to.Address)
 		return nil
 	}
-	a.say("Opened %s in the browser", at)
+	a.say("Opened %s in the browser", to.Path)
 	return nil
 }
 
-// pageOf returns the address at which a browser shows something in a library.
-func (a *app) pageOf(ctx context.Context, l config.Library, p string, folder bool) string {
-	ctx, stop := context.WithTimeout(ctx, 10*time.Second)
+// pageOf finds what somebody means and where a browser shows it. That takes no answer of the server.
+func (a *app) pageOf(c config.Config, word string) (page, error) {
+	at := strings.TrimSuffix(a.inside(c, word), "/")
+	l, rest, in := inLibrary(c.On, at)
+	if in && rest == "" {
+		return page{Path: at, Address: sharepoint.Page(l.Host, l.Root, "", true)}, nil
+	}
+	if in {
+		// The folder says whether it is one, and whether it is there.
+		if err := a.running(); err != nil {
+			return page{}, err
+		}
+		is, err := os.Stat(filepath.Join(c.Folder, filepath.FromSlash(at)))
+		if errors.Is(err, fs.ErrNotExist) {
+			return page{}, wrong("spoondrive find "+quoted(path.Base(at)), "there is no %s", at)
+		}
+		if err != nil {
+			return page{}, err
+		}
+		return page{Path: at, Address: sharepoint.Page(l.Host, l.Root, rest, is.IsDir())}, nil
+	}
+	// The folder of a site has its libraries in it.
+	if i := slices.IndexFunc(c.On, func(l config.Library) bool { return path.Dir(l.Name) == at }); i >= 0 {
+		return page{Path: at, Address: sharepoint.Page(c.On[i].Host, c.On[i].Web, "", true)}, nil
+	}
+	// A part of the name of a library does, as for the other commands.
+	if found := amongOn(c.On, word); len(found) > 0 {
+		l, err := one(word, found, "web")
+		if err != nil {
+			return page{}, err
+		}
+		return page{Path: l.Name, Address: sharepoint.Page(l.Host, l.Root, "", true)}, nil
+	}
+	return page{}, wrong("spoondrive find "+quoted(path.Base(filepath.ToSlash(word))), "there is no %s in a library that is on", word)
+}
+
+// fromMenu is web for the menu of Explorer. There is no terminal, so a notification says what went wrong.
+func (a *app) fromMenu(words []string) error {
+	err := a.web(words)
+	if err == nil {
+		return nil
+	}
+	ctx, stop := context.WithTimeout(a.ctx, time.Minute)
 	defer stop()
-	return a.server(l.Host).Page(ctx, l.Web, l.Root, p, folder)
+	pressed, failed := notice.Show(ctx, notice.Notice{Title: "It did not open in the browser", Text: upper(oneLine(err)) + ".", Button: "Open folder", Tag: "browser", Command: "spoondrive open"})
+	if failed != nil || !pressed {
+		return err
+	}
+	return a.open(nil)
 }
 
 // browse opens an address in the browser that a person uses, which is mostly signed in there already.
 func (a *app) browse(address string) error {
-	if !strings.HasPrefix(address, "https://") && !strings.HasPrefix(address, "http://127.0.0.1") {
-		// Other programs than a browser listen to other words.
-		return errors.New("that is no address of a page")
-	}
 	if signin.OnWindows() {
+		// It takes the address as it is. The usual way through cmd.exe would read the signs & and % in it.
 		return a.launch(exec.Command(signin.InWindows(`C:\Windows\System32\rundll32.exe`), "url.dll,FileProtocolHandler", address))
 	}
 	if !screen() {

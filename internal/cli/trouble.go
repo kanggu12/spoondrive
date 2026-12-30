@@ -12,6 +12,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/notice"
 	"github.com/kanggu12/spoondrive/internal/service"
+	"github.com/kanggu12/spoondrive/internal/sharepoint"
 )
 
 // warn tells somebody with a notification what others do with their files, and about those that are not on SharePoint as they were saved. A press
@@ -31,7 +32,7 @@ func (a *app) warn(ctx context.Context, all []drive.Trouble) error {
 	q.ctx = ctx
 	first := all[0]
 	if l, rest, in := inLibrary(c.On, first.Path); in && said.Button == inBrowser {
-		return q.browse(q.pageOf(ctx, l, rest, false))
+		return q.browse(sharepoint.Page(l.Host, l.Root, rest, false))
 	}
 	at := cmp.Or(first.To, first.Path)
 	return q.reveal(filepath.Join(c.Folder, filepath.FromSlash(path.Dir(at))))
