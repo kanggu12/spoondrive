@@ -2,14 +2,17 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/config"
+	"github.com/kanggu12/spoondrive/internal/place"
 	"github.com/kanggu12/spoondrive/internal/service"
 )
 
@@ -380,6 +383,38 @@ func TestBack(t *testing.T) {
 	for n, want := range map[int]string{1: "Your library is back in ~/SharePoint", 2: "Your libraries are back in ~/SharePoint"} {
 		if got := back(n, "~/SharePoint"); got != want {
 			t.Errorf("%d: %q, want %q", n, got, want)
+		}
+	}
+}
+
+// TestTabAfterWeb: in the folder of the drive the shell completes the names of files, and elsewhere the libraries are offered. Nothing that was typed goes away.
+func TestTabAfterWeb(t *testing.T) {
+	dir := t.TempDir()
+	places := place.Places{Config: filepath.Join(dir, "config"), State: filepath.Join(dir, "state")}
+	drive, home := filepath.Join(dir, "SharePoint"), filepath.Join(dir, "home")
+	if err := errors.Join(os.MkdirAll(filepath.Join(drive, "Finance", "Documents"), 0o755), os.Mkdir(home, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.Change(places, func(c *config.Config) error {
+		c.Folder = drive
+		c.On = []config.Library{{Name: "Finance/Documents"}, {Name: "Design/Assets"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{ui: &ui{out: &strings.Builder{}}, places: places}
+	for _, c := range []struct{ in, typed, want string }{
+		{home, "", "Finance/Documents Design/Assets"},
+		{home, "fin", "Finance/Documents"},
+		{home, "Finance/Documents/N", ""},
+		{home, filepath.Join(drive, "Fin"), ""},
+		{drive, "", ""},
+		{drive, "Finance/Documents/N", ""},
+		{filepath.Join(drive, "Finance", "Documents"), "Des", ""},
+	} {
+		t.Chdir(c.in)
+		if got := strings.Join(a.candidates(named("web"), nil, c.typed), " "); got != c.want {
+			t.Errorf("%q in %s: %q", c.typed, c.in, got)
 		}
 	}
 }

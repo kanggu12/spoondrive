@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -161,6 +162,13 @@ func (a *app) candidates(c *command, before []string, last string) (all []string
 		if err != nil {
 			return nil
 		}
+		if c.name == "web" {
+			// In the folder of the drive the shell completes the names of files by itself, and those of libraries are folders there. A library instead
+			// of them would take away what was typed.
+			if at, err := filepath.Abs(filepath.Dir(last + "x")); err == nil && within(s.Folder, at) {
+				return nil
+			}
+		}
 		libraries := asKnown(s.On)
 		if c.name == "on" {
 			libraries = nil
@@ -174,7 +182,9 @@ func (a *app) candidates(c *command, before []string, last string) (all []string
 			libraries = config.Match(libraries, last)
 		}
 		for _, k := range libraries {
-			all = append(all, k.Name)
+			if c.name != "web" || !strings.HasPrefix(strings.ToLower(last), strings.ToLower(k.Name)+"/") {
+				all = append(all, k.Name)
+			}
 		}
 	case "cache":
 		if len(before) == 0 {
