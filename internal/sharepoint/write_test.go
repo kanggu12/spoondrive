@@ -130,6 +130,39 @@ func TestAFileOnlyTakesThePlaceOfTheVersionItBeganWith(t *testing.T) {
 	}
 }
 
+// TestAnotherFileHasTheName: somebody deletes a file, or gives it another name, and puts a new one there. The server has no words for that, and answers
+// as if it was broken.
+func TestAnotherFileHasTheName(t *testing.T) {
+	const p = "Quarter 4/Plan.txt"
+	for _, renamed := range []bool{true, false} {
+		fake, files := opened(t)
+		tag, err := put(files, p, "one", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if renamed && !fake.Move(docs+"/"+p, docs+"/Quarter 4/Old.txt") || !renamed && !fake.Recycle(docs+"/"+p) {
+			t.Fatal("it is not there")
+		}
+		fake.Put(docs+"/"+p, fakepoint.File{Data: []byte("hers")})
+		if _, err := put(files, p, "two", tag); !errors.Is(err, drive.ErrConflict) {
+			t.Errorf("renamed %v: %v", renamed, err)
+		}
+		if got, _ := fake.Has(docs + "/" + p); string(got) != "hers" {
+			t.Errorf("renamed %v: it has %q", renamed, got)
+		}
+	}
+	// When it is the same file, the server has a trouble of its own.
+	fake, files := opened(t)
+	tag, err := put(files, p, "one", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.Break(fakepoint.Faults{Fail: 100, With: http.StatusInternalServerError, Changing: true})
+	if _, err := put(files, p, "two", tag); err == nil || errors.Is(err, drive.ErrConflict) {
+		t.Errorf("the server is broken: %v", err)
+	}
+}
+
 func TestAFolderIsMadeOnce(t *testing.T) {
 	_, files := opened(t)
 	ctx := context.Background()

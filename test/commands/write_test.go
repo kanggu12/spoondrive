@@ -169,6 +169,37 @@ func TestWriting(t *testing.T) {
 }
 
 // TestTheWholeLibrary opens a library and not a folder in it.
+// TestAnotherFileWithTheSameName: while a program works with a file, somebody deletes that or gives it another name, and puts a new one there. Both stay.
+func TestAnotherFileWithTheSameName(t *testing.T) {
+	p := newWriter(t, "Deleted.txt", "Renamed.txt")
+	for _, name := range []string{"Deleted.txt", "Renamed.txt"} {
+		if _, err := os.ReadFile(p.file("Finance/Documents/Plans/" + name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !p.fake.Recycle(plans+"/Deleted.txt") || !p.fake.Move(plans+"/Renamed.txt", plans+"/Old.txt") {
+		t.Fatal("they are not there")
+	}
+	for _, name := range []string{"Deleted.txt", "Renamed.txt"} {
+		p.fake.Put(plans+"/"+name, fakepoint.File{Data: []byte("a new one\n")})
+		p.save(name, "mine\n")
+	}
+	p.soon("all is on the server", func() bool { return len(p.unsent()) == 0 })
+	var mine, theirs int
+	for _, name := range p.fake.Names(plans) {
+		switch data, _ := p.fake.Has(name); string(data) {
+		case "mine\n":
+			mine++
+		case "a new one\n":
+			theirs++
+		}
+	}
+	if mine != 2 || theirs != 2 {
+		t.Errorf("%d from here and %d of the others: %q", mine, theirs, p.fake.Names(plans))
+	}
+	p.only()
+}
+
 func TestTheWholeLibrary(t *testing.T) {
 	p := newPerson(t)
 	p.signIn()
