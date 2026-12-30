@@ -403,15 +403,15 @@ func (s *Seen) name() string {
 
 // Open opens a file at the version that its listing shows.
 func (d *Drive) Open(ctx context.Context, p string) (*File, error) {
-	p = d.leads(ctx, p)
-	e, err := d.lookup(ctx, p)
+	at := d.leads(ctx, p)
+	e, err := d.lookup(ctx, at)
 	if err != nil {
 		return nil, err
 	}
 	if e.Folder {
 		return nil, ErrNotFile
 	}
-	return d.openAt(p, e, new(Seen)), nil
+	return d.openAt(at, e, new(Seen)).as(p), nil
 }
 
 // file makes an open file.
@@ -424,9 +424,12 @@ func (d *Drive) file(p string, e Entry, seen *Seen) *File {
 // OpenAt opens the version of a file that was seen before. When the server has another one by
 // now, reading fails with ErrChanged.
 func (d *Drive) OpenAt(p string, e Entry, seen *Seen) *File {
-	at := d.leadsFor(0, p)
-	f := d.openAt(at, e, seen)
-	if at != p {
+	return d.openAt(d.leadsFor(0, p), e, seen).as(p)
+}
+
+// as notes the path by which a program has asked for a file, when that is an old one.
+func (f *File) as(p string) *File {
+	if f.here().path != p {
 		f.asked = p
 	}
 	return f
