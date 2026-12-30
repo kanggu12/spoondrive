@@ -364,12 +364,34 @@ your copy too. Compare the two and keep what you need. The drive has to know whi
 are cases in which it cannot, such as after a restart of the drive: [Conflicts](internals.md#saving) names them. What
 was there before is then in the version history of SharePoint.
 
-A notification tells you when that happens, and another one when SharePoint does not take a file. The button opens the
-folder. `spoondrive status` lists both kinds of files. If you open a document in Office or LibreOffice that somebody else
-has open already, a notification says who, a few seconds later.
+A notification tells you when that happens and who it was, and another one when SharePoint does not take a file. The
+button opens the folder. `spoondrive status` lists both kinds of files. [Working in one folder with
+others](#working-in-one-folder-with-others) has what else you hear of.
 
 A file can be as large as SharePoint takes them, 250 GB. One of more than 64 MB goes out in parts, and appears for
 others when all of it is there.
+
+### Working in one folder with others
+
+In a folder that you opened with `write on`, your programs go on with what they have open, whatever others do with it:
+
+| What somebody else does | What happens here |
+|:---|:---|
+| has a document open that you open too | a notification says who. What you save waits until they close it, and another notification says when it is on SharePoint |
+| saves a document that you have open | a notification says who, before you save yours. If you save too, [both versions are there](#spoondrive-write) |
+| renames or moves a file or a folder that you work in | your programs go on there under the old path, and what you save is the next version of the file in its new place. Windows of Explorer and of file managers go along, and so does a shell |
+| moves it to where you did not allow saving | nothing from here follows. What you save goes to SharePoint under the old path, as a new file |
+| deletes a document that you have open | what you save puts it back under its name |
+| deletes a folder that you work in | it stays for the programs that work in it, and for nobody else. When you save a file there, the folder is on SharePoint again, with that file in it |
+| renames or deletes the very folder that you opened with `write on` | what you save stays on this computer, because you allowed nothing outside of it. `spoondrive status` lists it, and `write on` opens the folder with its new name |
+
+"Open" is what Word, Excel, PowerPoint and LibreOffice say by putting a file such as `~$Plan.docx` beside the document.
+Notifications about what others save and delete are for those. The rest is for all programs. A notification about something
+that was moved or deleted comes only if you have it in use.
+
+**To write in one document at the same time**, open it in the browser: with the button of the notification, with
+[`spoondrive web`](#spoondrive-web), or on Windows with **Open in browser** in the menu of Explorer. In Windows 11 that is
+under **Show more options**.
 
 ### Deleting, moving and renaming
 
@@ -455,6 +477,9 @@ Opens a file or a folder in the browser that you use. **Several people can write
 at the same time**, which programs on a computer cannot do through a folder. Other files, such as PDFs, pictures and text,
 open in the viewer of SharePoint, and folders in their library. The path is one as [`spoondrive find`](#spoondrive-find)
 prints it, or one on this computer. Without a path, it is the folder that you are in.
+
+On Windows, Explorer has the same as **Open in browser** in the menu of a file or folder on the drive. In Windows 11 that
+is under **Show more options**. `spoondrive down` takes it away, and `spoondrive up` brings it back.
 
 | Option | What it does |
 |:---|:---|

@@ -195,6 +195,25 @@ Two things look like the change of somebody else and are none, so the drive look
   saved it when. Text, links, queries and the title all count. Custom properties do not, because SharePoint keeps the
   columns of the library there. If those are all that somebody else changed, no second file is made.
 
+**Files and folders that somebody else moves.** SharePoint gives each a number that it keeps wherever it goes, and listings
+have it. When something is missing from a folder, and a program here has it open, has read it or listens to it, the drive
+asks for that number. If the answer is another path, everything that is known here goes there: files that wait to go out,
+copies, and which program has read which version. The old path goes on working for those programs, and for them only, for as
+long as they run and use it. Another program that makes a file at the old path gets a new file. Nothing follows to a
+folder that is not open for changes.
+
+**Folders that somebody else deletes.** If a program here has a file open in one, or has written something there that has
+not gone out, the folder stays for that program, empty but for what it writes itself. No listing has it. Otherwise Word
+stops at a window that asks where to save, because it makes the new version beside the old one. The first file of a person
+that is saved there makes the folder again, and nothing else does.
+
+**Documents that are open here.** Office and LibreOffice put a small file beside a document for as long as they have it open.
+The drive sees that, and looks at the folder of the document as if a window showed it. If the document has another version
+then, one more request asks who saved it. That is for up to 20 documents, and a notification about one of them comes at most
+every 30 minutes.
+
+The drive locks nothing on SharePoint: a document that is merely open here would then be closed to everybody in the browser.
+
 **What fails** is tried again after 5 seconds, then less and less often, up to once a minute, and every 10 minutes if
 SharePoint refused it. A file that somebody has open there is tried every 30 seconds. If the answers of SharePoint about
 a file contradict each other ten times in a row, that counts as refused, so the drive never asks without a pause.
@@ -347,6 +366,11 @@ What the herald asks for never reaches SharePoint, and nothing here is deleted b
 thing that it has just told the process to do, and only if its own listing says that this is so already: a file that is
 there cannot be deleted in this way. All else that the process asks for is refused, and so is a herald that another
 drive has left behind.
+
+If somebody else has moved the folder that a window shows, Explorer with a drive letter gets the news that it has another
+name, and shows the new place. The kernel of Linux takes programs along: the herald renames the folder on this computer, which
+the drive has already seen on SharePoint, and every shell and file manager in it is then in the new place. Of Explorer in
+`\\wsl.localhost`, the PowerShell without a window asks for the new folder.
 
 What a window could not be told is told again after some seconds, as when a program held the folder at that moment. A
 version that somebody else saved counts as seen, so that you can delete it, only when a window has heard of it and is
@@ -526,6 +550,9 @@ service as on Linux, with the same pieces, copies and sign-in, and has no limit 
 - **Changes are refused** outside of the folders that are open for them, with "Access is denied". Inside of them, programs
   save, delete and move as on Linux. Windows asks first whether a file may be deleted, and tells the program that answer
   only. If SharePoint refuses it after that, the file shows up again, and a notification says why.
+- **The menu of Explorer** has "Open in browser" for files and folders on the drive. Two keys below
+  `HKCU\Software\Classes` say so, `*\shell\spoondrive` and `Directory\shell\spoondrive`. The drive writes them when it
+  starts, with its letter, and `spoondrive down` takes them away.
 - **The free space** of the drive is that of this computer while a folder is open for changes, because what is saved waits
   here first. Otherwise it is a large number that means nothing.
 - **Marks on files stay behind.** SharePoint has no place for the attributes of Windows, for its permissions, and for the

@@ -138,7 +138,8 @@ Programs show an error of the system when they cannot read a file. The line in `
   one person. The first 1,200 go out at once, and after that about 14,000 in an hour. You can go on working, and stop
   the computer: the rest follows when it is on again.
 - **"Sora Lee has it open", or "somebody else has it open"**: SharePoint lets nobody change, delete or move a file that
-  somebody has open in Word or Excel on the desktop. What you saved goes out when they close it.
+  somebody has open in Word or Excel on the desktop. What you saved goes out when they close it. To write in it at the same
+  time, both of you can open it with [`spoondrive web`](commands.md#spoondrive-web).
 - **"you have it open somewhere else"**: the same, and it is you, in a browser or on another computer. Close it there.
   SharePoint can take some minutes to notice that.
 - **"there is no room left for it on SharePoint"**: the site has reached its limit. Delete something there, and run
@@ -148,6 +149,10 @@ Programs show an error of the system when they cannot read a file. The line in `
   and copy it here. Excel changes and saves a workbook that is there already.
 - **A second file with "(conflict …)" in its name**: somebody else saved the file after you had opened it. Their version has
   the old name, and yours has the new one. Compare the two, and delete one in the browser.
+- **A window of Explorer or a shell is suddenly in a folder with another name**: somebody else has renamed or moved the
+  folder that it was in, and [it went along](commands.md#working-in-one-folder-with-others).
+- **A folder is there again that somebody else has deleted**: one of your programs worked in it, and has saved a file there
+  after that.
 - **A second file with "(recovered …)" in its name**: the computer or the program stopped while the file was being
   written. This is as far as it got.
 - **"1 file is not on SharePoint yet"**: `off`, `logout`, `reset` and `write off` stop at this, so that nothing is lost.

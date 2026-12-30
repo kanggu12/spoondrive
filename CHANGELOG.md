@@ -6,6 +6,26 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 ## [Unreleased]
 
+Working in one folder with others: programs and windows go along when somebody else moves things, notifications say who does
+what, and the browser is one press away.
+
+### Added
+
+- If somebody else renames or moves a file or a folder that programs here work in, what they save goes to the new place, as
+  the next version of the same file. Before, it made the old folder again, and there were two of the document. Windows of
+  Explorer, file managers and shells in the folder go along.
+- If somebody else deletes a folder in which a program works, it stays for that program until it is done. Word could not save
+  there any more, and stopped at a window. The folder is on SharePoint again once a file is saved in it.
+- Notifications say when somebody else has saved a document that you have open, and who, before you save yours. They also say
+  when somebody else has moved or deleted what you work with, and when a file that waited for somebody is on SharePoint.
+- `spoondrive web` opens a file or a folder in the browser, where several people can write in a document at the same time, or
+  prints its address. Notifications have a button for it, the menu of Explorer has "Open in browser", and agents have the
+  tool `get_address`.
+
+### Changed
+
+- The notification about a second version says who has saved the other one.
+
 ## [0.13.1] - 2026-12-30
 
 Corrections for files that a program saves, renames or deletes while others change them, and quicker first walks and news in
