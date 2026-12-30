@@ -722,7 +722,7 @@ func (d *Drive) Holds(p string) bool {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return slices.Contains(o.open, p) || slices.Contains(o.open, "") || Inside(o.open, p)
+	return slices.ContainsFunc(o.open, func(f string) bool { return f == "" || under(f, p) })
 }
 
 // Room says how much fits on this disk, where every change is first, and whether anything may be changed in this library.

@@ -885,6 +885,11 @@ func TestOnlyTheCase(t *testing.T) {
 				waitsFor(d, 10*time.Minute)
 				expect(t, "the server", fmt.Sprint(c.names()), fmt.Sprint(was))
 				expect(t, "the document", says(c.cabinet, c.at(p)), "three")
+				for at, may := range map[string]bool{"open": true, "Open": true, "Open/Team/may": true, "Opened": false, "": false} {
+					if d.Holds(at) != may {
+						t.Errorf("a program may make something in %q: %t", at, !may)
+					}
+				}
 				if left := d.Changes(); len(left) > 0 {
 					t.Errorf("these wait: %+v", left)
 				}
