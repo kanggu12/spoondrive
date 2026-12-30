@@ -774,6 +774,7 @@ func (o *outbox) alike(p string, to *target) {
 // apart gives a draft a name of its own next to a file, because what is there comes from somebody else who saved after the version v
 // that this one began with. If the same programs have a copy there from the last time, it is the next version of that. mu is held.
 func (o *outbox) apart(d *draft, p string, v *view) {
+	d.beside = true
 	writers := d.writers()
 	var old *draft
 	if v.beside != "" {
@@ -781,8 +782,8 @@ func (o *outbox) apart(d *draft, p string, v *view) {
 	}
 	// Those that nobody has a name for any more are one here, and need not be the same.
 	several := v.ETag == outdated && v.beside != "" && (len(writers) == 0 || !subset(writers, v.copy.made))
-	if v.beside == "" || several || v.copy.mixed || old != nil && (old.to != v.copy || !subset(old.writers(), v.copy.made)) {
-		// There is none, or somebody has worked on the copy since.
+	if v.beside == "" || several || v.copy.mixed || old != nil && (old.to != v.copy || !subset(old.writers(), v.copy.made) || old.wrote().After(d.wrote())) {
+		// There is none, or somebody has worked on the copy since, or what waits there was written after this.
 		o.differs(d, p)
 		v.beside, v.copy = d.path, d.to
 		v.copy.made, v.copy.copied = writers, true
@@ -798,6 +799,16 @@ func (o *outbox) apart(d *draft, p string, v *view) {
 		o.gives(old, d)
 	}
 	o.move(d, v.beside, v.copy)
+}
+
+// wrote is when a program has written something in a draft last, as far as anybody knows. The lock of the outbox is held.
+func (d *draft) wrote() (last time.Time) {
+	for program, wrote := range d.programs {
+		if at := d.when[program]; wrote && at.After(last) {
+			last = at
+		}
+	}
+	return last
 }
 
 // subset says whether all of some programs are among others.
@@ -894,7 +905,8 @@ func (f *File) apart(ctx context.Context, d *draft, keep bool) (*draft, error) {
 	f.mu.Unlock()
 	o.mu.Lock()
 	p, v := o.passed(f, d, who)
-	fits = fits && o.counts(d) && o.may(p) == nil && v != nil
+	// What went beside the file can be deleted, or have a next version, and the file that the program has opened is still there.
+	fits = fits && (p != d.path && !f.gone.Load() || o.counts(d)) && o.may(p) == nil && v != nil
 	to := &target{}
 	if fits && p != d.path {
 		// It goes where the program has the file, and not beside it.
@@ -953,7 +965,7 @@ func (f *File) apart(ctx context.Context, d *draft, keep bool) (*draft, error) {
 // in the draft, and would write over it. mu is held.
 func (o *outbox) passed(f *File, d *draft, who int) (string, *view) {
 	opened := f.here().path
-	if _, knows := d.programs[who]; !knows && opened != d.path && d.to != nil && d.to.copied {
+	if _, knows := d.programs[who]; !knows && opened != d.path && d.beside {
 		if v := o.own(opened, []int{who}); v != nil {
 			return opened, v
 		}

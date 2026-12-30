@@ -590,6 +590,67 @@ func TestSavedUnderBothNames(t *testing.T) {
 	}
 }
 
+// TestAnotherWritesLater: somebody else has saved a document that two programs here have read. The first one saves, and that goes beside it while the
+// second one has the document open to write. The first one saves once more, and then the second one writes. All that is in some file in the end.
+func TestAnotherWritesLater(t *testing.T) {
+	const doc = "open/team/may/Notes.txt"
+	for _, how := range []int{0, 1, 4, 5} {
+		for _, slow := range []time.Duration{0, 3 * time.Second} {
+			for after := 50 * time.Millisecond; after <= 9*time.Second; after += 350 * time.Millisecond {
+				t.Run(fmt.Sprintf("%d, answers after %v, written %v later", how, slow, after), func(t *testing.T) {
+					t.Parallel()
+					synctest.Test(t, func(t *testing.T) {
+						c, d := withAFolder(t, doc)
+						c.save(doc, "one")
+						waitsFor(d, time.Minute)
+						sees(t, d, "", "open", "open/team", "open/team/may")
+						defer finish(t, d)
+						defer time.Sleep(time.Hour)
+						readBy(t, d, doc, 7)
+						readBy(t, d, doc, 9)
+						time.Sleep(time.Minute)
+						c.save(doc, "theirs")
+						if err := saves(t, d, doc, "mine", 0, 7); err != nil {
+							t.Fatal(err)
+						}
+						ctx := By(t.Context(), 9)
+						f, err := d.Create(ctx, doc, false)
+						if err != nil {
+							t.Fatal(err)
+						}
+						f.Shared()
+						waitsFor(d, 40*time.Second)
+						c.with(func() { c.slow = slow })
+						if err = saves(t, d, doc, "mine, more", how, 7); err != nil {
+							t.Fatal(err)
+						}
+						time.Sleep(after)
+						if err = f.Truncate(ctx, 0); err == nil {
+							_, err = f.WriteAt(ctx, []byte("nine"), 0)
+						}
+						if err == nil {
+							err = f.Flush()
+						}
+						f.Done()
+						waitsFor(d, 3*time.Hour)
+						for _, text := range []string{"theirs", "nine"} {
+							if !isIn(c, text) {
+								t.Errorf("%q is gone (%v): %q", text, err, texts(c))
+							}
+						}
+						// The second one can have gone over that, as in any folder.
+						c.with(func() {
+							if !c.sent["mine, more"] {
+								t.Errorf("NEVERSENT mine, more")
+							}
+						})
+					})
+				})
+			}
+		}
+	}
+}
+
 // TestSavedUnderTheNameThatCameBack: a folder gets another name and then its old one again, and what a program saves in between waits. The program reads
 // the document under the name that is back, which is the version that it has saved there before. What it saves after that has nothing of what waits.
 func TestSavedUnderTheNameThatCameBack(t *testing.T) {
