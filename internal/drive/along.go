@@ -1221,7 +1221,8 @@ func (o *outbox) listedAgain(p string, all map[string]Entry, asked time.Time) {
 			}
 			return true
 		case id != "" && strings.EqualFold(id, w.id):
-			// It is back.
+			// It is back. What programs have read is known where it was in between.
+			o.behind(w, w.from)
 			return true
 		}
 		return o.givesUp(w, w.from)

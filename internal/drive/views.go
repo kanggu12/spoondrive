@@ -410,6 +410,12 @@ func (o *outbox) takeAlong(from string, at func(string) string) {
 			switch {
 			case v.past:
 				stay = append(stay, v)
+				// Whoever comes there by the old name has read this one, and not what has the name now.
+				if to := at(p); !slices.ContainsFunc(o.views[to], func(one *view) bool { return one.is(v.Entry) }) {
+					also := *v
+					also.by = maps.Clone(v.by)
+					o.views[to] = append(o.views[to], &also)
+				}
 				continue
 			case v.read && len(v.by) > 0:
 				old := &view{Entry: v.Entry, of: v.of, at: v.at, left: time.Now(), by: map[int]int{}, read: true, past: true}
