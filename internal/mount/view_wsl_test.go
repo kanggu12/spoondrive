@@ -4,6 +4,7 @@ package mount
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,6 +25,9 @@ type desktop struct {
 	closed  int
 	breaks  bool
 	without bool
+	// slow is how long Windows takes to say what is open, and went is called when a window goes somewhere else.
+	slow time.Duration
+	went func(to string)
 }
 
 const inWindows = `\\wsl.localhost\Ubuntu\home\minji\SharePoint`
@@ -34,7 +38,12 @@ func (w *desktop) Windows() ([]string, error) {
 	if w.breaks {
 		return nil, errors.New("Windows does not answer")
 	}
-	return slices.Clone(w.shows), nil
+	all := slices.Clone(w.shows)
+	w.mu.Unlock()
+	// By now a window can be somewhere else.
+	time.Sleep(w.slow)
+	w.mu.Lock()
+	return all, nil
 }
 
 func (w *desktop) Again(at string) error {
@@ -46,11 +55,15 @@ func (w *desktop) Again(at string) error {
 
 func (w *desktop) Goes(at, to string) error {
 	w.mu.Lock()
-	defer w.mu.Unlock()
+	went := w.went
 	for i, one := range w.shows {
 		if one == at {
 			w.shows[i] = to
 		}
+	}
+	w.mu.Unlock()
+	if went != nil {
+		went(to)
 	}
 	return nil
 }
@@ -162,6 +175,49 @@ func TestInExplorer(t *testing.T) {
 		w.shows = nil
 	})
 	listensNow(t, m, "Quarter 3", false)
+}
+
+// TestAWindowOfWindowsGoesAlong has somebody else move the folder that Explorer shows, twice, while Windows takes its time to say what is
+// open. The window lists the folder at its new place, and hears of what comes there after that.
+func TestAWindowOfWindowsGoesAlong(t *testing.T) {
+	const in = inWindows + `\Finance\Documents\`
+	w := &desktop{slow: 700 * time.Millisecond}
+	onWSL(t, w)
+	folder, m, fake, _ := setup(t)
+	put := func(p string) {
+		fake.Put(docs+"/"+p, fakepoint.File{Data: []byte("a"), Modified: time.Now()})
+	}
+	at := func(p string) string { return filepath.Join(folder, "Finance", "Documents", p) }
+	went := make(chan string, 10)
+	w.set(func() {
+		w.shows = []string{in + "Quarter 3"}
+		w.went = func(to string) { went <- to }
+	})
+	windowOn(t, at("Quarter 3"), "init").ends()
+	listensNow(t, m, "Quarter 3", true)
+	was := "Quarter 3"
+	for i := range 2 {
+		now := fmt.Sprintf("Quarter 3, %d", i)
+		if !fake.Move(docs+"/"+was, docs+"/"+now) {
+			t.Fatal("it did not move")
+		}
+		select {
+		case to := <-went:
+			if to != in+now {
+				t.Fatalf("the window goes to %s", to)
+			}
+		case <-time.After(60 * time.Second):
+			t.Fatal("the window stays where it was")
+		}
+		// Explorer takes a moment more or less until it has listed the folder.
+		time.Sleep(time.Duration(i) * 500 * time.Millisecond)
+		windowOn(t, at(now), "init").ends()
+		time.Sleep(3 * time.Second)
+		w.set(func() { w.again = nil })
+		put(now + "/New.txt")
+		w.until(t, 30*time.Second, in+now)
+		was = now
+	}
 }
 
 // TestNoHelper has a Windows that does not start the helper, and one that stops to answer. Nobody tries again at once.

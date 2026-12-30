@@ -194,7 +194,7 @@ func (t *tree) goRound() {
 	}
 }
 
-// look finds out once who listens. It returns how long ago the last folder was listed that nobody listens to yet, how long it took this
+// look finds out once who listens. It returns how long ago the last folder was listed that nobody listens to, how long it took this
 // computer to find out, and whether there is any use in another look.
 func (t *tree) look() (youngest, took time.Duration, more bool) {
 	l := &t.lookers
@@ -220,9 +220,11 @@ func (t *tree) look() (youngest, took time.Duration, more bool) {
 		case is:
 			// A file can come back by itself, when SharePoint did not delete it or somebody took it out of the recycle bin.
 			one.picture.Look()
-		case one.watched != nil || ago > mayLook:
+		case ago > mayLook:
 			l.leave(ino)
 		default:
+			// This is also for one that somebody has listened to until now. Another program, or the same window, can have listed it since the
+			// system or Windows said who listens, and nothing lists it again after that.
 			youngest = min(youngest, ago)
 		}
 	}

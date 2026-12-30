@@ -175,7 +175,8 @@ func windowOn(t *testing.T, folder, name string) *window {
 func listensNow(t *testing.T, m *Mount, p string, want bool) {
 	t.Helper()
 	l := &m.tree.lookers
-	for until := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	// It takes as long as a program may still begin to listen, and until the next look after that.
+	for until := time.Now().Add(mayLook + 2*latest); ; time.Sleep(20 * time.Millisecond) {
 		is := false
 		l.mu.Lock()
 		for _, one := range l.all {

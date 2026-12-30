@@ -50,7 +50,7 @@ lint:
 test:
 	sh scripts/throwaway.sh
 	sh scripts/throwaway.sh go test -count=1 ./internal/text
-	ROOT=1 sh scripts/throwaway.sh go test -count=1 ./internal/mount
+	ROOT=1 sh scripts/throwaway.sh go test -count=1 -timeout 20m ./internal/mount
 	sh scripts/throwaway.sh env SPOONDRIVE_TEST_IN_VIEW=1 go test -count=1 ./internal/drive
 
 ## window: the sign-in with a real Chromium, in a container
