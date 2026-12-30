@@ -729,6 +729,9 @@ func (d *Drive) lostFolder(ctx context.Context, p string) error {
 			if d.along(ctx, from, to, id, true, moves) != nil {
 				return errStill
 			}
+			if from != p {
+				d.afresh(ctx, from)
+			}
 			return ErrNotFound
 		}
 		d.keepFolder(ctx, p, Trouble{Path: from, To: to, Closed: true})
@@ -757,13 +760,18 @@ func (d *Drive) replaced(ctx context.Context, p, id string) {
 			// What is saved goes beside what the new folder has.
 			return
 		}
-		// The old one is out of the listing above now, and that would say that there is none with this name. The next one has the new folder, and
-		// with that those who worked in the old one find what is in there too. Windows asks for a whole path at once, and never for the one above.
-		d.forget(p)
-		soon, cancel := context.WithTimeout(ctx, enough)
-		defer cancel()
-		_, _ = d.folder(soon, parent(p), 0)
+		d.afresh(ctx, p)
 	}
+}
+
+// afresh looks whether there is another folder with the name of one that went along. That one is out of the listing above now, and it would say that
+// there is none. The next one has the new folder, and with that those who worked in the old one find what is in there too. Windows asks for a whole
+// path at once, and never for the one above.
+func (d *Drive) afresh(ctx context.Context, p string) {
+	d.forget(p)
+	soon, cancel := context.WithTimeout(ctx, enough)
+	defer cancel()
+	_, _ = d.folder(soon, parent(p), 0)
 }
 
 // onlySeen is lostFolder in a library from which nothing is saved. Only the windows go along there.
@@ -818,6 +826,9 @@ func (d *Drive) lostFile(ctx context.Context, p, id string, moves int) error {
 		return ErrNotFound
 	case d.along(ctx, from, to, id, folder, moves) != nil:
 		return errStill
+	}
+	if folder {
+		d.afresh(ctx, from)
 	}
 	return ErrNotFound
 }
@@ -1184,7 +1195,9 @@ func (o *outbox) regain(finder Finder, w *way) error {
 	delete(o.tombs, from)
 	moves := o.drive.trail.length()
 	o.mu.Unlock()
-	err = o.drive.along(ctx, from, now, w.id, true, moves)
+	if err = o.drive.along(ctx, from, now, w.id, true, moves); err == nil {
+		o.drive.afresh(ctx, from)
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if err != nil {
@@ -1639,6 +1652,8 @@ func (o *outbox) sought(ctx context.Context, p, id string, folder bool) error {
 		err := o.drive.along(late, from, to, id, folder, moves)
 		if err != nil {
 			o.tell("%s is now %s on SharePoint, and what is here could not follow it yet: %v", from, to, err)
+		} else if folder {
+			o.drive.afresh(late, from)
 		}
 		o.mu.Lock()
 		defer o.mu.Unlock()
