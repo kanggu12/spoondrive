@@ -545,3 +545,44 @@ func TestTheFolderAboveStays(t *testing.T) {
 		}
 	}
 }
+
+// TestOfflineAfterAnotherCame: another folder has come in the place of one, and somebody has looked into it since, but not at the one above. The drive
+// starts again without a network, and what was seen of the folder last is there.
+func TestOfflineAfterAnotherCame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, dir, disk := newCabinet(), t.TempDir(), t.TempDir()
+		c.folders["open/in"] = true
+		c.save("open/in/First.txt", "first")
+		start := func() *Drive {
+			copies, err := OpenCopies(disk, 1<<24)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := New(c, NewMemory(1<<20), copies, "x")
+			if err := d.Allow([]string{"open"}, dir, t.Logf); err != nil {
+				t.Fatal(err)
+			}
+			return d
+		}
+		d := start()
+		sees(t, d, "", "open", "open/in")
+		waitsFor(d, time.Minute)
+		c.discard("open/in")
+		c.with(func() { c.folders["open/in"] = true })
+		c.save("open/in/Second.txt", "second")
+		waitsFor(d, 3*time.Minute)
+		for range 2 {
+			// The first one is the old listing, and the new one comes after it.
+			_, _ = d.List(t.Context(), "open/in")
+			time.Sleep(3 * time.Second)
+		}
+		stops(t, d)
+		c.with(func() { c.fail = func(string, string) error { return ErrOffline } })
+		d = start()
+		defer finish(t, d)
+		d.names(t, "open")
+		if got := fmt.Sprintf("%q", d.names(t, "open/in")); got != `["Second.txt"]` {
+			t.Errorf("it has %s", got)
+		}
+	})
+}
