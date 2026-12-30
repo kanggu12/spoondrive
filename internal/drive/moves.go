@@ -266,17 +266,24 @@ func (o *outbox) waitIn(p, from string) bool {
 			continue
 		}
 		for _, d := range some {
-			switch {
-			case d.to != nil && !d.rested():
-				return true
-			case d.to != nil:
-			case o.at(from+d.path[len(p):]) == nil:
-				continue
-			case theirs(d.path, d.origin):
-				// Both have something of a person under this name.
+			if d.to != nil && !d.rested() {
 				return true
 			}
-			gone = append(gone, d)
+			// A folder that somebody else has moved can have been in use here under both names.
+			other := o.at(from + d.path[len(p):])
+			switch {
+			case d.to != nil:
+				gone = append(gone, d)
+			case other == nil:
+			case theirs(d.path, d.origin), d.users > 0 && other.users > 0:
+				// Both have something of a person under this name, or a program is at each of them.
+				return true
+			case d.users > 0 || other.users == 0 && other.entry().Modified.Before(d.entry().Modified):
+				// A program is at this one, and gives it the name of a document next. The other is what was left of another time.
+				gone = append(gone, other)
+			default:
+				gone = append(gone, d)
+			}
 		}
 	}
 	for _, d := range gone {
