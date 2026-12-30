@@ -147,7 +147,7 @@ func (a *app) candidates(c *command, before []string, last string) (all []string
 		}
 	}
 	switch c.name {
-	case "on", "off", "open":
+	case "on", "off", "open", "web":
 		// Out of the files on this disk alone: nobody waits for a server at a press of Tab.
 		s, err := config.Load(a.places)
 		if err != nil {
@@ -292,6 +292,7 @@ var examples = [][2]string{
 	{"spoondrive on finance/documents", "Show a library in ~/SharePoint."},
 	{"spoondrive on 'https://contoso.sharepoint.com/sites/Finance'", "Show it by its address, copied from the browser."},
 	{"spoondrive open", "Open the folder in the file manager."},
+	{"spoondrive web Finance/Documents/Plan.docx", "Work on a document in the browser, together with others."},
 	{"spoondrive find budget 2026", "Find files by name in all libraries that are on."},
 	{"spoondrive search travel costs", "Find files by what is in them."},
 	{"spoondrive read finance/documents/Plan.docx --about costs", "Print what a document says about something."},

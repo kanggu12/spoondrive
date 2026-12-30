@@ -183,6 +183,15 @@ func init() {
 		{runs: "open", words: optional("name"), Tool: mcp.Tool{Name: "open_folder", Title: "Open the file manager", Repeats: true,
 			About: "Opens the folder, or a library in it, in the file manager on the screen of the person.",
 			Takes: []mcp.Param{{Name: "name", Kind: mcp.Text, What: "a library that is on"}}}},
+		{runs: "web", words: func(g mcp.Given) (words []string) {
+			if !g.Yes("open") {
+				words = append(words, "--print")
+			}
+			return append(words, "--", g.Text("path"))
+		}, Tool: mcp.Tool{Name: "get_address", Title: "Address in the browser", Repeats: true, Outside: true,
+			About: "Returns the address at which a browser shows a file or a folder, to give to somebody or to open. With open, it opens on the screen of the person too. Several people can write in a Word, Excel or PowerPoint file there at the same time.",
+			Takes: []mcp.Param{{Name: "path", Kind: mcp.Text, Needs: true, What: "the file or folder, as a path from another answer"},
+				{Name: "open", Kind: mcp.Yes, What: "open it in the browser of the person too"}}}},
 		{runs: "login", words: func(g mcp.Given) []string {
 			// Many models fill in what they could leave out. This one takes nothing away.
 			if g.Text("address") == "" {

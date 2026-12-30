@@ -494,6 +494,54 @@ func TestOpenTakesThePathThatFindPrints(t *testing.T) {
 	}
 }
 
+// TestInTheBrowser opens files and folders there, and gives their addresses to programs.
+func TestInTheBrowser(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	bin, opened := p.home+"/bin", p.home+"/opened"
+	if err := errors.Join(os.Mkdir(bin, 0o755), os.WriteFile(bin+"/xdg-open", []byte("#!/bin/sh\nprintf '%s' \"$1\" > '"+opened+"'\n"), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	const docs = "/sites/finance/Shared%20Documents"
+	web := func(in string, words ...string) (said, to string) {
+		os.Remove(opened)
+		run := p.command(append([]string{"web"}, words...)...)
+		run.Dir = in
+		run.Env = append(run.Env, "DISPLAY=:9", "PATH="+bin+":"+os.Getenv("PATH"))
+		out, _ := run.CombinedOutput()
+		at, _ := os.ReadFile(opened)
+		return string(out), strings.TrimPrefix(string(at), p.web.URL)
+	}
+	view := docs + "/Forms/AllItems.aspx?id=%2Fsites%2Ffinance%2FShared%20Documents"
+	for _, c := range []struct{ in, word, said, to string }{
+		{p.home, "Finance/Documents/2026 budget.xlsx", "Opened Finance/Documents/2026 budget.xlsx in the browser\n", docs + "/2026%20budget.xlsx?web=1"},
+		{p.home, p.file("Finance/Documents/Notes.txt"), "Opened Finance/Documents/Notes.txt in the browser\n", view + "%2FNotes.txt&parent=%2Fsites%2Ffinance%2FShared%20Documents"},
+		{p.file("Finance/Documents/Quarter 3"), "", "Opened Finance/Documents/Quarter 3 in the browser\n", view + "%2FQuarter%203"},
+		{p.home, "finance/doc", "Opened Finance/Documents in the browser\n", view},
+		{p.home, "Finance/Documents/Nothing here.txt", "there is no Finance/Documents/Nothing here.txt\n", ""},
+		{p.home, "", "this folder is in no library that is on\n", ""},
+	} {
+		var words []string
+		if c.word != "" {
+			words = []string{c.word}
+		}
+		if said, to := web(c.in, words...); !strings.Contains(said, c.said) || to != c.to {
+			t.Errorf("%q in %s: it said %q and opened %q", c.word, c.in, said, to)
+		}
+	}
+	// Without a screen, or when only the address is wanted, nothing opens.
+	p.want(0, p.web.URL+docs+"/2026%20budget.xlsx?web=1\n", "web", "Finance/Documents/2026 budget.xlsx")
+	if said, to := web(p.home, "--print", "Finance/Documents/2026 budget.xlsx"); said != p.web.URL+docs+"/2026%20budget.xlsx?web=1\n" || to != "" {
+		t.Errorf("--print said %q and opened %q", said, to)
+	}
+	c := p.start(p.command("mcp"))
+	one := object{}
+	if c.call(&one, "get_address", object{"path": "Finance/Documents/Notes.txt"}) || one["opened"] != false || one["address"] != p.web.URL+view+"%2FNotes.txt&parent=%2Fsites%2Ffinance%2FShared%20Documents" {
+		t.Errorf("a program got %v", one)
+	}
+}
+
 // TestAnOldProgramWithANewDrive goes on with the one from before an update, as clients do for days.
 func TestAnOldProgramWithANewDrive(t *testing.T) {
 	p := newPerson(t)

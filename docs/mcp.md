@@ -69,6 +69,7 @@ something away. Clients use this to decide when to ask you first.
 | `close_for_changes` | changes | makes the `folder` read-only again, or without it all of them. `now` as for `turn_off` |
 | `send_changes` | changes | sends what was saved to SharePoint now, waits up to `wait_seconds`, and names what is not there |
 | `open_folder` | changes | opens the file manager on your screen, in the folder or in the library `name` |
+| `get_address` | changes | the address of the file or folder at `path` in the browser. With `open` true, it also opens there on your screen |
 | `sign_in` | changes | opens the browser window and waits for you to [sign in](#signing-in). `address` chooses another SharePoint, `wait_seconds` another wait than 50 |
 | `set_renewal` | changes | chooses what happens when a sign-in ends while a program reads: `how` is `auto`, `ask` or `off`, as for [`spoondrive renew`](commands.md#spoondrive-renew) |
 | `sign_out` | changes | signs out, and deletes the browser profile and the copies. With `address`, of that server only. `now` as for `turn_off` |

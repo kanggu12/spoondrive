@@ -12,6 +12,7 @@
 | [`spoondrive write`](#spoondrive-write) | choose the folders that programs can save in |
 | [`spoondrive send`](#spoondrive-send) | send saved files to SharePoint now |
 | [`spoondrive open`](#spoondrive-open) | open the folder in the file manager |
+| [`spoondrive web`](#spoondrive-web) | open a file or a folder in the browser |
 | [`spoondrive find`](#spoondrive-find) | find files by name, type, age and size |
 | [`spoondrive search`](#spoondrive-search) | find files by what is in them |
 | [`spoondrive read`](#spoondrive-read) | print the text of a document |
@@ -442,6 +443,24 @@ seconds for it to close the file.
 Opens the folder in the file manager. With a name, it opens the folder of that library. A path works too, also one as
 [`spoondrive find`](#spoondrive-find) prints it, and `.` is the folder that you are in. On WSL the folder opens in
 Windows Explorer.
+
+## spoondrive web
+
+```
+$ spoondrive web Finance/Documents/Plan.docx
+Opened Finance/Documents/Plan.docx in the browser
+```
+
+Opens a file or a folder in the browser that you use. **Several people can write in a Word, Excel or PowerPoint file there
+at the same time**, which programs on a computer cannot do through a folder. Other files, such as PDFs, pictures and text,
+open in the viewer of SharePoint, and folders in their library. The path is one as [`spoondrive find`](#spoondrive-find)
+prints it, or one on this computer. Without a path, it is the folder that you are in.
+
+| Option | What it does |
+|:---|:---|
+| `--print` | only print the address, for example to send it to somebody. They need access to the file as always |
+
+On a computer without a screen it prints the address too.
 
 ## spoondrive find
 

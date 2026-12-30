@@ -38,6 +38,10 @@ func (s *Server) census(w http.ResponseWriter, r *http.Request, what string, ans
 		refuse(http.StatusNotFound, "File Not Found.")
 		return
 	}
+	if what == "" && q.Get("$select") == "DefaultViewUrl" {
+		answer(map[string]any{"DefaultViewUrl": root + "/Forms/AllItems.aspx"})
+		return
+	}
 	type one struct {
 		id     int
 		path   string
