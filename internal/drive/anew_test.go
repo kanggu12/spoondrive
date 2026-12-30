@@ -550,6 +550,46 @@ func TestSavedSoonAfterOpeningTheNewName(t *testing.T) {
 	}
 }
 
+// TestSavedUnderBothNames: one program has saved a document in a folder that got another name, and that waits. It opens the document under the new name,
+// and saves there too, before and after what waited comes there. At one moment that comes there just when the program is about to write. All that it has
+// saved first has never been on SharePoint, and is somewhere in the end.
+func TestSavedUnderBothNames(t *testing.T) {
+	const doc, now = "open/team/may/Notes.txt", "new/team/may/Notes.txt"
+	for _, how := range []int{0, 1, 4, 5} {
+		for after := time.Duration(0); after <= 8*time.Second; after += 100 * time.Millisecond {
+			t.Run(fmt.Sprintf("%d, %v after the second one", how, after), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					c, d := withAFolder(t, doc)
+					defer finish(t, d)
+					defer time.Sleep(time.Hour)
+					readBy(t, d, doc, 7)
+					time.Sleep(time.Minute)
+					c.carry("open", "new")
+					waitsFor(d, time.Minute)
+					sees(t, d, "", "open", "open/team", "open/team/may")
+					if err := saves(t, d, doc, "this waits", 0, 7); err != nil {
+						t.Fatal(err)
+					}
+					waitsFor(d, 5*time.Minute)
+					readBy(t, d, now, 7)
+					time.Sleep(5 * time.Second)
+					c.with(func() { c.slow = 500 * time.Millisecond })
+					opensAnew(t, d)
+					// A program that hears an error shows it, and has lost nothing.
+					one := saves(t, d, now, "second", 0, 7)
+					time.Sleep(after)
+					two := saves(t, d, now, "second, third", how, 7)
+					waitsFor(d, 3*time.Hour)
+					if !isIn(c, "this waits") {
+						t.Errorf("what waited is gone (%v, %v): %q", one, two, texts(c))
+					}
+				})
+			})
+		}
+	}
+}
+
 // TestAnotherLooksUnderTheNewName: a program has saved a document in a folder that got another name, and that waits. Another one, such as one that makes
 // small pictures of files, reads it under the new name. What the first one saves after that is the next version of its own text, and needs no second file.
 func TestAnotherLooksUnderTheNewName(t *testing.T) {

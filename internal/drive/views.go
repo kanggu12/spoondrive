@@ -889,8 +889,13 @@ func (f *File) apart(ctx context.Context, d *draft, keep bool) (*draft, error) {
 	who, fits := f.who, !f.wrote && f.draft == d
 	f.mu.Unlock()
 	o.mu.Lock()
-	p := d.path
-	fits = fits && o.counts(d) && o.may(p) == nil && o.another(p, d.to, d.programs, []int{who}) != nil
+	p, v := o.passed(f, d, who)
+	fits = fits && o.counts(d) && o.may(p) == nil && v != nil
+	to := &target{}
+	if fits && p != d.path {
+		// It goes where the program has the file, and not beside it.
+		to = &target{tag: cmp.Or(v.ETag, outdated), was: v.Entry, of: v.of}
+	}
 	n := o.newDraft(p)
 	o.mu.Unlock()
 	if !fits {
@@ -902,7 +907,7 @@ func (f *File) apart(ctx context.Context, d *draft, keep bool) (*draft, error) {
 	}
 	n.io.Lock()
 	defer n.io.Unlock()
-	n.data, n.id, n.to = data, id, &target{}
+	n.data, n.id, n.to = data, id, to
 	if keep {
 		if n.size, err = io.CopyBuffer(struct{ io.Writer }{data}, struct{ io.Reader }{io.NewSectionReader(reads{ctx, d}, 0, math.MaxInt64)}, make([]byte, blockSize)); err != nil {
 			n.empty()
@@ -916,8 +921,8 @@ func (f *File) apart(ctx context.Context, d *draft, keep bool) (*draft, error) {
 	}
 	f.mu.Lock()
 	o.mu.Lock()
-	v := o.another(p, d.to, d.programs, []int{who})
-	if v == nil || f.draft != d || f.wrote || d.path != p {
+	now, v := o.passed(f, d, who)
+	if v == nil || f.draft != d || f.wrote || now != p {
 		o.mu.Unlock()
 		f.mu.Unlock()
 		n.erase()
@@ -927,10 +932,29 @@ func (f *File) apart(ctx context.Context, d *draft, keep bool) (*draft, error) {
 	o.lets(d, f)
 	f.join(n)
 	n.by(who, true)
-	o.apart(n, p, v)
+	if p != d.path && o.at(p) == nil {
+		// Its program can go by another version by now.
+		n.to = &target{tag: cmp.Or(v.ETag, outdated), was: v.Entry, of: v.of}
+		o.put(n)
+	} else {
+		o.apart(n, p, v)
+	}
 	o.mu.Unlock()
 	f.mu.Unlock()
 	return n, nil
+}
+
+// passed is the version that the program of an open file goes by, if it is another one than the draft that is there began with, and the path that
+// this is about. That is the one by which the program has opened the file, if the draft has gone beside it since: the program does not know what is
+// in the draft, and would write over it. mu is held.
+func (o *outbox) passed(f *File, d *draft, who int) (string, *view) {
+	opened := f.here().path
+	if _, knows := d.programs[who]; !knows && opened != d.path && d.to != nil && d.to.copied {
+		if v := o.own(opened, []int{who}); v != nil {
+			return opened, v
+		}
+	}
+	return d.path, o.another(d.path, d.to, d.programs, []int{who})
 }
 
 // counts says whether anything comes of what a program writes to a draft that it has open. That is also so for one that gave way to a
