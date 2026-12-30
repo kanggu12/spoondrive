@@ -44,6 +44,17 @@ func (w *desktop) Again(at string) error {
 	return nil
 }
 
+func (w *desktop) Goes(at, to string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for i, one := range w.shows {
+		if one == at {
+			w.shows[i] = to
+		}
+	}
+	return nil
+}
+
 func (w *desktop) Close() { w.mu.Lock(); defer w.mu.Unlock(); w.closed++ }
 
 func (w *desktop) set(change func()) { w.mu.Lock(); defer w.mu.Unlock(); change() }

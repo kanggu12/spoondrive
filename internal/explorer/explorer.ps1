@@ -1,5 +1,6 @@
 # Has Explorer read a folder of a Linux on this Windows again, in the windows that show it. Windows itself hears nothing of what changes
-# there. It reads one line after the other: "windows" asks for the folders that Explorer shows, and "again" and a path names one of them.
+# there. It reads one line after the other: "windows" asks for the folders that Explorer shows, "again" and a path names one of them, and
+# "goes" has two paths with a tab between them, for the windows on the first one to go to the second.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $plain = New-Object Text.UTF8Encoding $false
@@ -25,6 +26,12 @@ $out.WriteLine('ready')
 while ($null -ne ($line = $in.ReadLine())) {
     if ($line -eq 'windows') {
         $out.WriteLine((ConvertTo-Json -Compress -InputObject @(Folders | ForEach-Object { $_.Path } | Select-Object -Unique)))
+        continue
+    }
+    if ($line.StartsWith('goes ')) {
+        $from, $to = $line.Substring('goes '.Length).Split("`t")
+        foreach ($w in $shell.Windows()) { try { if ($w.Document.Folder.Self.Path -ceq $from) { $w.Navigate2($to) } } catch { } }
+        $out.WriteLine('told')
         continue
     }
     $path = $line.Substring('again '.Length)

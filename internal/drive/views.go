@@ -73,9 +73,19 @@ func By(ctx context.Context, program int) context.Context {
 	return context.WithValue(ctx, byWhom{}, program)
 }
 
+// Whose is By for a number that takes some time to find out. That is done only when somebody wants to know it.
+func Whose(ctx context.Context, program func() int) context.Context {
+	return context.WithValue(ctx, byWhom{}, program)
+}
+
 func asks(ctx context.Context) int {
-	program, _ := ctx.Value(byWhom{}).(int)
-	return program
+	switch program := ctx.Value(byWhom{}).(type) {
+	case int:
+		return program
+	case func() int:
+		return program()
+	}
+	return 0
 }
 
 // By says which program has the file open, before it does anything with that.

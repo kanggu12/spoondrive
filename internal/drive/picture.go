@@ -69,6 +69,16 @@ func (x *Picture) Gave(all []Entry, inView bool) bool {
 	return time.Since(x.told) >= echo
 }
 
+// Follows takes over what a program knows of a folder that has another name now.
+func (x *Picture) Follows(old *Picture) {
+	old.mu.Lock()
+	entries, known, at := old.has(), old.known, old.at
+	old.mu.Unlock()
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.entries, x.known, x.at = entries, known, at
+}
+
 // At is when the program got a listing last.
 func (x *Picture) At() time.Time {
 	x.mu.Lock()
@@ -156,12 +166,26 @@ func (x *Picture) compare() {
 		n.Gone, n.Came, n.Changed = Difference(was, now)
 		n.Changed, n.Ours = split(was, n.Changed)
 	}
+	later := map[string]bool{}
+	for _, some := range []*[]Entry{&n.Gone, &n.Came} {
+		*some = slices.DeleteFunc(*some, func(e Entry) bool {
+			// Then the window is told that the two are the same folder.
+			going := e.Folder && x.drive.goes(path.Join(x.p, e.Name), false)
+			if going {
+				later[e.Name] = true
+			}
+			return going
+		})
+	}
 	x.entries, x.known, x.did = now, true, nil
 	some := n.All || len(n.Gone)+len(n.Came)+len(n.Changed)+len(n.Ours) > 0
 	if some {
 		x.told = time.Now()
 	}
 	x.mu.Unlock()
+	if len(later) > 0 {
+		x.missed(was, later, gave)
+	}
 	if !some {
 		return
 	}

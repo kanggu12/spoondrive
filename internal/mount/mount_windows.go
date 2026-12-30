@@ -492,10 +492,15 @@ func (l *letters) Getpath(p string, fh uint64) (int, string) {
 	case ours:
 		return 0, "/" + rest
 	}
+	asked := rest
 	if h := l.handle(fh); h != nil {
 		rest = h.path
 	} else if _, rest, no = l.entry(lib, rest); no != 0 {
 		return no, p
+	}
+	if !strings.EqualFold(rest, asked) {
+		// Somebody else has moved it, and the program has the path from before. Windows takes only another spelling here.
+		rest = asked
 	}
 	return 0, strings.TrimRight("/"+lib.Name+"/"+rest, "/")
 }

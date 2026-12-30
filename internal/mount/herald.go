@@ -10,8 +10,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -34,7 +32,7 @@ import (
 // it is done, and the kernel tells everybody. Nothing of this reaches SharePoint.
 //
 // That the herald deletes nothing in earnest has three reasons, and each is enough:
-//   - What it asks for is answered in heralded.go, and no path leads from there to the drive.
+//   - What it asks for is answered in heralded.go and went.go, and no path leads from there to the drive.
 //   - It is told one thing at a time, and all else that comes from it is refused.
 //   - Nothing is told before a question has shown that the drive knows it when it asks.
 //
@@ -53,6 +51,8 @@ const (
 	// changed is for a file that somebody else saved, and touched for one that only has another time.
 	changed
 	touched
+	// went is for a folder that somebody else has moved.
+	went
 )
 
 // order is what the herald is told, and reply is what it says then.
@@ -61,6 +61,8 @@ type order struct {
 	Folder bool
 	// In is the folder, and Name what is in it.
 	In, Name string
+	// To is the folder that it is in now, and As the name that it has there.
+	To, As string `json:",omitempty"`
 	// Major and Minor are the number of the drive. Under a folder that was taken off the system there is a real one.
 	Major, Minor uint32
 }
@@ -127,6 +129,14 @@ func (o order) do() error {
 		return unix.Mknodat(in, o.Name, unix.S_IFREG|0o644, 0)
 	case gone:
 		return unix.Unlinkat(in, o.Name, either(o.Folder, unix.AT_REMOVEDIR, 0))
+	case went:
+		to, err := unix.Open(o.To, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return err
+		}
+		defer unix.Close(to)
+		// When somebody has found it under its new name already, all of it is known there, and nothing is to take its place.
+		return unix.Renameat2(in, o.Name, to, o.As, unix.RENAME_NOREPLACE)
 	case touched:
 		// With both times the kernel says that something about the file is another, and with one that its content is.
 		return unix.UtimesNanoAt(in, o.Name, []unix.Timespec{{Nsec: unix.UTIME_NOW}, {Nsec: unix.UTIME_NOW}}, unix.AT_SYMLINK_NOFOLLOW)
@@ -426,9 +436,4 @@ func number(folder string) (major, minor uint32, is bool) {
 		major, minor, is = uint32(a), uint32(b), wrong == nil && err == nil
 	}
 	return major, minor, is
-}
-
-// at is where something of a library is on this computer.
-func (h *herald) at(l Library, p string) string {
-	return filepath.Join(h.folder, filepath.FromSlash(path.Join(l.Name, p)))
 }

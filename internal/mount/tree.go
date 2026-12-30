@@ -214,11 +214,16 @@ func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs
 	p := n.where(name)
 	wait, stop := n.tree.patient(ctx)
 	defer stop()
-	e, err := n.library.Drive.Lookup(wait, p)
+	e, err := n.library.Drive.Lookup(asking(ctx, wait), p)
 	if err != nil {
 		return nil, n.failed(ctx, p, err)
 	}
 	return n.child(ctx, p, e, out), 0
+}
+
+// asking says who asks for something, to whom that matters.
+func asking(who, ctx context.Context) context.Context {
+	return drive.Whose(ctx, func() int { return processOf(who) })
 }
 
 func (n *node) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
@@ -304,7 +309,7 @@ func (n *node) Open(ctx context.Context, how uint32) (fs.FileHandle, uint32, sys
 	}
 	wait, stop := n.tree.patient(ctx)
 	defer stop()
-	if !n.library.Drive.Current(wait, p, e) {
+	if !n.library.Drive.Current(asking(ctx, wait), p, e) {
 		// The kernel takes this from an open, and from nothing else, as the request to look the name
 		// up again. The program gets the new version, or hears that the file is gone.
 		return nil, 0, syscall.ESTALE

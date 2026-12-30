@@ -78,6 +78,16 @@ type tree struct {
 // often is how long nobody hears of the same folder again after that. Some programs try every few seconds.
 const often = time.Hour
 
+// browsers are programs with which people look through folders, and some that go through all files by themselves. The kernel keeps 15 letters of a
+// name.
+var browsers = []string{
+	"explorer", "searchprotocolhost", "searchindexer", "msmpeng", "totalcmd", "totalcmd64", "doublecmd", "dopus", "xyplorer", "freecommander", "multicommander",
+	"nautilus", "dolphin", "thunar", "nemo", "caja", "pcmanfm", "pcmanfm-qt", "konqueror", "krusader", "spacefm", "io.elementary.f", "cosmic-files",
+	"mc", "ranger", "nnn", "lf", "yazi", "vifm", "tracker-miner-f", "tracker-extract", "localsearch-3", "localsearch-ext", "baloo_file", "baloo_file_extr",
+}
+
+func browses(name string) bool { return slices.Contains(browsers, strings.ToLower(name)) }
+
 // refused tells that a program wanted to change something in a folder that is not open for changes. All that the program says is
 // that it has no permission, and people look for the fault on SharePoint then.
 func (t *tree) refused(l Library, p, program string) {
@@ -193,6 +203,20 @@ func (t *tree) room() (free int64, may bool) {
 		}
 	}
 	return 0, false
+}
+
+// of returns the library that a drive is about.
+func (t *tree) of(d *drive.Drive) (Library, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, some := range t.sites {
+		for _, l := range some {
+			if l.Drive == d {
+				return l, true
+			}
+		}
+	}
+	return Library{}, false
 }
 
 // library returns a library of a site.

@@ -104,6 +104,9 @@ type Drive struct {
 	Elsewhere func(p string) string
 	// Browses says whether the process with a number is a file manager, and may be nil.
 	Browses func(program int) bool
+	// Went is told both paths of a folder that somebody else has moved, when somebody here works in it or has it in view. It may be nil, and may
+	// take its time.
+	Went func(from, to string)
 
 	// mu guards what is known of the folders.
 	mu      sync.Mutex
@@ -533,7 +536,6 @@ func habitual(whole string) bool {
 // Here returns what is known of something in a library, without a question to the server.
 func (d *Drive) Here(p string) (Entry, bool) {
 	o := d.out.Load()
-	p = d.leadsFor(0, p)
 	if o != nil {
 		if e, err, known := o.quick(p); known {
 			return e, err == nil

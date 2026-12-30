@@ -63,7 +63,7 @@ func listen(folder string) error {
 		mask uint32
 		word string
 	}{{unix.IN_CREATE, "came"}, {unix.IN_DELETE, "gone"}, {unix.IN_MODIFY, "changed"}, {unix.IN_CLOSE_WRITE, "closed"}, {unix.IN_ATTRIB, "touched"}, {unix.IN_MOVED_FROM, "from"},
-		{unix.IN_MOVED_TO, "to"}, {unix.IN_DELETE_SELF, "itself gone"}, {unix.IN_IGNORED, "ignored"}, {unix.IN_Q_OVERFLOW, "too many"}}
+		{unix.IN_MOVED_TO, "to"}, {unix.IN_DELETE_SELF, "itself gone"}, {unix.IN_MOVE_SELF, "itself moved"}, {unix.IN_IGNORED, "ignored"}, {unix.IN_Q_OVERFLOW, "too many"}}
 	buf := make([]byte, 64<<10)
 	for {
 		n, err := unix.Read(in, buf)

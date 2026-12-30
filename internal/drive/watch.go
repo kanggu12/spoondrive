@@ -66,6 +66,8 @@ type lookout struct {
 	// asked is when the server was asked last, and failed is whether it gave no answer.
 	asked  time.Time
 	failed bool
+	// going are both paths of the folders that somebody else has moved, for as long as the windows are being taken along.
+	going map[string]int
 }
 
 // Watched is a folder that somebody has in view.
@@ -73,8 +75,6 @@ type Watched struct {
 	drive *Drive
 	p     string
 	heard func(gone bool)
-	// went is told the new path when somebody else has moved the folder, or one above it. It may be nil.
-	went func(to string)
 	// touched is when somebody did something in it.
 	touched time.Time
 	// mark is how the library stood when the folder was listed, as far as known says that.
@@ -105,37 +105,6 @@ func (d *Drive) Watch(p string, heard func(gone bool)) *Watched {
 		go d.lookRound()
 	}
 	return w
-}
-
-// Follows has somebody hear where the folder is, when somebody else has given it another name or moved it. heard is told that it is gone
-// after that. It is called with no lock held, and must not wait.
-func (w *Watched) Follows(went func(to string)) {
-	l := &w.drive.lookout
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	w.went = went
-}
-
-// wentTo passes on that somebody else has moved a folder. No lock is held.
-func (d *Drive) wentTo(from, to string) {
-	l := &d.lookout
-	l.mu.Lock()
-	var all []func()
-	for w := range l.watched {
-		if below(from, w.p) {
-			at, went, heard := to+w.p[len(from):], w.went, w.heard
-			all = append(all, func() {
-				if went != nil {
-					went(at)
-				}
-				heard(true)
-			})
-		}
-	}
-	l.mu.Unlock()
-	for _, one := range all {
-		one()
-	}
 }
 
 // Touch says that somebody does something in the folder, and wants to see soon what is new.
@@ -191,7 +160,7 @@ func (d *Drive) Awake() {
 // Shown returns what is in a folder as far as that is known here, without a question to the server.
 func (d *Drive) Shown(p string) ([]Entry, bool) {
 	o := d.out.Load()
-	if _, kept := o.kept(context.Background(), p); kept {
+	if o.stays(p) {
 		return o.over(p, &folder{byName: map[string]Entry{}, asked: time.Now()}), true
 	}
 	d.mu.Lock()
@@ -208,6 +177,35 @@ func (d *Drive) Shown(p string) ([]Entry, bool) {
 		return f.entries, true
 	}
 	return o.over(p, f), true
+}
+
+// goes says whether windows are being taken along to or from a path, or with above also to or from one above it. Until that is done nobody says
+// that the one is gone and the other has come.
+func (d *Drive) goes(p string, above bool) bool {
+	l := &d.lookout
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for at := range l.going {
+		if at == p || above && below(at, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// setOff notes how many more folders are on their way between these paths.
+func (d *Drive) setOff(more int, paths ...string) {
+	l := &d.lookout
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.going == nil {
+		l.going = map[string]int{}
+	}
+	for _, p := range paths {
+		if l.going[p] += more; l.going[p] <= 0 {
+			delete(l.going, p)
+		}
+	}
 }
 
 // tell passes on that there is something new to know about a folder. No lock is held.
@@ -351,7 +349,7 @@ func (d *Drive) look() error {
 			gone = gone || w.missing == 2
 		}
 		l.mu.Unlock()
-		if gone {
+		if gone && !d.out.Load().stays(p) && !d.goes(p, true) {
 			if p != "" {
 				// The listing of the folder above can be from before that, and then this one would look as if it was there.
 				_, _ = d.renew(parent(p))

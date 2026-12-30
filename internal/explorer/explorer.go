@@ -168,6 +168,18 @@ func (e *Explorer) Again(at string) error {
 	return err
 }
 
+// Goes takes the windows that show a folder to another one. at is what Windows said for it.
+func (e *Explorer) Goes(at, to string) error {
+	if strings.ContainsAny(at+to, "\r\n\t") {
+		return errors.New("a path of Windows is one line")
+	}
+	line, err := e.ask("goes " + at + "\t" + to)
+	if err == nil && line != "told" {
+		err = fmt.Errorf("it said %q", line)
+	}
+	return err
+}
+
 // Close ends the helper. It is not to be used after that.
 func (e *Explorer) Close() {
 	// It reads until the end of its input. A signal would reach only what stands for it on this side.

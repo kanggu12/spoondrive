@@ -45,6 +45,7 @@ type windowsSide struct {
 type talker interface {
 	Windows() ([]string, error)
 	Again(at string) error
+	Goes(at, to string) error
 	Close()
 }
 

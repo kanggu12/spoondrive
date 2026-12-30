@@ -35,6 +35,8 @@ const (
 // The events of the shell, and how they are passed on: with paths, and without waiting for those who listen.
 const (
 	fileCame, fileGone, folderCame, folderGone, folderOther, fileOther = 0x2, 0x4, 0x8, 0x10, 0x1000, 0x2000
+	// folderWent has two paths.
+	folderWent = 0x20000
 
 	asPaths = 0x0005 | 0x3000
 )
@@ -48,13 +50,19 @@ type own struct{}
 // when it was tried, and reached no program.
 var changeNotify = windows.NewLazySystemDLL("shell32.dll").NewProc("SHChangeNotify")
 
-// tellShell passes one event on.
-func tellShell(event uintptr, at string) {
+// tellShell passes one event on. to is "" for those with one path.
+func tellShell(event uintptr, at, to string) {
 	p, err := windows.UTF16PtrFromString(at)
 	if err != nil || changeNotify.Find() != nil {
 		return
 	}
-	_, _, _ = changeNotify.Call(event, asPaths, uintptr(unsafe.Pointer(p)), 0)
+	var next *uint16
+	if to != "" {
+		if next, err = windows.UTF16PtrFromString(to); err != nil {
+			return
+		}
+	}
+	_, _, _ = changeNotify.Call(event, asPaths, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(next)))
 }
 
 // views are the folders that programs have open, and what those programs got of them last.
@@ -66,7 +74,7 @@ type views struct {
 	// looks is whether somebody goes through what is open.
 	looks bool
 	// tell passes an event on.
-	tell func(event uintptr, at string)
+	tell func(event uintptr, at, to string)
 }
 
 // place is a folder in a library as one program has it. What another one lists there is not in its window.
@@ -331,16 +339,45 @@ func either(folder bool, one, other uintptr) uintptr {
 }
 
 // pass tells the shell, or a test.
-func (l *letters) pass(event uintptr, at string) {
+func (l *letters) pass(event uintptr, at string) { l.passBoth(event, at, "") }
+
+func (l *letters) passBoth(event uintptr, at, to string) {
 	switch {
 	case l.ctx.Err() != nil:
 		// The drive is on its way out, and another one may have this letter already.
 	case l.views.tell != nil:
-		l.views.tell(event, at)
+		l.views.tell(event, at, to)
 	default:
-		tellShell(event, at)
+		tellShell(event, at, to)
 	}
 }
+
+// goesAlong is how long Explorer gets to take its windows along.
+const goesAlong = 2 * time.Second
+
+// Went has the windows on a folder go along when somebody else has moved it.
+func (m *Mount) Went(d *drive.Drive, from, to string) {
+	lib, on := m.tree.of(d)
+	if l := m.letters; on && !m.tree.ending.Load() {
+		l.passBoth(folderWent, l.where(lib, from, ""), l.where(lib, to, ""))
+		v := &l.views
+		v.mu.Lock()
+		for at, x := range v.given {
+			// Those above have heard it by this.
+			for _, p := range []string{from, to} {
+				if at.drive == d && at.path == parent(p) {
+					x.Did(path.Base(p))
+				}
+			}
+		}
+		v.mu.Unlock()
+		time.Sleep(goesAlong)
+	}
+}
+
+// Browses says whether a program is one with which people look through folders, or one that does so by itself. What it reads says nothing about
+// what it works with.
+func Browses(program int) bool { return browses(programOf(uint32(program))) }
 
 // where is the path of something as Explorer has it.
 func (l *letters) where(lib Library, p, name string) string {

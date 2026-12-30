@@ -97,7 +97,7 @@ func (n *node) Mkdir(ctx context.Context, name string, _ uint32, out *fuse.Entry
 	}
 	wait, stop := n.tree.patient(ctx)
 	defer stop()
-	e, err := n.library.Drive.Mkdir(wait, p)
+	e, err := n.library.Drive.Mkdir(asking(ctx, wait), p)
 	if err != nil {
 		return nil, n.failed(ctx, p, err)
 	}
@@ -147,6 +147,14 @@ func named(asks, ctx context.Context) context.Context {
 const keepOther = 1
 
 func (n *node) Rename(ctx context.Context, name string, into fs.InodeEmbedder, newName string, how uint32) syscall.Errno {
+	if e, is := n.tree.herald.changes(ctx); is {
+		err := n.heraldMoves(e, name, into, newName)
+		if err == 0 {
+			n.did(name)
+			into.(*node).did(newName)
+		}
+		return err
+	}
 	to, ok := into.(*node)
 	from := n.where(name)
 	if !ok {

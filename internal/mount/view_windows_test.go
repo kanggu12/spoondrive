@@ -21,11 +21,15 @@ type told struct {
 	all []string
 }
 
-func (h *told) hear(event uintptr, at string) {
+func (h *told) hear(event uintptr, at, to string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	names := map[uintptr]string{fileCame: "came", fileGone: "gone", folderCame: "folder came", folderGone: "folder gone", folderOther: "another folder", fileOther: "another file"}
-	h.all = append(h.all, names[event]+" "+at)
+	names := map[uintptr]string{fileCame: "came", fileGone: "gone", folderCame: "folder came", folderGone: "folder gone", folderOther: "another folder", fileOther: "another file", folderWent: "folder went"}
+	said := names[event] + " " + at
+	if to != "" {
+		said += " to " + to
+	}
+	h.all = append(h.all, said)
 }
 
 // until waits for something to be told, and returns how long that took.
@@ -121,6 +125,43 @@ func TestInView(t *testing.T) {
 	defer h.mu.Unlock()
 	if len(h.all) != 0 {
 		t.Errorf("nobody looks, and it was told %q", h.all)
+	}
+}
+
+// TestSomebodyMovesAFolderInView has a folder open while somebody else gives it another name, or the one above it.
+func TestSomebodyMovesAFolderInView(t *testing.T) {
+	for _, c := range []struct{ name, moves, to, in, now string }{
+		{"another name", "Quarter 3", "Third quarter", "Quarter 3", "Third quarter"},
+		{"the one above", "Work", "Works", "Work/Now", "Works/Now"},
+	} {
+		for _, saves := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, open for changes %v", c.name, saves), func(t *testing.T) {
+				m, fake := lettered(t)
+				var h told
+				m.letters.views.tell = h.hear
+				fake.Put(docs+"/Work/Now/Plan.txt", fakepoint.File{Data: []byte("plan"), Modified: time.Now()})
+				lib, _ := m.tree.library("Finance", "Documents")
+				if saves {
+					if err := lib.Drive.Allow([]string{""}, t.TempDir(), teller(t)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				root := filepath.Join(m.Folder(), "Finance", "Documents")
+				at := func(p string) string { return filepath.Join(root, filepath.FromSlash(p)) }
+				namesIn(t, root)
+				leave := look(t, at(c.in))
+				defer leave()
+				namesIn(t, at(c.in))
+				if !fake.Move(docs+"/"+c.moves, docs+"/"+c.to) {
+					t.Fatal("it did not move")
+				}
+				lib.Drive.Awake()
+				h.until(t, 40*time.Second, "folder went "+at(c.moves)+" to "+at(c.to))
+				if got := namesIn(t, at(c.now)); len(got) == 0 {
+					t.Error("there is nothing under the new name")
+				}
+			})
+		}
 	}
 }
 

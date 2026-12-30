@@ -25,6 +25,16 @@ func (n *node) heraldLooks(ctx context.Context, e *errand, name string, out *fus
 	case e.about(n.EmbeddedInode(), name, came):
 		// Then the kernel asks for it to be made.
 		return nil, syscall.ENOENT
+	case e.about(n.EmbeddedInode(), name, went), e.brings(n, name):
+		if known == nil {
+			return nil, syscall.ENOENT
+		}
+		if c, ok := known.Operations().(*node); ok {
+			_, is := c.now()
+			n.tree.fill(&out.Attr, is)
+			return known, 0
+		}
+		return nil, syscall.ENOENT
 	case e.about(n.EmbeddedInode(), name, gone):
 		if now, there := n.library.Drive.Here(p); there && now.Folder == e.Folder {
 			// It has come back, or a program has made another one. The kernel hears how that one is: with the size of the one before it would

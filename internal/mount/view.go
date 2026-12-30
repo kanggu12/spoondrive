@@ -202,10 +202,6 @@ func (t *tree) look() (youngest, took time.Duration, more bool) {
 	listen := listeners(t.herald.folder)
 	took = time.Since(began)
 	explorer := t.inExplorer()
-	type start struct {
-		one *looked
-		ino uint64
-	}
 	var starts []start
 	l.mu.Lock()
 	youngest = latest
@@ -234,7 +230,20 @@ func (t *tree) look() (youngest, took time.Duration, more bool) {
 	more = len(l.all) > 0 || l.windows.helper != nil || l.windows.starts
 	l.goes = more
 	l.mu.Unlock()
-	for _, s := range starts {
+	t.start(starts)
+	return youngest, took, more
+}
+
+// start is a folder that a program listens to, by its number.
+type start struct {
+	one *looked
+	ino uint64
+}
+
+// start has the drive look for changes in some folders.
+func (t *tree) start(some []start) {
+	l := &t.lookers
+	for _, s := range some {
 		w := s.one.library.Drive.Watch(s.one.path, func(gone bool) { t.heard(s.one, gone) })
 		l.mu.Lock()
 		still := l.all[s.ino] == s.one
@@ -249,7 +258,6 @@ func (t *tree) look() (youngest, took time.Duration, more bool) {
 		// The new listing may have come before anybody listened.
 		s.one.picture.Look()
 	}
-	return youngest, took, more
 }
 
 // has says whether a library is in the folder.
