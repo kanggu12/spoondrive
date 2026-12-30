@@ -28,11 +28,6 @@ what, and the browser is one press away.
 
 - The notification about a second version says who has saved the other one.
 
-### Fixed
-
-- If somebody changes only the case of the name of a folder that you opened for changes, as from `Plans` to `PLANS`, you can go on
-  saving there.
-
 ## [0.13.1] - 2026-12-30
 
 Corrections for files that a program saves, renames or deletes while others change them, and quicker first walks and news in
