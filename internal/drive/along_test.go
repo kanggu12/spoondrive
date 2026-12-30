@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -47,8 +48,14 @@ func opensInWord(t *testing.T, d *Drive, p string, program int) (closes func() e
 	if _, err := f.WriteAt(ctx, []byte("Minji Kim"), 0); err != nil {
 		t.Fatal(err)
 	}
+	done := sync.OnceFunc(f.Done)
+	t.Cleanup(func() {
+		// Windows deletes no file that is still open, also when Word stays open to the end of a test.
+		done()
+		synctest.Wait()
+	})
 	return func() error {
-		f.Done()
+		done()
 		return d.Remove(ctx, lock, nil)
 	}
 }
