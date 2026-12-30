@@ -781,6 +781,8 @@ func (o *outbox) backs(ctx context.Context, p string, a *absent) {
 				o.mu.Unlock()
 				return
 			}
+			// What was written to it is nowhere else. Whoever closes the folder has to see that before the rest of this is done.
+			d.savedAt(p)
 		}
 		o.mu.Unlock()
 	}

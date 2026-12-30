@@ -518,8 +518,8 @@ func keptIn(t *testing.T, dir, data string) (at []string) {
 func TestABackupIsSavedAndTheFolderClosed(t *testing.T) {
 	const edited = "edited after that"
 	for _, how := range []string{"in place", "by a new file with its name"} {
-		for _, wait := range []time.Duration{5 * time.Second, time.Hour} {
-			t.Run(fmt.Sprintf("%s, closed after %v", how, wait), func(t *testing.T) {
+		for i, wait := range []time.Duration{5 * time.Second, 5 * time.Second, time.Hour} {
+			t.Run(fmt.Sprintf("%s, closed after %v, %d", how, wait, i), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					dir, unsent := t.TempDir(), t.TempDir()
 					p := play(t, dir)
@@ -534,6 +534,10 @@ func TestABackupIsSavedAndTheFolderClosed(t *testing.T) {
 					time.Sleep(wait)
 					if err := p.d.Allow(nil, "", t.Logf); err != nil {
 						t.Fatal(err)
+					}
+					if i == 1 {
+						// What waited for the end of that minute has seen by then that the folder is closed.
+						synctest.Wait()
 					}
 					saved, err := p.d.Rescue(unsent)
 					time.Sleep(time.Hour)
