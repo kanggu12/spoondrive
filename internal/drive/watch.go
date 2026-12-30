@@ -193,6 +193,9 @@ func (d *Drive) goes(p string, above bool) bool {
 	return false
 }
 
+// Goes says whether programs are being taken along from a path now, because somebody else has moved what was there.
+func (d *Drive) Goes(p string) bool { return d.goes(p, true) }
+
 // setOff notes how many more folders are on their way between these paths.
 func (d *Drive) setOff(more int, paths ...string) {
 	l := &d.lookout

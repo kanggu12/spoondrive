@@ -436,6 +436,7 @@ func (s *service) apply(c config.Config) (moved Moved) {
 			d.Brake, d.Others = brakes{s.brake, l.Name}, s.others
 			d.Elsewhere = func(p string) string { return s.elsewhere(l, p) }
 			d.Browses, d.Vague, d.Went = mount.Browses, mount.Vague, func(from, to string) { s.folder.Went(d, from, to) }
+			d.Stands = func(p string) []string { return s.folder.Stands(d, p) }
 			s.drives[id] = d
 		}
 		after = append(after, s.open(l, s.drives[id], c.Open(l), c.Deletes(l)))

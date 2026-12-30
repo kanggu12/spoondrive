@@ -375,6 +375,9 @@ func (m *Mount) Went(d *drive.Drive, from, to string) {
 	}
 }
 
+// Stands returns nothing. Windows has no way to take a program from one folder to another.
+func (m *Mount) Stands(*drive.Drive, string) []string { return nil }
+
 // Vague is whether every new file is asked for as if the program had said that nothing may be there yet. WinFsp does so, and what the program has said does not get here.
 const Vague = true
 

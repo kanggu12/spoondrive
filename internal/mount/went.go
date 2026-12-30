@@ -3,10 +3,14 @@
 package mount
 
 import (
+	"errors"
+	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/hanwen/go-fuse/v2/fs"
 
@@ -21,20 +25,86 @@ func (m *Mount) Went(d *drive.Drive, from, to string) {
 	if !on || t.ending.Load() {
 		return
 	}
-	above := m.root
-	for _, name := range strings.Split(path.Join(l.Name, parent(from)), "/") {
-		if above = above.GetChild(name); above == nil {
-			// The kernel knows nothing of it, and so nobody is in there.
-			return
-		}
-	}
-	if above.GetChild(path.Base(from)) == nil {
+	above := m.known(l, parent(from))
+	if above == nil || above.GetChild(path.Base(from)) == nil {
+		// The kernel knows nothing of it, and so nobody is in there.
 		return
 	}
 	e := errand{order: order{Deed: went, Folder: true, In: t.herald.at(l, parent(from)), Name: path.Base(from), To: t.herald.at(l, parent(to)), As: path.Base(to)}, in: above}
-	if t.herald.tell(e) == nil {
-		t.along(l, from, to)
+	for range mostTries {
+		err := t.herald.tell(e)
+		if err == nil {
+			t.along(l, from, to)
+			return
+		}
+		into := m.known(l, parent(to))
+		if !errors.Is(err, syscall.EEXIST) || into == nil || len(m.Stands(d, to)) > 0 || t.lookers.watches(d, to) {
+			return
+		}
+		// A program has seen it under its new name already, as one that lists the folder above all the time. Nobody is in there, and so the kernel
+		// can forget that name.
+		into.NotifyEntry(path.Base(to))
 	}
+}
+
+// mostTries is how often the kernel is asked to take a folder along.
+const mostTries = 5
+
+// patience is how long a program waits for that when it has just asked for something in the folder.
+const patience = time.Second
+
+// goes returns the new path of a name in a folder, when nothing was at the one before because the folder is on its way to somewhere else at this
+// moment. A program that is in there would find it empty otherwise, for once.
+func (n *node) goes(p, name string, err error) (now string, goes bool) {
+	if !errors.Is(err, drive.ErrNotFound) {
+		return "", false
+	}
+	for until := time.Now().Add(patience); n.library.Drive.Goes(p) && time.Now().Before(until); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	now = n.where(name)
+	return now, now != p
+}
+
+// known returns what the kernel has of a folder in a library, or nil when that is nothing.
+func (m *Mount) known(l Library, p string) *fs.Inode {
+	at := m.root
+	for _, name := range strings.Split(path.Join(l.Name, p), "/") {
+		if at = at.GetChild(name); at == nil {
+			return nil
+		}
+	}
+	return at
+}
+
+// watches says whether a program listens to a folder or to one below it.
+func (l *lookers) watches(d *drive.Drive, p string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, one := range l.all {
+		if one.watched != nil && one.library.Drive == d && (one.path == p || strings.HasPrefix(one.path, p+"/")) {
+			return true
+		}
+	}
+	return false
+}
+
+// Stands returns the folders of a library that programs are in, at a path or below it.
+func (m *Mount) Stands(d *drive.Drive, p string) (all []string) {
+	l, on := m.tree.of(d)
+	if !on {
+		return nil
+	}
+	root := real(m.folder) + "/" + l.Name + "/"
+	links, _ := filepath.Glob("/proc/[0-9]*/cwd")
+	for _, link := range links {
+		// Those of other people cannot be read, and they are not in here.
+		at, err := os.Readlink(link)
+		if rest, in := strings.CutPrefix(at, root); err == nil && in && (p == "" || rest == p || strings.HasPrefix(rest, p+"/")) && !slices.Contains(all, rest) {
+			all = append(all, rest)
+		}
+	}
+	return all
 }
 
 // along has the drive look for changes where the windows are now.

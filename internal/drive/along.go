@@ -559,6 +559,14 @@ func (d *Drive) viewed(p string) []string {
 	return slices.Collect(maps.Keys(all))
 }
 
+// stands returns the folders at a path and below it that programs are in. Those hear of nothing, and still go along.
+func (d *Drive) stands(p string) []string {
+	if d.Stands == nil {
+		return nil
+	}
+	return d.Stands(p)
+}
+
 // ourselves says whether something is gone from a path because of what was done here, or somebody is finding out about that. id is its number, or
 // "" when nobody knows that: something else can have been there before. mu is held.
 func (o *outbox) ourselves(p, id string) bool {
@@ -586,7 +594,7 @@ func (d *Drive) lostFolder(ctx context.Context, p string) error {
 	if !can || p == "" {
 		return ErrNotFound
 	}
-	viewed, id := len(d.viewed(p)) > 0, d.numberOf(p)
+	viewed, id := len(d.viewed(p)) > 0 || len(d.stands(p)) > 0, d.numberOf(p)
 	if o == nil {
 		if !viewed || id == "" {
 			return ErrNotFound
@@ -718,6 +726,7 @@ func (d *Drive) missed(ctx context.Context, p string, entries []Entry, asked tim
 	there := make(map[string]bool, len(entries))
 	// others are the folders that have the name of another one, with the number of that.
 	others := map[string]string{}
+	left := 0
 	d.mu.Lock()
 	before := d.last(p)
 	for _, e := range entries {
@@ -740,6 +749,13 @@ func (d *Drive) missed(ctx context.Context, p string, entries []Entry, asked tim
 			others[at] = was
 		}
 	}
+	if before != nil {
+		for name, e := range before.byName {
+			if e.Folder && !there[name] {
+				left++
+			}
+		}
+	}
 	d.mu.Unlock()
 	for _, at := range slices.Sorted(maps.Keys(others))[:min(len(others), mostMissed)] {
 		d.replaced(ctx, at, others[at])
@@ -756,7 +772,11 @@ func (d *Drive) missed(ctx context.Context, p string, entries []Entry, asked tim
 		return name, more
 	}
 	gone := map[string]bool{}
-	for _, at := range d.viewed(p) {
+	inside := d.viewed(p)
+	if left > 0 {
+		inside = append(inside, d.stands(p)...)
+	}
+	for _, at := range inside {
 		// The windows on it go along too, and those that show this folder are not told before that.
 		if name, _ := step(at); name != "" && !there[name] {
 			gone[name] = true

@@ -3,6 +3,7 @@
 package mount
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path"
@@ -185,4 +186,87 @@ func TestSomebodyDeletesAFolderInHand(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(at, "Dear.txt")); err != nil || string(data) != "DEAR" {
 		t.Errorf("in the folder is %q: %v", data, err)
 	}
+}
+
+// TestAShellGoesAlong has only a shell in a folder that somebody else gives another name, and no window. Nobody tells the drive then that it is
+// gone, before somebody looks at the folder above or the shell asks for something.
+func TestAShellGoesAlong(t *testing.T) {
+	for _, c := range []struct {
+		name, before string
+		above        bool
+	}{
+		{"it has only gone there", "pwd", true},
+		{"it has listed the folder", "ls", true},
+		{"it looks itself", "ls", false},
+		{"it has read a file", "cat Plan.txt", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			root, _, fake, lib := withMay(t)
+			does := worker(t, root+"/Work/May")
+			does(c.before)
+			names(t, root+"/Work")
+			fake.Move(docs+"/Work/May", docs+"/Work/June")
+			lib.Drive.Awake()
+			for until := time.Now().Add(80 * time.Second); does("readlink /proc/self/cwd") != root+"/Work/June"; time.Sleep(500 * time.Millisecond) {
+				if c.above {
+					names(t, root+"/Work")
+				} else if got := does("ls"); got != "Deep\nPlan.txt" {
+					// Also at the moment at which it goes along.
+					t.Errorf("the shell saw %q", got)
+				}
+				if time.Now().After(until) {
+					t.Fatal("the shell is where it was")
+				}
+			}
+			if got := does("ls; echo mine >Mine.txt; cd ..; pwd -P"); got != "Deep\nPlan.txt\n"+root+"/Work" {
+				t.Errorf("the shell saw %q", got)
+			}
+			sent(t, lib.Drive)
+			if data, _ := fake.Has(docs + "/Work/June/Mine.txt"); string(data) != "mine\n" {
+				t.Errorf("the server has %q of what the shell wrote", data)
+			}
+			if _, there := fake.Has(docs + "/Work/May/Mine.txt"); there {
+				t.Error("what the shell wrote is in the old folder")
+			}
+		})
+	}
+}
+
+// TestSomebodyLooksAllTheTime has a program list the folder above again and again, so that the kernel knows the new name before the window and the
+// shell have gone along.
+func TestSomebodyLooksAllTheTime(t *testing.T) {
+	for i := range 4 {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			t.Parallel()
+			root, m, fake, _ := withMay(t)
+			w := windowOn(t, root+"/Work/May", "nautilus")
+			listensNow(t, m, "Work/May", true)
+			does := worker(t, root+"/Work/May")
+			fake.Move(docs+"/Work/May", docs+"/Work/June")
+			for until := time.Now().Add(40 * time.Second); time.Now().Before(until) && does("readlink /proc/self/cwd") != root+"/Work/June"; time.Sleep(time.Duration(50+i*100) * time.Millisecond) {
+				_, _ = exec.Command("ls", "-l", root+"/Work").CombinedOutput()
+			}
+			if got := does("readlink /proc/self/cwd; ls"); got != root+"/Work/June\nDeep\nPlan.txt" {
+				t.Errorf("the shell saw %q", got)
+			}
+			if said := w.said(); slices.Contains(said, "itself gone") {
+				t.Errorf("the window heard %q", said)
+			}
+		})
+	}
+}
+
+// withMay is a drive with a folder in another one, in which programs may save.
+func withMay(t *testing.T) (root string, m *Mount, fake *fakepoint.Server, lib Library) {
+	t.Helper()
+	folder, m, fake, all := setup(t)
+	lib = all[slices.IndexFunc(all, func(l Library) bool { return l.Name == "Finance/Documents" })]
+	for _, one := range []string{"Work/May/Plan.txt", "Work/May/Deep/Note.txt", "Work/Other.txt"} {
+		fake.Put(docs+"/"+one, fakepoint.File{Data: []byte("plan"), Modified: time.Now().Add(-time.Hour)})
+	}
+	if err := lib.Drive.Allow([]string{""}, t.TempDir(), teller(t)); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(folder, "Finance", "Documents"), m, fake, lib
 }

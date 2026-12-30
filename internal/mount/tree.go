@@ -215,6 +215,10 @@ func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs
 	wait, stop := n.tree.patient(ctx)
 	defer stop()
 	e, err := n.library.Drive.Lookup(asking(ctx, wait), p)
+	if now, goes := n.goes(p, name, err); goes {
+		p = now
+		e, err = n.library.Drive.Lookup(asking(ctx, wait), p)
+	}
 	if err != nil {
 		return nil, n.failed(ctx, p, err)
 	}
@@ -232,6 +236,10 @@ func (n *node) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 	p := n.where("")
 	// Not every program that lists a folder hears of what is new a moment later, and so it gets the newest there is.
 	entries, err := n.library.Drive.Look(drive.By(ctx, processOf(ctx)), p)
+	if now, goes := n.goes(p, "", err); goes {
+		p = now
+		entries, err = n.library.Drive.Look(drive.By(ctx, processOf(ctx)), p)
+	}
 	if err != nil {
 		return nil, n.failed(ctx, p, err)
 	}

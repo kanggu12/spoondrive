@@ -111,6 +111,7 @@ func setup(t *testing.T) (string, *Mount, *fakepoint.Server, []Library) {
 	} {
 		d := drive.New(server.Files(at[0], at[1]), drive.NewMemory(8<<20), nil, at[0])
 		d.Browses, d.Vague, d.Went = Browses, Vague, func(from, to string) { m.Went(d, from, to) }
+		d.Stands = func(p string) []string { return m.Stands(d, p) }
 		all = append(all, Library{Name: name, Drive: d})
 	}
 	m.Set(all)

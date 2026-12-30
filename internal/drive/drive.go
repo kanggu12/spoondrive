@@ -106,6 +106,9 @@ type Drive struct {
 	Browses func(program int) bool
 	// Vague is whether the system says of every new file that nothing may be there yet, whatever the program has said. Windows does.
 	Vague bool
+	// Stands returns the folders at a path and below it that a program is in, as a shell is after cd. It may be nil, and is only asked when a
+	// folder is not where it was.
+	Stands func(p string) []string
 	// Went is told both paths of a folder that somebody else has moved, when somebody here works in it or has it in view. It may be nil, and may
 	// take its time.
 	Went func(from, to string)
