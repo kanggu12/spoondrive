@@ -499,6 +499,10 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, p string) {
 		s.about(w, is, answer)
 		return
 	}
+	if is := byNumber.FindStringSubmatch(q); is != nil {
+		s.where(w, is, answer)
+		return
+	}
 	switch q {
 	case "web/currentuser":
 		answer(map[string]any{"Id": 7, "Title": s.name, "Email": s.email, "LoginName": "i:0#.f|membership|" + s.email})
@@ -595,7 +599,8 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, p string) {
 	one := func(at string, folder bool, f *File) {
 		fmt.Fprintf(w, `<D:response><D:href>http://%s%s</D:href><D:propstat><D:prop>`, r.Host, halfEscaped(at))
 		if folder {
-			fmt.Fprint(w, `<D:resourcetype><D:collection/></D:resourcetype>`)
+			// A folder has a number too, and a count that nothing here goes by.
+			fmt.Fprintf(w, `<D:resourcetype><D:collection/></D:resourcetype><D:getetag>&quot;{%s},2&quot;</D:getetag>`, strings.ToUpper(s.number(at)))
 			if path.Base(at) == "Forms" {
 				fmt.Fprint(w, `<Z:Win32FileAttributes>00000012</Z:Win32FileAttributes>`)
 			}

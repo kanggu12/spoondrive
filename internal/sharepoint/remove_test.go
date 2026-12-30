@@ -95,6 +95,82 @@ func TestHolder(t *testing.T) {
 	quiet(t, fake, 0, 0, 0)
 }
 
+// TestWhereabouts looks for things by their numbers after somebody has moved them.
+func TestWhereabouts(t *testing.T) {
+	fake, files := deletable(t)
+	ctx := soon(t)
+	fake.Folder(docs + "/Open/Empty")
+	fake.Folder(docs + "/Open/It's 100% [new]")
+	fake.Put(docs+"/Open/Deep/er/c.txt", fakepoint.File{Data: []byte("c")})
+	all, err := files.List(ctx, "Open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := map[string]string{"c": fake.ID(docs + "/Open/Deep/er/c.txt"), "deeper": fake.ID(docs + "/Open/Deep/er")}
+	for _, e := range all {
+		// A listing has the numbers of the folders in it too.
+		_, rest, _ := strings.Cut(e.ETag, "{")
+		id[e.Name], _, _ = strings.Cut(rest, "}")
+	}
+	is := func(what string, folder bool, want string) {
+		t.Helper()
+		got, err := files.Whereabouts(ctx, id[what], folder)
+		if want == "" && !errors.Is(err, drive.ErrNotFound) || want != "" && err != nil || got != want {
+			t.Errorf("%s is at %q, %v, want %q", what, got, err, want)
+		}
+	}
+	is("a.txt", false, "Open/a.txt")
+	is("Empty", true, "Open/Empty")
+	is("Deep", true, "Open/Deep")
+	is("deeper", true, "Open/Deep/er")
+	for from, to := range map[string]string{"/Open/a.txt": "/Open/Empty/new.txt", "/Open/Deep": "/Open/It's 100% [new]/Deep"} {
+		if !fake.Move(docs+from, docs+to) {
+			t.Fatalf("%s did not move", from)
+		}
+	}
+	is("a.txt", false, "Open/Empty/new.txt")
+	is("Deep", true, "Open/It's 100% [new]/Deep")
+	is("deeper", true, "Open/It's 100% [new]/Deep/er")
+	is("c", false, "Open/It's 100% [new]/Deep/er/c.txt")
+	// A file is no folder, and the other way round.
+	is("a.txt", true, "")
+	is("Deep", false, "")
+	// In another library, nobody here can go on with it.
+	fake.Library("/sites/finance", "Finance", "/sites/finance/Other", "Other")
+	if !fake.Move(docs+"/Open/Empty", "/sites/finance/Other/Empty") {
+		t.Fatal("it did not move")
+	}
+	is("Empty", true, "")
+	fake.Recycle(docs + "/Open/It's 100% [new]")
+	is("Deep", true, "")
+	is("c", false, "")
+	for _, odd := range []string{"", "x", "')/x", strings.Repeat("0", 36)} {
+		if _, err := files.Whereabouts(ctx, odd, false); err == nil {
+			t.Errorf("%q is a number", odd)
+		}
+	}
+	quiet(t, fake, 0, 0, 0)
+}
+
+// TestSaver asks who saved a file last.
+func TestSaver(t *testing.T) {
+	fake, files := deletable(t)
+	ctx := soon(t)
+	if by, err := files.Saver(ctx, "Open/a.txt"); err != nil || by != (drive.Holder{Name: "Sora Lee"}) {
+		t.Errorf("%+v, %v", by, err)
+	}
+	if _, err := files.Put(ctx, "Open/a.txt", strings.NewReader("mine"), 4, version(t, files, "Open/a.txt"), &drive.Part{}, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	if by, err := files.Saver(ctx, "Open/a.txt"); err != nil || by != (drive.Holder{Name: fakepoint.Person, Me: true}) {
+		t.Errorf("%+v, %v", by, err)
+	}
+	if by, err := files.Saver(ctx, "Open/none.txt"); err == nil || by != (drive.Holder{}) {
+		t.Errorf("%+v, %v", by, err)
+	}
+	quiet(t, fake, 0, 0, 0)
+}
+
 func TestRecycle(t *testing.T) {
 	fake, files := deletable(t)
 	ctx := soon(t)

@@ -80,7 +80,8 @@ func TestACensusSaysTheSame(t *testing.T) {
 		listed(t, l, "", want)
 		got := counted(t, l)
 		if len(want) == 0 || !maps.EqualFunc(got, want, func(a, b drive.Entry) bool {
-			return a.Name == b.Name && a.Folder == b.Folder && a.Size == b.Size && a.ETag == b.ETag && a.Modified.Equal(b.Modified)
+			// Of a folder, only WebDAV says the number.
+			return a.Name == b.Name && a.Folder == b.Folder && a.Size == b.Size && (a.ETag == b.ETag || a.Folder && a.ETag == "") && a.Modified.Equal(b.Modified)
 		}) {
 			t.Errorf("%s:\n got %v\nwant %v", at, got, want)
 		}

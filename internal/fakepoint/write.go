@@ -281,7 +281,7 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request, p string, data []by
 // store takes a new version of a file.
 func (s *Server) store(p string, data []byte) {
 	s.touched = append(s.touched, p)
-	s.place(p, File{Data: propertied(p, data), Modified: time.Now().UTC().Truncate(time.Second)})
+	s.place(p, File{Data: propertied(p, data), Mine: true, Modified: time.Now().UTC().Truncate(time.Second)})
 }
 
 // propertied is a document with what the real server writes into each that it gets.

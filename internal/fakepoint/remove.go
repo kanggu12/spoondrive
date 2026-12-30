@@ -32,6 +32,8 @@ type binned struct {
 var (
 	// aThing is an address of the REST interface about one file or folder, and what is asked of it.
 	aThing = regexp.MustCompile(`^web/Get(File|Folder)ByServerRelativePath\(decodedurl='((?:[^']|'')*)'\)(?:/(.*))?$`)
+	// byNumber is an address about one file or folder, wherever that is.
+	byNumber = regexp.MustCompile(`^web/Get(File|Folder)ById\('([0-9a-f-]{36})'\)$`)
 	// aMove is a move that writes over nothing. A folder cannot say so.
 	aMove = regexp.MustCompile(`^MoveToUsingPath\(DecodedUrl='((?:[^']|'')*)'(,moveOperations=0)?\)$`)
 	// aRestore puts something back that is in the recycle bin.
@@ -70,6 +72,17 @@ func (s *Server) Move(from, to string) bool {
 		return false
 	}
 	s.carry(from, to)
+	return true
+}
+
+// Recycle puts a file, or a folder with all that is in it, into the recycle bin, as a colleague does. It says whether it was there.
+func (s *Server) Recycle(p string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.actual(p) != p || s.library(p) == p {
+		return false
+	}
+	s.bury(p)
 	return true
 }
 
@@ -378,6 +391,12 @@ func (s *Server) about(w http.ResponseWriter, is []string, answer func(any)) {
 		} else {
 			answer(map[string]any{"odata.null": true})
 		}
+	case is[3] == "ModifiedBy" && there && f != nil && !s.shut(p):
+		by := s.holder
+		if f.Mine {
+			by = holder{7, s.name}
+		}
+		answer(map[string]any{"Id": by.id, "Title": by.name})
 	case is[3] != "" && is[3] != "LockedByUser":
 		w.WriteHeader(http.StatusNotFound)
 	case s.shut(p):
@@ -394,6 +413,33 @@ func (s *Server) about(w http.ResponseWriter, is []string, answer func(any)) {
 		answer(map[string]any{"Exists": true, "Name": path.Base(p), "Length": strconv.FormatInt(f.Size, 10), "ETag": f.etag(), "UniqueId": s.number(p),
 			"UIVersionLabel": strconv.Itoa(len(f.older)+1) + ".0", "TimeLastModified": f.Modified.UTC().Format(time.RFC3339)})
 	}
+}
+
+// where answers a question about the file or the folder with a number, as byNumber has found it. The lock is held.
+func (s *Server) where(w http.ResponseWriter, is []string, answer func(any)) {
+	at := ""
+	for p := range s.files {
+		if is[1] == "File" && s.number(p) == is[2] {
+			at = p
+		}
+		// Its folders are there because it is in them.
+		for up := path.Dir(p); is[1] == "Folder" && s.library(up) != ""; up = path.Dir(up) {
+			if s.number(up) == is[2] {
+				at = up
+			}
+		}
+	}
+	for p := range s.made {
+		if is[1] == "Folder" && s.number(p) == is[2] {
+			at = p
+		}
+	}
+	if at == "" || s.unseen(at) {
+		w.WriteHeader(http.StatusNotFound)
+		answer(refusal("-2147024894, System.IO.FileNotFoundException", "File Not Found."))
+		return
+	}
+	answer(map[string]any{"Exists": true, "ServerRelativeUrl": at})
 }
 
 // call answers a request of the REST interface that deletes, moves or restores something. The real one knows many more, and

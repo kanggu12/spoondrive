@@ -210,11 +210,21 @@ func (l *Files) facts(ctx context.Context, p string, folder bool, what string, i
 
 // Holder says who has a file open.
 func (l *Files) Holder(ctx context.Context, p string) (drive.Holder, error) {
+	return l.person(ctx, p, "/LockedByUser")
+}
+
+// Saver says who has saved a file last.
+func (l *Files) Saver(ctx context.Context, p string) (drive.Holder, error) {
+	return l.person(ctx, p, "/ModifiedBy")
+}
+
+// person asks for somebody whom the server names in connection with a file.
+func (l *Files) person(ctx context.Context, p, what string) (drive.Holder, error) {
 	var by, me struct {
 		ID    int
 		Title string
 	}
-	if err := l.server.get(ctx, l.web, "/_api/web/"+l.thing(p, false, "/LockedByUser")+"&$select=Id,Title", &by); err != nil || by.ID == 0 {
+	if err := l.server.get(ctx, l.web, "/_api/web/"+l.thing(p, false, what)+"&$select=Id,Title", &by); err != nil || by.ID == 0 {
 		return drive.Holder{}, err
 	}
 	// Whoever is signed in has another number in each site.
@@ -283,6 +293,31 @@ func (l *Files) Facts(ctx context.Context, p string, folder bool) (drive.Facts, 
 		f.Size = size
 	}
 	return f, nil
+}
+
+// Whereabouts returns the path of the file or the folder that has a number, wherever somebody has moved it. What is not in this library any
+// more is not found.
+func (l *Files) Whereabouts(ctx context.Context, id string, folder bool) (string, error) {
+	id = strings.ToLower(id)
+	if !aNumber.MatchString(id) {
+		return "", errors.New("that is no number of a file or a folder")
+	}
+	kind := "File"
+	if folder {
+		kind = "Folder"
+	}
+	var is struct {
+		Exists            bool
+		ServerRelativeUrl string
+	}
+	if err := l.server.get(ctx, l.web, "/_api/web/Get"+kind+"ById('"+id+"')?$select=Exists,ServerRelativeUrl", &is); err != nil {
+		return "", err
+	}
+	p, inside := l.below(is.ServerRelativeUrl)
+	if !is.Exists || !inside {
+		return "", drive.ErrNotFound
+	}
+	return p, nil
 }
 
 // ItemCount returns how much is in a folder, also what this person does not see.
