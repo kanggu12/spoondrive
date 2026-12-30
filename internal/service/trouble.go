@@ -183,6 +183,10 @@ func (s *service) still(ctx context.Context, all []trouble) (now []drive.Trouble
 			// Somebody hears why all of it is off.
 			continue
 		}
+		if holds, can := t.in.(interface{ Holds(p string) bool }); can && t.Stuck && t.To != "" && holds.Holds(t.To) {
+			// They have turned saving on there meanwhile, so they know the new name, and what they save does not stay here.
+			continue
+		}
 		// Two versions stay two, however long ago that was, and what was not deleted is there.
 		if t.Kept != "" || t.By != "" || t.To != "" || t.Gone || t.Sent || t.Stays != "" || t.Off || t.Braked || slices.ContainsFunc(t.in.Changes(), func(c drive.Change) bool { return c.Path == t.Path && c.Why != "" }) {
 			if asks, can := t.in.(interface {

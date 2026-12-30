@@ -37,6 +37,24 @@ func TestTroubleThatIsOver(t *testing.T) {
 	}
 }
 
+// opened is a drive in which a person has opened one folder.
+type opened struct {
+	waiting
+	folder string
+}
+
+func (o opened) Holds(p string) bool { return p == o.folder }
+
+// TestTypedAlready has a person open a folder with its new name right before they would hear that they can do that.
+func TestTypedAlready(t *testing.T) {
+	news := drive.Trouble{Path: "Work", To: "Work 2027", Closed: true, Stuck: true}
+	for folder, want := range map[string]int{"Work": 1, "Work 2027": 0} {
+		if got := new(service).still(t.Context(), []trouble{{news, opened{folder: folder}, "Finance/Documents"}}); len(got) != want {
+			t.Errorf("with %s open: %+v", folder, got)
+		}
+	}
+}
+
 // TestEachNotificationSaysOneThing has several kinds of trouble at once.
 func TestEachNotificationSaysOneThing(t *testing.T) {
 	s := new(service)
