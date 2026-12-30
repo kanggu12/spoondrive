@@ -153,7 +153,7 @@ func init() {
 			[]flag{{"wait", "SECONDS", "wait so long, and not 10 minutes"}, asJSON}, (*app).send},
 		{"Libraries", "open", "[NAME]", "open the folder in the file manager", "", forPrograms, (*app).open},
 		{"Files", "web", "[PATH]", "open a file or a folder in the browser",
-			"Several people can write in a Word, Excel or PowerPoint file there at the same time. Other files open in the viewer of SharePoint. PATH is one as find prints it, or one on this computer. Without it, the folder opens that you are in.\n\n  spoondrive web Finance/Documents/Plan.docx\n  spoondrive web --print Finance/Documents/Plan.docx",
+			"Several people can write in a Word, Excel or PowerPoint file there at the same time. Other files open in the viewer of SharePoint, and so do folders in their library. PATH is one as find prints it, or one on this computer. Without it, the folder opens that you are in.\n\n  spoondrive web Finance/Documents/Plan.docx\n  spoondrive web --print Finance/Documents/Plan.docx",
 			[]flag{{"print", "", "only print the address"}, asJSON}, (*app).web},
 		{"Files", "find", "[WORDS]", "find files by name, type, age and size",
 			"All WORDS have to be in the name or in the folders and the library above it, and one of them in the name. *.docx stands for a whole name. Without any, the newest files come first.\n\nThe names in a library are read once and kept on this disk, so that no folder is opened for it. Times are days such as 2026-12-19 and yesterday, or 7d, 2w, 3m and 1y ago.\n\n  spoondrive find budget 2026\n  spoondrive find --type xlsx,pptx --newer 7d\n  spoondrive find --in finance/documents --count-by folder",
@@ -194,11 +194,12 @@ func init() {
 		{"Help", "version", "", "print the version", "", forPrograms, (*app).version},
 		{"Help", "completion", "SHELL", "print the completion script for a shell", "SHELL is bash, zsh, fish or powershell.", nil, (*app).completion},
 		// Without a group they are not in the help: the first is run by systemd, or by the second on Windows, the third
-		// by a sign-in, the fourth by the drive on Linux, and the others at a press of Tab and when a release is made.
+		// by a sign-in, the fourth by the drive on Linux, the fifth by Explorer, and the others at a press of Tab and when a release is made.
 		{"", "serve", "", "", "", nil, (*app).serve},
 		{"", "keep", "", "", "", nil, (*app).keep},
 		{"", signin.Holding, "TO FROM", "", "", nil, (*app).hold},
 		{"", "herald", "", "", "", nil, (*app).herald},
+		{"", service.FromMenu, "PATH", "", "", nil, (*app).fromMenu},
 		{"", "__complete", "", "", "", nil, (*app).complete},
 		{"", "__man", "", "", "", nil, (*app).man},
 	}

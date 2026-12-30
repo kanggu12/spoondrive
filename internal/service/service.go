@@ -236,6 +236,10 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 	if err != nil {
 		return err
 	}
+	if err := offer(c.Folder); err != nil {
+		// The policy of a company can be in the way, and the drive works without.
+		log.Say("Explorer does not offer \"Open in browser\": %v", err)
+	}
 	if s.again != nil {
 		s.recall()
 	}

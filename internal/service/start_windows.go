@@ -76,18 +76,19 @@ func bring(_ place.Places, self string) (<-chan error, error) {
 func Uninstall(p place.Places) error { return forget(p) }
 
 func forget(place.Places) error {
+	gone := withdraw()
 	k, err := registry.OpenKey(registry.CURRENT_USER, list, registry.SET_VALUE)
 	if errors.Is(err, registry.ErrNotExist) {
-		return nil
+		return gone
 	}
 	if err != nil {
-		return err
+		return errors.Join(gone, err)
 	}
 	defer k.Close()
 	if err := k.DeleteValue(name); err != nil && !errors.Is(err, registry.ErrNotExist) {
-		return err
+		return errors.Join(gone, err)
 	}
-	return nil
+	return gone
 }
 
 // tell is for systemd.

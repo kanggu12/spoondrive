@@ -96,6 +96,12 @@ $out = Run login http://127.0.0.1:8900; $n = @(Browser).Count; $out += Run logou
 Check 'signing out closes it and deletes what it knew' ($n -eq 1 -and $code -eq 0 -and -not (Browser) -and -not (Test-Path "$env:LOCALAPPDATA\spoondrive\profile")) "$n $out"
 $out = Run login http://127.0.0.1:8900; Check 'sign in again' ($code -eq 0 -and $out -match 'Minji Kim' -and @(Browser).Count -eq 1) $out
 $out = Run on finance/doc; Check 'the library is on again' (Reads) $out
+# What the menu of Explorer has for something. It is the same list that the window makes.
+function Menu([string]$dir, [string]$name) { @((New-Object -ComObject Shell.Application).NameSpace($dir).ParseName($name).Verbs() | ForEach-Object Name) }
+$file = Menu 'S:\Finance\Documents' 'Notes.txt'; $dir = Menu 'S:\Finance' 'Documents'; $other = (Menu 'C:\Windows' 'win.ini') + (Menu 'C:\' 'Windows')
+Check 'the menu of Explorer has the browser' ($file -contains 'Open in browser' -and $dir -contains 'Open in browser') "file: $file`nfolder: $dir"
+Check 'and only on the drive' ($other.Count -gt 0 -and $other -notcontains 'Open in browser') "$other"
+$out = Run web --print 'S:\Finance\Documents\Notes.txt'; Check 'the address of a file' ($code -eq 0 -and $out.Trim() -ceq 'http://127.0.0.1:8900/sites/finance/Shared%20Documents/Notes.txt?web=1') $out
 $size = [IO.DriveInfo]::new('S'); Check 'the drive does not look full' ($size.AvailableFreeSpace -gt 0 -and $size.TotalSize -gt 0) "$($size.AvailableFreeSpace) of $($size.TotalSize)"
 $out = Run renew auto; Check 'renew by itself' ($code -eq 0) $out
 [void](curl.exe -fsS http://127.0.0.1:8900/fake/signout)
@@ -169,8 +175,10 @@ if ($Update) {
   $agent = [Diagnostics.Process]::Start($agent)
   $out = & { $ErrorActionPreference = 'Continue'; 'no' | cmd.exe /c $run 2>&1 | Out-String }
   Check 'it is removed' ($out -match 'is removed') $out
-  $left = @(foreach ($p in $Bin, "$env:LOCALAPPDATA\spoondrive", $entry, 'S:\', "$([Environment]::GetFolderPath('Programs'))\spoondrive.lnk", 'HKCU:\Software\Classes\AppUserModelId\spoondrive') { if (Test-Path $p) { $p; Get-ChildItem -Recurse -Force $p -ErrorAction SilentlyContinue | Select-Object -First 20 | ForEach-Object FullName } })
+  $left = @(foreach ($p in $Bin, "$env:LOCALAPPDATA\spoondrive", $entry, 'S:\', "$([Environment]::GetFolderPath('Programs'))\spoondrive.lnk", 'HKCU:\Software\Classes\AppUserModelId\spoondrive', 'HKCU:\Software\Classes\Directory\shell\spoondrive') { if (Test-Path $p) { $p; Get-ChildItem -Recurse -Force $p -ErrorAction SilentlyContinue | Select-Object -First 20 | ForEach-Object FullName } })
   if ([Environment]::GetEnvironmentVariable('Path', 'User') -match 'spoondrive') { $left += 'Path' }
+  # In a path the star would mean all of them.
+  if (Test-Path -LiteralPath 'HKCU:\Software\Classes\*\shell\spoondrive') { $left += 'the menu of files' }
   if (Get-Process spoondrive* -ErrorAction SilentlyContinue) { $left += 'a process' }
   $left += @(Get-ChildItem $env:TEMP -Filter 'spoondrive*' | ForEach-Object FullName)
   Check 'nothing is left' ($left.Count -eq 0) ($left -join "`n")
