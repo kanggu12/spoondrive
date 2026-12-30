@@ -8,10 +8,13 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-// menus are where Explorer looks for more entries in the menu of a file and of a folder. They are of one person, as all else here.
-var menus = []string{classes + `\*\shell\spoondrive`, classes + `\Directory\shell\spoondrive`}
+// classes is where Windows has what this person can do with each kind of file. A test has another place.
+var classes = `Software\Classes`
 
-const classes = `Software\Classes`
+// menus are where Explorer looks for more entries in the menu of a file and of a folder. They are of one person, as all else here.
+func menus() []string {
+	return []string{classes + `\*\shell\spoondrive`, classes + `\Directory\shell\spoondrive`}
+}
 
 // offer puts "Open in browser" into the menu that Explorer shows for what is on the drive.
 func offer(folder string) error {
@@ -20,7 +23,7 @@ func offer(folder string) error {
 		return err
 	}
 	var errs []error
-	for _, at := range menus {
+	for _, at := range menus() {
 		errs = append(errs, write(at, [][2]string{
 			{"MUIVerb", "Open in browser"}, {"Icon", self},
 			// A press opens one page. Without this, one on many files would open as many.
@@ -50,7 +53,7 @@ func write(at string, values [][2]string) error {
 // withdraw takes the entries away again.
 func withdraw() error {
 	var errs []error
-	for _, at := range menus {
+	for _, at := range menus() {
 		// A key goes only without others in it.
 		for _, one := range []string{at + `\command`, at} {
 			if err := registry.DeleteKey(registry.CURRENT_USER, one); err != nil && !errors.Is(err, registry.ErrNotExist) {
