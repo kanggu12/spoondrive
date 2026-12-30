@@ -240,6 +240,14 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 		// The policy of a company can be in the way, and the drive works without.
 		log.Say("Explorer does not offer \"Open in browser\": %v", err)
 	}
+	defer func() {
+		if !Installed(p) {
+			// Nobody starts it again. With that, what Explorer offers would only say that there is no drive.
+			if err := withdraw(); err != nil {
+				log.Say("Explorer still offers \"Open in browser\": %v", err)
+			}
+		}
+	}()
 	if s.again != nil {
 		s.recall()
 	}

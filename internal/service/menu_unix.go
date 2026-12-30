@@ -4,3 +4,5 @@ package service
 
 // offer is for the menu of Explorer.
 func offer(string) error { return nil }
+
+func withdraw() error { return nil }

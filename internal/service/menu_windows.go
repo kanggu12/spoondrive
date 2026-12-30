@@ -9,7 +9,9 @@ import (
 )
 
 // menus are where Explorer looks for more entries in the menu of a file and of a folder. They are of one person, as all else here.
-var menus = []string{`Software\Classes\*\shell\spoondrive`, `Software\Classes\Directory\shell\spoondrive`}
+var menus = []string{classes + `\*\shell\spoondrive`, classes + `\Directory\shell\spoondrive`}
+
+const classes = `Software\Classes`
 
 // offer puts "Open in browser" into the menu that Explorer shows for what is on the drive.
 func offer(folder string) error {
@@ -55,6 +57,23 @@ func withdraw() error {
 				errs = append(errs, err)
 			}
 		}
+		// The two above it can be from here too.
+		for above := at; len(errs) == 0; {
+			if above = above[:strings.LastIndexByte(above, '\\')]; above == classes || !empty(above) || registry.DeleteKey(registry.CURRENT_USER, above) != nil {
+				break
+			}
+		}
 	}
 	return errors.Join(errs...)
+}
+
+// empty says whether a key is there with nothing in it.
+func empty(at string) bool {
+	k, err := registry.OpenKey(registry.CURRENT_USER, at, registry.QUERY_VALUE|registry.ENUMERATE_SUB_KEYS)
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	has, err := k.Stat()
+	return err == nil && has.SubKeyCount == 0 && has.ValueCount == 0
 }
