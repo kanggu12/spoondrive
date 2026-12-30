@@ -199,10 +199,13 @@ Two things look like the change of somebody else and are none, so the drive look
 have it. When something is missing from a folder, and a program here has it open, has read it or listens to it, the drive
 asks for that number. If the answer is another path, everything that is known here goes there: files that wait to go out,
 copies, and which program has read which version. The old path goes on working for those programs, and for them only, for as
-long as they run and use it. That is so also when something else has the old name by then: a program that had the file in
-hand means that one, and all others mean what has the name now. Another program that makes a file at the old path gets a
-new file. Nothing follows to a folder that is not open for changes. What was saved for it waits here, and goes out once
-somebody opens the folder under its new name.
+long as they run and use it. That is so also when another folder has the old name by then. Once there is a file with the same
+name in that, the old path could mean either, and what the program saves goes beside the new file. Another program that makes
+a file at the old path gets a new file.
+
+Nothing follows to a folder that is not open for changes. What was saved for it waits here, also over a restart, and goes out
+once somebody opens the folder under its new name. If a program has read the file under that name meanwhile and saves it too,
+both versions are kept.
 
 **Folders that somebody else deletes.** If a program here has a file open in one, or has written something there that has
 not gone out, the folder stays for that program, empty but for what it writes itself. No listing has it. Otherwise Word

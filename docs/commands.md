@@ -379,7 +379,7 @@ In a folder that you opened with `write on`, your programs go on with what they 
 |:---|:---|
 | has a document open that you open too | a notification says who. What you save waits until they close it, and another notification says when it is on SharePoint |
 | saves a document that you have open | a notification says who, before you save yours. If you save too, [both versions are there](#spoondrive-write) |
-| renames or moves a file or a folder that you work in | your programs go on there under the old path, and what you save is the next version of the file in its new place. That stays so if something else gets the old name. Windows of Explorer and of file managers go along, and on Linux a shell does too |
+| renames or moves a file or a folder that you work in | your programs go on there under the old path, and what you save is the next version of the file in its new place. If somebody puts a file of the same name in the old place, what you save goes beside that one. Windows of Explorer and of file managers go along, and on Linux a shell does too |
 | moves it to where you did not allow saving | nothing from here follows. What you save goes to SharePoint under the old path, as a new file |
 | deletes a document that you have open | what you save puts it back under its name |
 | deletes a folder that you work in | it stays for the programs that work in it, and for nobody else. When you save a file or make a folder there, it is on SharePoint again, with that in it |

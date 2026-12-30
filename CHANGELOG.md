@@ -12,7 +12,7 @@ what, and the browser is one press away.
 ### Added
 
 - If somebody else renames or moves a file or a folder that programs here work in, what they save goes to the new place, as
-  the next version of the same file, also when something else has the old name by then. Before, it made the old folder again,
+  the next version of the same file, also when another folder has the old name by then. Before, it made the old folder again,
   and there were two of the document. Windows of Explorer and file managers go along, and so do shells on Linux.
 - If somebody else renames the very folder that you opened with `write on`, what you saved waits, also over a restart, and
   goes to the folder once you open it under its new name. A notification and `spoondrive status` say what that is. Before,
