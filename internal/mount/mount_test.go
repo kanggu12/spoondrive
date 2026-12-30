@@ -398,6 +398,72 @@ func TestCloseWaitsForPrograms(t *testing.T) {
 	}
 }
 
+// TestAnotherViewKeepsTheFolder has a program with its own view of the system, as each container and many services are. It got a copy
+// of the folder when it started, and the kernel does not end the drive for as long as it runs.
+func TestAnotherViewKeepsTheFolder(t *testing.T) {
+	for _, one := range []struct {
+		name string
+		off  func(m *Mount) error
+	}{
+		{"closed here", func(m *Mount) error { return m.Close(false) }},
+		{"taken off with another tool", func(m *Mount) error {
+			if os.Geteuid() == 0 {
+				return syscall.Unmount(m.folder, 0)
+			}
+			return exec.Command("fusermount3", "-u", m.folder).Run()
+		}},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			folder, m, _, _ := setup(t)
+			c := exec.Command("sleep", "60")
+			c.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS}
+			if os.Geteuid() != 0 {
+				// Only this lets other people have a view of their own.
+				c.SysProcAttr.Cloneflags |= syscall.CLONE_NEWUSER
+			}
+			if err := c.Start(); errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+				t.Skipf("no program here can have its own view of the system: %v", err)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { c.Process.Kill(); c.Wait() }()
+			has := func() bool {
+				data, _ := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", c.Process.Pid))
+				return m.device != "" && strings.Contains(string(data), " "+m.device+" ")
+			}
+			if !has() {
+				t.Fatal("the other program has no copy of the folder")
+			}
+			gone := make(chan struct{})
+			go func() { m.Wait(); close(gone) }()
+			// The drive looks every two seconds, and must not take one that is up for one that is gone.
+			select {
+			case <-gone:
+				t.Fatal("it is over while the folder is on the system")
+			case <-time.After(5 * time.Second):
+			}
+			ended := make(chan error, 1)
+			go func() { ended <- one.off(m) }()
+			select {
+			case err := <-ended:
+				if err != nil || On(folder) != "" {
+					t.Errorf("%v, and still %q", err, On(folder))
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("it waits for the other program")
+			}
+			select {
+			case <-gone:
+			case <-time.After(10 * time.Second):
+				t.Error("nobody hears that the folder is gone")
+			}
+			if !has() {
+				t.Error("the other program lost its copy, and this test shows nothing")
+			}
+		})
+	}
+}
+
 // TestTheSystemKeepsTheFolder has a fusermount3 that may not take the folder off. That is not the fault of
 // a program that uses it, and nobody is sent to look for one.
 func TestTheSystemKeepsTheFolder(t *testing.T) {

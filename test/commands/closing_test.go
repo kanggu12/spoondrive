@@ -361,6 +361,51 @@ func TestOpeningAFolderOfADriveThatHangs(t *testing.T) {
 	}
 }
 
+// view starts a program with its own view of the system, as each container and many services are. It gets a copy of the folder, and the
+// kernel does not let go of the drive before that program ends.
+func (p *person) view() {
+	p.Helper()
+	c := exec.Command("sleep", "120")
+	c.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS}
+	if os.Geteuid() != 0 {
+		c.SysProcAttr.Cloneflags |= syscall.CLONE_NEWUSER
+	}
+	if err := c.Start(); errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+		p.Skipf("no program here can have its own view of the system: %v", err)
+	} else if err != nil {
+		p.Fatal(err)
+	}
+	p.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
+	if data, _ := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", c.Process.Pid)); !strings.Contains(string(data), p.home+"/SharePoint ") {
+		p.Fatal("the other program has no copy of the folder")
+	}
+}
+
+// TestDownWhileAnotherViewHasTheFolder takes the drive down in each way there is, and up again.
+func TestDownWhileAnotherViewHasTheFolder(t *testing.T) {
+	for _, way := range []string{"down", "down --now", "the system ends it"} {
+		t.Run(way, func(t *testing.T) {
+			p := newPerson(t)
+			p.signIn()
+			p.want(0, "is on", "on", "finance/doc")
+			p.view()
+			began := time.Now()
+			if way == "the system ends it" {
+				_ = syscall.Kill(p.services()[0], syscall.SIGTERM)
+				p.soon("it is gone", func() bool { return len(p.services()) == 0 })
+			} else {
+				p.want(0, "The drive is down", strings.Fields(way)...)
+			}
+			// It waits a second for the kernel, and a busy computer needs a few for the rest.
+			if took := time.Since(began); took > 10*time.Second {
+				t.Errorf("it took %s", took)
+			}
+			p.want(0, "The drive is up", "up")
+			p.soon("the library is there", func() bool { return p.on() == "Finance/Documents" })
+		})
+	}
+}
+
 // TestNoPlaceForWhatIsNotSent closes a folder while what waits in it cannot be put anywhere.
 func TestNoPlaceForWhatIsNotSent(t *testing.T) {
 	for _, down := range []bool{false, true} {
