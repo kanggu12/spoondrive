@@ -1238,6 +1238,14 @@ func (d *Drive) along(ctx context.Context, from, to, id string, folder bool, mov
 		}
 		return err
 	}
+	for in, some := range o.in {
+		for _, one := range some {
+			if folder && below(from, in) && one.remade && one.to != nil && one.to.now() == "" {
+				// It was to be made again for what waits here. At the new place it is there, with all that is in it, and would look empty.
+				o.drop(one)
+			}
+		}
+	}
 	drafts := o.relocates(v, now, sure)
 	o.mu.Unlock()
 	o.meet(to)
