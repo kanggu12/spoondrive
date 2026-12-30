@@ -231,7 +231,7 @@ curl.exe --unix-socket $socket http://localhost/api/status
 | `GET /api/count` | `by`, `words`, `in`, `types`, `newer`, `older`, `larger`, `smaller`, `wait_seconds` | how many files there are and how large, by `type`, `folder`, `month` or `year` |
 | `GET /api/search` | `words`, `in`, `types`, `limit`, `offset` | files by what is in them |
 | `GET /api/text` | `path`, `about`, `limit`, `offset` | the text of a document |
-| `GET /api/address` | `path` | where a browser shows a file, a folder or a library: its `path` and `address`, as with [`web`](commands.md#spoondrive-web). It opens nothing. A file that is not on SharePoint yet is an error |
+| `GET /api/address` | `path` | where a browser shows a file, a folder, a library or a site: its `path` and `address`, as with [`web`](commands.md#spoondrive-web). It opens nothing. A file that is not on SharePoint yet is an error |
 | `POST /api/on` | `names` | show libraries in the folder |
 | `POST /api/off` | `names`, `now` | take libraries out |
 | `POST /api/write` | `folder`, `delete` | open a folder [for changes](commands.md#spoondrive-write). With `delete=true`, programs can also rename, move and delete there. `false` takes that away. Without it, that stays as it is |

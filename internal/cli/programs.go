@@ -237,7 +237,7 @@ func init() {
 		{at: "GET /api/doctor", runs: "doctor", words: none, Tool: mcp.Tool{Name: "check_computer", Title: "Check for problems", Reads: true, Outside: true,
 			About: "Checks all that the drive stands on: the system, the folder, the browser, the disk, the service and the sign-in. Each problem comes with the command that fixes it."}},
 		// The tool can open the page too, and the drive opens nothing.
-		{at: "GET /api/address", own: true, Tool: mcp.Tool{About: "Returns the address at which a browser shows a file, a folder or a library.",
+		{at: "GET /api/address", own: true, Tool: mcp.Tool{About: "Returns the address at which a browser shows a file, a folder, a library or a site.",
 			Takes: []mcp.Param{{Name: "path", Kind: mcp.Text, Needs: true, What: "the file or folder, as a path from another answer"}}}},
 		// No tool: the commands tell the service by themselves.
 		{at: "POST /api/reload", own: true, Tool: mcp.Tool{About: "Reads the settings again after something else than spoondrive changed them, and answers with the status."}},

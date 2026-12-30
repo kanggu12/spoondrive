@@ -513,6 +513,17 @@ func (d *Drive) maybeNew(p string) bool {
 	return true
 }
 
+// MakeSure has the server say what is in the folder of something now, unless it has just done so. It is for one answer to a person, and not for
+// all that programs ask.
+func (d *Drive) MakeSure(ctx context.Context, p string) {
+	d.mu.Lock()
+	have := d.folders[parent(p)]
+	d.mu.Unlock()
+	if have == nil || have.age() > 5*time.Second {
+		d.newest(ctx, parent(p))
+	}
+}
+
 // newest has the server list a folder, and waits a moment for that.
 func (d *Drive) newest(ctx context.Context, p string) {
 	done := make(chan struct{})

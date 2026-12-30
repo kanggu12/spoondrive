@@ -497,6 +497,7 @@ func TestOpenTakesThePathThatFindPrints(t *testing.T) {
 // TestInTheBrowser opens files and folders there, and gives their addresses to programs.
 func TestInTheBrowser(t *testing.T) {
 	p := newPerson(t)
+	p.fake.Put("/sites/finance/Shared Documents/May/Plan.txt", fakepoint.File{Data: []byte("x"), Modified: time.Now().Add(-time.Hour)})
 	p.signIn()
 	p.want(0, "is on", "on", "finance/doc")
 	bin, opened := p.home+"/bin", p.home+"/opened"
@@ -567,6 +568,19 @@ func TestInTheBrowser(t *testing.T) {
 	if c.call(&one, "get_address", object{"path": "Finance/Documents/Notes.txt"}) || one["opened"] != false || one["address"] != p.web.URL+docs+"/Notes.txt?web=1" {
 		t.Errorf("a program got %v", one)
 	}
+	// Somebody moves a folder in which a program works. That goes on under the old path, and the browser knows only the new one.
+	open, err := os.Open(p.file("Finance/Documents/May/Plan.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
+	if _, err := io.ReadAll(open); err != nil || !p.fake.Move("/sites/finance/Shared Documents/May", "/sites/finance/Shared Documents/June") {
+		t.Fatal("it was not moved: ", err)
+	}
+	p.soon("the browser gets the new place", func() bool {
+		said, code := p.run("web", "Finance/Documents/May/Plan.txt")
+		return code == 0 && said == p.web.URL+docs+"/June/Plan.txt?web=1\n"
+	})
 	// Whoever is signed out hears that, and not what the system makes of it.
 	p.fake.Put("/sites/finance/Shared Documents/Deep/Down/Plan.txt", fakepoint.File{Data: []byte("x"), Modified: time.Now().Add(-time.Hour)})
 	p.fake.SignOut()

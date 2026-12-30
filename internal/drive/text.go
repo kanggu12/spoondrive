@@ -77,6 +77,13 @@ type within struct {
 
 func (w within) ReadAt(buf []byte, off int64) (int, error) { return w.f.ReadAt(w.ctx, buf, off) }
 
+// Outside is for what asks from outside of the folder. A program that works in a folder still finds it under the path that it had when the program
+// began, and nobody else does.
+func Outside(ctx context.Context) context.Context { return By(ctx, nobody) }
+
+// NowAt is where something is that programs here still find under a path from before.
+func (d *Drive) NowAt(p string) string { return d.leadsFor(0, p) }
+
 // Named returns what somebody means with a path, and the path as the server has it. Large and small letters do
 // not have to fit, nor how an accent or a Korean syllable is put together: a Mac does that in another way than a
 // keyboard, and nobody sees a difference.

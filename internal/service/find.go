@@ -627,6 +627,7 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 		if t.drive == nil {
 			return Files{}, drive.ErrSignedOut
 		}
+		ctx = drive.Outside(ctx)
 		p, e, err := t.drive.Named(ctx, t.path)
 		if errors.Is(err, drive.ErrNotFound) && t.path != "" {
 			return Files{}, notThere(t)
@@ -765,6 +766,7 @@ func (s *service) read(ctx context.Context, place, about string, offset, most in
 	case t.drive == nil:
 		return Text{}, drive.ErrSignedOut
 	}
+	ctx = drive.Outside(ctx)
 	p, e, err := t.drive.Named(ctx, t.path)
 	if err == nil && e.Folder {
 		return Text{}, &Refusal{Text: t.name(p) + " is a folder", Kind: "failed", err: drive.ErrNotFile}
@@ -833,7 +835,17 @@ func (s *service) address(ctx context.Context, place string) (Address, error) {
 	if t.drive == nil {
 		return Address{}, drive.ErrSignedOut
 	}
+	ctx = drive.Outside(ctx)
 	p, e, err := t.drive.Named(ctx, t.path)
+	if err == nil && p != "" {
+		// The page is found by its path alone, and somebody may have moved it since its folder was listed.
+		t.drive.MakeSure(ctx, p)
+		p, e, err = t.drive.Named(ctx, p)
+	}
+	if now := t.drive.NowAt(t.path); errors.Is(err, drive.ErrNotFound) && now != t.path {
+		// Somebody has moved it, and a program here goes on with it under the old path.
+		p, e, err = t.drive.Named(ctx, now)
+	}
 	switch {
 	case errors.Is(err, drive.ErrNotFound), errors.Is(err, drive.ErrNotFolder):
 		return Address{}, notThere(t)
@@ -892,6 +904,7 @@ func (s *service) search(ctx context.Context, q question) (Files, error) {
 		}
 		root := t.Root
 		if t.path != "" {
+			ctx = drive.Outside(ctx)
 			p, _, err := t.drive.Named(ctx, t.path)
 			if errors.Is(err, drive.ErrNotFound) {
 				return Files{}, notThere(t)
