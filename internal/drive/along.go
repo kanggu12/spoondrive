@@ -275,10 +275,33 @@ func (o *outbox) leadsTo(program int, p string) string {
 			next = w
 		}
 	}
-	if next == nil {
-		return p
+	at := p
+	if next != nil {
+		at = next.to + p[len(next.from):]
 	}
-	return next.to + p[len(next.from):]
+	if program == 0 && scratch(path.Base(p)) {
+		return o.lastWritten(p, at)
+	}
+	return at
+}
+
+// lastWritten is where a program that nobody knows finds a file that it has made for itself. Windows does not say who gives such a file the name of a
+// document. When a folder has another name now and there is a new one with the old name, programs can have made one in each of them, with the same
+// name. Then it is the one that was written last, since a program does both at once. Otherwise it is the one at at. mu is held.
+func (o *outbox) lastWritten(p, at string) string {
+	is := o.at(at)
+	look := func(other string) {
+		if d := o.at(other); d != nil && d != is && d.to == nil && (is == nil || is.to == nil && is.entry().Modified.Before(d.entry().Modified)) {
+			at, is = other, d
+		}
+	}
+	look(p)
+	for _, w := range o.ways {
+		if w.to != "" && under(w.from, p) {
+			look(w.to + p[len(w.from):])
+		}
+	}
+	return at
 }
 
 // bothLead is leads for a file and for the name that it gets. A program that puts an old version out of the way does that in the same folder.
