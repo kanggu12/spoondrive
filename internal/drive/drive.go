@@ -62,6 +62,7 @@ type Version struct {
 
 // Remote is where the files are. Paths have no slash at either end, and "" is the root.
 type Remote interface {
+	// List returns what is in a folder, and can have one entry more with the name ".", which has the number of the folder itself in its tag.
 	List(ctx context.Context, folder string) ([]Entry, error)
 	Read(ctx context.Context, file string, off, n int64) ([]byte, Version, error)
 }
@@ -101,6 +102,8 @@ type Drive struct {
 	Brake     Brake
 	Others    func() []*Drive
 	Elsewhere func(p string) string
+	// Browses says whether the process with a number is a file manager, and may be nil.
+	Browses func(program int) bool
 
 	// mu guards what is known of the folders.
 	mu      sync.Mutex
@@ -149,8 +152,10 @@ type folder struct {
 	done    chan struct{}
 	entries []Entry
 	byName  map[string]Entry
-	err     error
-	at      time.Time
+	// self is the number of the folder itself, if the server has said it.
+	self string
+	err  error
+	at   time.Time
 	// asked is when the server was asked for it. What changed there after that is not in it.
 	asked time.Time
 	// began is when the request went out.
@@ -305,7 +310,10 @@ func (d *Drive) Look(ctx context.Context, p string) ([]Entry, error) {
 
 // Names returns what is in a folder for the system, which looks for a name there. That shows nothing to anybody.
 func (d *Drive) Names(ctx context.Context, p string) (names []string, err error) {
-	all, _, err := d.shown(ctx, p, recent)
+	all, err := led(ctx, d, p, func(p string) ([]Entry, error) {
+		all, _, err := d.shown(ctx, p, recent)
+		return all, err
+	})
 	for _, e := range all {
 		names = append(names, e.Name)
 	}
@@ -313,12 +321,14 @@ func (d *Drive) Names(ctx context.Context, p string) (names []string, err error)
 }
 
 func (d *Drive) list(ctx context.Context, p string, old time.Duration) ([]Entry, error) {
-	all, _, err := d.shown(ctx, p, old)
-	if err == nil {
-		d.saw(p, all)
-		d.step(p, true)
-	}
-	return all, err
+	return led(ctx, d, p, func(p string) ([]Entry, error) {
+		all, _, err := d.shown(ctx, p, old)
+		if err == nil {
+			d.saw(p, all)
+			d.step(p, true)
+		}
+		return all, err
+	})
 }
 
 // saw notes that a program has got a listing, with all that is new in it.
@@ -409,7 +419,11 @@ func (d *Drive) shown(ctx context.Context, p string, old time.Duration) ([]Entry
 // Latest returns what is in a folder now, as far as can be found out: for somebody who asks once and does not come
 // back a moment later for what is newer. If it is from before, old says why, and at when it was so.
 func (d *Drive) Latest(ctx context.Context, p string) (all []Entry, at time.Time, old, err error) {
-	all, f, err := d.shown(ctx, p, fresh)
+	var f *folder
+	all, err = led(ctx, d, p, func(p string) (all []Entry, err error) {
+		all, f, err = d.shown(ctx, p, fresh)
+		return all, err
+	})
 	if err != nil {
 		return nil, at, nil, err
 	}
@@ -426,8 +440,15 @@ func (d *Drive) Latest(ctx context.Context, p string) (all []Entry, at time.Time
 // Lookup returns one entry. It comes out of the listing of its folder, so that a program that
 // asks about every file of a folder, as ls -l does, costs one request and not one for each.
 func (d *Drive) Lookup(ctx context.Context, p string) (Entry, error) {
+	return led(ctx, d, p, func(p string) (Entry, error) { return d.lookup(ctx, p) })
+}
+
+func (d *Drive) lookup(ctx context.Context, p string) (Entry, error) {
 	if p == "" {
 		return Entry{Folder: true}, nil
+	}
+	if e, is := d.out.Load().kept(ctx, p); is {
+		return e, nil
 	}
 	if d.maybeNew(p) {
 		d.newest(ctx, parent(p))
@@ -512,6 +533,7 @@ func habitual(whole string) bool {
 // Here returns what is known of something in a library, without a question to the server.
 func (d *Drive) Here(p string) (Entry, bool) {
 	o := d.out.Load()
+	p = d.leadsFor(0, p)
 	if o != nil {
 		if e, err, known := o.quick(p); known {
 			return e, err == nil
@@ -533,6 +555,7 @@ func (d *Drive) Here(p string) (Entry, bool) {
 // Current says whether an entry is still what the server has, as far as can be found out. Somebody
 // may have saved the file since its folder was listed, and what is known of it leads nowhere then.
 func (d *Drive) Current(ctx context.Context, p string, e Entry) bool {
+	p = d.leads(ctx, p)
 	now, err := d.entry(ctx, p, fresh)
 	if errors.Is(err, ErrNotFound) {
 		return false
@@ -542,7 +565,7 @@ func (d *Drive) Current(ctx context.Context, p string, e Entry) bool {
 	}
 	if now.draft != nil || e.draft != nil {
 		// The file goes on under its number while somebody writes to it.
-		return now.draft == e.draft || now.draft != nil && d.Number(p, now) == d.Number(p, e)
+		return now.draft == e.draft || now.draft != nil && d.number(p, now) == d.number(p, e)
 	}
 	return now.ETag == e.ETag && now.Size == e.Size && now.Modified.Equal(e.Modified)
 }
@@ -552,6 +575,9 @@ func (d *Drive) entry(ctx context.Context, p string, shown time.Duration) (Entry
 	if o != nil {
 		if e, err, known := o.quick(p); known {
 			return e, err
+		}
+		if e, is := o.kept(ctx, p); is {
+			return e, nil
 		}
 	}
 	f, err := d.folder(ctx, parent(p), shown)
@@ -572,8 +598,9 @@ func (d *Drive) entry(ctx context.Context, p string, shown time.Duration) (Entry
 // good enough too, and asked for again behind the scenes. Callers that want the same one at the
 // same time share a request.
 func (d *Drive) folder(ctx context.Context, p string, shown time.Duration) (*folder, error) {
-	if o := d.out.Load(); o != nil && o.unborn(p) {
-		// Made here, and the server knows nothing of it yet.
+	o := d.out.Load()
+	if _, kept := o.kept(ctx, p); kept || o != nil && o.unborn(p) {
+		// Made here, and the server knows nothing of it yet, or not any more.
 		now := time.Now()
 		return &folder{at: now, asked: now, byName: map[string]Entry{}}, nil
 	}
@@ -615,6 +642,10 @@ func (d *Drive) folder(ctx context.Context, p string, shown time.Duration) (*fol
 		// folder itself and has to be told.
 		if have != nil && (errors.Is(next.err, ErrSignedOut) || errors.Is(next.err, ErrOffline)) {
 			return have, nil
+		}
+		if _, kept := o.kept(ctx, p); kept {
+			// Somebody else has deleted it, and that has just come out.
+			return d.folder(ctx, p, shown)
 		}
 		return next, next.err
 	case <-tooLong:
@@ -673,9 +704,15 @@ func (d *Drive) fetch(p string, f *folder) {
 	if !indexed {
 		asked = time.Now()
 		if entries, err = d.remote.List(ctx, p); err == nil {
-			d.index.listed(p, entries, asked)
+			d.index.listed(p, slices.DeleteFunc(slices.Clone(entries), func(e Entry) bool { return e.Name == itself }), asked)
 		}
 		at = time.Now().Round(0)
+	}
+	switch {
+	case err == nil:
+		entries = d.missed(ctx, p, entries, asked)
+	case errors.Is(err, ErrNotFound):
+		err = d.lostFolder(ctx, p)
 	}
 	// What was there when the server was asked last is there still, as far as anybody knows.
 	var old []Entry
@@ -686,6 +723,10 @@ func (d *Drive) fetch(p string, f *folder) {
 	}
 	f.fill(entries)
 	d.mu.Lock()
+	if have := d.last(p); have != nil && indexed {
+		// The index says no numbers of folders, and those from before are still right.
+		f.numbers(have)
+	}
 	away := err
 	if known = known && d.coming[p] == f && (d.folders[p] == nil || since.After(d.folders[p].at)); known {
 		if have := d.folders[p]; have != nil {
@@ -775,8 +816,23 @@ func (d *Drive) fetch(p string, f *folder) {
 		}
 	}
 	if err == nil {
+		d.out.Load().listedAgain(p, f.byName, asked)
 		// Somebody may have the one before on the screen.
 		d.tell(p, false)
+	}
+}
+
+// itself is the name of the entry in a listing that is about the folder itself. It says its number.
+const itself = "."
+
+// numbers takes the numbers of folders from an older listing where this one has none.
+func (f *folder) numbers(have *folder) {
+	f.self = cmp.Or(f.self, have.self)
+	for i, e := range f.entries {
+		if was := have.byName[e.Name]; e.Folder && e.ETag == "" && was.Folder {
+			f.entries[i].ETag = was.ETag
+			f.byName[e.Name] = f.entries[i]
+		}
 	}
 }
 
@@ -815,7 +871,7 @@ func (d *Drive) copy(p string, f *folder) bool {
 	if d.blocks.copies == nil {
 		return false
 	}
-	all, err := json.Marshal(f.entries)
+	all, err := json.Marshal(append(slices.Clip(f.entries), Entry{Name: itself, Folder: true, ETag: "{" + f.self + "}"}))
 	if err != nil {
 		return false
 	}
@@ -858,6 +914,9 @@ func (d *Drive) copied(p string) *folder {
 func (f *folder) fill(entries []Entry) {
 	f.byName = make(map[string]Entry, len(entries))
 	for _, e := range entries {
+		if e.Name == itself {
+			f.self = cmp.Or(guid(e.ETag), f.self)
+		}
 		// A name is one step down and nothing else, whatever the server sends.
 		if e.Name == "" || e.Name == "." || e.Name == ".." || strings.ContainsAny(e.Name, "/\x00") {
 			continue
@@ -957,7 +1016,7 @@ func (d *Drive) patch(p string, e Entry, ours bool) {
 		coming.later = append(coming.later, e)
 	}
 	if have := d.folders[above]; have != nil {
-		next := &folder{done: have.done, at: have.at, asked: have.asked, began: have.began, missed: have.missed, why: have.why, byName: maps.Clone(have.byName), news: maps.Clone(have.news)}
+		next := &folder{done: have.done, at: have.at, asked: have.asked, began: have.began, missed: have.missed, why: have.why, self: have.self, byName: maps.Clone(have.byName), news: maps.Clone(have.news)}
 		if ours {
 			delete(next.news, e.Name)
 		} else if was, there := have.byName[e.Name]; !there || !alike(was, e) {
@@ -1085,7 +1144,7 @@ func (d *Drive) unlist(p string, isFolder bool) {
 	delete(d.coming, above)
 	d.drops(p)
 	if have := d.folders[above]; have != nil {
-		next := &folder{done: have.done, at: have.at, asked: have.asked, began: have.began, missed: have.missed, why: have.why, byName: maps.Clone(have.byName), news: maps.Clone(have.news)}
+		next := &folder{done: have.done, at: have.at, asked: have.asked, began: have.began, missed: have.missed, why: have.why, self: have.self, byName: maps.Clone(have.byName), news: maps.Clone(have.news)}
 		next.entries = slices.DeleteFunc(slices.Clone(have.entries), func(o Entry) bool { return o.Name == path.Base(p) })
 		delete(next.byName, path.Base(p))
 		delete(next.news, path.Base(p))

@@ -73,6 +73,8 @@ type Watched struct {
 	drive *Drive
 	p     string
 	heard func(gone bool)
+	// went is told the new path when somebody else has moved the folder, or one above it. It may be nil.
+	went func(to string)
 	// touched is when somebody did something in it.
 	touched time.Time
 	// mark is how the library stood when the folder was listed, as far as known says that.
@@ -103,6 +105,37 @@ func (d *Drive) Watch(p string, heard func(gone bool)) *Watched {
 		go d.lookRound()
 	}
 	return w
+}
+
+// Follows has somebody hear where the folder is, when somebody else has given it another name or moved it. heard is told that it is gone
+// after that. It is called with no lock held, and must not wait.
+func (w *Watched) Follows(went func(to string)) {
+	l := &w.drive.lookout
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	w.went = went
+}
+
+// wentTo passes on that somebody else has moved a folder. No lock is held.
+func (d *Drive) wentTo(from, to string) {
+	l := &d.lookout
+	l.mu.Lock()
+	var all []func()
+	for w := range l.watched {
+		if below(from, w.p) {
+			at, went, heard := to+w.p[len(from):], w.went, w.heard
+			all = append(all, func() {
+				if went != nil {
+					went(at)
+				}
+				heard(true)
+			})
+		}
+	}
+	l.mu.Unlock()
+	for _, one := range all {
+		one()
+	}
 }
 
 // Touch says that somebody does something in the folder, and wants to see soon what is new.
@@ -158,6 +191,9 @@ func (d *Drive) Awake() {
 // Shown returns what is in a folder as far as that is known here, without a question to the server.
 func (d *Drive) Shown(p string) ([]Entry, bool) {
 	o := d.out.Load()
+	if _, kept := o.kept(context.Background(), p); kept {
+		return o.over(p, &folder{byName: map[string]Entry{}, asked: time.Now()}), true
+	}
 	d.mu.Lock()
 	f := d.folders[p]
 	d.mu.Unlock()

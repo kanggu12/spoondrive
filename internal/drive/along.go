@@ -1,0 +1,870 @@
+package drive
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Finder is a remote that can say where something is by the number that it keeps wherever it goes.
+type Finder interface {
+	// Whereabouts returns the path of a file or a folder, or ErrNotFound when it is not in this library any more.
+	Whereabouts(ctx context.Context, id string, folder bool) (string, error)
+}
+
+// way is what programs still have under a path that the server has given up: somebody else has moved the file or the folder that was
+// there, or deleted the folder, while they worked with it. They know only the old path, and what they save there has to arrive.
+type way struct {
+	from string
+	// to is where it is now, or "" for a folder that is nowhere. That one is there for these programs only, with nothing in it but what they
+	// write, and none of it is on the server until somebody saves a file of their own there.
+	to string
+	// id is its number. When something with another one has the old path, that is what everybody means from then on.
+	id     string
+	folder bool
+	// folders are those that are kept, when it is nowhere: the ones that programs work in, and all above them.
+	folders map[string]bool
+	// programs are those that worked with it. All others get to know nothing of the old path. unknown is whether there was one without a number.
+	programs map[int]bool
+	unknown  bool
+	// beside is whether it is only what a program has put out of the way of a new version, beside a file that is in another folder now.
+	beside bool
+	at     time.Time
+	// used is when a program had something of it in hand last.
+	used time.Time
+}
+
+// hands is who works with something here.
+type hands struct {
+	// programs are the numbers of those that do, and unknown is whether there is one that has none.
+	programs map[int]bool
+	unknown  bool
+	// folders are those that they work in.
+	folders map[string]bool
+	// some is whether anything here is about it, and busy whether that is more than what a program has read once: it has a file open, or a
+	// document, or has written something that the server does not have.
+	some, busy bool
+}
+
+const (
+	// mostWays is how many of them there can be. A program that has read very many files could make one for each.
+	mostWays = 100
+	// checkWays is how often somebody looks whether they are still used. That goes through everything that programs have read.
+	checkWays = 10 * time.Second
+	// mostMissed is how many things that are missing in a listing are looked for at a time.
+	mostMissed = 8
+)
+
+var (
+	// errStill is said of what a listing does not have, when it is there after all or nobody knows where it is. What was known before counts on.
+	errStill = fmt.Errorf("%w about where it is", ErrOffline)
+	// errElsewhere is said of a file that is on its way to where somebody else has moved it, or its folder. It goes out from there.
+	errElsewhere = errors.New("it is somewhere else now")
+)
+
+// browses says whether a program is one with which people look through folders. What it has read says nothing about what it does next. mu is
+// held.
+func (o *outbox) browses(program int) bool {
+	return o.drive.Browses != nil && o.drive.Browses(program)
+}
+
+// passes says whether a program goes this way. One without a number has the file open already: Windows says who it is only then, and nobody
+// else gets that far.
+func (w *way) passes(program int) bool { return program == 0 || w.programs[program] }
+
+// leads returns where a path is now for the program that asks.
+func (d *Drive) leads(ctx context.Context, p string) string { return d.leadsFor(asks(ctx), p) }
+
+func (d *Drive) leadsFor(program int, p string) string {
+	o := d.out.Load()
+	if o == nil || o.onWays.Load() == 0 {
+		return p
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for range mostWays {
+		var next *way
+		for _, w := range o.ways {
+			// The nearest one counts: a file can have gone out of a folder that went elsewhere after that.
+			if w.to != "" && w.passes(program) && under(w.from, p) && (next == nil || len(w.from) > len(next.from)) {
+				next = w
+			}
+		}
+		if next == nil {
+			break
+		}
+		p = next.to + p[len(next.from):]
+	}
+	return p
+}
+
+// bothLead is leads for a file and for the name that it gets. A program that puts an old version out of the way does that in the same folder.
+// When somebody else has moved the file into another one, that other name is there too, and beside is true.
+func (d *Drive) bothLead(ctx context.Context, from, to string) (at, next string, beside bool) {
+	at, next = d.leads(ctx, from), d.leads(ctx, to)
+	if at == from || next != to || !strings.EqualFold(parent(from), parent(to)) || strings.EqualFold(parent(at), parent(to)) {
+		return at, next, false
+	}
+	if near := path.Join(parent(at), path.Base(to)); scratch(path.Base(to)) || backupName(from, to) {
+		return at, near, true
+	}
+	return at, next, false
+}
+
+// goesBeside has those who work with a file find again what one of them has put out of the way there.
+func (d *Drive) goesBeside(ctx context.Context, file, from, to string) {
+	o, program := d.out.Load(), asks(ctx)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	w := &way{from: from, to: to, beside: true, programs: map[int]bool{}, unknown: program == 0}
+	for _, one := range o.ways {
+		if one.to != "" && under(one.from, file) && one.passes(program) {
+			maps.Copy(w.programs, one.programs)
+		}
+	}
+	if program != 0 {
+		w.programs[program] = true
+	}
+	o.addWay(w)
+}
+
+// under is below for a path as a program writes it, in any case.
+func under(folder, p string) bool {
+	return len(p) >= len(folder) && strings.EqualFold(p[:len(folder)], folder) && (len(p) == len(folder) || p[len(folder)] == '/')
+}
+
+// led calls do with a path as it is now, and once more if somebody has found out meanwhile that it is elsewhere.
+func led[T any](ctx context.Context, d *Drive, p string, do func(at string) (T, error)) (T, error) {
+	at := d.leads(ctx, p)
+	for {
+		is, err := do(at)
+		if !errors.Is(err, ErrNotFound) {
+			return is, err
+		}
+		if !d.anew(ctx, p, at) {
+			return is, err
+		}
+		at = d.leads(ctx, p)
+	}
+}
+
+// anew says whether a path leads somewhere else than to at, where nothing is. If it does not, it looks for what the program has read there.
+func (d *Drive) anew(ctx context.Context, p, at string) bool {
+	if d.leads(ctx, p) != at {
+		return true
+	}
+	d.wanted(ctx, at)
+	return d.leads(ctx, p) != at
+}
+
+// wanted finds out where a file is that a program asks for once more, after it has read it, and that is not there any more. An editor has it on
+// the screen, and saves it under the name that it knows.
+func (d *Drive) wanted(ctx context.Context, p string) {
+	o, program := d.out.Load(), asks(ctx)
+	if o == nil || program == 0 {
+		return
+	}
+	o.mu.Lock()
+	moves, v := d.trail.length(), o.own(p, []int{program})
+	if v == nil || v.past || v.nowhere || o.browses(program) || o.ourselves(p) || o.at(p) != nil || o.aways[p] != nil {
+		o.mu.Unlock()
+		return
+	}
+	id := guid(v.ETag)
+	o.mu.Unlock()
+	if err := d.lostFile(ctx, p, id, moves); errors.Is(err, ErrNotFound) && d.leads(ctx, p) == p {
+		o.mu.Lock()
+		v.nowhere = true
+		o.mu.Unlock()
+	}
+}
+
+// kept returns a folder that is there only for the program that asks, because somebody else has deleted it while that worked in it.
+func (o *outbox) kept(ctx context.Context, p string) (Entry, bool) {
+	if o == nil || o.onWays.Load() == 0 {
+		return Entry{}, false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, w := range o.ways {
+		if w.to == "" && w.folders[p] && w.passes(asks(ctx)) {
+			return Entry{Name: path.Base(p), Folder: true, Modified: w.at.UTC().Truncate(time.Second)}, true
+		}
+	}
+	return Entry{}, false
+}
+
+// inHands finds out who works with what is at a path or below it. mu is held.
+func (o *outbox) inHands(p string) hands {
+	h := hands{programs: map[int]bool{}, folders: map[string]bool{}}
+	o.uses(func(at string) bool { return below(p, at) }, func(at string, program int, holds bool) {
+		h.by(program, holds)
+		for dir := at; dir != p; {
+			dir = parent(dir)
+			h.folders[dir] = true
+		}
+	})
+	return h
+}
+
+// by notes one more. nobody stands for a file that goes out from here, whoever wrote it.
+func (h *hands) by(program int, holds bool) {
+	h.some, h.busy = true, h.busy || holds
+	switch {
+	case program == nobody:
+	case program == 0:
+		h.unknown = true
+	default:
+		h.programs[program] = true
+	}
+}
+
+const nobody = -1
+
+// uses calls one for each program that works with something at the paths that are wanted. holds is whether it has that in hand now, and has not
+// only read it. mu is held.
+func (o *outbox) uses(wanted func(at string) bool, one func(at string, program int, holds bool)) {
+	runs := map[int]bool{}
+	uses := func(at string, program int, holds bool) {
+		if program > 0 {
+			if _, asked := runs[program]; !asked {
+				runs[program] = o.runs(program)
+			}
+		}
+		if program <= 0 && holds || runs[program] && (holds || !o.browses(program)) {
+			one(at, program, holds)
+		}
+	}
+	for at, all := range o.views {
+		if !wanted(at) {
+			continue
+		}
+		for _, v := range present(all) {
+			if !v.read {
+				continue
+			}
+			for program, open := range v.by {
+				uses(at, program, open > 0)
+			}
+			uses(at, 0, v.unknown && v.users > 0)
+		}
+	}
+	for _, all := range o.files {
+		for f := range all {
+			if at := f.here().path; wanted(at) {
+				uses(at, f.who, true)
+			}
+		}
+	}
+	written := func(d *draft) {
+		unsent := d.to != nil && !d.rested()
+		if d.dead || d.users == 0 && !unsent && d.to != nil || !wanted(d.path) {
+			return
+		}
+		for program := range d.programs {
+			uses(d.path, program, true)
+		}
+		uses(d.path, 0, d.users > 0 && len(d.programs) == 0)
+		uses(d.path, nobody, unsent)
+	}
+	for _, some := range o.in {
+		for _, d := range some {
+			written(d)
+		}
+	}
+	for d := range o.loose {
+		written(d)
+	}
+}
+
+// openWith finds out who works with a file: as inHands, and with the programs that have put a file beside it to say that they have the
+// document open. Word reads all of a document at the start, and holds nothing open after that. mu is held.
+func (o *outbox) openWith(p string) hands {
+	h := o.inHands(p)
+	for name, d := range o.in[parent(p)] {
+		if d.to != nil || !besides(name) || !documentOf(name, path.Base(p)) {
+			continue
+		}
+		for program := range d.programs {
+			if o.runs(program) {
+				h.by(program, true)
+			}
+		}
+	}
+	return h
+}
+
+// numberOf returns the number of a folder as far as a listing has said it, or "". Those that come out of the index have none.
+func (d *Drive) numberOf(p string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if f := d.last(p); f != nil && f.self != "" {
+		return f.self
+	}
+	if f := d.last(parent(p)); f != nil {
+		if e := f.byName[path.Base(p)]; e.Folder {
+			return guid(e.ETag)
+		}
+	}
+	return ""
+}
+
+// inView says whether somebody has a folder in view, or one below it.
+func (d *Drive) inView(p string) bool {
+	l := &d.lookout
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for w := range l.watched {
+		if below(p, w.p) {
+			return true
+		}
+	}
+	return false
+}
+
+// ourselves says whether something is gone from a path because of what was done here, or somebody is finding out about that. mu is held.
+func (o *outbox) ourselves(p string) bool {
+	if o.waits(p) {
+		return true
+	}
+	for at := p; at != ""; at = parent(at) {
+		if _, gone := o.tombs[at]; gone {
+			return true
+		}
+	}
+	return false
+}
+
+// lostFolder finds out what became of a folder that the server does not have, if anybody here has something to do with it, and does what
+// follows from that. It returns ErrNotFound when it is not there, and errStill when it is, or when nobody knows.
+func (d *Drive) lostFolder(ctx context.Context, p string) error {
+	finder, can := d.remote.(Finder)
+	o := d.out.Load()
+	if !can || o == nil || p == "" {
+		return ErrNotFound
+	}
+	viewed, id := d.inView(p), d.numberOf(p)
+	o.mu.Lock()
+	known, h, moves := o.ourselves(p), o.inHands(p), d.trail.length()
+	o.mu.Unlock()
+	if known || !h.some && !viewed {
+		return ErrNotFound
+	}
+	now, err := "", ErrNotFound
+	if id != "" {
+		now, err = finder.Whereabouts(ctx, id, true)
+	} else if _, e := o.remote.Stat(ctx, p); !errors.Is(e, ErrNotFound) {
+		// Once can be a mistake of the server.
+		return errStill
+	}
+	switch {
+	case err == nil && now == p, err != nil && !errors.Is(err, ErrNotFound):
+		return errStill
+	case err == nil:
+		if from, to := d.highest(ctx, p, now); o.fits(from, to) {
+			if d.along(ctx, from, to, id, true, moves) != nil {
+				return errStill
+			}
+			return ErrNotFound
+		}
+	}
+	d.keepFolder(ctx, p)
+	return ErrNotFound
+}
+
+// lostFile is lostFolder for a file that a listing does not have any more. Nothing is kept of one that is gone: the next version of it is a new
+// file, and nobody has to do anything for that.
+func (d *Drive) lostFile(ctx context.Context, p, id string, moves int) error {
+	finder, can := d.remote.(Finder)
+	if !can || id == "" {
+		return ErrNotFound
+	}
+	now, err := finder.Whereabouts(ctx, id, false)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return ErrNotFound
+	case err != nil, now == p:
+		return errStill
+	case !d.out.Load().fits(p, now):
+		return ErrNotFound
+	case d.along(ctx, p, now, id, false, moves) != nil:
+		return errStill
+	}
+	return ErrNotFound
+}
+
+// missed looks for what programs here work with in a folder, and what a new listing of it does not have any more. It returns the listing with
+// what is there after all.
+func (d *Drive) missed(ctx context.Context, p string, entries []Entry, asked time.Time) []Entry {
+	o := d.out.Load()
+	if _, can := d.remote.(Finder); !can || o == nil {
+		return entries
+	}
+	there := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		there[e.Name] = true
+	}
+	// step is the first name on the way from the folder to a path, and whether there are more.
+	step := func(at string) (name string, more bool) {
+		if at == p || !below(p, at) {
+			return "", false
+		}
+		if p != "" {
+			at = at[len(p)+1:]
+		}
+		name, _, more = strings.Cut(at, "/")
+		return name, more
+	}
+	gone := map[string]bool{}
+	o.mu.Lock()
+	moves := d.trail.length()
+	o.uses(func(at string) bool { name, _ := step(at); return name != "" && !there[name] }, func(at string, _ int, _ bool) {
+		name, folder := step(at)
+		gone[name] = gone[name] || folder
+	})
+	ids := map[string]string{}
+	maps.DeleteFunc(gone, func(name string, folder bool) bool {
+		at := path.Join(p, name)
+		one := o.at(at)
+		if o.ourselves(at) || o.aways[at] != nil {
+			return true
+		}
+		if one != nil && (one.to == nil || one.to.now() == "" || one.rested() && !asked.After(one.settledAt)) {
+			// It is only here, or was not there yet when the server was asked.
+			return true
+		}
+		if folder {
+			return false
+		}
+		if one != nil {
+			ids[name] = guid(one.to.now())
+		} else if v := lastSeen(present(o.views[at])); v != nil {
+			ids[name] = guid(v.ETag)
+		}
+		return ids[name] == "" || !o.openWith(at).busy
+	})
+	o.mu.Unlock()
+	for _, name := range slices.Sorted(maps.Keys(gone))[:min(len(gone), mostMissed)] {
+		var err error
+		if at := path.Join(p, name); gone[name] {
+			err = d.lostFolder(ctx, at)
+		} else {
+			err = d.lostFile(ctx, at, ids[name], moves)
+		}
+		if !errors.Is(err, errStill) {
+			continue
+		}
+		d.mu.Lock()
+		if f := d.last(p); f != nil {
+			if e, was := f.byName[name]; was {
+				entries = append(entries, e)
+			}
+		}
+		d.mu.Unlock()
+	}
+	return entries
+}
+
+// highest finds out whether something is elsewhere because a folder above it is, and returns the uppermost one for which that is so. All that is
+// in there went the same way.
+func (d *Drive) highest(ctx context.Context, p, now string) (from, to string) {
+	asks, can := d.remote.(interface {
+		Facts(ctx context.Context, p string, folder bool) (Facts, error)
+	})
+	a, b, same := strings.Split(p, "/"), strings.Split(now, "/"), 0
+	for same < min(len(a), len(b))-1 && a[len(a)-1-same] == b[len(b)-1-same] {
+		same++
+	}
+	for ; can && same > 0; same-- {
+		from, to = strings.Join(a[:len(a)-same], "/"), strings.Join(b[:len(b)-same], "/")
+		id := d.numberOf(from)
+		if id == "" || below(from, to) || below(to, from) {
+			continue
+		}
+		// The names alone say too little: somebody can have taken the file out of one folder and put it into another one.
+		if is, err := asks.Facts(ctx, to, true); err == nil && strings.EqualFold(is.ID, id) {
+			return from, to
+		}
+	}
+	return p, now
+}
+
+// fits says whether what is known here can go where somebody else has moved a file or a folder. What was saved here would be stuck in a
+// folder that is not open for changes, and a folder that is open stays the one that a person has named.
+func (o *outbox) fits(from, to string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if slices.ContainsFunc(o.open, func(f string) bool { return below(from, f) }) {
+		return false
+	}
+	return o.may(from) != nil || o.may(to) == nil
+}
+
+// along takes everything that is known here of a file or a folder to where somebody else has moved it, as if that had been done here. moves is
+// how many moves there were when somebody found out.
+func (d *Drive) along(ctx context.Context, from, to, id string, folder bool, moves int) error {
+	o, until := d.out.Load(), time.Now().Add(awaited)
+	o.mu.Lock()
+	if err := o.clears(ctx, until, from, to); err != nil {
+		o.mu.Unlock()
+		return err
+	}
+	if d.trail.since(moves, from) {
+		// Somebody else has found out as well, and was faster.
+		o.mu.Unlock()
+		return nil
+	}
+	grip := o.hold(true, from, to)
+	err := o.calmBelow(ctx, until, from, to)
+	o.mu.Unlock()
+	defer func() {
+		o.mu.Lock()
+		o.letGo(grip)
+		o.mu.Unlock()
+	}()
+	if err != nil {
+		return err
+	}
+	now, sure := Entry{Name: path.Base(to), Folder: true, Modified: time.Now().UTC().Truncate(time.Second), ETag: `"{` + id + `},1"`}, true
+	v := &voyage{note: note{From: from, To: to, Folder: folder, ID: strings.ToLower(id), At: time.Now()}, theirs: true}
+	if !folder {
+		if now, err = o.remote.Stat(ctx, to); err != nil {
+			return err
+		}
+		d.mu.Lock()
+		var was Entry
+		if f := d.last(parent(from)); f != nil {
+			was = f.byName[path.Base(from)]
+		}
+		d.mu.Unlock()
+		// Whoever has given it another name can have saved it too. Then what is saved here goes beside it, as always.
+		sure = was.ETag != "" && !was.Folder && alike(was, now)
+		v.Tag, v.Size = was.ETag, was.Size
+	}
+	drafts := o.relocate(v, now, sure)
+	o.meet(to)
+	d.moved(from, to, now, sure)
+	o.tell("%s is now %s, because somebody else has moved it", from, to)
+	for _, one := range drafts {
+		one.io.Lock()
+		if err := one.note(); err != nil {
+			o.tell("%s could not be written down again: %v", one.entry().Name, err)
+		}
+		one.io.Unlock()
+	}
+	d.wentTo(from, to)
+	return nil
+}
+
+// meet has those who have a file open since it had its old path be one with those who have found it under the new one.
+func (o *outbox) meet(to string) {
+	var all []*File
+	o.mu.Lock()
+	for number, files := range o.files {
+		for f := range files {
+			if s := f.here(); below(to, s.path) && o.drive.number(s.path, s.entry) != number {
+				all = append(all, f)
+			}
+		}
+	}
+	o.mu.Unlock()
+	for _, f := range all {
+		f.mu.Lock()
+		o.mu.Lock()
+		if was := f.number; o.files[was][f] {
+			if delete(o.files[was], f); len(o.files[was]) == 0 {
+				delete(o.files, was)
+			}
+			s := f.here()
+			f.number = o.drive.number(s.path, s.entry)
+			if o.files[f.number] == nil {
+				o.files[f.number] = map[*File]bool{}
+			}
+			o.files[f.number][f] = true
+		}
+		one := o.numbers[f.number]
+		if one != nil && f.draft == nil && !f.plain {
+			delete(o.files[f.number], f)
+			f.join(one)
+		}
+		o.mu.Unlock()
+		f.mu.Unlock()
+	}
+}
+
+// since says whether something was moved away from a path, or a folder above it was, after so many other moves.
+func (t *trail) since(moves int, from string) bool {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return slices.ContainsFunc(t.all[min(moves, len(t.all)):], func(r relocation) bool { return below(r.from, from) })
+}
+
+// calmBelow waits until nothing below a path is on its way to the server or about to be changed, and the other place has room for all of it. mu
+// is held, and free meanwhile.
+func (o *outbox) calmBelow(ctx context.Context, until time.Time, from, to string) error {
+	for {
+		var on <-chan struct{}
+		for _, s := range o.starting {
+			if below(from, s.path) {
+				on = s.done
+			}
+		}
+		for in, some := range o.in {
+			for _, d := range some {
+				if (below(from, in) || d.path == from) && (d.going || d.to != nil && d.to.busy) {
+					on = o.moved
+				}
+			}
+		}
+		if on != nil {
+			if err := o.pause(ctx, until, on, errUnsent); err != nil {
+				return err
+			}
+			continue
+		}
+		for p, a := range o.aways {
+			if below(from, p) && (a.backup || a.verdict != nil) {
+				// Somebody finds out at this moment what becomes of it, under the path that it has.
+				return errJudged
+			}
+		}
+		if o.waitIn(to, from) {
+			return errUnsent
+		}
+		if d := o.at(to); d != nil && o.at(from) != nil {
+			// Somebody here has found it under its new name already.
+			if d.to == nil || !d.rested() {
+				return errUnsent
+			}
+			o.take(d)
+			if d.users == 0 {
+				o.bury(d)
+			}
+		}
+		return nil
+	}
+}
+
+// goesOn makes the way for the programs that work with something which somebody else has moved. mu is held.
+func (o *outbox) goesOn(v *voyage) {
+	h := o.inHands(v.From)
+	if !v.Folder {
+		h = o.openWith(v.From)
+	}
+	if len(h.programs) == 0 && !h.unknown {
+		return
+	}
+	o.addWay(&way{from: v.From, to: v.To, id: v.ID, folder: v.Folder, programs: h.programs, unknown: h.unknown})
+}
+
+func (o *outbox) addWay(w *way) {
+	w.at, w.used = time.Now(), time.Now()
+	if len(o.ways) >= mostWays {
+		o.ways = slices.Delete(o.ways, 0, 1)
+	}
+	o.ways = append(o.ways, w)
+	o.onWays.Store(int32(len(o.ways)))
+}
+
+// endWays forgets those that lead nowhere any more. mu is held.
+func (o *outbox) endWays(over func(*way) bool) {
+	o.ways = slices.DeleteFunc(o.ways, over)
+	o.onWays.Store(int32(len(o.ways)))
+}
+
+// newAt notes that something new has a path here, which may be an old one of something else. mu is held.
+func (o *outbox) newAt(p string) {
+	if len(o.ways) == 0 {
+		return
+	}
+	o.endWays(func(w *way) bool {
+		delete(w.folders, p)
+		return w.to != "" && under(w.from, p) && len(w.from) == len(p) || w.to == "" && len(w.folders) == 0
+	})
+}
+
+// listedAgain notes that the server has something in a folder that was gone from there. asked is when it was asked for that. The same thing in
+// a listing of about the same time means only that this listing is behind.
+func (o *outbox) listedAgain(p string, all map[string]Entry, asked time.Time) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	maps.DeleteFunc(o.tombs, func(at string, t tomb) bool {
+		e, there := all[path.Base(at)]
+		// Whatever becomes of this one was not done here.
+		return parent(at) == p && there && e.Folder && t.folder && asked.Sub(t.at) > buried
+	})
+	o.endWays(func(w *way) bool {
+		e, there := all[path.Base(w.from)]
+		if parent(w.from) != p || !there {
+			return false
+		}
+		id := guid(e.ETag)
+		return id != "" && w.id != "" && id != w.id || asked.Sub(w.at) > buried
+	})
+}
+
+// restWays forgets the ways that no program goes any more. mu is held.
+func (o *outbox) restWays() {
+	if len(o.ways) == 0 || time.Since(o.waysAt) < checkWays {
+		return
+	}
+	o.waysAt = time.Now()
+	o.endWays(func(w *way) bool {
+		if w.beside && o.at(w.to) == nil {
+			return true
+		}
+		at := w.to
+		if at == "" {
+			at = w.from
+		}
+		h := o.inHands(at)
+		if !w.folder {
+			h = o.openWith(at)
+		}
+		if h.busy {
+			w.used = time.Now()
+		}
+		idle := time.Since(w.used)
+		maps.DeleteFunc(w.programs, func(program int, _ bool) bool {
+			// A file manager is there all the time, and somebody can give it something new for the old path.
+			return !o.runs(program) || o.browses(program) && idle > aside
+		})
+		return idle > knownFor || len(w.programs) == 0 && !(w.unknown && idle < aside)
+	})
+}
+
+// keepFolder leaves a folder that somebody else has deleted to the programs that work in it. Without it, Word can neither save its document nor say
+// why, and the person has to find another place for it.
+func (d *Drive) keepFolder(ctx context.Context, p string) {
+	o := d.out.Load()
+	o.mu.Lock()
+	may, h := o.may(path.Join(p, "x")) == nil, o.inHands(p)
+	o.mu.Unlock()
+	if !may || len(h.programs) == 0 && !h.unknown {
+		return
+	}
+	// Those above it that are gone too belong to it. Many systems go through all of them.
+	top := p
+	for up := parent(p); up != ""; up = parent(up) {
+		if _, err := o.remote.Stat(ctx, up); !errors.Is(err, ErrNotFound) {
+			break
+		}
+		top = up
+	}
+	id := d.numberOf(top)
+	o.mu.Lock()
+	if o.ourselves(top) {
+		o.mu.Unlock()
+		return
+	}
+	h = o.inHands(top)
+	for dir := p; dir != top; dir = parent(dir) {
+		h.folders[dir] = true
+	}
+	h.folders[top] = true
+	var gone []*draft
+	for in, some := range o.in {
+		for _, d := range some {
+			if (below(top, in) || d.path == top) && d.to != nil && d.rested() {
+				gone = append(gone, d)
+			}
+		}
+	}
+	for _, d := range gone {
+		// The server had it, and it went with the folder.
+		o.take(d)
+		if d.users == 0 {
+			o.bury(d)
+		}
+	}
+	o.addWay(&way{from: top, id: id, folder: true, folders: h.folders, programs: h.programs, unknown: h.unknown})
+	o.tombs[top] = tomb{folder: true, at: time.Now()}
+	o.mu.Unlock()
+	o.tell("%s was deleted by somebody else. It is here until the programs that work in it are done", top)
+	d.unlist(top, true)
+	d.tell(top, true)
+}
+
+// sought finds out whether what a file from here belongs to is somewhere else now, and has everything that is known here follow it there. It
+// returns nil when it is nowhere, or where nothing can be saved from here.
+func (o *outbox) sought(ctx context.Context, p, id string, folder bool) error {
+	finder, can := o.remote.(Finder)
+	o.mu.Lock()
+	t, ours := o.tombs[p]
+	ours = ours && (folder && t.folder || !folder && t.guid == id)
+	moves := o.drive.trail.length()
+	o.mu.Unlock()
+	if id == "" || !can || ours {
+		return nil
+	}
+	now, err := finder.Whereabouts(ctx, id, folder)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return nil
+	case err != nil:
+		return err
+	case now == p:
+		return errAgain
+	}
+	from, to := p, now
+	if from, to = o.drive.highest(ctx, p, now); !o.fits(from, to) {
+		return nil
+	}
+	if from != p {
+		id, folder = o.drive.numberOf(from), true
+	}
+	// That waits until everything on its way there has its answer, and so does this one.
+	go func() {
+		late, stop := context.WithTimeout(context.Background(), awaited)
+		defer stop()
+		if err := o.drive.along(late, from, to, id, folder, moves); err != nil {
+			o.tell("%s is now %s on SharePoint, and what is here could not follow it yet: %v", from, to, err)
+		}
+		o.kick()
+	}()
+	return errElsewhere
+}
+
+// goesAfter finds out whether a new file is the next version of one that its program has read, and that somebody else has given another name
+// since. To the program it looks as if it was gone.
+func (o *outbox) goesAfter(ctx context.Context, j job) error {
+	j.to.mu.Lock()
+	was, of, new := j.to.after, j.to.afterOf, j.to.tag == ""
+	j.to.after = Entry{}
+	j.to.mu.Unlock()
+	id := guid(was.ETag)
+	finder, can := o.remote.(Finder)
+	if id == "" || !new || !can {
+		return nil
+	}
+	again := func() {
+		j.to.mu.Lock()
+		defer j.to.mu.Unlock()
+		j.to.after, j.to.afterOf = was, of
+	}
+	now, err := finder.Whereabouts(ctx, id, false)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return nil
+	case err != nil:
+		again()
+		return err
+	case now != j.path && !o.fits(j.path, now):
+		return nil
+	}
+	j.to.mu.Lock()
+	j.to.tag, j.to.was, j.to.of = was.ETag, was, of
+	j.to.mu.Unlock()
+	if now == j.path {
+		return nil
+	}
+	return o.sought(ctx, j.path, id, false)
+}

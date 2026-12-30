@@ -187,6 +187,10 @@ type target struct {
 	back *recall
 	// empty is whether that version is only the empty file that takes the name for a large one.
 	empty bool
+	// after is the version that the program had read which wrote a new file there, when nothing was there any more, and afterOf the sum of
+	// what was in it. Somebody else can have given that one another name.
+	after   Entry
+	afterOf string
 	// The lock of the outbox guards these.
 	//
 	// busy is whether something is on its way there. One goes out after the other.
@@ -542,6 +546,10 @@ type outbox struct {
 	tombs map[string]tomb
 	// fromUs has what went to the server from here, so that nobody takes it for what somebody else saved.
 	fromUs map[string]ours
+	// ways are the old paths that programs still have of what somebody else has moved or deleted, and onWays is how many there are.
+	ways   []*way
+	waysAt time.Time
+	onWays atomic.Int32
 	// offs is when a person heard last that nothing can be deleted in a folder.
 	offs map[string]time.Time
 	// voyages are the moves whose end is not known yet.
@@ -679,6 +687,7 @@ func (d *Drive) Retry() {
 
 // May says whether something may be changed at a path.
 func (d *Drive) May(p string) bool {
+	p = d.leadsFor(0, p)
 	o := d.out.Load()
 	if o == nil {
 		return false
@@ -690,6 +699,7 @@ func (d *Drive) May(p string) bool {
 
 // Holds says whether something may be changed in a folder, which can be one that is open itself.
 func (d *Drive) Holds(p string) bool {
+	p = d.leadsFor(0, p)
 	o := d.out.Load()
 	if o == nil {
 		return false
@@ -738,6 +748,7 @@ func (o *outbox) put(d *draft) {
 		o.in[above] = map[string]*draft{}
 	}
 	o.in[above][path.Base(d.path)], d.here = d, true
+	o.newAt(d.path)
 	delete(o.loose, d)
 	if !d.folder {
 		o.numbers[d.number] = d
@@ -1429,6 +1440,7 @@ func (o *outbox) rest() {
 		// The older half goes, so that this is not done each time.
 		maps.DeleteFunc(o.fromUs, func(_ string, v ours) bool { return v.at.Before(all[len(all)/2].at) })
 	}
+	o.restWays()
 	if now := time.Now(); now.Sub(o.tidied) > time.Minute {
 		o.tidied = now
 		o.tidyAll()

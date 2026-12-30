@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -125,6 +126,8 @@ type voyage struct {
 	backup *absent
 	// watched is whether somebody finds out about it.
 	watched bool
+	// theirs is whether somebody else has moved it. Programs that work with it know only the old path then.
+	theirs bool
 	// broke is when the connection broke off on which the answer was to come, or nothing after a restart.
 	broke time.Time
 }
@@ -407,6 +410,16 @@ func (o *outbox) relocate(v *voyage, now Entry, sure bool) (drafts []*draft) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	d := o.drive
+	if v.theirs {
+		o.goesOn(v)
+	}
+	o.endWays(func(w *way) bool {
+		if below(v.From, w.to) && w.to != "" {
+			w.to = at(w.to)
+		}
+		// What had this path before is not meant any more.
+		return below(v.To, w.from)
+	})
 	r := relocation{from: v.From, to: v.To}
 	if sure && !v.Folder {
 		r.was, r.now = Entry{Size: v.Size, ETag: v.Tag}, now
@@ -518,7 +531,7 @@ func (o *outbox) relocate(v *voyage, now Entry, sure bool) (drafts []*draft) {
 	}
 	maps.DeleteFunc(o.tombs, func(p string, _ tomb) bool { return below(v.To, p) })
 	maps.DeleteFunc(o.thrown, func(p string, _ thrown) bool { return below(v.To, p) })
-	o.tombs[v.From] = tomb{guid: guid(v.Tag), folder: v.Folder, at: time.Now()}
+	o.tombs[v.From] = tomb{guid: cmp.Or(guid(v.Tag), strings.ToLower(v.ID)), folder: v.Folder, at: time.Now()}
 	return drafts
 }
 

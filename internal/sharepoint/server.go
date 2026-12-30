@@ -951,13 +951,13 @@ func (l *Files) list(ctx context.Context, folder string) ([]drive.Entry, error) 
 		// and answers in the case it stores, so the address given by hand may differ in it.
 		if !strings.EqualFold(path.Dir(p), at) {
 			// A file is alone in its own listing, and is no folder.
-			if own := len(list.Responses) == 1 && strings.EqualFold(p, at); own {
-				isFolder := false
-				for _, props := range r.Props {
-					isFolder = isFolder || props.Folder != nil
-				}
-				if !isFolder {
+			if strings.EqualFold(p, at) {
+				self, _ := r.entry(p)
+				if !self.Folder && len(list.Responses) == 1 {
 					return nil, drive.ErrNotFolder
+				}
+				if self.Folder && self.ETag != "" {
+					entries = append(entries, drive.Entry{Name: ".", Folder: true, ETag: self.ETag})
 				}
 			}
 			continue

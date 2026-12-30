@@ -167,6 +167,46 @@ type story struct {
 	busier func()
 	// orders are the deletions that it knows of then.
 	orders *busy
+	// went are the files and folders that others have moved and that the drive has followed, with both paths of each.
+	went [][2]string
+}
+
+// follows notes that what was known under an old path is under a new one, because the drive has found out that somebody else has moved it.
+func (s *story) follows() {
+	s.said.Lock()
+	all := s.went
+	s.went = nil
+	s.said.Unlock()
+	for _, one := range all {
+		at := func(p string) string { return one[1] + p[len(one[0]):] }
+		for p, lines := range maps.Clone(s.was) {
+			if below(one[0], p) {
+				s.under(at(p), slices.Collect(maps.Keys(lines))...)
+			}
+		}
+		for p, lines := range maps.Clone(s.lines) {
+			if below(one[0], p) {
+				delete(s.lines, p)
+				s.lines[at(p)] = append(s.lines[at(p)], lines...)
+			}
+		}
+		for p, text := range maps.Clone(s.here) {
+			if below(one[0], p) && s.here[at(p)] == "" {
+				s.here[at(p)] = text
+			}
+		}
+		for key, text := range maps.Clone(s.read) {
+			if by, p := key[:1], key[1:]; below(one[0], p) && s.read[by+at(p)] == "" {
+				s.read[by+at(p)] = text
+			}
+		}
+	}
+}
+
+// now is where a path of a program is by now.
+func (s *story) now(who int, p string) string {
+	s.follows()
+	return s.d.leadsFor(who, p)
 }
 
 func newStory(t *testing.T, seed int) *story {
@@ -233,6 +273,15 @@ func (s *story) fail(format string, args ...any) {
 	s.Fatalf("seed %d: %s\n%s", s.seed, fmt.Sprintf(format, args...), strings.Join(s.log, "\n"))
 }
 
+func (s *story) hearsLog(format string, args ...any) {
+	s.note("  log: "+format, args...)
+	if strings.HasSuffix(format, "somebody else has moved it") {
+		s.said.Lock()
+		defer s.said.Unlock()
+		s.went = append(s.went, [2]string{args[0].(string), args[1].(string)})
+	}
+}
+
 func (s *story) start() {
 	s.c.with(func() { s.c.open, s.c.deleting = []string{"open"}, []string{"open"} })
 	var copies *Copies
@@ -245,10 +294,12 @@ func (s *story) start() {
 	s.d, s.brake = New(stiller{still{s.c}}, NewMemory(1<<20), copies, "x"), &counter{most: 100_000}
 	s.d.Trouble = s.hears
 	s.d.Brake = s.brake
-	if err := s.d.Allow([]string{"open"}, s.dir, func(format string, args ...any) { s.note("  log: "+format, args...) }); err != nil {
+	if err := s.d.Allow([]string{"open"}, s.dir, s.hearsLog); err != nil {
 		s.Fatal(err)
 	}
 	s.d.AllowDeleting([]string{"open"})
+	// None of them ends before the drive does.
+	runsHere(s.d, func(int) bool { return true })
 }
 
 // any picks one of some files or folders, in an order that is the same each time.
@@ -309,6 +360,21 @@ func (s *story) somebody(r *rand.Rand) {
 		f.version++
 		c.files[to] = f
 		s.note("somebody moves %s to %s", at, to)
+	case what == 7 && s.seed%5 == 2 && r.IntN(2) == 0:
+		// All that is in it goes into the bin with it.
+		if at := anyOf(r, folders); at != "" {
+			for _, p := range slices.Sorted(maps.Keys(c.files)) {
+				if below(at, p) {
+					number := fmt.Sprint("bin", len(c.bin))
+					s.others[number] = true
+					c.bin = append(c.bin, &binned{number: number, path: p, file: c.files[p]})
+					delete(c.files, p)
+				}
+			}
+			delete(c.folders, at)
+			delete(c.numbers, at)
+			s.note("somebody deletes the folder %s", at)
+		}
 	case what == 7:
 		if at, to := anyOf(r, folders), []string{"open/in", "open/on", "open/out"}[r.IntN(3)]; at != "" && !c.folders[to] {
 			for p, f := range maps.Clone(c.files) {
@@ -433,7 +499,9 @@ func (s *story) saves(who int, w *writer) {
 	}
 	w.text = text
 	s.read[fmt.Sprint(who, w.at)] = text
-	s.keeps(w.at, text, line)
+	at := s.now(who, w.at)
+	s.read[fmt.Sprint(who, at)] = text
+	s.keeps(at, text, line)
 	if how < 0 {
 		// Its folder can have another name by now, also when the program that gave it that has heard of an error. Others who have the
 		// same version from there go on from this one.
@@ -454,7 +522,9 @@ func (s *story) makes(who int, p string) {
 	s.writers[who] = &writer{at: p, text: line}
 	s.read[fmt.Sprint(who, p)] = line
 	s.note("%s is new, by %d: %q", p, who, line)
-	s.keeps(p, line, line)
+	at := s.now(who, p)
+	s.read[fmt.Sprint(who, at)] = line
+	s.keeps(at, line, line)
 }
 
 func (s *story) write(p, text string, how, who int) error {
@@ -496,6 +566,7 @@ func (s *story) write(p, text string, how, who int) error {
 
 // deletes looks at a file and deletes it, sometimes a while later.
 func (s *story) deletes(p string, who int) error {
+	p = s.now(who, p)
 	e, err := s.d.Lookup(s.Context(), p)
 	if err != nil {
 		return err
@@ -618,6 +689,7 @@ func (s *story) gone(p string) {
 
 // moves gives a file or a folder another place.
 func (s *story) moves(from, to string, who int) error {
+	from, to = s.now(who, from), s.now(who, to)
 	e, err := s.d.Lookup(s.Context(), from)
 	if err != nil {
 		return err
@@ -716,6 +788,7 @@ func (s *story) run() {
 			s.d.Rest()
 			synctest.Wait()
 		}
+		s.follows()
 		who, p := 1+s.r.IntN(4), somewhere(s.r)
 		w := s.writers[who]
 		if s.busier != nil && s.r.IntN(4) == 0 {
@@ -771,7 +844,7 @@ func (s *story) run() {
 
 // closes has somebody close the folder and open it again some time later.
 func (s *story) closes() {
-	tell := func(format string, args ...any) { s.note("  log: "+format, args...) }
+	tell := s.hearsLog
 	if err := s.d.Allow(nil, s.dir, tell); err != nil {
 		s.fail("closing: %v", err)
 	}
@@ -869,6 +942,7 @@ func (s *story) ends() {
 	})
 	s.d.Retry()
 	time.Sleep(time.Hour)
+	s.follows()
 	// Something can wait for a folder that nobody finds any more. It is on this computer then.
 	waits := ""
 	in := func(dir string) {

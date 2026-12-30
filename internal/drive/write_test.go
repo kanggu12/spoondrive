@@ -202,7 +202,8 @@ func (c *cabinet) List(_ context.Context, folder string) ([]Entry, error) {
 	if !c.folders[folder] {
 		return nil, ErrNotFound
 	}
-	var all []Entry
+	// The first answer is about the folder itself.
+	all := []Entry{{Name: ".", Folder: true, ETag: c.tag(folder)}}
 	for p, f := range c.files {
 		if parent(p) == folder && !c.unseen[p] {
 			all = append(all, Entry{Name: path.Base(p), Size: int64(len(f.data)), Modified: f.modified, ETag: f.etag()})
@@ -210,7 +211,7 @@ func (c *cabinet) List(_ context.Context, folder string) ([]Entry, error) {
 	}
 	for p := range c.folders {
 		if p != "" && parent(p) == folder {
-			all = append(all, Entry{Name: path.Base(p), Folder: true})
+			all = append(all, Entry{Name: path.Base(p), Folder: true, ETag: c.tag(p)})
 		}
 	}
 	return all, nil
@@ -252,7 +253,7 @@ func (c *cabinet) Stat(_ context.Context, p string) (Entry, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.folders[p] {
-		return Entry{Name: path.Base(p), Folder: true}, nil
+		return Entry{Name: path.Base(p), Folder: true, ETag: c.tag(p)}, nil
 	}
 	f := c.files[p]
 	if f == nil {

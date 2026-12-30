@@ -23,6 +23,9 @@ func listed(t *testing.T, l *Files, p string, into map[string]drive.Entry) {
 		t.Fatalf("%q: %v", p, err)
 	}
 	for _, e := range all {
+		if e.Name == "." {
+			continue
+		}
 		into[path.Join(p, e.Name)] = e
 		if e.Folder {
 			listed(t, l, path.Join(p, e.Name), into)

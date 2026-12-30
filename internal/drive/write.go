@@ -34,7 +34,7 @@ func (f *File) join(d *draft) {
 // numbered returns the number of the file, by which its draft is found. The lock of the file is held.
 func (f *File) numbered() uint64 {
 	if f.number == 0 {
-		f.number = f.drive.Number(f.here().path, f.here().entry)
+		f.number = f.drive.number(f.here().path, f.here().entry)
 	}
 	return f.number
 }
@@ -108,7 +108,7 @@ func (o *outbox) follow(all map[*File]bool, d *draft) {
 
 // opened takes out who has a version of a file open, and not changed yet. mu is held.
 func (o *outbox) opened(p string, e Entry) map[*File]bool {
-	number := o.drive.Number(p, e)
+	number := o.drive.number(p, e)
 	all := o.files[number]
 	delete(o.files, number)
 	return all
@@ -361,7 +361,7 @@ func (o *outbox) differs(d *draft, p string) {
 
 // fetch writes a version of a file on the server into a file here, and returns what the server calls it.
 func (o *outbox) fetch(ctx context.Context, to io.Writer, p string, e Entry) (string, error) {
-	from := o.drive.OpenAt(p, e, new(Seen))
+	from := o.drive.openAt(p, e, new(Seen))
 	from.plain = true
 	defer from.Done()
 	n, err := io.CopyBuffer(struct{ io.Writer }{to}, struct{ io.Reader }{io.NewSectionReader(during{ctx, from}, 0, e.Size)}, make([]byte, blockSize))
@@ -869,6 +869,7 @@ func (f *File) leave() {
 // as it is, and so does all that is not in a folder that is open for changes: the server takes it in any case too, and only
 // what is kept here goes by the exact name.
 func (d *Drive) Spelled(ctx context.Context, p string) string {
+	p = d.leads(ctx, p)
 	o := d.out.Load()
 	if o == nil {
 		return p
@@ -925,11 +926,12 @@ func (f *File) Now() (e Entry, changed bool) {
 // Now returns an entry as it is at this moment. Programs write to the file that it is about.
 func (d *Drive) Now(p string, e Entry) Entry {
 	if e.draft == nil {
+		p = d.leadsFor(0, p)
 		o := d.out.Load()
 		if o == nil || e.Folder {
 			return e
 		}
-		number := d.Number(p, e)
+		number := d.number(p, e)
 		o.mu.Lock()
 		e.draft = o.numbers[number]
 		o.mu.Unlock()
@@ -989,22 +991,26 @@ func (d *Drive) allowed(p string) (*outbox, error) {
 
 // Create opens a file for writing that is not there yet, or that may be there when only is not set.
 func (d *Drive) Create(ctx context.Context, p string, only bool) (*File, error) {
-	o, err := d.allowed(p)
+	o, err := d.allowed(d.leads(ctx, p))
 	if err != nil {
 		return nil, err
 	}
 	for {
 		moves := d.trail.length()
-		e, err := d.Lookup(ctx, p)
+		p = d.leads(ctx, p)
+		e, err := d.lookup(ctx, p)
 		switch {
 		case err == nil && only:
 			return nil, ErrExists
 		case err == nil && e.Folder:
 			return nil, ErrNotFile
 		case err == nil:
-			return d.OpenAt(p, e, new(Seen)).By(asks(ctx)), nil
+			return d.openAt(p, e, new(Seen)).By(asks(ctx)), nil
 		case !errors.Is(err, ErrNotFound):
 			return nil, err
+		case !only && d.anew(ctx, p, p):
+			// Somebody else has moved it, and that has just come out.
+			continue
 		}
 		if as := o.away(p); as != p {
 			p = as
@@ -1089,7 +1095,7 @@ func (o *outbox) create(p string, program, moves int) (*File, error) {
 // Mkdir makes a folder. It goes to the server as soon as something is in it, or after a moment.
 func (d *Drive) Mkdir(ctx context.Context, p string) (Entry, error) {
 	for {
-		if e, err := d.mkdir(ctx, p); !errors.Is(err, errAgain) {
+		if e, err := d.mkdir(ctx, d.leads(ctx, p)); !errors.Is(err, errAgain) {
 			return e, err
 		}
 	}
@@ -1105,7 +1111,9 @@ func (d *Drive) mkdir(ctx context.Context, p string) (Entry, error) {
 		return Entry{}, ErrClosed
 	}
 	moves := d.trail.length()
-	if _, err := d.Lookup(ctx, p); err == nil {
+	// One that is there only for a program that works in it is no reason not to make it.
+	if _, kept := o.kept(ctx, p); kept {
+	} else if _, err := d.lookup(ctx, p); err == nil {
 		return Entry{}, ErrExists
 	} else if !errors.Is(err, ErrNotFound) {
 		return Entry{}, err
@@ -1192,9 +1200,16 @@ const longestCalm = 20 * time.Second
 // old one out of the way first. It gets that other name only here.
 func (d *Drive) Rename(ctx context.Context, from, to string, replace bool) error {
 	for {
-		err := d.rename(ctx, from, to, replace)
+		at, next, beside := d.bothLead(ctx, from, to)
+		err := d.rename(ctx, at, next, replace)
 		if errors.Is(err, errAgain) {
 			continue
+		}
+		if errors.Is(err, ErrNotFound) && d.anew(ctx, from, at) {
+			continue
+		}
+		if err == nil && beside {
+			d.goesBeside(ctx, from, to, next)
 		}
 		if o := d.out.Load(); err != nil && o != nil {
 			o.off(from, err)
@@ -1213,12 +1228,12 @@ func (d *Drive) rename(ctx context.Context, from, to string, replace bool) error
 		return nil
 	}
 	moves := d.trail.length()
-	have, err := d.Lookup(ctx, from)
+	have, err := d.lookup(ctx, from)
 	if err != nil {
 		return err
 	}
 	to = o.away(to)
-	there, err := d.Lookup(ctx, to)
+	there, err := d.lookup(ctx, to)
 	exists := err == nil
 	if !exists && !errors.Is(err, ErrNotFound) {
 		return err
@@ -1546,7 +1561,7 @@ func (o *outbox) putAside(d *draft, from string, e Entry, program int) *draft {
 		a.there = e
 		d = o.newDraft(from)
 		d.to = o.takes(from, e, time.Now(), program)
-		d.from = o.drive.OpenAt(from, e, new(Seen))
+		d.from = o.drive.openAt(from, e, new(Seen))
 		d.from.plain = true
 		d.size, d.modified, d.ready, d.settled, d.settledAt = e.Size, e.Modified, true, true, time.Now()
 	}

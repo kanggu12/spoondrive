@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,6 +25,8 @@ type shredder struct {
 	bin []*binned
 	// numbers are those of the folders that somebody asked about.
 	numbers map[string]string
+	// wheres is how often somebody asked where something is.
+	wheres int
 	// unseen are files that this person does not see.
 	unseen map[string]bool
 	// on is how many of these requests are on their way.
@@ -56,6 +59,82 @@ func (c *cabinet) number(p string) string {
 		c.numbers[p] = "f" + strconv.Itoa(c.last)
 	}
 	return c.numbers[p]
+}
+
+// tag is what a listing says of a folder. mu is held.
+func (c *cabinet) tag(p string) string { return `"{` + c.number(p) + `},1"` }
+
+// Whereabouts finds what has a number.
+func (c *cabinet) Whereabouts(_ context.Context, id string, folder bool) (string, error) {
+	if err := c.trouble("where", id); err != nil {
+		return "", err
+	}
+	c.meets("where", id)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.wheres++
+	if folder {
+		for p, n := range c.numbers {
+			if n == id && c.folders[p] {
+				return p, nil
+			}
+		}
+		return "", ErrNotFound
+	}
+	for p, f := range c.files {
+		if strconv.Itoa(f.id) == id {
+			return p, nil
+		}
+	}
+	return "", ErrNotFound
+}
+
+// carry is what somebody else does: a file or a folder gets another name, or goes into another folder.
+func (c *cabinet) carry(from, to string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if f := c.files[from]; f != nil {
+		delete(c.files, from)
+		if parent(from) != parent(to) {
+			f.version++
+		}
+		c.files[to] = f
+		return
+	}
+	c.relabel(from, to)
+}
+
+// relabel gives a folder and all that is in it other paths. mu is held.
+func (c *cabinet) relabel(from, to string) {
+	id := c.number(from)
+	for p, f := range maps.Clone(c.files) {
+		if below(from, p) {
+			delete(c.files, p)
+			c.files[to+p[len(from):]] = f
+		}
+	}
+	for p := range maps.Clone(c.folders) {
+		if below(from, p) {
+			delete(c.folders, p)
+			c.folders[to+p[len(from):]] = true
+		}
+	}
+	for p, n := range maps.Clone(c.numbers) {
+		if below(from, p) {
+			delete(c.numbers, p)
+			c.numbers[to+p[len(from):]] = n
+		}
+	}
+	c.numbers[to] = id
+}
+
+// discard is what somebody else does: a folder goes into the recycle bin with all that is in it.
+func (c *cabinet) discard(p string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	maps.DeleteFunc(c.files, func(at string, _ *paper) bool { return below(p, at) })
+	maps.DeleteFunc(c.folders, func(at string, _ bool) bool { return below(p, at) })
+	maps.DeleteFunc(c.numbers, func(at, _ string) bool { return below(p, at) })
 }
 
 // spelled finds a name in any case. mu is held.
@@ -263,26 +342,7 @@ func (c *cabinet) MoveFolder(_ context.Context, from, to string) error {
 		case !c.folders[parent(to)]:
 			return ErrNotFound
 		}
-		id := c.number(from)
-		for p, f := range c.files {
-			if below(from, p) {
-				delete(c.files, p)
-				c.files[to+p[len(from):]] = f
-			}
-		}
-		for p := range c.folders {
-			if below(from, p) {
-				delete(c.folders, p)
-				c.folders[to+p[len(from):]] = true
-			}
-		}
-		for p, n := range c.numbers {
-			if below(from, p) {
-				delete(c.numbers, p)
-				c.numbers[to+p[len(from):]] = n
-			}
-		}
-		c.numbers[to] = id
+		c.relabel(from, to)
 		return nil
 	})
 }

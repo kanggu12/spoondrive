@@ -53,7 +53,7 @@ func (d *Drive) words(ctx context.Context, p string, e Entry) (string, bool, err
 	case <-ctx.Done():
 		return "", false, ctx.Err()
 	}
-	f := d.OpenAt(p, e, new(Seen))
+	f := d.openAt(p, e, new(Seen))
 	f.quiet = true
 	defer f.Done()
 	soon, why := d.inTime(ctx, p)

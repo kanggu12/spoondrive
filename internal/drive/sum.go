@@ -221,7 +221,7 @@ func (o *outbox) fromHere(ctx context.Context, p string, e Entry, sums ...string
 	if !office && !like(fmt.Sprintf("%d:", e.Size)) {
 		return "", nil
 	}
-	f := o.drive.OpenAt(p, e, new(Seen))
+	f := o.drive.openAt(p, e, new(Seen))
 	f.plain = true
 	defer f.Done()
 	if office {

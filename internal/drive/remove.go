@@ -380,12 +380,16 @@ func (d *Drive) remove(ctx context.Context, p string, shown *Entry, really bool)
 	}
 	until := time.Now().Add(awaited)
 	for {
-		if have, err = o.remove(ctx, until, p, shown, really); !errors.Is(err, errAgain) {
+		at := d.leads(ctx, p)
+		if have, err = o.remove(ctx, until, at, shown, really); !errors.Is(err, errAgain) {
+			if errors.Is(err, ErrNotFound) && d.anew(ctx, p, at) {
+				continue
+			}
 			if really && !have.Folder && errors.Is(err, ErrLocked) {
 				// Mostly it is open in another window of the same person, and only they can close that.
-				err = o.whose(ctx, p, err, 1)
+				err = o.whose(ctx, at, err, 1)
 			}
-			o.off(p, err)
+			o.off(at, err)
 			return have, err
 		}
 	}
@@ -422,7 +426,7 @@ func (d *Drive) Refused(p string, err error) {
 
 func (o *outbox) remove(ctx context.Context, until time.Time, p string, shown *Entry, really bool) (have Entry, err error) {
 	moves := o.drive.trail.length()
-	if have, err = o.drive.Lookup(ctx, p); err != nil {
+	if have, err = o.drive.lookup(ctx, p); err != nil {
 		return have, err
 	}
 	if shown != nil && shown.Folder != have.Folder {
@@ -812,7 +816,7 @@ func (o *outbox) rests(ctx context.Context, until time.Time, p string, have Entr
 		return errAgain
 	}
 	if one == nil {
-		if o.starting[o.drive.Number(p, have)] != nil {
+		if o.starting[o.drive.number(p, have)] != nil {
 			return errWriting
 		}
 		return nil
@@ -905,7 +909,7 @@ func (o *outbox) recycle(ctx context.Context, until time.Time, p string, have En
 	}
 	switch d := o.at(p); {
 	case d == nil:
-		if o.starting[o.drive.Number(p, have)] == nil {
+		if o.starting[o.drive.number(p, have)] == nil {
 			// Whoever has it open keeps it, and nobody else sees what is written there.
 			for f := range o.opened(p, have) {
 				f.gone.Store(true)

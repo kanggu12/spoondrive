@@ -53,8 +53,11 @@ func TestListKeepsOddNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if self := entries[0]; self.Name != "." || !self.Folder || !strings.Contains(self.ETag, "{") {
+		t.Errorf("the folder itself is %+v", self)
+	}
 	var names []string
-	for _, e := range entries {
+	for _, e := range entries[1:] {
 		names = append(names, e.Name)
 		if e.Size == 0 || e.ETag == "" || e.Modified.IsZero() || e.Folder {
 			t.Errorf("%s has holes: %+v", e.Name, e)

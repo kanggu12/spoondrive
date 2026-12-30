@@ -76,7 +76,10 @@ func Number(parts ...string) uint64 {
 
 // Number returns the inode number of an entry. A file that changed on the server gets another one,
 // as if it had been replaced.
-func (d *Drive) Number(p string, e Entry) uint64 {
+func (d *Drive) Number(p string, e Entry) uint64 { return d.number(d.leadsFor(0, p), e) }
+
+// number is Number for a path as it is now.
+func (d *Drive) number(p string, e Entry) uint64 {
 	if e.draft != nil {
 		// It stays while somebody writes to a file, and also when that or a folder gets another name. Another folder can have
 		// the old one a moment later.
@@ -123,7 +126,7 @@ func (d *Drive) row(p string, f *folder, order int) *row {
 		case byNumber:
 			numbers := make(map[string]uint64, len(r.entries))
 			for _, e := range r.entries {
-				numbers[e.Name] = d.Number(path.Join(p, e.Name), e)
+				numbers[e.Name] = d.number(path.Join(p, e.Name), e)
 			}
 			slices.SortFunc(r.entries, func(a, b Entry) int { return cmp.Compare(numbers[a.Name], numbers[b.Name]) })
 		}

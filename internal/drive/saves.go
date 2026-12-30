@@ -291,7 +291,7 @@ func (o *outbox) unhide(p string, a *absent, why error) {
 		o.put(a.d)
 	}
 	if v := a.verdict; v != nil && len(v.files) > 0 {
-		number := o.drive.Number(p, v.have)
+		number := o.drive.number(p, v.have)
 		if o.files[number] == nil {
 			o.files[number] = map[*File]bool{}
 		}
@@ -353,6 +353,13 @@ func (o *outbox) place(p string, programs ...int) *target {
 	if g := o.ghosts[p]; g != nil && len(t.tried) == 0 {
 		// The same, when nobody knows which program that was.
 		t.tried, t.unheard = slices.Clone(g.Tried), slices.Clone(g.Unheard)
+	}
+	if _, ours := o.tombs[p]; !ours && t.back == nil {
+		// What a file manager puts here is what a person has chosen, and no next version.
+		programs = slices.DeleteFunc(slices.Clone(programs), func(program int) bool { return program == 0 || o.browses(program) })
+		if v := o.own(p, programs); v != nil && !v.past && guid(v.ETag) != "" {
+			t.after, t.afterOf = v.Entry, v.of
+		}
 	}
 	return t
 }

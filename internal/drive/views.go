@@ -35,6 +35,8 @@ type view struct {
 	// saves after that is the next version of the copy.
 	beside string
 	copy   *target
+	// nowhere is whether the server has been asked where it is, since it is not where it was, and had nothing to say.
+	nowhere bool
 	// past is whether the file went elsewhere from here, and this is what programs that know only its old name have there. It counts for
 	// nobody else, and only when another file is there.
 	past bool
@@ -402,6 +404,10 @@ func (o *outbox) takeAlong(from string, at func(string) string) {
 			// What there was under the new name stays past, unless it is this one, which is back.
 			to := at(p)
 			o.views[to] = append(slices.DeleteFunc(o.views[to], func(one *view) bool { return one.past && one.is(v.Entry) }), v)
+			if v.ETag != "" && v.ETag != outdated {
+				// Somebody can have found it there already, when it was not moved from here.
+				o.turns(to, len(o.views[to])-1, v.Entry, v.of)
+			}
 		}
 		if len(stay) > 0 {
 			o.views[p] = append(o.views[p], stay...)

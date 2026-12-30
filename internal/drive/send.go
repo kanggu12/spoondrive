@@ -276,6 +276,13 @@ func (o *outbox) send(j job) {
 		}
 	case errors.Is(err, errAgain):
 		d.fails, d.why, d.refused, d.next = 0, nil, false, time.Now().Add(time.Second)
+	case errors.Is(err, errElsewhere):
+		// It has its new path in a moment, or somebody works there and it has to wait for that.
+		wait := time.Second
+		if d.fails++; d.fails > mostAgain {
+			wait = occupied
+		}
+		d.why, d.refused, d.next = nil, false, time.Now().Add(wait)
 	default:
 		if errors.Is(err, ErrOffline) {
 			err = o.unheard(d, err)
@@ -309,7 +316,7 @@ func (o *outbox) send(j job) {
 
 // refused says whether trying again soon would change nothing.
 func refused(err error) bool {
-	return !errors.Is(err, ErrLocked) && !errors.Is(err, ErrSignedOut) && !errors.Is(err, ErrOffline)
+	return !errors.Is(err, ErrLocked) && !errors.Is(err, ErrSignedOut) && !errors.Is(err, ErrOffline) && !errors.Is(err, errElsewhere)
 }
 
 // make sends a folder.
@@ -520,6 +527,9 @@ func (o *outbox) upload(j job, id string, size int64, part *Part, of *string, ol
 	if err := o.recall(j); err != nil {
 		return "", err
 	}
+	if err := o.goesAfter(o.sends(d), j); err != nil {
+		return "", err
+	}
 	tried := j.to.try(*of)
 	d.io.Lock()
 	over := older != nil && *of != "" && !slices.Contains(older.over, *of)
@@ -577,10 +587,19 @@ func (o *outbox) upload(j job, id string, size int64, part *Part, of *string, ol
 func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *Part) (tag string, err error) {
 	ctx := o.sends(j.d)
 	now, err := o.remote.Stat(ctx, j.path)
+	o.mu.Lock()
+	went := j.d.path != j.path && j.d.to == j.to
+	o.mu.Unlock()
 	switch {
+	case went:
+		// It has another path since it went out, and what is under the old one says nothing about it.
+		return "", errElsewhere
 	case errors.Is(err, ErrNotFound) && base == "" && part.Tag == "":
 		return "", o.above(j.path)
 	case errors.Is(err, ErrNotFound):
+		if err := o.sought(ctx, j.path, guid(base), false); err != nil {
+			return "", err
+		}
 		// Somebody deleted it. What was written here since then is all there is, and it comes back.
 		*part = Part{}
 		j.to.set("", "")
@@ -660,6 +679,9 @@ func (o *outbox) above(p string) error {
 	case err != nil && !errors.Is(err, ErrNotFound):
 		return err
 	}
+	if err := o.sought(context.Background(), up, o.drive.numberOf(up), true); err != nil {
+		return err
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.may(up) != nil {
@@ -686,7 +708,7 @@ func (o *outbox) above(p string) error {
 // same says whether a file on the server is the one that went out from here, to the last byte. A document of Office in which
 // SharePoint has written something is not: then this one goes out again, and nothing in it depends on what the two are compared by.
 func (o *outbox) same(ctx context.Context, p string, e Entry, data *os.File, size int64) (bool, error) {
-	f := o.drive.OpenAt(p, e, new(Seen))
+	f := o.drive.openAt(p, e, new(Seen))
 	f.plain = true
 	defer f.Done()
 	if e.Size != size {
