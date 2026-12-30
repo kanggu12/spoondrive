@@ -76,6 +76,8 @@ type looked struct {
 	windows []string
 	// mine is whether a program here did something in it that Explorer was not told of yet.
 	mine bool
+	// late is above 0 when something was new in it in this round or the one before. A window that is seen only now may not have it.
+	late int
 }
 
 // listed notes what a program gets of a folder. windows is whether that is one of Windows.
@@ -110,7 +112,8 @@ func (t *tree) listed(n *node, p string, all []drive.Entry, windows bool) {
 	case !l.goes:
 		l.goes = true
 		go t.goRound()
-	case one.watched == nil:
+	case one.watched == nil, windows && len(one.windows) == 0:
+		// The second is a window of Explorer that the drive does not know yet, such as one that has just gone along.
 		select {
 		case l.wake <- struct{}{}:
 		default:
@@ -203,11 +206,18 @@ func (t *tree) look() (youngest, took time.Duration, more bool) {
 	took = time.Since(began)
 	explorer := t.inExplorer()
 	var starts []start
+	// again are windows that show a folder as it was before the news, which nobody told them.
+	var again []string
 	l.mu.Lock()
 	youngest = latest
 	for ino, one := range l.all {
 		people, is := listen[ino]
+		known := one.windows
 		one.windows = explorer[path.Join(one.library.Name, one.path)]
+		if one.late > 0 {
+			one.late--
+			again = append(again, slices.DeleteFunc(slices.Clone(one.windows), func(at string) bool { return slices.Contains(known, at) })...)
+		}
 		is = is || len(one.windows) > 0
 		one.person = people || len(one.windows) > 0
 		ago := time.Since(one.listed)
@@ -231,8 +241,15 @@ func (t *tree) look() (youngest, took time.Duration, more bool) {
 	// The helper on Windows ends in a later round.
 	more = len(l.all) > 0 || l.windows.helper != nil || l.windows.starts
 	l.goes = more
+	helper := l.windows.helper
 	l.mu.Unlock()
 	t.start(starts)
+	if helper != nil {
+		for _, at := range again {
+			// When it fails, the next look finds out what is the matter.
+			_ = helper.Again(at)
+		}
+	}
 	return youngest, took, more
 }
 

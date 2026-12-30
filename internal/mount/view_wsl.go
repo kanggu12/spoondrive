@@ -21,6 +21,9 @@ const (
 	soon, notNow = 20 * time.Second, 10 * time.Minute
 	// settled is how long after a program here has done something Explorer is told. Most do more than one thing.
 	settled = 300 * time.Millisecond
+	// lateRounds is for how many looks news count as such for a window that nobody has seen before. Explorer lists a folder first, and says a
+	// moment later that it shows that one, so a look in between does not find the window.
+	lateRounds = 2
 )
 
 // windowsSide is what the drive has of Windows.
@@ -162,6 +165,7 @@ func (t *tree) startHelper() {
 // mine notes that a program here has done something in a folder, for the windows of Explorer. The kernel tells only Linux of that. mu is
 // held.
 func (t *tree) mine(one *looked) {
+	one.late = lateRounds
 	if len(one.windows) == 0 || one.mine {
 		return
 	}
@@ -179,6 +183,7 @@ func (t *tree) mine(one *looked) {
 func (t *tree) tellExplorer(one *looked) {
 	l := &t.lookers
 	l.mu.Lock()
+	one.late = lateRounds
 	helper, windows := l.windows.helper, one.windows
 	l.mu.Unlock()
 	if helper == nil {

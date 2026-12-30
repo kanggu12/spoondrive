@@ -220,6 +220,44 @@ func TestAWindowOfWindowsGoesAlong(t *testing.T) {
 	}
 }
 
+// TestAWindowOpensRightBeforeTheNews has a folder in view on Linux for some time when Explorer opens it too. Something is new in it before the drive
+// has looked who shows it.
+func TestAWindowOpensRightBeforeTheNews(t *testing.T) {
+	const there = inWindows + `\Finance\Documents\Quarter 3`
+	w := &desktop{}
+	onWSL(t, w)
+	folder, m, fake, all := setup(t)
+	lib := all[slices.IndexFunc(all, func(l Library) bool { return l.Name == "Finance/Documents" })]
+	if err := lib.Drive.Allow([]string{"Quarter 3"}, t.TempDir(), teller(t)); err != nil {
+		t.Fatal(err)
+	}
+	at := filepath.Join(folder, "Finance", "Documents", "Quarter 3")
+	windowOn(t, at, "nautilus")
+	// Somebody was here from Windows a moment ago, so there is a helper.
+	windowOn(t, at, "init").ends()
+	listensNow(t, m, "Quarter 3", true)
+	for i, news := range []func() error{
+		func() error { return os.WriteFile(filepath.Join(at, "Mine.txt"), []byte("mine"), 0o644) },
+		func() error {
+			fake.Put(docs+"/Quarter 3/Theirs.txt", fakepoint.File{Data: []byte("theirs"), Modified: time.Now()})
+			// This is what the drive does every few seconds.
+			_, _, _, err := lib.Drive.Latest(t.Context(), "Quarter 3")
+			lib.Drive.MakeSure(t.Context(), "Quarter 3/Theirs.txt")
+			return err
+		},
+	} {
+		w.set(func() { w.shows, w.again = nil, nil })
+		// By now it looks only now and then who shows a folder.
+		time.Sleep(mayLook + latest)
+		w.set(func() { w.shows = []string{there} })
+		windowOn(t, at, "init").ends()
+		if err := news(); err != nil {
+			t.Fatal(i, err)
+		}
+		w.until(t, latest/2, there)
+	}
+}
+
 // TestNoHelper has a Windows that does not start the helper, and one that stops to answer. Nobody tries again at once.
 func TestNoHelper(t *testing.T) {
 	w := &desktop{without: true}
