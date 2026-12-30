@@ -418,3 +418,66 @@ func TestNobodyKnowsWhereItIs(t *testing.T) {
 		})
 	}
 }
+
+// TestTheNameOfOneThatWentElsewhere: a drive starts with the listings of the last time on the disk, and a program gives a folder another name before
+// anybody looks into that. Then somebody else gives its old name to another folder. What is on the disk is about the first one, and each of them has
+// what is in it.
+func TestTheNameOfOneThatWentElsewhere(t *testing.T) {
+	for _, looks := range [][]string{{}, {"open"}, {"open/in"}, {"open", "open/in"}} {
+		for _, later := range []time.Duration{time.Second, time.Minute, 4 * time.Hour} {
+			t.Run(fmt.Sprintf("%q, %v", looks, later), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					c, dir, disk := newCabinet(), t.TempDir(), t.TempDir()
+					c.folders["open/in"], c.folders["open/out"] = true, true
+					c.save("open/out/First.txt", "first")
+					c.save("open/in/Second.txt", "second")
+					var said sync.Map
+					start := func() *Drive {
+						copies, err := OpenCopies(disk, 1<<24)
+						if err != nil {
+							t.Fatal(err)
+						}
+						d := New(c, NewMemory(1<<20), copies, "x")
+						if err := d.Allow([]string{"open"}, dir, func(format string, args ...any) { said.Store(fmt.Sprintf(format, args...), true) }); err != nil {
+							t.Fatal(err)
+						}
+						d.AllowDeleting([]string{"open"})
+						return d
+					}
+					d := start()
+					for _, p := range []string{"", "open", "open/in", "open/out"} {
+						d.names(t, p)
+					}
+					waitsFor(d, time.Minute)
+					stops(t, d)
+					d = start()
+					defer finish(t, d)
+					for _, p := range looks {
+						d.names(t, p)
+					}
+					if err := d.Rename(By(t.Context(), 7), "open/out", "open/on", false); err != nil {
+						t.Fatal(err)
+					}
+					// That one works in the other folder, and everything there goes along with it.
+					readBy(t, d, "open/in/Second.txt", 9)
+					waitsFor(d, later)
+					c.carry("open/in", "open/out")
+					sees(t, d, "open/in", "open/out", "open", "open/on")
+					waitsFor(d, 10*time.Minute)
+					said.Range(func(line, _ any) bool {
+						if one := line.(string); strings.HasSuffix(one, "moved on SharePoint") && one != "open/in is now open/out, because it was moved on SharePoint" {
+							t.Errorf("it says that %s", one)
+						}
+						return true
+					})
+					for p, want := range map[string]string{"open": `["Plan.txt" "on/" "out/"]`, "open/out": `["Second.txt"]`, "open/on": `["First.txt"]`} {
+						if got := fmt.Sprintf("%q", d.names(t, p)); got != want {
+							t.Errorf("%s has %s, and there is %s", p, got, want)
+						}
+					}
+				})
+			})
+		}
+	}
+}

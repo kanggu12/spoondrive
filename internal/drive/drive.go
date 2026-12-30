@@ -691,12 +691,26 @@ func (d *Drive) remembered(p string) *folder {
 	d.mu.Unlock()
 	old := d.copied(p)
 	d.mu.Lock()
+	if old != nil && d.another(p, old.self) {
+		// The one on the disk is of a folder that had this name before the last start.
+		old = nil
+	}
 	if d.folders[p] == nil && old != nil && !d.blocks.closed.Load() {
 		d.makeRoom()
 		d.recalls(p, old)
 		d.folders[p] = old
 	}
 	return d.folders[p]
+}
+
+// another says whether the listing above has another folder at a path than the one with this number. mu is held.
+func (d *Drive) another(p, id string) bool {
+	above := d.last(parent(p))
+	if p == "" || id == "" || above == nil {
+		return false
+	}
+	is := guid(above.byName[path.Base(p)].ETag)
+	return is != "" && !strings.EqualFold(is, id)
 }
 
 // start sends the request for a listing. mu is held.
@@ -1211,6 +1225,8 @@ func (d *Drive) unlist(p string, isFolder bool) {
 	}
 	var gone []string
 	if isFolder {
+		// Its own listing can be on the disk and not in memory.
+		gone = append(gone, p)
 		if have := d.forgotten[above]; have != nil {
 			// The next listing is held against this one, and what it has with that name is another folder.
 			d.forgotten[above] = have.without(path.Base(p))
