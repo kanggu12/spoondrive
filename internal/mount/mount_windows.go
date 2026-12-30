@@ -469,14 +469,16 @@ func (l *letters) entry(lib Library, p string) (drive.Entry, string, int) {
 	if p == "" {
 		return drive.Entry{Folder: true, Modified: l.tree.started}, "", 0
 	}
-	p = lib.Drive.Spelled(l.ctx, p)
-	e, err := lib.Drive.Lookup(l.ctx, p)
+	// An old path leads only the programs that know it from before.
+	who := drive.By(l.ctx, process())
+	p = lib.Drive.Spelled(who, p)
+	e, err := lib.Drive.Lookup(who, p)
 	if errors.Is(err, drive.ErrNotFound) {
 		// Nearly all programs write a name as a listing had it. This is for the others.
 		var right string
 		if right, err = l.written(lib, p); err == nil {
 			p = right
-			e, err = lib.Drive.Lookup(l.ctx, p)
+			e, err = lib.Drive.Lookup(who, p)
 		}
 	}
 	return e, p, l.failed(lib, p, err)
@@ -755,7 +757,7 @@ func (l *letters) mine(p string) (lib Library, rest string, no int) {
 		return lib, rest, -fuse.EACCES
 	}
 	if !ours {
-		rest = lib.Drive.Spelled(l.ctx, rest)
+		rest = lib.Drive.Spelled(drive.By(l.ctx, process()), rest)
 	}
 	if ours || !lib.Drive.May(rest) {
 		no = -fuse.EACCES

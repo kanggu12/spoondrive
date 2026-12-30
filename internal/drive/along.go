@@ -846,14 +846,66 @@ func (d *Drive) highest(ctx context.Context, p, now string) (from, to string) {
 }
 
 // fits says whether what is known here can go where somebody else has moved a file or a folder. What was saved here would be stuck in a
-// folder that is not open for changes, and a folder that is open stays the one that a person has named.
+// folder that is not open for changes, and a folder that is open stays the one that a person has named, until they name it where it is now.
 func (o *outbox) fits(from, to string) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if slices.ContainsFunc(o.open, func(f string) bool { return below(from, f) }) {
-		return false
+	named := false
+	for _, f := range o.open {
+		if !below(from, f) {
+			continue
+		}
+		now := to + f[len(from):]
+		if named = strings.EqualFold(f, now) || slices.Contains(o.open, now) || Inside(o.open, now); !named {
+			return false
+		}
 	}
-	return o.may(from) != nil || o.may(to) == nil
+	return named || o.may(from) != nil || o.may(to) == nil
+}
+
+// regains looks once more for the folders that are only here, because a person has opened others for changes. One of those can be where such a folder
+// is now, and then all that was saved in it goes there. mu is held.
+func (o *outbox) regains() {
+	finder, can := o.remote.(Finder)
+	if !can {
+		return
+	}
+	for _, w := range o.ways {
+		if w.to != "" || w.id == "" {
+			continue
+		}
+		go func() {
+			ctx, stop := context.WithTimeout(context.Background(), awaited)
+			defer stop()
+			now, err := finder.Whereabouts(ctx, w.id, true)
+			if err != nil || now == w.from || !o.fits(w.from, now) {
+				return
+			}
+			o.mu.Lock()
+			is, was := slices.Contains(o.ways, w), o.tombs[w.from]
+			if is {
+				// It is not gone any more, and nothing was done here.
+				o.endWays(func(one *way) bool { return one == w })
+				delete(o.tombs, w.from)
+			}
+			moves := o.drive.trail.length()
+			o.mu.Unlock()
+			if !is {
+				return
+			}
+			err = o.drive.along(ctx, w.from, now, w.id, true, moves)
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			if err != nil {
+				o.tell("%s is now %s on SharePoint, and what is here could not follow it yet: %v", w.from, now, err)
+				if o.addWay(w); was.folder {
+					o.tombs[w.from] = was
+				}
+			}
+			// What was refused where nothing is any more has a place again.
+			o.again()
+		}()
+	}
 }
 
 // along takes everything that is known here of a file or a folder to where somebody else has moved it, as if that had been done here. moves is
@@ -1305,6 +1357,13 @@ func (o *outbox) goesAfter(ctx context.Context, j job) error {
 		again()
 		return err
 	case now != j.path && !o.fits(j.path, now):
+		o.mu.Lock()
+		kept := o.keepsNow(parent(j.path)) != nil
+		o.mu.Unlock()
+		if kept {
+			// It cannot go out before a person opens the folder where that is now, and is the next version then.
+			again()
+		}
 		return nil
 	}
 	j.to.mu.Lock()

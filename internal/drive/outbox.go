@@ -87,12 +87,13 @@ type Part struct {
 	Tag string `json:",omitempty"`
 }
 
-// Inside says whether a path is below one of these folders. The folder itself is not, and "" stands for the whole library.
+// Inside says whether a path is below one of these folders. The folder itself is not, and "" stands for the whole library. As on SharePoint, no
+// two folders differ only in the case of their letters.
 func Inside(folders []string, p string) bool {
 	if p == "" || path.Clean("/"+p) != "/"+p {
 		return false
 	}
-	return slices.ContainsFunc(folders, func(f string) bool { return f == "" || strings.HasPrefix(p, f+"/") })
+	return slices.ContainsFunc(folders, func(f string) bool { return f == "" || under(f, p) && len(p) > len(f) })
 }
 
 const (
@@ -663,6 +664,7 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 		o.open = slices.Clone(folders)
 		o.calledOff()
 		o.again()
+		o.regains()
 		if len(folders) > 0 {
 			for v := range o.voyages {
 				o.watch(v)

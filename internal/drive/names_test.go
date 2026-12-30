@@ -800,3 +800,206 @@ func TestRotationForAnother(t *testing.T) {
 		}
 	}
 }
+
+// caseless is a cabinet that finds everything in any case, as SharePoint does.
+type caseless struct{ *cabinet }
+
+func (c *caseless) at(p string) (is string) {
+	c.with(func() {
+		// The folder can be there when the file is not.
+		if is = c.spelled(p); is == p && p != "" {
+			is = c.spelled(parent(p)) + p[len(parent(p)):]
+		}
+	})
+	return is
+}
+
+func (c *caseless) List(ctx context.Context, p string) ([]Entry, error) {
+	return c.cabinet.List(ctx, c.at(p))
+}
+
+func (c *caseless) Stat(ctx context.Context, p string) (Entry, error) {
+	return c.cabinet.Stat(ctx, c.at(p))
+}
+
+func (c *caseless) Read(ctx context.Context, p string, off, n int64) ([]byte, Version, error) {
+	return c.cabinet.Read(ctx, c.at(p), off, n)
+}
+
+func (c *caseless) Put(ctx context.Context, p string, content io.ReaderAt, size int64, base string, part *Part, keep func()) (string, error) {
+	return c.cabinet.Put(ctx, c.at(p), content, size, base, part, keep)
+}
+
+func (c *caseless) Facts(ctx context.Context, p string, folder bool) (Facts, error) {
+	return c.cabinet.Facts(ctx, c.at(p), folder)
+}
+
+// TestOnlyTheCase: somebody writes the name of a folder with another capital letter. SharePoint takes both, so that nothing stands in the way of
+// what is saved here, and nothing is missing.
+func TestOnlyTheCase(t *testing.T) {
+	for _, move := range [][2]string{{"open/team/may", "open/team/May"}, {"open/team", "open/Team"}, {"open", "Open"}} {
+		t.Run(move[1], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const p = "open/team/may/Plan of May.docx"
+				c := &caseless{newCabinet()}
+				c.folders["open/team"], c.folders["open/team/may"] = true, true
+				c.save(p, wordy("one"))
+				c.save("open/team/may/Notes.txt", "notes")
+				d := New(c, NewMemory(1<<20), nil, "x")
+				d.Brake = &counter{}
+				if err := d.Allow([]string{"open"}, t.TempDir(), t.Logf); err != nil {
+					t.Fatal(err)
+				}
+				d.AllowDeleting([]string{"open"})
+				runsHere(d, func(int) bool { return true })
+				defer finish(t, d)
+				defer time.Sleep(time.Hour)
+				for _, at := range []string{"", "open", "open/team", "open/team/may"} {
+					d.names(t, at)
+				}
+				closes := opensInWord(t, d, p, 7)
+				time.Sleep(time.Minute)
+				c.carry(move[0], move[1])
+				// The drive asks with the old case, which is inside of what is open, and it is this fake that asks with the new one.
+				c.with(func() { c.open = append(c.open, "Open") })
+				waitsFor(d, time.Minute)
+				sees(t, d, "", "open", "open/team", "open/team/may")
+				was := c.names()
+				for _, text := range []string{"two", "three"} {
+					if err := savesInWord(t, d, p, text, 7); err != nil {
+						t.Errorf("saving %s: %v", text, err)
+					}
+					waitsFor(d, 10*time.Minute)
+				}
+				all, err := d.List(By(t.Context(), 7), "open/team/may")
+				names := []string{}
+				for _, e := range all {
+					names = append(names, e.Name)
+				}
+				if len(names) != 3 {
+					t.Errorf("Word sees %q (%v)", names, err)
+				}
+				if err := closes(); err != nil {
+					t.Error("closing:", err)
+				}
+				waitsFor(d, 10*time.Minute)
+				expect(t, "the server", fmt.Sprint(c.names()), fmt.Sprint(was))
+				expect(t, "the document", says(c.cabinet, c.at(p)), "three")
+				if left := d.Changes(); len(left) > 0 {
+					t.Errorf("these wait: %+v", left)
+				}
+			})
+		})
+	}
+}
+
+// TestAnotherWithTheOldName: Word has a report open, and a colleague puts that into the archive. No listing of the folder has it any more. Another
+// program, such as Explorer, puts a new file with that name there. The mount for Windows asks for the spelling of the path first. The one in the
+// archive does not get what that other program writes.
+func TestAnotherWithTheOldName(t *testing.T) {
+	const p, to = "open/team/may/Report.docx", "open/team/archive/Report.docx"
+	for _, windows := range []bool{false, true} {
+		for _, closed := range []bool{false, true} {
+			for how := range 2 {
+				t.Run(fmt.Sprintf("windows %v, closed %v, %d", windows, closed, how), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						c, d := withAFolder(t, p)
+						c.with(func() { c.folders["open/team/archive"] = true })
+						defer finish(t, d)
+						defer time.Sleep(time.Hour)
+						time.Sleep(time.Minute)
+						sees(t, d, "open/team", "open/team/may")
+						closes := opensInWord(t, d, p, 7)
+						time.Sleep(time.Minute)
+						c.carry(p, to)
+						waitsFor(d, time.Minute)
+						sees(t, d, "open/team/may", "open/team/archive")
+						if closed {
+							if err := closes(); err != nil {
+								t.Fatal(err)
+							}
+							waitsFor(d, time.Hour)
+						}
+						all, err := d.List(By(t.Context(), 9), "open/team/may")
+						for _, e := range all {
+							if e.Name == "Report.docx" {
+								t.Fatal("the folder still has it: ", err)
+							}
+						}
+						at, who := p, By(t.Context(), 9)
+						if windows {
+							at = d.Spelled(who, p)
+						}
+						if e, err := d.Lookup(who, at); !errors.Is(err, ErrNotFound) {
+							t.Errorf("the system hears that there is a %s of %d bytes, which no window shows (%v)", e.Name, e.Size, err)
+						}
+						if err := saves(t, d, at, wordy("of the other program"), how, 9); err != nil {
+							t.Error(err)
+						}
+						waitsFor(d, 20*time.Minute)
+						expect(t, "the one in the archive", says(c, to), "one")
+						expect(t, "the new one", says(c, p), "of the other program")
+						if !closed {
+							_ = closes()
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// TestTheOpenFolderIsNamedAnew: somebody gives the very folder another name that a person has opened for changes. What is saved then stays here,
+// until the person opens it by its new name.
+func TestTheOpenFolderIsNamedAnew(t *testing.T) {
+	const p, now = "open/team/may/Plan of May.docx", "new/team/may/Plan of May.docx"
+	for _, before := range []bool{true, false} {
+		t.Run(fmt.Sprintf("saved before %v", before), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, d := withAFolder(t, p)
+				defer finish(t, d)
+				defer time.Sleep(time.Hour)
+				time.Sleep(time.Minute)
+				closes := opensInWord(t, d, p, 7)
+				time.Sleep(time.Minute)
+				c.carry("open", "new")
+				waitsFor(d, time.Minute)
+				sees(t, d, "", "open", "open/team", "open/team/may")
+				if before {
+					if err := savesInWord(t, d, p, "two", 7); err != nil {
+						t.Fatal(err)
+					}
+				}
+				waitsFor(d, 10*time.Minute)
+				expect(t, "before anybody opens it", says(c, now), "one")
+				if err := d.Allow([]string{"new", "open"}, "", t.Logf); err != nil {
+					t.Fatal(err)
+				}
+				d.AllowDeleting([]string{"new", "open"})
+				waitsFor(d, 5*time.Minute)
+				if before {
+					expect(t, "what was saved before", says(c, now), "two")
+				}
+				if err := savesInWord(t, d, p, "three", 7); err != nil {
+					t.Fatal(err)
+				}
+				waitsFor(d, 5*time.Minute)
+				expect(t, "what was saved after that", says(c, now), "three")
+				if err := closes(); err != nil {
+					t.Fatal(err)
+				}
+				waitsFor(d, 5*time.Minute)
+				c.with(func() {
+					for at := range c.files {
+						if strings.HasPrefix(at, "open/") || strings.HasPrefix(at, "new/team/") && at != now {
+							t.Errorf("there is %s too", at)
+						}
+					}
+				})
+				if left := d.Changes(); len(left) > 0 {
+					t.Errorf("these wait: %+v", left)
+				}
+			})
+		})
+	}
+}

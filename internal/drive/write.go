@@ -1029,7 +1029,7 @@ func (d *Drive) Create(ctx context.Context, p string, only bool) (*File, error) 
 			return d.openAt(p, e, new(Seen)).By(asks(ctx)), nil
 		case !errors.Is(err, ErrNotFound):
 			return nil, err
-		case !only && d.anew(ctx, asked, at):
+		case (!only || d.Vague) && d.anew(ctx, asked, at):
 			// Somebody else has moved it, and that has just come out.
 			continue
 		}
