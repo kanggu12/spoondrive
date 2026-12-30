@@ -614,6 +614,9 @@ type Trouble struct {
 	// To is where the file or the folder is now that somebody here works with, after somebody else has moved it. With Gone they have deleted it.
 	To   string
 	Gone bool
+	// Closed is whether that is where nothing can be saved from here. What is saved goes to the old path then, as something new. With Stuck it
+	// does not go out at all: it is the folder itself that is not there any more in which a person has allowed saving.
+	Closed, Stuck bool
 	// Sent is set when a file has gone out of which a person has heard that it waits.
 	Sent bool
 }

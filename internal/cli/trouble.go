@@ -126,19 +126,32 @@ func theirs(n notice.Notice, all []drive.Trouble) notice.Notice {
 		to, in := path.Base(first.To), path.Dir(first.To)
 		if in == path.Dir(first.Path) {
 			n.Title = names[0] + " is called " + to + " now"
-			n.Text = "Somebody else gave it that name. What you have open goes on there."
+			n.Text = "Somebody else gave it that name."
 		} else {
 			n.Title = names[0] + " is in another folder now"
-			n.Text = "Somebody else moved it to " + first.To + ". What you have open goes on there."
+			n.Text = "Somebody else moved it to " + first.To + "."
 		}
-		if !one {
+		switch closed := slices.ContainsFunc(all, func(t drive.Trouble) bool { return t.Closed }); {
+		case !one && closed:
+			n.Title = fmt.Sprintf("%d files and folders have moved", len(names))
+			n.Text = "Somebody else moved " + listed(names) + ", and not all of them to where you can save. The log says more: spoondrive log"
+		case !one:
 			n.Title = fmt.Sprintf("%d files and folders have moved", len(names))
 			n.Text = "Somebody else moved " + listed(names) + ". What you have open goes on there."
+		case first.Stuck:
+			n.Text += " What you save stays on this computer. To save there: spoondrive write on " + quoted(first.To)
+		case first.Closed:
+			n.Text += " Saving is not on there, so what you save is a new one under the old name."
+		default:
+			n.Text += " What you have open goes on there."
 		}
 	case first.Gone:
 		n.Tag = "gone"
 		n.Title = "Somebody else deleted " + names[0]
 		n.Text = "You can go on with what you have open of it. When you save, it is there again."
+		if first.Stuck {
+			n.Text = "You have allowed saving in this folder and not above it, so what you save stays on this computer."
+		}
 		if !one {
 			n.Title = fmt.Sprintf("Somebody else deleted %d files and folders", len(names))
 			n.Text = listed(names) + ". You can go on with what you have open of them. When you save, they are there again."

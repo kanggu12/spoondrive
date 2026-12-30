@@ -63,6 +63,14 @@ func (o *outbox) mind(ctx context.Context, beside, p string, now Entry) {
 	m.watched = o.drive.Watch(parent(p), func(bool) { o.soonLook(m) })
 }
 
+// knows notes the version that the person here has heard of. It can be of another file, which has the name now.
+func (m *minded) knows(now Entry) {
+	m.was = now
+	if id := guid(now.ETag); id != "" {
+		m.id = id
+	}
+}
+
 // soonLook has somebody look after a document. It does not wait.
 func (o *outbox) soonLook(m *minded) {
 	if !m.due.CompareAndSwap(false, true) {
@@ -105,7 +113,7 @@ func (o *outbox) lookAfter(m *minded) {
 	waits := one != nil && !one.rested()
 	o.mu.Unlock()
 	if own || waits {
-		m.was = now
+		m.knows(now)
 		return
 	}
 	by, err := o.remote.(Saving).Saver(ctx, m.p)
@@ -113,7 +121,7 @@ func (o *outbox) lookAfter(m *minded) {
 		// The next listing is another chance.
 		return
 	}
-	m.was = now
+	m.knows(now)
 	if by.Me || by.Name == "" || !m.told.IsZero() && time.Since(m.told) < saidFor {
 		// Somebody who works on it in the browser saves it every few seconds.
 		return
@@ -130,6 +138,22 @@ func (o *outbox) lookFor(ctx context.Context, m *minded) {
 		return
 	}
 	now, err := finder.Whereabouts(ctx, m.id, false)
+	// Of a folder that is gone with all that is in it somebody hears once.
+	kept := func() bool {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return o.keepsNow(parent(m.p)) != nil
+	}
+	if err == nil && now != m.p {
+		if from, to := o.drive.highest(ctx, m.p, now); !o.fits(from, to) {
+			// What is saved here does not follow it there, and is something new under the old name.
+			if m.gone = true; !kept() {
+				o.tell("%s is now %s, where nothing can be saved from here, and somebody here has it open", m.p, now)
+				o.trouble(Trouble{Path: m.p, To: now, Closed: true})
+			}
+			return
+		}
+	}
 	switch {
 	case err == nil && now != m.p:
 		m.watched.Stop()
@@ -138,10 +162,10 @@ func (o *outbox) lookFor(ctx context.Context, m *minded) {
 	case errors.Is(err, ErrNotFound):
 		m.gone = true
 		o.mu.Lock()
-		// Of a folder that is gone with all that is in it somebody hears once, and nobody has to be told what they did themselves.
-		silent := o.ourselves(m.p) || o.keepsNow(parent(m.p)) != nil
+		// Nobody has to be told what they did themselves.
+		own := o.ourselves(m.p)
 		o.mu.Unlock()
-		if !silent {
+		if !own && !kept() {
 			o.tell("%s was deleted by somebody else, and somebody here has it open", m.p)
 			o.trouble(Trouble{Path: m.p, Gone: true})
 		}

@@ -37,7 +37,10 @@ func atBureau(t *testing.T) (k *bureau, d *Drive, heard func() []Trouble, closes
 	for _, name := range []string{"team/may/Plan of May.docx", "team/may/Other.docx", "team/x.txt"} {
 		k.saves("Minji Kim", "open/"+name, wordy("one"))
 	}
-	c.with(func() { c.folders["open/team"], c.folders["open/team/may"], c.folders["open/old"] = true, true, true })
+	c.with(func() {
+		c.folders["open/team"], c.folders["open/team/may"], c.folders["open/old"] = true, true, true
+		c.folders["closed"] = true
+	})
 	d = New(k, NewMemory(1<<20), nil, "x")
 	d.Brake = &counter{}
 	all := make(chan Trouble, 100)
@@ -146,6 +149,10 @@ func TestTheOpenDocumentGoes(t *testing.T) {
 		{"the file is moved", func(k *bureau) { k.carry(plan, "open/old/Plan.docx") }, Trouble{Path: plan, To: "open/old/Plan.docx"}},
 		{"its folder is moved", func(k *bureau) { k.carry("open/team/may", "open/old/may") }, Trouble{Path: "open/team/may", To: "open/old/may"}},
 		{"the one above has another name", func(k *bureau) { k.carry("open/team", "open/crew") }, Trouble{Path: "open/team", To: "open/crew"}},
+		{"the file is moved to where nothing can be saved", func(k *bureau) { k.carry(plan, "closed/Plan.docx") }, Trouble{Path: plan, To: "closed/Plan.docx", Closed: true}},
+		{"its folder is moved there", func(k *bureau) { k.carry("open/team/may", "closed/may") }, Trouble{Path: "open/team/may", To: "closed/may", Closed: true}},
+		{"the open folder has another name", func(k *bureau) { k.carry("open", "opened") }, Trouble{Path: "open", To: "opened", Closed: true, Stuck: true}},
+		{"the open folder is deleted", func(k *bureau) { k.discard("open") }, Trouble{Path: "open", Gone: true, Stuck: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -157,7 +164,7 @@ func TestTheOpenDocumentGoes(t *testing.T) {
 					t.Errorf("somebody heard %+v", got)
 				}
 				// It is minded where it is now.
-				if to := c.want.To; to != "" {
+				if to := c.want.To; to != "" && !c.want.Closed {
 					at := to
 					if path.Ext(to) == "" {
 						at = to + plan[len(c.want.Path):]

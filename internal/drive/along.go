@@ -417,14 +417,17 @@ func (d *Drive) lostFolder(ctx context.Context, p string) error {
 	case err == nil && now == p, err != nil && !errors.Is(err, ErrNotFound):
 		return errStill
 	case err == nil:
-		if from, to := d.highest(ctx, p, now); o.fits(from, to) {
+		from, to := d.highest(ctx, p, now)
+		if o.fits(from, to) {
 			if d.along(ctx, from, to, id, true, moves) != nil {
 				return errStill
 			}
 			return ErrNotFound
 		}
+		d.keepFolder(ctx, p, Trouble{Path: from, To: to, Closed: true})
+		return ErrNotFound
 	}
-	d.keepFolder(ctx, p)
+	d.keepFolder(ctx, p, Trouble{Gone: true})
 	return ErrNotFound
 }
 
@@ -860,8 +863,8 @@ func (o *outbox) restWays() {
 }
 
 // keepFolder leaves a folder that somebody else has deleted to the programs that work in it. Without it, Word can neither save its document nor say
-// why, and the person has to find another place for it.
-func (d *Drive) keepFolder(ctx context.Context, p string) {
+// why, and the person has to find another place for it. why is what the person hears about it.
+func (d *Drive) keepFolder(ctx context.Context, p string, why Trouble) {
 	o := d.out.Load()
 	o.mu.Lock()
 	may, h := o.may(path.Join(p, "x")) == nil, o.inHands(p)
@@ -905,10 +908,17 @@ func (d *Drive) keepFolder(ctx context.Context, p string) {
 	}
 	o.addWay(&way{from: top, id: id, folder: true, folders: h.folders, programs: h.programs, unknown: h.unknown, stays: h.busy})
 	o.tombs[top] = tomb{folder: true, at: time.Now()}
+	// Nothing from here makes the folder again that a person has opened for changes, because that would be outside of it.
+	why.Stuck = slices.ContainsFunc(o.open, func(f string) bool { return below(top, f) })
 	o.mu.Unlock()
-	o.tell("%s was deleted by somebody else. It is here until the programs that work in it are done", top)
+	if why.Gone {
+		why.Path = top
+		o.tell("%s was deleted by somebody else. It is here until the programs that work in it are done", top)
+	} else {
+		o.tell("%s is now %s, where nothing can be saved from here. The old one is here until the programs that work in it are done", why.Path, why.To)
+	}
 	if h.busy {
-		o.trouble(Trouble{Path: top, Gone: true})
+		o.trouble(why)
 	}
 	d.unlist(top, true)
 	// Windows on what is kept see only what is from here now, and all others are left.
