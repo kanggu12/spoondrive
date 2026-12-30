@@ -485,7 +485,7 @@ func TestANewReport(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {
 						p, to := "open/team/may/Report.docx", "open/team/archive/Report.docx"
 						c, d := withAFolder(t, p)
-						c.folders["open/team/archive"] = true
+						c.with(func() { c.folders["open/team/archive"] = true })
 						defer finish(t, d)
 						defer time.Sleep(time.Hour)
 						sees(t, d, "open/team", "open/team/may")
