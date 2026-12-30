@@ -39,9 +39,9 @@ jobs:
           sh scripts/windows-resources.sh 0.0.0
           cmd //c "msiexec /i $(cygpath -w build/winfsp/winfsp-*.msi) /qn /norestart"
       - run: go vet ./...
-      - name: the engine
+      - name: all but the engine and the letter
         shell: bash
-        run: go test -count=1 -timeout 20m $(go list ./internal/... | grep -v internal/mount)
+        run: go test -count=1 -timeout 20m $(go list ./internal/... | grep -v 'internal/mount$\|internal/drive$')
       - name: the sign-in, with the browser that is here
         if: always()
         shell: bash
@@ -95,6 +95,34 @@ jobs:
         shell: bash
         run: CGO_ENABLED=0 GOOS=linux go test -c -o mount.test ./internal/mount
       - run: wsl -d Ubuntu-24.04 -u root -- env SPOONDRIVE_THROWAWAY=1 SPOONDRIVE_TEST_EXPLORER=1 ./mount.test '-test.v' '-test.run' 'TestExplorerOfWSL'
+
+  engine:
+    name: engine on ${{ matrix.os }}, part ${{ matrix.part }} of 3
+    # Its tests write tens of thousands of small files. That takes seven times as long here as on Linux, and up to 20 minutes on one runner.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+        part: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    env:
+      CGO_ENABLED: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+      - name: every third test
+        shell: bash
+        run: |
+          go test -list '^(Test|Fuzz|Example)' ./internal/drive > all.txt
+          names=$(grep -E '^(Test|Fuzz|Example)' all.txt | awk 'NR % 3 == ${{ matrix.part }} - 1' | paste -sd '|' -)
+          # Without a name, all of them would run, or none.
+          test -n "$names"
+          go test -count=1 -timeout 20m -run "^($names)\$" ./internal/drive
 
   package:
     name: the archives of a release
