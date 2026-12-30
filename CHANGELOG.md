@@ -12,19 +12,26 @@ what, and the browser is one press away.
 ### Added
 
 - If somebody else renames or moves a file or a folder that programs here work in, what they save goes to the new place, as
-  the next version of the same file. Before, it made the old folder again, and there were two of the document. Windows of
-  Explorer, file managers and shells in the folder go along.
+  the next version of the same file, also when something else has the old name by then. Before, it made the old folder again,
+  and there were two of the document. Windows of Explorer and file managers go along, and so do shells on Linux.
+- If somebody else renames the very folder that you opened with `write on`, what you saved waits, and goes to the folder once
+  you open it under its new name. Before, it stayed on this computer for good.
 - If somebody else deletes a folder in which a program works, it stays for that program until it is done. Word could not save
   there any more, and stopped at a window. The folder is on SharePoint again once a file is saved in it.
 - Notifications say when somebody else has saved a document that you have open, and who, before you save yours. They also say
   when somebody else has moved or deleted what you work with, and when a file that waited for somebody is on SharePoint.
 - `spoondrive web` opens a file or a folder in the browser, where several people can write in a document at the same time, or
-  prints its address. Notifications have a button for it, the menu of Explorer has "Open in browser", and agents have the
-  tool `get_address`.
+  prints its address. Notifications have a button for it, the menu of Explorer has "Open in browser", agents have the
+  tool `get_address`, and programs have the request `GET /api/address`.
 
 ### Changed
 
 - The notification about a second version says who has saved the other one.
+
+### Fixed
+
+- If somebody changes only the case of the name of a folder that you opened for changes, as from `Plans` to `PLANS`, you can go on
+  saving there.
 
 ## [0.13.1] - 2026-12-30
 

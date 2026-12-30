@@ -199,18 +199,21 @@ Two things look like the change of somebody else and are none, so the drive look
 have it. When something is missing from a folder, and a program here has it open, has read it or listens to it, the drive
 asks for that number. If the answer is another path, everything that is known here goes there: files that wait to go out,
 copies, and which program has read which version. The old path goes on working for those programs, and for them only, for as
-long as they run and use it. Another program that makes a file at the old path gets a new file. Nothing follows to a
-folder that is not open for changes.
+long as they run and use it. That is so also when something else has the old name by then: a program that had the file in
+hand means that one, and all others mean what has the name now. Another program that makes a file at the old path gets a
+new file. Nothing follows to a folder that is not open for changes. What was saved for it waits here, and goes out once
+somebody opens the folder under its new name.
 
 **Folders that somebody else deletes.** If a program here has a file open in one, or has written something there that has
 not gone out, the folder stays for that program, empty but for what it writes itself. No listing has it. Otherwise Word
-stops at a window that asks where to save, because it makes the new version beside the old one. The first file of a person
-that is saved there makes the folder again, and nothing else does.
+stops at a window that asks where to save, because it makes the new version beside the old one. The folder is made again on
+SharePoint when a program saves a file of a person there or makes a folder in it. The small files that programs put
+beside a document do not do that.
 
 **Documents that are open here.** Office and LibreOffice put a small file beside a document for as long as they have it open.
 The drive sees that, and looks at the folder of the document as if a window showed it. If the document has another version
-then, one more request asks who saved it. That is for up to 20 documents, and a notification about one of them comes at most
-every 30 minutes.
+then, one more request asks who saved it. That is for up to 20 documents. A notification that others have saved or deleted
+one of them comes at most every 30 minutes.
 
 The drive locks nothing on SharePoint: a document that is merely open here would then be closed to everybody in the browser.
 
@@ -370,8 +373,10 @@ drive has left behind.
 
 If somebody else has moved the folder that a window shows, Explorer with a drive letter gets the news that it has another
 name, and shows the new place. The kernel of Linux takes programs along: the herald renames the folder on this computer, which
-the drive has already seen on SharePoint, and every shell and file manager in it is then in the new place. Of Explorer in
-`\\wsl.localhost`, the PowerShell without a window asks for the new folder.
+the drive has already seen on SharePoint, and every shell and file manager in it is then in the new place. A shell listens to
+nothing, so when a folder is missing the drive looks in `/proc` for programs that are in it. If a program has listed the
+folder above in the same moment, the kernel knows the new name already, and has to forget it before it can take anybody
+there. Of Explorer in `\\wsl.localhost`, the PowerShell without a window asks for the new folder.
 
 What a window could not be told is told again after some seconds, as when a program held the folder at that moment. A
 version that somebody else saved counts as seen, so that you can delete it, only when a window has heard of it and is

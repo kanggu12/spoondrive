@@ -379,11 +379,11 @@ In a folder that you opened with `write on`, your programs go on with what they 
 |:---|:---|
 | has a document open that you open too | a notification says who. What you save waits until they close it, and another notification says when it is on SharePoint |
 | saves a document that you have open | a notification says who, before you save yours. If you save too, [both versions are there](#spoondrive-write) |
-| renames or moves a file or a folder that you work in | your programs go on there under the old path, and what you save is the next version of the file in its new place. Windows of Explorer and of file managers go along, and so does a shell |
+| renames or moves a file or a folder that you work in | your programs go on there under the old path, and what you save is the next version of the file in its new place. That stays so if something else gets the old name. Windows of Explorer and of file managers go along, and on Linux a shell does too |
 | moves it to where you did not allow saving | nothing from here follows. What you save goes to SharePoint under the old path, as a new file |
 | deletes a document that you have open | what you save puts it back under its name |
-| deletes a folder that you work in | it stays for the programs that work in it, and for nobody else. When you save a file there, the folder is on SharePoint again, with that file in it |
-| renames or deletes the very folder that you opened with `write on` | what you save stays on this computer, because you allowed nothing outside of it. `spoondrive status` lists it, and `write on` opens the folder with its new name |
+| deletes a folder that you work in | it stays for the programs that work in it, and for nobody else. When you save a file or make a folder there, it is on SharePoint again, with that in it |
+| renames or deletes the very folder that you opened with `write on` | what you save stays on this computer, because you allowed nothing outside of it. `spoondrive status` lists it. After `write on` with the new name of the folder it goes there, and your programs go on there too |
 
 "Open" is what Word, Excel, PowerPoint and LibreOffice say by putting a file such as `~$Plan.docx` beside the document.
 Notifications about what others save and delete are for those. The rest is for all programs. A notification about something
