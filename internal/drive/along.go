@@ -279,7 +279,8 @@ func (o *outbox) leadsTo(program int, p string) string {
 	if next != nil {
 		at = next.to + p[len(next.from):]
 	}
-	if program == 0 && scratch(path.Base(p)) {
+	if scratch(path.Base(p)) {
+		// Also when it is known who asks: a listing that comes in the middle of a save can change where the path leads.
 		return o.lastWritten(p, at)
 	}
 	return at
