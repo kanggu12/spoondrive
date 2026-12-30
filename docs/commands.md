@@ -383,7 +383,7 @@ In a folder that you opened with `write on`, your programs go on with what they 
 | moves it to where you did not allow saving | nothing from here follows. What you save goes to SharePoint under the old path, as a new file |
 | deletes a document that you have open | what you save puts it back under its name |
 | deletes a folder that you work in | it stays for the programs that work in it, and for nobody else. When you save a file or make a folder there, it is on SharePoint again, with that in it |
-| renames or deletes the very folder that you opened with `write on` | what you save stays on this computer, because you allowed nothing outside of it. `spoondrive status` lists it. After `write on` with the new name of the folder it goes there, and your programs go on there too |
+| renames or deletes the very folder that you opened with `write on` | what you save stays on this computer, because you allowed nothing outside of it. The notification and `spoondrive status` say where the folder is now. After `write on` with its new name everything goes there, and your programs go on there too. If it was deleted, `write on` with the folder above it brings it back, with what you have saved |
 
 "Open" is what Word, Excel, PowerPoint and LibreOffice say by putting a file such as `~$Plan.docx` beside the document.
 Notifications about what others save and delete are for those. The rest is for all programs. A notification about something

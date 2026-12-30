@@ -24,7 +24,8 @@ func TestWhatANotificationSays(t *testing.T) {
 			"Both versions are there. Yours is now Yours (conflict PC 2027-01-02 10.30).docx."},
 		// The same one twice is one file.
 		{[]drive.Trouble{full("a/x.txt"), full("a/y.txt"), full("a/x.txt")}, "2 files are not on SharePoint",
-			"x.txt and y.txt. They are safe on this computer, and are tried again."},
+			"x.txt and y.txt: there is no room left for it on SharePoint. They are safe on this computer, and are tried again."},
+		{[]drive.Trouble{{Path: "a/x.txt", Why: "one"}, {Path: "a/y.txt", Why: "another"}}, "2 files are not on SharePoint", "x.txt and y.txt. They are safe on this computer, and are tried again."},
 		// What is only here in part is not tried again.
 		{[]drive.Trouble{hole("a/x.txt")}, "x.txt is not on SharePoint",
 			"Not all of it could be saved on this computer: signed out. Save it once more."},
@@ -68,7 +69,7 @@ func TestWhatANotificationSays(t *testing.T) {
 			"On SharePoint it was moved to a/c/x.txt. Saving is not on there, so what you save is a new one under the old name."},
 		{[]drive.Trouble{{Path: "a/b", To: "a/my c", Closed: true, Stuck: true}}, "b is called my c now",
 			"It was renamed on SharePoint. What you save stays on this computer. To save there: spoondrive write on \"a/my c\""},
-		{[]drive.Trouble{{Path: "a/b", Gone: true, Stuck: true}}, "b was deleted on SharePoint", "You have allowed saving in this folder and not above it, so what you save stays on this computer."},
+		{[]drive.Trouble{{Path: "a/b", Gone: true, Stuck: true}}, "b was deleted on SharePoint", "What you save stays on this computer. To have it there again: spoondrive write on a"},
 		{[]drive.Trouble{{Path: "a/x", To: "a/y"}, {Path: "a/z", To: "b/z", Closed: true}}, "2 files and folders have moved",
 			"x and z. Not all of them are where you can save now. The log says more: spoondrive log"},
 		{[]drive.Trouble{{Path: "a/x", To: "a/y"}, {Path: "a/z", To: "a/b/z"}}, "2 files and folders have moved", "x and z. What you have open goes on there."},

@@ -703,15 +703,19 @@ func (o *outbox) above(p string) error {
 		}
 	}
 	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.may(up) != nil {
-		return fmt.Errorf("%w: its folder is not there any more", ErrRefused)
+	closed := o.may(up) != nil
+	o.mu.Unlock()
+	if closed {
+		// This is the one that a person has opened for changes. Only that person can open the next one.
+		return fmt.Errorf("%w: %s", ErrRefused, o.whatOf(up))
 	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	if d := o.at(up); d != nil {
 		switch {
 		case !d.folder:
 			// A file has its name.
-			return fmt.Errorf("%w: its folder is not there any more", ErrRefused)
+			return fmt.Errorf("%w: the folder is not there any more", ErrRefused)
 		case d.to.now() == "":
 			// It is on its way.
 			return errAgain
@@ -723,6 +727,30 @@ func (o *outbox) above(p string) error {
 	o.put(d)
 	d.urgent.Store(true)
 	return errAgain
+}
+
+// whatOf says in words what has become of a folder that is not there any more.
+func (o *outbox) whatOf(p string) string {
+	const nobodyKnows = "the folder is not there any more"
+	finder, can := o.remote.(Finder)
+	if !can {
+		return nobodyKnows
+	}
+	ctx, stop := context.WithTimeout(context.Background(), awaited)
+	defer stop()
+	now, err := "", error(nil)
+	if id := o.drive.numberBefore(p); id != "" {
+		now, err = o.drive.whereabouts(ctx, finder, id, true)
+	} else {
+		now, err = o.traced(ctx, finder, p)
+	}
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return "the folder was deleted, and saving is not on in the one above it"
+	case err != nil || now == "" || now == p:
+		return nobodyKnows
+	}
+	return "the folder is " + now + " now, and saving is not on there"
 }
 
 // needless takes out the folders that are to be made again, and into which nothing belongs any more. mu is held.

@@ -91,6 +91,9 @@ func worry(all []drive.Trouble) notice.Notice {
 	case conflicts == 0:
 		n.Title = fmt.Sprintf("%d files are not on SharePoint", len(names))
 		n.Text = which + ". They are safe on this computer, and are tried again."
+		if why := all[0].Why; !slices.ContainsFunc(all, func(t drive.Trouble) bool { return t.Why != why }) {
+			n.Text = which + ": " + strings.TrimPrefix(why, drive.ErrRefused.Error()+": ") + ". They are safe on this computer, and are tried again."
+		}
 	default:
 		n.Title = fmt.Sprintf("%d files need a look", len(names))
 		n.Text = fmt.Sprintf("SharePoint did not take %d, and has another version of %d: %s.", len(names)-conflicts, conflicts, which)
@@ -183,7 +186,7 @@ func theirs(n notice.Notice, all []drive.Trouble) notice.Notice {
 		n.Title = names[0] + " was deleted on SharePoint"
 		n.Text = "You can go on with what you have open of it. When you save, it is there again."
 		if first.Stuck {
-			n.Text = "You have allowed saving in this folder and not above it, so what you save stays on this computer."
+			n.Text = "What you save stays on this computer. To have it there again: spoondrive write on " + quoted(path.Dir(first.Path))
 		}
 		if !one {
 			n.Title = fmt.Sprintf("%d files and folders were deleted on SharePoint", len(names))
