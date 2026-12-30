@@ -446,7 +446,8 @@ func TestAnotherViewKeepsTheFolder(t *testing.T) {
 			defer func() { c.Process.Kill(); c.Wait() }()
 			has := func() bool {
 				data, _ := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", c.Process.Pid))
-				return m.device != "" && strings.Contains(string(data), " "+m.device+" ")
+				_, device, _ := strings.Cut(m.entry, " ")
+				return device != "" && strings.Contains(string(data), " "+device+" ")
 			}
 			if !has() {
 				t.Fatal("the other program has no copy of the folder")
@@ -478,6 +479,29 @@ func TestAnotherViewKeepsTheFolder(t *testing.T) {
 				t.Error("the other program lost its copy, and this test shows nothing")
 			}
 		})
+	}
+}
+
+// TestABoundCopyKeepsTheFolder has the folder in a second place of the same system.
+func TestABoundCopyKeepsTheFolder(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("only root can put a folder in a second place")
+	}
+	folder, m, _, _ := setup(t)
+	second := t.TempDir()
+	if err := syscall.Mount(folder, second, "", syscall.MS_BIND, ""); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Unmount(second, syscall.MNT_DETACH) }()
+	ended := make(chan error, 1)
+	go func() { ended <- m.Close(false) }()
+	select {
+	case err := <-ended:
+		if err != nil || On(folder) != "" {
+			t.Errorf("%v, and still %q", err, On(folder))
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("it waits for the second place")
 	}
 }
 

@@ -54,8 +54,9 @@ func Helper() string {
 // Mount is the folder while it is on the system.
 type Mount struct {
 	folder string
-	// device is the number that the system lists the folder with. It stays when a folder above gets another name.
-	device string
+	// entry is what the system lists this mount with: its own number and that of what is on it. Both stay when a folder above gets another
+	// name. The first is given out again later, and a copy in a second place has the same second one.
+	entry  string
 	tree   *tree
 	root   *fs.Inode
 	server *fuse.Server
@@ -116,7 +117,7 @@ func New(folder string, who Who, trouble Trouble) (*Mount, error) {
 	}
 	toOurselves()
 	m.server, m.root = server, root.EmbeddedInode()
-	_, m.device = listed(folder)
+	_, m.entry = listed(folder)
 	return m, nil
 }
 
@@ -223,12 +224,12 @@ func (m *Mount) Close(now bool) error {
 // off says whether the folder is not on the system any more.
 func (m *Mount) off() bool {
 	data, err := os.ReadFile("/proc/self/mountinfo")
-	if err != nil || m.device == "" {
+	if err != nil || m.entry == "" {
 		// Nobody knows, and then it is the kernel that says so.
 		return false
 	}
 	for line := range strings.Lines(string(data)) {
-		if fields := strings.Fields(line); len(fields) > 2 && fields[2] == m.device {
+		if fields := strings.Fields(line); len(fields) > 2 && fields[0]+" "+fields[2] == m.entry {
 			return false
 		}
 	}
@@ -239,8 +240,8 @@ func (m *Mount) off() bool {
 // goes by one look alone: a list that changes while it is read can miss a line.
 //
 // The kernel says it at once, but only when nobody has the folder any more. A container or a service with its own view of
-// the system gets a copy of all that is there when it starts, and can keep it for days. Whoever waits for the kernel then
-// waits as long, and the drive neither ends nor comes up again.
+// the system gets a copy of all that is there when it starts, and can keep it for days. So can a second place of the same
+// system. Whoever waits for the kernel then waits as long, and the drive neither ends nor comes up again.
 func (m *Mount) away(each time.Duration) <-chan struct{} {
 	gone := make(chan struct{})
 	go func() {
@@ -386,8 +387,8 @@ func On(folder string) string {
 	return kind
 }
 
-// listed returns what the system says about the place of a folder: the kind of what is there, and its number.
-func listed(folder string) (kind, device string) {
+// listed returns what the system says about the place of a folder: the kind of what is there, and the entry it has.
+func listed(folder string) (kind, entry string) {
 	folder = real(folder)
 	data, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
@@ -401,9 +402,9 @@ func listed(folder string) (kind, device string) {
 			continue
 		}
 		// A later line lies on top of an earlier one.
-		kind, device = fields[at+1], fields[2]
+		kind, entry = fields[at+1], fields[0]+" "+fields[2]
 	}
-	return kind, device
+	return kind, entry
 }
 
 // unescape reads a path of the mount table, where a space is \040.
