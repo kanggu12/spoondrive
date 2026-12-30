@@ -39,3 +39,12 @@ func TestExplorer(t *testing.T) {
 		inExplorer(t, d.folder, usual, put, func(name string) { d.fake.Remove(docs + "/Plans/" + name) })
 	})
 }
+
+// TestExplorerGoesAlong has somebody else move the folder that a window shows.
+func TestExplorerGoesAlong(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_TEST_EXPLORER") == "" {
+		t.Skip("this opens a window")
+	}
+	m, fake := lettered(t)
+	windowGoesAlong(t, fake, filepath.Join(m.Folder(), "Finance", "Documents"))
+}

@@ -230,3 +230,12 @@ func TestExplorerOfWSL(t *testing.T) {
 	// Windows says nothing of a folder of Linux by itself, and so nobody knows what it does there while a name is being changed.
 	inExplorer(t, filepath.Join(folder, "Finance", "Documents", "Quarter 3"), &habits{}, put, func(name string) { fake.Remove(docs + "/Quarter 3/" + name) })
 }
+
+// TestExplorerOfWSLGoesAlong has somebody else move the folder that such a window shows.
+func TestExplorerOfWSLGoesAlong(t *testing.T) {
+	if os.Getenv("SPOONDRIVE_TEST_EXPLORER") == "" {
+		t.Skip("this opens a window")
+	}
+	folder, _, fake, _ := setup(t)
+	windowGoesAlong(t, fake, filepath.Join(folder, "Finance", "Documents"))
+}

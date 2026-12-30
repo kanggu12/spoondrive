@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kanggu12/spoondrive/internal/fakepoint"
 	"github.com/kanggu12/spoondrive/internal/signin"
 )
 
@@ -123,19 +125,33 @@ type habits struct {
 	shows, keeps, many bool
 }
 
-// inExplorer looks at a folder in a window while others change what is in there. usual is how that goes in a folder on the disk, and
-// nil for that one. at and the path that a program of Windows has for it are the same on Windows, and not on WSL.
-func inExplorer(t *testing.T, at string, usual *habits, put func(name, data string), remove func(name string)) (is *habits) {
-	is = &habits{}
-	put("Alpha.txt", "a")
-	put("Beta.txt", "b")
+// pane is a window of Explorer.
+type pane struct {
+	t      *testing.T
+	orders string
+	say    func(format string, args ...any)
+	began  time.Time
+	// limit is how long something may take, and must is whether it has to come.
+	limit time.Duration
+	must  bool
 
+	mu  sync.Mutex
+	now screen
+	// behind is whether another window has come to the front since a name is being changed. Windows ends that by itself then, and on a
+	// computer of GitHub the one of the tests does so now and then.
+	behind bool
+}
+
+// opens has Explorer show a folder. at and the path that a program of Windows has for it are the same on Windows, and not on WSL.
+func opens(t *testing.T, at string) *pane {
+	t.Helper()
 	tmp := t.TempDir()
-	script, orders := filepath.Join(tmp, "eyes.ps1"), filepath.Join(tmp, "orders")
+	x := &pane{t: t, orders: filepath.Join(tmp, "orders"), say: teller(t), began: time.Now(), limit: 40 * time.Second, must: true}
+	script := filepath.Join(tmp, "eyes.ps1")
 	if err := os.WriteFile(script, []byte(eyes), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c := exec.CommandContext(t.Context(), signin.InWindows(`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", asWindows(t, script), asWindows(t, orders))
+	c := exec.CommandContext(t.Context(), signin.InWindows(`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", asWindows(t, script), asWindows(t, x.orders))
 	out, err := c.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -144,129 +160,181 @@ func inExplorer(t *testing.T, at string, usual *habits, put func(name, data stri
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
-	say := teller(t)
-	began := time.Now()
-	var mu sync.Mutex
-	var now screen
-	// behind is whether another window has come to the front since a name is being changed. Windows ends that by itself then, and on a
-	// computer of GitHub the one of the tests does so now and then.
-	behind := false
 	go func() {
 		for lines := bufio.NewScanner(out); lines.Scan(); {
 			var s screen
 			if text, is := strings.CutPrefix(lines.Text(), "EDIT "); is {
-				say("%5.1f s  %s", time.Since(began).Seconds(), text)
+				x.say("%5.1f s  %s", time.Since(x.began).Seconds(), text)
 				if _, front, is := strings.Cut(text, "', in front "); is && strings.HasPrefix(text, "box ") {
-					mu.Lock()
-					behind = behind || front != "CabinetWClass"
-					mu.Unlock()
+					x.mu.Lock()
+					x.behind = x.behind || front != "CabinetWClass"
+					x.mu.Unlock()
 				}
 			}
 			if text, is := strings.CutPrefix(lines.Text(), "EYES "); is && json.Unmarshal([]byte(text), &s) == nil {
-				say("%5.1f s  %s", time.Since(began).Seconds(), text)
-				mu.Lock()
-				now = s
-				mu.Unlock()
+				x.say("%5.1f s  %s", time.Since(x.began).Seconds(), text)
+				x.mu.Lock()
+				x.now = s
+				x.mu.Unlock()
 			}
 		}
 	}()
-	// until waits for the window to show something.
-	limit, must := 40*time.Second, true
-	until := func(what string, is func(s screen) bool) bool {
-		t.Helper()
-		since := time.Now()
-		for time.Since(since) < limit {
-			mu.Lock()
-			s := now
-			mu.Unlock()
-			if is(s) {
-				say("%s: after %.1f s", what, time.Since(since).Seconds())
-				return true
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		if must {
-			t.Errorf("%s: not after %v, and the window shows %+v", what, limit, now)
-		} else {
-			say("%s: not after %v, and the window shows %+v", what, limit, now)
-		}
-		return false
-	}
-	order := func(what string) {
-		t.Helper()
-		if err := os.WriteFile(orders+".new", []byte(what), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(orders+".new", orders); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Explorer leaves the ends of names out that it knows.
-	shows := func(s screen, name string) bool {
-		return slices.ContainsFunc(s.Names, func(n string) bool { return n == name || n+".txt" == name })
-	}
 	_ = exec.Command(signin.InWindows(`C:\Windows\explorer.exe`), asWindows(t, at)).Start()
-	// Windows takes a window along to the next drive with this letter.
-	defer func() {
-		order("close window")
-		until("the window is gone", func(s screen) bool { return s.Title == "" })
-	}()
+	return x
+}
+
+// until waits for the window to show something.
+func (x *pane) until(what string, is func(s screen) bool) bool {
+	x.t.Helper()
+	since := time.Now()
+	for time.Since(since) < x.limit {
+		x.mu.Lock()
+		s := x.now
+		x.mu.Unlock()
+		if is(s) {
+			x.say("%s: after %.1f s", what, time.Since(since).Seconds())
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.must {
+		x.t.Errorf("%s: not after %v, and the window shows %+v", what, x.limit, x.now)
+	} else {
+		x.say("%s: not after %v, and the window shows %+v", what, x.limit, x.now)
+	}
+	return false
+}
+
+func (x *pane) order(what string) {
+	x.t.Helper()
+	if err := os.WriteFile(x.orders+".new", []byte(what), 0o600); err != nil {
+		x.t.Fatal(err)
+	}
+	if err := os.Rename(x.orders+".new", x.orders); err != nil {
+		x.t.Fatal(err)
+	}
+}
+
+// ends closes the window. Windows takes one along to the next drive with this letter.
+func (x *pane) ends() {
+	x.order("close window")
+	x.until("the window is gone", func(s screen) bool { return s.Title == "" })
+}
+
+// shows says whether a file is in the window. Explorer leaves the ends of names out that it knows.
+func (s screen) shows(name string) bool {
+	return slices.ContainsFunc(s.Names, func(n string) bool { return n == name || n+".txt" == name })
+}
+
+// windowGoesAlong has a window on a folder while somebody else moves that, or the one above it. root is the library.
+func windowGoesAlong(t *testing.T, fake *fakepoint.Server, root string) {
+	for _, c := range []struct{ name, moves, to, in, now string }{
+		{"another name", "Plans now", "Plans then", "Plans now", "Plans then"},
+		{"the one above", "Work", "Works", "Work/Today", "Works/Today"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			put := func(p string) {
+				fake.Put(docs+"/"+p, fakepoint.File{Data: []byte("a"), Modified: time.Now()})
+			}
+			put(c.in + "/Alpha.txt")
+			// A listing of a moment ago does not have it yet.
+			for until := time.Now().Add(40 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+				if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(c.in))); err == nil {
+					break
+				} else if time.Now().After(until) {
+					t.Fatal(err)
+				}
+			}
+			x := opens(t, filepath.Join(root, filepath.FromSlash(c.in)))
+			defer x.ends()
+			x.limit = 2 * time.Minute
+			if !x.until("the window is there", func(s screen) bool { return s.shows("Alpha.txt") }) {
+				return
+			}
+			x.limit = 60 * time.Second
+			// It takes a moment until Explorer keeps the folder open, and the drive sees that.
+			time.Sleep(3 * time.Second)
+			if !fake.Move(docs+"/"+c.moves, docs+"/"+c.to) {
+				t.Fatal("it did not move")
+			}
+			put(c.now + "/Beta.txt")
+			x.until("the window is where the folder is", func(s screen) bool {
+				return strings.HasPrefix(s.Title, path.Base(c.now)) && s.shows("Alpha.txt") && s.shows("Beta.txt")
+			})
+			// It hears of what comes after that too.
+			time.Sleep(3 * time.Second)
+			put(c.now + "/Gamma.txt")
+			x.until("another file came", func(s screen) bool { return s.shows("Gamma.txt") && len(s.Names) == 3 })
+		})
+	}
+}
+
+// inExplorer looks at a folder in a window while others change what is in there. usual is how that goes in a folder on the disk, and
+// nil for that one.
+func inExplorer(t *testing.T, at string, usual *habits, put func(name, data string), remove func(name string)) (is *habits) {
+	is = &habits{}
+	put("Alpha.txt", "a")
+	put("Beta.txt", "b")
+
+	x := opens(t, at)
+	defer x.ends()
+	until, order, say := x.until, x.order, x.say
 	// The first program of Windows on a computer of GitHub can take most of a minute to start, and this one is among the first.
-	limit = 2 * time.Minute
-	if !until("the window is there", func(s screen) bool { return shows(s, "Alpha.txt") && shows(s, "Beta.txt") }) {
+	x.limit = 2 * time.Minute
+	if !until("the window is there", func(s screen) bool { return s.shows("Alpha.txt") && s.shows("Beta.txt") }) {
 		return is
 	}
-	limit = 40 * time.Second
+	x.limit = 40 * time.Second
 	// It takes a moment until Explorer keeps the folder open, and the drive sees that.
 	time.Sleep(3 * time.Second)
 
 	order("select Alpha.txt")
 	until("a file is selected", func(s screen) bool { return len(s.Selected) == 1 })
 	put("Gamma.txt", "c")
-	until("another file came", func(s screen) bool { return shows(s, "Gamma.txt") && len(s.Selected) == 1 && len(s.Names) == 3 })
+	until("another file came", func(s screen) bool { return s.shows("Gamma.txt") && len(s.Selected) == 1 && len(s.Names) == 3 })
 	put("새 폴더/안.txt", "c")
 	remove("Beta.txt")
 	until("a folder came and a file went", func(s screen) bool {
-		return shows(s, "새 폴더") && !shows(s, "Beta.txt") && len(s.Selected) == 1 && len(s.Names) == 3
+		return s.shows("새 폴더") && !s.shows("Beta.txt") && len(s.Selected) == 1 && len(s.Names) == 3
 	})
 
 	// Somebody writes a new name at this moment.
 	order("edit Alpha.txt")
 	if until("a name is being changed", func(s screen) bool { return strings.HasPrefix(s.Editing, "Alpha") }) {
-		mu.Lock()
-		behind = false
-		mu.Unlock()
+		x.mu.Lock()
+		x.behind = false
+		x.mu.Unlock()
 		// So long nothing happens.
 		time.Sleep(20 * time.Second)
-		mu.Lock()
-		say("after a while of nothing, the name that is being changed is %q", now.Editing)
-		mu.Unlock()
+		x.mu.Lock()
+		say("after a while of nothing, the name that is being changed is %q", x.now.Editing)
+		x.mu.Unlock()
 		put("Delta.txt", "d")
 		if usual == nil || !usual.shows {
 			// On the disk it is there within a second or two, or not before the name is written.
-			limit, must = 15*time.Second, false
+			x.limit, x.must = 15*time.Second, false
 		}
-		is.shows = until("a file came beside that", func(s screen) bool { return shows(s, "Delta.txt") && strings.HasPrefix(s.Editing, "Alpha") })
-		limit, must = 40*time.Second, true
-		mu.Lock()
-		if !strings.HasPrefix(now.Editing, "Alpha") && !behind && usual != nil {
-			t.Errorf("a file came, and the name that is being changed is %q", now.Editing)
+		is.shows = until("a file came beside that", func(s screen) bool { return s.shows("Delta.txt") && strings.HasPrefix(s.Editing, "Alpha") })
+		x.limit, x.must = 40*time.Second, true
+		x.mu.Lock()
+		if !strings.HasPrefix(x.now.Editing, "Alpha") && !x.behind && usual != nil {
+			t.Errorf("a file came, and the name that is being changed is %q", x.now.Editing)
 		}
-		mu.Unlock()
+		x.mu.Unlock()
 	}
 	for i := range 30 {
 		put(fmt.Sprintf("Many %02d.txt", i), "d")
 	}
 	// If Windows does not do it on the disk, nobody can ask for it on the drive.
-	limit, must = 90*time.Second, usual != nil && usual.many
-	is.many = until("many came", func(s screen) bool { return shows(s, "Many 03.txt") })
-	limit, must = 40*time.Second, true
-	mu.Lock()
-	defer mu.Unlock()
-	say("while many came, the name that was being changed is %q", now.Editing)
-	if is.keeps = strings.HasPrefix(now.Editing, "Alpha"); !is.keeps && !behind && usual != nil && usual.keeps {
+	x.limit, x.must = 90*time.Second, usual != nil && usual.many
+	is.many = until("many came", func(s screen) bool { return s.shows("Many 03.txt") })
+	x.limit, x.must = 40*time.Second, true
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	say("while many came, the name that was being changed is %q", x.now.Editing)
+	if is.keeps = strings.HasPrefix(x.now.Editing, "Alpha"); !is.keeps && !x.behind && usual != nil && usual.keeps {
 		t.Error("the name that was being changed is gone, and in a folder on the disk it stays")
 	}
 	return is
