@@ -316,21 +316,23 @@ func (o *outbox) send(j job) {
 	o.stir()
 }
 
-// about is what a person has to hear of when something does not go out. A folder that is only made again for the files that belong into it says
-// nothing to them, and the files do. mu is held.
+// about is what a person has to hear of when something does not go out. A folder that is only made again for what belongs into it says nothing to
+// them. The files in it do, and new folders without any. mu is held.
 func (o *outbox) about(d *draft) (all []string) {
 	if !d.remade {
 		return []string{d.path}
 	}
 	for in, some := range o.in {
 		for _, one := range some {
-			if below(d.path, in) && !one.folder && one.to != nil && !one.rested() {
+			if below(d.path, in) && !one.remade && (one.folder || one.to != nil) && !one.rested() {
 				all = append(all, one.path)
 			}
 		}
 	}
 	slices.Sort(all)
-	return all
+	return slices.DeleteFunc(slices.Clone(all), func(p string) bool {
+		return slices.ContainsFunc(all, func(in string) bool { return in != p && below(p, in) })
+	})
 }
 
 // refused says whether trying again soon would change nothing.

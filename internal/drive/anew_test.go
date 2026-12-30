@@ -731,6 +731,43 @@ func TestTheNewNameIsNeverEmpty(t *testing.T) {
 	}
 }
 
+// TestSomebodyHearsOfANewFolder: a person makes a folder in one that has another name now. That waits, and they hear of it, and of what is in it once
+// there is something. That the folder above is made again for it is nothing that they have to know.
+func TestSomebodyHearsOfANewFolder(t *testing.T) {
+	for _, file := range []bool{false, true} {
+		t.Run(fmt.Sprintf("with a file %v", file), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, d := withAFolder(t, "open/team/may/Notes.txt")
+				defer finish(t, d)
+				defer time.Sleep(time.Hour)
+				var about []string
+				d.Trouble = func(what Trouble) {
+					if what.Why != "" {
+						about = append(about, what.Path)
+					}
+				}
+				readBy(t, d, "open/team/may/Notes.txt", 7)
+				time.Sleep(time.Minute)
+				c.carry("open", "new")
+				waitsFor(d, time.Minute)
+				sees(t, d, "", "open", "open/team", "open/team/may")
+				if _, err := d.Mkdir(By(t.Context(), 7), "open/team/may/June"); err != nil {
+					t.Fatal(err)
+				}
+				hears := "open/team/may/June"
+				if file {
+					hears += "/Notes.txt"
+					if err := saves(t, d, hears, "mine", 0, 7); err != nil {
+						t.Fatal(err)
+					}
+				}
+				waitsFor(d, 5*time.Minute)
+				expect(t, "what somebody hears of", fmt.Sprint(about), fmt.Sprint([]string{hears}))
+			})
+		})
+	}
+}
+
 // TestTheNewNameHasToWait: the folder with the new name cannot be followed for long, because something that was saved there waits for somebody else. What
 // is on the screen meanwhile is true, and after that all of it goes out.
 func TestTheNewNameHasToWait(t *testing.T) {
