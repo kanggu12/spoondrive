@@ -925,7 +925,8 @@ func (o *outbox) lacks(p string, step func(at string) (string, bool), there, gon
 }
 
 // highest finds out whether something is elsewhere because a folder above it is, and returns the uppermost one for which that is so. All that is
-// in there went the same way.
+// in there went the same way. When things can be saved only in a part of that in the new place, it is the uppermost one that can follow. If none can,
+// it is the one that a person has to open there.
 func (d *Drive) highest(ctx context.Context, p, now string) (from, to string) {
 	asks, can := d.remote.(interface {
 		Facts(ctx context.Context, p string, folder bool) (Facts, error)
@@ -934,16 +935,28 @@ func (d *Drive) highest(ctx context.Context, p, now string) (from, to string) {
 	for same < min(len(a), len(b))-1 && a[len(a)-1-same] == b[len(b)-1-same] {
 		same++
 	}
+	o, found := d.out.Load(), false
 	for ; can && same > 0; same-- {
-		from, to = strings.Join(a[:len(a)-same], "/"), strings.Join(b[:len(b)-same], "/")
-		id := d.numberOf(from)
-		if id == "" || below(from, to) || below(to, from) {
+		up, there := strings.Join(a[:len(a)-same], "/"), strings.Join(b[:len(b)-same], "/")
+		id := d.numberBefore(up)
+		if id == "" || below(up, there) || below(there, up) {
+			continue
+		}
+		fits := o == nil || o.fits(up, there)
+		if found && !fits {
 			continue
 		}
 		// The names alone say too little: somebody can have taken the file out of one folder and put it into another one.
-		if is, err := asks.Facts(ctx, to, true); err == nil && strings.EqualFold(is.ID, id) {
-			return from, to
+		if is, err := asks.Facts(ctx, there, true); err != nil || !strings.EqualFold(is.ID, id) {
+			continue
 		}
+		if fits {
+			return up, there
+		}
+		from, to, found = up, there, true
+	}
+	if found && !o.fits(p, now) {
+		return from, to
 	}
 	return p, now
 }
