@@ -1121,7 +1121,8 @@ func (d *Drive) belongs(top, id, p string) bool {
 			return is == "" || id == "" || strings.EqualFold(is, id)
 		}
 		if above := d.last(parent(p)); above != nil && is != "" {
-			if e, there := above.byName[path.Base(p)]; !there || !strings.EqualFold(guid(e.ETag), is) {
+			// One that was made from here has no number there before that is listed again.
+			if e, there := above.byName[path.Base(p)]; there && guid(e.ETag) != "" && !strings.EqualFold(guid(e.ETag), is) {
 				return false
 			}
 		}
