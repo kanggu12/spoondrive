@@ -1063,14 +1063,15 @@ func (d *Drive) moved(from, to string, now Entry, sure bool) {
 	}
 	inside, apart := map[string]*folder{}, map[string]unread{}
 	if now.Folder {
+		id := guid(now.ETag)
 		for at, u := range d.unread {
-			if below(from, at) {
+			if below(from, at) && d.belongs(from, id, parent(at)) {
 				apart[to+at[len(from):]] = u
 			}
 		}
 		for _, all := range []map[string]*folder{d.forgotten, d.folders} {
 			for at, f := range all {
-				if below(from, at) && slices.ContainsFunc(slices.Collect(maps.Values(f.news)), news.counts) {
+				if below(from, at) && slices.ContainsFunc(slices.Collect(maps.Values(f.news)), news.counts) && d.belongs(from, id, at) {
 					inside[to+at[len(from):]] = f
 				}
 			}
@@ -1094,6 +1095,29 @@ func (d *Drive) moved(from, to string, now Entry, sure bool) {
 	defer d.mu.Unlock()
 	if f, name := d.folders[parent(to)], path.Base(to); f != nil && alike(now, f.byName[name]) {
 		f.note(name, n)
+	}
+}
+
+// belongs says whether what is listed at a path is in the folder with a number that is or was at top. Somebody can have made another folder with
+// the name of that one since, or of one in it. The listing of a folder then has another number than the listing above it has for that name. mu is held.
+func (d *Drive) belongs(top, id, p string) bool {
+	for {
+		is := ""
+		if f := d.last(p); f != nil {
+			is = f.self
+		}
+		if p == top {
+			return is == "" || id == "" || strings.EqualFold(is, id)
+		}
+		if above := d.last(parent(p)); above != nil && is != "" {
+			if e, there := above.byName[path.Base(p)]; !there || !strings.EqualFold(guid(e.ETag), is) {
+				return false
+			}
+		}
+		if p == "" {
+			return true
+		}
+		p = parent(p)
 	}
 }
 
