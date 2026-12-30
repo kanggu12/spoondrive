@@ -75,14 +75,31 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// quiet counts the drives that are up. Some tests have a few at the same time.
+var quiet struct {
+	sync.Mutex
+	up int
+}
+
 // setup puts a drive with the libraries of a fake server on the system.
 func setup(t *testing.T) (string, *Mount, *fakepoint.Server, []Library) {
 	t.Helper()
 	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
 		t.Skip("mounts a folder: scripts/throwaway.sh runs it")
 	}
-	// Here nothing waits for a drive.
-	runtime.GC()
+	quiet.Lock()
+	if quiet.up == 0 {
+		// Here nothing waits for a drive. With one that is up, a test beside this one can wait for it at this moment.
+		runtime.GC()
+	}
+	quiet.up++
+	quiet.Unlock()
+	// The first of those that clean up is the last to run, when the drive is down.
+	t.Cleanup(func() {
+		quiet.Lock()
+		defer quiet.Unlock()
+		quiet.up--
+	})
 	fake := fakepoint.New().Sample().Abroad()
 	web := httptest.NewServer(fake)
 	t.Cleanup(web.Close)

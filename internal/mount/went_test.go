@@ -19,8 +19,8 @@ import (
 // worker is a shell that stays in a folder, as the one of a person does.
 func worker(t *testing.T, in string) (does func(script string) string) {
 	t.Helper()
-	c := exec.Command("sh")
-	c.Dir = in
+	// It goes there by itself. With Dir the start would wait for the drive, which this process is.
+	c := exec.Command("sh", "-c", `cd "$1" && exec sh`, "sh", in)
 	to, _ := c.StdinPipe()
 	from, _ := c.StdoutPipe()
 	c.Stderr = c.Stdout
@@ -31,7 +31,7 @@ func worker(t *testing.T, in string) (does func(script string) string) {
 		to.Close()
 		_ = c.Wait()
 	})
-	return func(script string) string {
+	does = func(script string) string {
 		t.Helper()
 		if _, err := to.Write([]byte("{ " + script + "; } 2>&1; echo '<end>'\n")); err != nil {
 			t.Fatal(err)
@@ -46,6 +46,9 @@ func worker(t *testing.T, in string) (does func(script string) string) {
 		}
 		return strings.TrimSpace(strings.TrimSuffix(said.String(), "<end>\n"))
 	}
+	// Once it answers it is there, and the folder can go elsewhere.
+	does("true")
+	return does
 }
 
 // TestSomebodyMovesAFolderInView has a window and a shell in a folder while somebody else gives that another name, or moves it or one above it.
