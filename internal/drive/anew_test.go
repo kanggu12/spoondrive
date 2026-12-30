@@ -651,6 +651,60 @@ func TestAnotherWritesLater(t *testing.T) {
 	}
 }
 
+// TestALookAtTheCopy: what a program saves goes beside what somebody else has saved. It saves once more, and opens the copy to look at it before that is
+// there. All that it has saved is one text, and one copy is enough.
+func TestALookAtTheCopy(t *testing.T) {
+	const doc = "open/team/may/Notes.txt"
+	for _, how := range []int{0, 1, 4} {
+		for _, wait := range []time.Duration{0, 100 * time.Millisecond, time.Second, 5 * time.Second} {
+			t.Run(fmt.Sprintf("%d, %v later", how, wait), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					c, d := withAFolder(t, doc)
+					c.save(doc, "one")
+					waitsFor(d, time.Minute)
+					sees(t, d, "", "open", "open/team", "open/team/may")
+					defer finish(t, d)
+					defer time.Sleep(time.Hour)
+					copies := func(names []string) (all []string) {
+						for _, name := range names {
+							if strings.Contains(name, "conflict") {
+								all = append(all, name)
+							}
+						}
+						return all
+					}
+					readBy(t, d, doc, 7)
+					time.Sleep(time.Minute)
+					c.save(doc, "theirs")
+					if err := saves(t, d, doc, "mine", 0, 7); err != nil {
+						t.Fatal(err)
+					}
+					var there []string
+					for range 100 {
+						if there = copies(d.names(t, "open/team/may")); len(there) > 0 {
+							break
+						}
+						time.Sleep(100 * time.Millisecond)
+					}
+					if len(there) != 1 {
+						t.Fatalf("the copies are %q", there)
+					}
+					if err := saves(t, d, doc, "mine, more", how, 7); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(wait)
+					readBy(t, d, "open/team/may/"+there[0], 7)
+					waitsFor(d, 3*time.Hour)
+					if all := copies(d.names(t, "open/team/may")); len(all) != 1 || !isIn(c, "mine, more") || !isIn(c, "theirs") {
+						t.Errorf("the copies are %q, and there is %q", all, texts(c))
+					}
+				})
+			})
+		}
+	}
+}
+
 // TestSavedUnderTheNameThatCameBack: a folder gets another name and then its old one again, and what a program saves in between waits. The program reads
 // the document under the name that is back, which is the version that it has saved there before. What it saves after that has nothing of what waits.
 func TestSavedUnderTheNameThatCameBack(t *testing.T) {

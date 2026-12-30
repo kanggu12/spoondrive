@@ -374,6 +374,8 @@ type draft struct {
 	programs map[int]bool
 	// when is when each of these programs did that last.
 	when map[int]time.Time
+	// wrote is when a program has written something in it last. One that only reads it changes nothing in that.
+	wrote time.Time
 	// beside is whether it went beside the file that it was to be. That stays so when another one has taken its place there.
 	beside bool
 	// left is when the last of them was closed.

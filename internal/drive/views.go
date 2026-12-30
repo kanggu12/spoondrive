@@ -117,6 +117,9 @@ func (f *File) Reading() *File {
 
 // by notes a program that has read a draft, or written something in it. The lock of the outbox is held.
 func (d *draft) by(program int, wrote bool) {
+	if wrote {
+		d.wrote = time.Now()
+	}
 	if program == 0 {
 		return
 	}
@@ -782,7 +785,7 @@ func (o *outbox) apart(d *draft, p string, v *view) {
 	}
 	// Those that nobody has a name for any more are one here, and need not be the same.
 	several := v.ETag == outdated && v.beside != "" && (len(writers) == 0 || !subset(writers, v.copy.made))
-	if v.beside == "" || several || v.copy.mixed || old != nil && (old.to != v.copy || !subset(old.writers(), v.copy.made) || old.wrote().After(d.wrote())) {
+	if v.beside == "" || several || v.copy.mixed || old != nil && (old.to != v.copy || !subset(old.writers(), v.copy.made) || old.wrote.After(d.wrote)) {
 		// There is none, or somebody has worked on the copy since, or what waits there was written after this.
 		o.differs(d, p)
 		v.beside, v.copy = d.path, d.to
@@ -799,16 +802,6 @@ func (o *outbox) apart(d *draft, p string, v *view) {
 		o.gives(old, d)
 	}
 	o.move(d, v.beside, v.copy)
-}
-
-// wrote is when a program has written something in a draft last, as far as anybody knows. The lock of the outbox is held.
-func (d *draft) wrote() (last time.Time) {
-	for program, wrote := range d.programs {
-		if at := d.when[program]; wrote && at.After(last) {
-			last = at
-		}
-	}
-	return last
 }
 
 // subset says whether all of some programs are among others.
