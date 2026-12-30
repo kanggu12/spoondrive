@@ -34,6 +34,8 @@ what, and the browser is one press away.
 
 - If somebody else put a new file in the place of one that you had open, SharePoint answered to what you saved with an error
   that says nothing, and it was tried again for good. Now it goes beside the new file, as after any other conflict.
+- A window of Explorer or a file manager that was opened a few seconds before somebody else changed something in the folder
+  could go on showing the old list. It is now told of that as soon as the drive knows of the window.
 
 ## [0.13.1] - 2026-12-30
 
