@@ -524,6 +524,12 @@ func (a *app) takeDown(now bool) error {
 	// This program would itself be in the way when it was typed in the folder.
 	_ = os.Chdir("/")
 	_, err := a.client.Stop(now)
+	if err != nil && !errors.Is(err, service.ErrDown) {
+		// Versions before 0.14.1 could wait for ever with the folder off already. No program is in the way then.
+		if c, bad := config.Load(a.places); bad == nil && mount.On(c.Folder) == "" {
+			err = a.client.Finish()
+		}
+	}
 	var busy *service.BusyError
 	if errors.As(err, &busy) {
 		return a.inUse(busy.Programs, "down")

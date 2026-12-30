@@ -1287,6 +1287,25 @@ func (c *Client) Kill(folder string) error {
 	return err
 }
 
+// Finish ends a service that took its folder off the system and did not come to its end after that. It is asked to end first,
+// because it still has to write down what the next one should know.
+func (c *Client) Finish() error {
+	pid, err := c.process()
+	if err != nil {
+		if system.Nobody(err) {
+			return nil
+		}
+		return err
+	}
+	if p, err := os.FindProcess(pid); err == nil {
+		system.Interrupt(p)
+		if system.Ended(p, atTheEnd+mostKeeping) {
+			return nil
+		}
+	}
+	return system.Kill(pid)
+}
+
 // process returns the number of the process that listens on the socket. The system knows it, also
 // when that process does nothing any more.
 func (c *Client) process() (int, error) {
