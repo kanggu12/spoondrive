@@ -1633,7 +1633,10 @@ func (o *outbox) sought(ctx context.Context, p, id string, folder bool) error {
 func (o *outbox) goesAfter(ctx context.Context, j job) error {
 	j.to.mu.Lock()
 	was, of, new := j.to.after, j.to.afterOf, j.to.tag == ""
-	j.to.after = Entry{}
+	if !new {
+		j.to.after = Entry{}
+	}
+	// Otherwise it stays until there is an answer: somebody who has read this version can save meanwhile.
 	j.to.mu.Unlock()
 	id := guid(was.ETag)
 	finder, can := o.remote.(Finder)
@@ -1661,7 +1664,7 @@ func (o *outbox) goesAfter(ctx context.Context, j job) error {
 		return nil
 	}
 	j.to.mu.Lock()
-	j.to.tag, j.to.was, j.to.of = was.ETag, was, of
+	j.to.tag, j.to.was, j.to.of, j.to.after = was.ETag, was, of, Entry{}
 	j.to.mu.Unlock()
 	if now == j.path {
 		return nil
