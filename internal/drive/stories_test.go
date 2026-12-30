@@ -264,7 +264,9 @@ func (s *story) unsaved(p string) bool {
 	s.said.Lock()
 	defer s.said.Unlock()
 	return slices.ContainsFunc(s.log, func(line string) bool {
-		return strings.Contains(line, "/"+path.Base(p)+" is saved by ") && strings.HasSuffix(line, ErrNotFound.Error())
+		// Or it has given the last version another name, and could not take that back.
+		saved := strings.Contains(line, "/"+path.Base(p)+" is saved by ") || strings.Contains(line, "/"+path.Base(p)+"~ is moved to ")
+		return saved && strings.HasSuffix(line, ErrNotFound.Error())
 	})
 }
 
