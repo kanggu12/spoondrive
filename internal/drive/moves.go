@@ -450,7 +450,8 @@ func (o *outbox) relocates(v *voyage, now Entry, sure bool) (drafts []*draft) {
 		if below(v.From, w.to) {
 			w.to = at(w.to)
 		}
-		return over
+		// One whose folder has its old name again leads nowhere else.
+		return over || w.from == w.to
 	})
 	for _, w := range ways {
 		o.addWay(w)
