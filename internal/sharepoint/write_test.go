@@ -163,6 +163,22 @@ func TestAnotherFileHasTheName(t *testing.T) {
 	}
 }
 
+// TestAServerInTrouble has one that fails, and does not say either what is there. It has not refused anything then, and what waits is tried again
+// soon.
+func TestAServerInTrouble(t *testing.T) {
+	t.Parallel()
+	const p = "Quarter 4/Plan.txt"
+	fake, files := opened(t)
+	tag, err := put(files, p, "one", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.Break(fakepoint.Faults{Fail: 100, With: http.StatusInternalServerError})
+	if _, err := put(files, p, "two", tag); !errors.Is(err, drive.ErrOffline) || errors.Is(err, drive.ErrRefused) {
+		t.Errorf("the server answers nothing: %v", err)
+	}
+}
+
 func TestAFolderIsMadeOnce(t *testing.T) {
 	_, files := opened(t)
 	ctx := context.Background()

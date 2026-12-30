@@ -268,9 +268,14 @@ func (l *Files) put(ctx context.Context, file string, content io.ReaderAt, size 
 	if got.status == http.StatusInternalServerError && base != "" {
 		// This is what it says when the version is one of another file: somebody has put a new file there under the name of the old one. Nothing in
 		// the answer says so, and trying again would change nothing.
-		now, err := l.Stat(ctx, file)
-		if errors.Is(err, drive.ErrNotFound) || err == nil && now.ETag != base {
+		switch now, err := l.Stat(ctx, file); {
+		case errors.Is(err, drive.ErrNotFound) || err == nil && now.ETag != base:
 			return "", drive.ErrConflict
+		case errors.Is(err, drive.ErrSignedOut):
+			return "", err
+		case err != nil:
+			// It has refused nothing. This is a server in trouble, and the next try is soon.
+			return "", errors.Join(drive.ErrOffline, err)
 		}
 	}
 	if got.status != http.StatusOK && got.status != http.StatusCreated && got.status != http.StatusNoContent {
