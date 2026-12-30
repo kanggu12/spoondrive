@@ -438,6 +438,24 @@ func (o *outbox) takeAlong(from string, at func(string) string) {
 	}
 }
 
+// strangers are the programs that have read a file under its new name, while something waited here under the old one. It comes there now, and none
+// of them knows what is in it: what they save goes beside it. mu is held.
+func (o *outbox) strangers(drafts []*draft) {
+	for _, d := range drafts {
+		if d.dead || d.folder || d.to == nil {
+			continue
+		}
+		after, _ := d.to.follows()
+		base := cmp.Or(d.to.now(), after.ETag)
+		for _, v := range present(o.views[d.path]) {
+			if base != "" && v.ETag == base && v.read && !subset(slices.Collect(maps.Keys(v.by)), slices.Collect(maps.Keys(d.programs))) {
+				// It is not there any more for them, and that is what this says.
+				v.ETag, v.of = outdated, ""
+			}
+		}
+	}
+}
+
 // leaves notes what programs have saved as a new file, when that goes away from there before anybody knows whether the server has it. If it
 // does, somebody else can go on with it, and those programs have not seen that. mu is held.
 func (o *outbox) leaves(p string, programs map[int]bool, to *target) {
