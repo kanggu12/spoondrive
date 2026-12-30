@@ -407,9 +407,14 @@ func turn(etag string) int {
 
 // relocate gives all that is known of something here its new place, in one step. It returns the drafts whose records say another place.
 func (o *outbox) relocate(v *voyage, now Entry, sure bool) (drafts []*draft) {
-	at := func(p string) string { return v.To + p[len(v.From):] }
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	return o.relocates(v, now, sure)
+}
+
+// relocates is relocate for somebody who has the lock and has looked whether there is room at the new place. mu is held.
+func (o *outbox) relocates(v *voyage, now Entry, sure bool) (drafts []*draft) {
+	at := func(p string) string { return v.To + p[len(v.From):] }
 	d := o.drive
 	var ways []*way
 	if v.theirs {

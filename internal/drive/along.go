@@ -1000,7 +1000,17 @@ func (d *Drive) along(ctx context.Context, from, to, id string, folder bool, mov
 		// Before anybody can find out from a listing.
 		d.setOff(1, from, to)
 	}
-	drafts := o.relocate(v, now, sure)
+	o.mu.Lock()
+	// A program can have begun to save something there since then. That would be hidden by what comes there, and lost.
+	if err = o.calmBelow(ctx, until, from, to); err != nil {
+		o.mu.Unlock()
+		if folder {
+			d.setOff(-1, from, to)
+		}
+		return err
+	}
+	drafts := o.relocates(v, now, sure)
+	o.mu.Unlock()
 	o.meet(to)
 	d.moved(from, to, now, sure)
 	o.looksInto()
