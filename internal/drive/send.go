@@ -601,9 +601,21 @@ func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *P
 		if err := o.sought(ctx, j.path, guid(cmp.Or(base, part.Tag)), false); err != nil {
 			return "", err
 		}
-		// Somebody deleted it. What was written here since then is all there is, and it comes back.
+		// Somebody deleted it, and what was written here since then is all there is, so it comes back. Or it is where nothing can be saved from
+		// here, and this is the next version once a person opens that.
 		*part = Part{}
-		j.to.set("", "")
+		was, of := j.to.before(), j.to.contents()
+		if was.ETag != base {
+			was = Entry{Name: path.Base(j.path), ETag: base}
+		}
+		o.mu.Lock()
+		t, ours := o.tombs[j.path]
+		o.mu.Unlock()
+		if j.to.set("", ""); guid(base) != "" && !(ours && !t.another(guid(base))) {
+			j.to.mu.Lock()
+			j.to.after, j.to.afterOf = was, of
+			j.to.mu.Unlock()
+		}
 		return "", errAgain
 	case err != nil:
 		return "", err

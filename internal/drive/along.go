@@ -1409,18 +1409,16 @@ func (o *outbox) goesAfter(ctx context.Context, j job) error {
 	now, err := o.drive.whereabouts(ctx, finder, id, false)
 	switch {
 	case errors.Is(err, ErrNotFound):
+		// Somebody can take it out of the bin before this one is on the server.
+		again()
 		return nil
 	case err != nil:
 		again()
 		return err
 	case now != j.path && !o.fits(j.path, now):
-		o.mu.Lock()
-		kept := o.keepsNow(parent(j.path)) != nil
-		o.mu.Unlock()
-		if kept {
-			// It cannot go out before a person opens the folder where that is now, and is the next version then.
-			again()
-		}
+		// It goes out as a new file. If there is no folder for it any more it cannot, before a person opens the one where that is now, and it is
+		// the next version then.
+		again()
 		return nil
 	}
 	j.to.mu.Lock()

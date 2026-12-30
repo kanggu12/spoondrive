@@ -622,7 +622,7 @@ func (t *target) began(v *view) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if v.ETag != "" {
-		return v.ETag == cmp.Or(t.tag, outdated)
+		return v.ETag == cmp.Or(t.tag, t.after.ETag, outdated)
 	}
 	return v.is(t.was)
 }

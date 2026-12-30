@@ -218,7 +218,14 @@ func (t *target) contents() string {
 func (t *target) set(tag, of string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.tag, t.of, t.was, t.tried, t.unheard, t.empty = tag, of, Entry{}, nil, nil, false
+	t.tag, t.of, t.was, t.tried, t.unheard, t.empty, t.after, t.afterOf = tag, of, Entry{}, nil, nil, false, Entry{}, ""
+}
+
+// follows returns the version that a new file may be the next one of, wherever that is now.
+func (t *target) follows() (Entry, string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.after, t.afterOf
 }
 
 // named is set for the empty file that takes the name for a large one. Nothing of that has arrived with it.
@@ -447,8 +454,11 @@ type record struct {
 	Unheard []time.Time `json:",omitempty"`
 	Blind   bool        `json:",omitempty"`
 	Was     *version    `json:",omitempty"`
-	Origin  string      `json:",omitempty"`
-	Data    string      `json:",omitempty"`
+	// After is the version that a new file follows, and AfterOf the sum of what was in that.
+	After   *version `json:",omitempty"`
+	AfterOf string   `json:",omitempty"`
+	Origin  string   `json:",omitempty"`
+	Data    string   `json:",omitempty"`
 	// Half is what there is of the next version, which a program is writing. All else is about the one before it.
 	Half string `json:",omitempty"`
 	// Before is the version before a whole one, as long as the program that wrote this has the file open.
@@ -474,6 +484,8 @@ type past struct {
 type version struct {
 	Size     int64
 	Modified time.Time
+	// ETag is only there when nothing else in the record says it.
+	ETag string `json:",omitempty"`
 }
 
 // starting is somebody who fetches a file to change it.
@@ -1005,7 +1017,10 @@ func (d *draft) recordAs(ready bool) (r record, needed bool) {
 	if d.to != nil {
 		r.Tag, r.Of, r.Tried, r.Unheard, r.Blind = d.to.now(), d.to.contents(), d.to.unanswered(), d.to.silences(), d.to.blind
 		if was := d.to.before(); was.ETag != "" && was.ETag == r.Tag {
-			r.Was = &version{was.Size, was.Modified}
+			r.Was = &version{was.Size, was.Modified, ""}
+		}
+		if after, of := d.to.follows(); after.ETag != "" {
+			r.After, r.AfterOf = &version{after.Size, after.Modified, after.ETag}, of
 		}
 		if old := d.spare; old != nil && r.Data == old.id {
 			// If one of these is there after a crash, both are kept, as when somebody else had saved it.
@@ -1300,6 +1315,9 @@ func (o *outbox) revive(key string, r record) (d *draft, changed bool, err error
 		d.to.empty = r.Tag != "" && r.Tag == r.Part.Tag && r.Of == "" && r.Was == nil
 		if r.Was != nil && r.Tag != "" {
 			d.to.was = Entry{Name: name, Size: r.Was.Size, Modified: r.Was.Modified, ETag: r.Tag}
+		}
+		if r.After != nil && r.Tag == "" && d.path == r.Path {
+			d.to.after, d.to.afterOf = Entry{Name: name, Size: r.After.Size, Modified: r.After.Modified, ETag: r.After.ETag}, r.AfterOf
 		}
 		d.partTo = d.to
 		if r.Back != nil && d.path == r.Path && o.remover != nil {
