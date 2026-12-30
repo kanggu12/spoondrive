@@ -1,9 +1,12 @@
 package drive
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -480,6 +483,343 @@ func TestTheNextFolderWithThatName(t *testing.T) {
 					}
 					if !isIn(c, "of the second folder") || third && !isIn(c, "of the third folder") {
 						t.Error("something of somebody else was written over")
+					}
+				})
+			})
+		}
+	}
+}
+
+// opensAnew has a file waiting for the opened folder open, which is called new meanwhile, and then the person opens that one too.
+func opensAnew(t *testing.T, d *Drive) {
+	t.Helper()
+	if err := d.Allow([]string{"new", "open"}, "", t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	d.AllowDeleting([]string{"new", "open"})
+}
+
+// TestSavedSoonAfterOpeningTheNewName: a person opens the folder with its new name, and saves there under that name before the drive has found out where
+// the file belongs that waits. Both are kept, also when it is the same program that has read the document by its new name after it had saved the other
+// one: that text has never been on SharePoint, so no version there has it.
+func TestSavedSoonAfterOpeningTheNewName(t *testing.T) {
+	const notes, now = "open/team/may/Notes.txt", "new/team/may/Notes.txt"
+	for try := range 2 * ways * 16 {
+		how, wait, program := try%ways, time.Duration(try/ways%16)*750*time.Millisecond, 7+try/(16*ways)
+		t.Run(fmt.Sprintf("program %d, %d, %v after that", program, how, wait), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, d := withAFolder(t, notes)
+				defer finish(t, d)
+				defer time.Sleep(time.Hour)
+				c.with(func() {
+					c.slow = time.Second
+					c.arrives = func(what, _ string) {
+						if what == "where" {
+							time.Sleep(time.Second)
+						}
+					}
+				})
+				readBy(t, d, notes, 7)
+				time.Sleep(time.Minute)
+				c.carry("open", "new")
+				waitsFor(d, time.Minute)
+				sees(t, d, "", "open", "open/team", "open/team/may", "new", "new/team", "new/team/may")
+				if err := saves(t, d, notes, "this waits", 0, 7); err != nil {
+					t.Fatal(err)
+				}
+				waitsFor(d, 5*time.Minute)
+				readBy(t, d, now, program)
+				time.Sleep(time.Minute)
+				opensAnew(t, d)
+				time.Sleep(wait)
+				if err := saves(t, d, now, "this is another one", how, program); err != nil {
+					// A program that hears this shows it, and the person saves once more.
+					time.Sleep(time.Minute)
+					if err := saves(t, d, now, "this is another one", how, program); err != nil {
+						t.Fatal(err)
+					}
+				}
+				waitsFor(d, time.Hour)
+				for _, text := range []string{"this waits", "this is another one"} {
+					if !isIn(c, text) {
+						t.Errorf("%q is not there: %q", text, texts(c))
+					}
+				}
+			})
+		})
+	}
+}
+
+// TestTheNewNameIsNeverEmpty lists the folder with its new name while what waited goes there. All that has always been in it is there all the time.
+func TestTheNewNameIsNeverEmpty(t *testing.T) {
+	const notes = "open/team/may/Notes.txt"
+	for _, away := range []time.Duration{0, time.Minute} {
+		t.Run(fmt.Sprintf("making a folder fails for %v", away), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, d := withAFolder(t, notes, "open/team/may/Other.txt")
+				defer finish(t, d)
+				defer time.Sleep(time.Hour)
+				c.with(func() { c.slow = time.Second })
+				readBy(t, d, notes, 7)
+				time.Sleep(time.Minute)
+				c.carry("open", "new")
+				waitsFor(d, time.Minute)
+				sees(t, d, "", "open", "open/team", "open/team/may")
+				if err := saves(t, d, notes, "mine", 0, 7); err != nil {
+					t.Fatal(err)
+				}
+				waitsFor(d, 5*time.Minute)
+				sees(t, d, "", "new", "new/team", "new/team/may")
+				opensAnew(t, d)
+				began := time.Now()
+				c.with(func() {
+					c.fail = func(what, _ string) error {
+						if what == "folder" && time.Since(began) < away {
+							return ErrOffline
+						}
+						return nil
+					}
+				})
+				for time.Since(began) < 2*time.Minute {
+					time.Sleep(100 * time.Millisecond)
+					all, err := d.List(By(t.Context(), 9), "new/team/may")
+					if !slices.ContainsFunc(all, func(e Entry) bool { return e.Name == "Other.txt" }) {
+						t.Fatalf("%v after that it is not there: %v, %v", time.Since(began), all, err)
+					}
+				}
+				waitsFor(d, 30*time.Minute)
+				expect(t, "the file", c.has("new/team/may/Notes.txt"), "mine")
+			})
+		})
+	}
+}
+
+// TestTheNewNameHasToWait: the folder with the new name cannot be followed for long, because something that was saved there waits for somebody else. What
+// is on the screen meanwhile is true, and after that all of it goes out.
+func TestTheNewNameHasToWait(t *testing.T) {
+	const notes, budget = "open/team/may/Notes.txt", "new/team/may/Budget.txt"
+	synctest.Test(t, func(t *testing.T) {
+		c, d := withAFolder(t, notes, "open/team/may/Budget.txt")
+		defer finish(t, d)
+		defer time.Sleep(time.Hour)
+		d.Name = "Finance/Documents"
+		about := map[string]string{}
+		d.Trouble = func(what Trouble) {
+			if what.Why != "" {
+				about[what.Path] = what.Why
+			}
+		}
+		why := func() string {
+			for _, one := range d.Changes() {
+				if path.Base(one.Path) == "Notes.txt" {
+					return one.State + ": " + one.Why
+				}
+			}
+			return ""
+		}
+		readBy(t, d, notes, 7)
+		time.Sleep(time.Minute)
+		c.carry("open", "new")
+		waitsFor(d, time.Minute)
+		sees(t, d, "", "open", "open/team", "open/team/may")
+		if err := saves(t, d, notes, "two", 0, 7); err != nil {
+			t.Fatal(err)
+		}
+		waitsFor(d, 5*time.Minute)
+		const closed = "the folder is Finance/Documents/new now, and saving is not on there"
+		expect(t, "before anybody has opened it", why(), "refused: "+closed)
+		// That the folder is to be made again is nothing that a person has to know of.
+		expect(t, "what somebody hears", fmt.Sprint(about), fmt.Sprint(map[string]string{notes: closed}))
+		expect(t, "how much waits", len(d.Changes()), 1)
+		readBy(t, d, budget, 8)
+		c.with(func() {
+			c.fail = func(what, p string) error {
+				if what == "put" && p == budget {
+					return ErrLocked
+				}
+				return nil
+			}
+		})
+		opensAnew(t, d)
+		if err := saves(t, d, budget, "mine", 0, 8); err != nil {
+			t.Fatal(err)
+		}
+		waitsFor(d, 40*time.Minute)
+		if is := why(); strings.Contains(is, "saving is not on") {
+			t.Errorf("a person has turned it on, and it says %q", is)
+		}
+		c.with(func() { c.fail = nil })
+		waitsFor(d, 30*time.Minute)
+		expect(t, "what waited", c.has("new/team/may/Notes.txt"), "two")
+		expect(t, "what was saved there", c.has(budget), "mine")
+	})
+}
+
+// TestTheFolderInItIsGoneToo: the opened folder has another name, and somebody has deleted the folder in it for which a file waits here. The drive starts
+// again. After the person has opened the folder with its new name, the file is there, in a folder that is made again.
+func TestTheFolderInItIsGoneToo(t *testing.T) {
+	const notes = "/team/may/Notes.txt"
+	for _, gone := range [][2]string{{"the one that it is in", "new/team/may"}, {"the one above that", "new/team"}} {
+		for _, before := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, before it starts again %v", gone[0], before), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c, dir := newCabinet(), t.TempDir()
+					c.folders["open/team"], c.folders["open/team/may"] = true, true
+					c.save("open"+notes, "one")
+					d, _ := bench(t, c, dir)
+					defer func() { finish(t, d) }()
+					defer time.Sleep(time.Hour)
+					runsHere(d, func(int) bool { return true })
+					sees(t, d, "", "open", "open/team", "open/team/may")
+					readBy(t, d, "open"+notes, 7)
+					time.Sleep(time.Minute)
+					c.carry("open", "new")
+					waitsFor(d, time.Minute)
+					sees(t, d, "", "open", "open/team", "open/team/may")
+					if err := saves(t, d, "open"+notes, "two", 0, 7); err != nil {
+						t.Fatal(err)
+					}
+					waitsFor(d, 5*time.Minute)
+					if before {
+						c.discard(gone[1])
+					}
+					again := t.TempDir()
+					if err := os.CopyFS(again, os.DirFS(dir)); err != nil {
+						t.Fatal(err)
+					}
+					finish(t, d)
+					d = New(c, NewMemory(1<<20), nil, "x")
+					d.Brake = &counter{}
+					allow := func(folders ...string) {
+						if err := d.Allow(folders, again, t.Logf); err != nil {
+							t.Fatal(err)
+						}
+						d.AllowDeleting(folders)
+						waitsFor(d, 20*time.Minute)
+					}
+					allow("open")
+					if !before {
+						c.discard(gone[1])
+					}
+					allow("new", "open")
+					waitsFor(d, time.Hour)
+					expect(t, "what waited", c.has("new"+notes), "two")
+					if left := d.Changes(); len(left) > 0 {
+						t.Errorf("these wait: %+v", left)
+					}
+				})
+			})
+		}
+	}
+}
+
+// TestNewsInAFolderMadeHere: somebody else saves a file in a folder that was made here, and then the folder above it gets another name. Nobody here has
+// seen that version, so it is not deleted.
+func TestNewsInAFolderMadeHere(t *testing.T) {
+	const doc = "open/team/sub/Notes.txt"
+	synctest.Test(t, func(t *testing.T) {
+		c, d := withAFolder(t)
+		defer finish(t, d)
+		defer time.Sleep(time.Hour)
+		if _, err := d.Mkdir(By(t.Context(), 7), "open/team/sub"); err != nil {
+			t.Fatal(err)
+		}
+		if err := saves(t, d, doc, "one", 0, 7); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Second)
+		d.names(t, "open/team/sub")
+		time.Sleep(time.Minute)
+		c.save(doc, "of somebody else")
+		_, _ = d.renew("open/team/sub")
+		synctest.Wait()
+		c.carry("open/team", "open/group")
+		_, _ = d.renew("open")
+		synctest.Wait()
+		time.Sleep(time.Second)
+		const at = "open/group/sub/Notes.txt"
+		_, _ = d.Lookup(By(t.Context(), 7), at)
+		t.Log("deleting it:", d.Remove(By(t.Context(), 7), at, nil))
+		time.Sleep(2 * time.Minute)
+		expect(t, "what somebody else has saved", c.has(at), "of somebody else")
+	})
+}
+
+// anyFolder is a caseless one in which a person has opened more than one folder.
+type anyFolder struct{ caseless }
+
+func (c *anyFolder) Put(ctx context.Context, p string, content io.ReaderAt, size int64, base string, part *Part, keep func()) (string, error) {
+	return c.cabinet.Put(ctx, c.at(p), content, size, base, part, keep)
+}
+
+// TestThereAndBackAgain: a folder gets another name, its old one again, and so on, the last time in capital letters. Two programs work in it, each with
+// a document of its own. Somebody else saves one of them, and the program still has the version before that on its screen. Both are kept.
+func TestThereAndBackAgain(t *testing.T) {
+	const doc, other = "open/team/Notes.txt", "open/team/Budget.txt"
+	for how := range ways {
+		// What goes wrong here can depend on the order in which the drive looks at the things that it knows.
+		for round := range 3 {
+			t.Run(fmt.Sprintf("%d, %d", how, round), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c := &anyFolder{caseless{newCabinet()}}
+					c.folders["open/team"] = true
+					c.save(doc, "one")
+					c.save(other, "one")
+					d := New(c, NewMemory(1<<20), nil, "x")
+					d.Brake = &counter{}
+					allow := func(folders ...string) {
+						if err := d.Allow(folders, t.TempDir(), t.Logf); err != nil {
+							t.Fatal(err)
+						}
+						d.AllowDeleting(folders)
+						// The drive asks with the case that it knows, which is inside of what is open, and it is this fake that asks with the other one.
+						c.with(func() { c.open, c.deleting = append(c.open, "Open"), append(c.deleting, "Open") })
+					}
+					allow("open")
+					runsHere(d, func(int) bool { return true })
+					defer finish(t, d)
+					defer time.Sleep(time.Hour)
+					// The system looks up each name on the way.
+					saves := func(p, text string, how, program int) {
+						t.Helper()
+						for i, one := range p {
+							if one == '/' {
+								_, _ = d.Lookup(By(t.Context(), program), p[:i])
+							}
+						}
+						if err := saves(t, d, p, text, how, program); err != nil {
+							t.Fatal(err)
+						}
+					}
+					sees(t, d, "", "open", "open/team")
+					readBy(t, d, doc, 3)
+					readBy(t, d, other, 1)
+					c.carry("open", "new")
+					waitsFor(d, 18*time.Minute)
+					allow("new", "open")
+					saves(doc, "mine 1", 1, 3)
+					time.Sleep(20 * time.Second)
+					c.carry("new", "open")
+					saves(other, "budget 1", 1, 1)
+					time.Sleep(30 * time.Second)
+					c.carry("open", "new")
+					saves(other, "budget 2", 3, 1)
+					waitsFor(d, 13*time.Minute)
+					c.carry("new", "Open")
+					sees(t, d, "", "Open", "Open/team")
+					c.save("Open/team/Notes.txt", "of the colleague")
+					waitsFor(d, 10*time.Minute)
+					allow("Open", "open")
+					waitsFor(d, 19*time.Minute)
+					saves(doc, "mine 2", how, 3)
+					waitsFor(d, time.Hour)
+					if left := d.Changes(); len(left) > 0 {
+						t.Errorf("these wait: %+v", left)
+					}
+					for _, text := range []string{"of the colleague", "mine 2", "budget 2"} {
+						if !isIn(c.cabinet, text) {
+							t.Errorf("%q is not there: %q", text, texts(c.cabinet))
+						}
 					}
 				})
 			})
