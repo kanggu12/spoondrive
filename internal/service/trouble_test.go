@@ -29,7 +29,7 @@ func TestTroubleThatIsOver(t *testing.T) {
 		return trouble{drive.Trouble{Path: p, Kept: kept, Why: "no room"}, in, "Finance/Documents"}
 	}
 	var got []string
-	for _, one := range new(service).still([]trouble{is("a.txt", ""), is("sent.txt", ""), is("again.txt", ""), is("Plan.txt", "Plan (conflict).txt")}) {
+	for _, one := range new(service).still(t.Context(), []trouble{is("a.txt", ""), is("sent.txt", ""), is("again.txt", ""), is("Plan.txt", "Plan (conflict).txt")}) {
 		got = append(got, one.Path)
 	}
 	if want := "Finance/Documents/a.txt Finance/Documents/Plan.txt"; strings.Join(got, " ") != want {
@@ -45,7 +45,7 @@ func TestEachNotificationSaysOneThing(t *testing.T) {
 		{drive.Trouble{Path: "b.txt", Stays: "it is there already", Move: true}, waiting{}, "Finance/Documents"}, {drive.Trouble{Path: "c.txt", Kept: "c (conflict).txt"}, waiting{}, "Finance/Documents"}}
 	said := func() (got []string) {
 		some := [kinds]string{}
-		for _, one := range s.still(all) {
+		for _, one := range s.still(t.Context(), all) {
 			some[kind(one)] += one.Path
 		}
 		return slices.DeleteFunc(some[:], func(one string) bool { return one == "" })
@@ -116,7 +116,7 @@ func TestOneNotificationForMuchTrouble(t *testing.T) {
 		go func() { defer close(ended); s.warn(ctx, show) }()
 		add := func(names ...string) {
 			for _, name := range names {
-				s.troubles.add(nil, "Finance/Documents", drive.Trouble{Path: name, Kept: name + " (2)"})
+				s.troubles.add(new(drive.Drive), "Finance/Documents", drive.Trouble{Path: name, Kept: name + " (2)"})
 			}
 		}
 		add("a", "b")
@@ -171,13 +171,13 @@ func TestNeitherWaitsForTheOther(t *testing.T) {
 			ctx, stop := context.WithCancel(t.Context())
 			ended := make(chan struct{})
 			go func() { defer close(ended); s.warn(ctx, show) }()
-			s.troubles.add(nil, "Finance/Documents", both[0])
+			s.troubles.add(new(drive.Drive), "Finance/Documents", both[0])
 			time.Sleep(10 * time.Second)
-			s.troubles.add(nil, "Finance/Documents", both[1])
+			s.troubles.add(new(drive.Drive), "Finance/Documents", both[1])
 			time.Sleep(time.Minute)
 			another := open
 			another.Path = "Numbers.xlsx"
-			s.troubles.add(nil, "Finance/Documents", another)
+			s.troubles.add(new(drive.Drive), "Finance/Documents", another)
 			time.Sleep(time.Hour)
 			stop()
 			<-ended
@@ -209,7 +209,7 @@ func TestALittleTroubleDoesNotHideMore(t *testing.T) {
 		go func() { defer close(ended); s.warn(ctx, show) }()
 		for i, one := range []drive.Trouble{{Path: "Plans", Off: true}, {Path: "Plan.docx", Kept: "Plan (2).docx"}, {Path: "May.docx", Stays: "in use"}, {Path: "June.docx", Stays: "in use"}} {
 			time.Sleep(time.Duration(i) * time.Minute)
-			s.troubles.add(nil, "Finance/Documents", one)
+			s.troubles.add(new(drive.Drive), "Finance/Documents", one)
 		}
 		time.Sleep(time.Hour)
 		stop()

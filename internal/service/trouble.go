@@ -32,14 +32,33 @@ const (
 	twoVersions
 	// inUse is about documents that somebody opens here and others have open.
 	inUse
+	// newer is about documents that somebody else has saved while they are open here, elsewhere about what somebody else has moved and
+	// taken about what they have deleted meanwhile, and sentNow about files that do not wait any more.
+	newer
+	elsewhere
+	taken
+	sentNow
 	kinds
 )
+
+// soonOnly are the kinds that are of use at once or not at all. The engine tells of each only now and then.
+var soonOnly = []int{inUse, newer, elsewhere, taken, sentNow}
 
 // kind says which one something is.
 func kind(t drive.Trouble) int {
 	switch {
+	case t.Kept != "":
+		return twoVersions
+	case t.Saved:
+		return newer
 	case t.By != "":
 		return inUse
+	case t.To != "":
+		return elsewhere
+	case t.Gone:
+		return taken
+	case t.Sent:
+		return sentNow
 	case t.Braked:
 		return aBrake
 	case t.Off:
@@ -52,8 +71,6 @@ func kind(t drive.Trouble) int {
 		return notSure
 	case t.Stays != "":
 		return notDeleted
-	case t.Kept != "":
-		return twoVersions
 	}
 	return notSent
 }
@@ -138,7 +155,7 @@ func (s *service) warnOf(ctx context.Context, of int, show func(context.Context,
 		if !linger(ctx, together) {
 			return
 		}
-		all := s.still(s.troubles.take(of))
+		all := s.still(ctx, s.troubles.take(of))
 		if len(all) == 0 {
 			continue
 		}
@@ -150,15 +167,14 @@ func (s *service) warnOf(ctx context.Context, of int, show func(context.Context,
 				s.unshown(err)
 			}
 		})
-		// Who has a document open is of use at once or not at all. The engine tells of each only now and then.
-		if of != inUse && !linger(ctx, time.Until(next)) {
+		if !slices.Contains(soonOnly, of) && !linger(ctx, time.Until(next)) {
 			return
 		}
 	}
 }
 
 // still leaves out what SharePoint has taken since. A person who hears of it would look for a fault that is gone.
-func (s *service) still(all []trouble) (now []drive.Trouble) {
+func (s *service) still(ctx context.Context, all []trouble) (now []drive.Trouble) {
 	s.mu.Lock()
 	braked := !s.config.Braked.IsZero()
 	s.mu.Unlock()
@@ -168,8 +184,16 @@ func (s *service) still(all []trouble) (now []drive.Trouble) {
 			continue
 		}
 		// Two versions stay two, however long ago that was, and what was not deleted is there.
-		if t.Kept != "" || t.By != "" || t.Stays != "" || t.Off || t.Braked || slices.ContainsFunc(t.in.Changes(), func(c drive.Change) bool { return c.Path == t.Path && c.Why != "" }) {
-			t.Path = path.Join(t.library, t.Path)
+		if t.Kept != "" || t.By != "" || t.To != "" || t.Gone || t.Sent || t.Stays != "" || t.Off || t.Braked || slices.ContainsFunc(t.in.Changes(), func(c drive.Change) bool { return c.Path == t.Path && c.Why != "" }) {
+			if asks, can := t.in.(interface {
+				SavedBy(ctx context.Context, p string) string
+			}); can && t.Kept != "" && t.By == "" && len(all) == 1 {
+				// With a name there is somebody to talk to about the two.
+				t.By = asks.SavedBy(ctx, t.Path)
+			}
+			if t.Path = path.Join(t.library, t.Path); t.To != "" {
+				t.To = path.Join(t.library, t.To)
+			}
 			now = append(now, t.Trouble)
 		}
 	}

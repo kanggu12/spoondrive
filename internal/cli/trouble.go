@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path"
@@ -13,11 +14,12 @@ import (
 	"github.com/kanggu12/spoondrive/internal/service"
 )
 
-// warn tells somebody with a notification about files that are not on SharePoint as they were saved. A press opens the
-// folder of the first one.
+// warn tells somebody with a notification what others do with their files, and about those that are not on SharePoint as they were saved. A press
+// opens the folder of the first one, or the file itself in the browser.
 func (a *app) warn(ctx context.Context, all []drive.Trouble) error {
 	findScreen(service.Environment)
-	pressed, err := notice.Show(ctx, worry(all))
+	said := worry(all)
+	pressed, err := notice.Show(ctx, said)
 	if err != nil || !pressed {
 		return err
 	}
@@ -27,8 +29,16 @@ func (a *app) warn(ctx context.Context, all []drive.Trouble) error {
 	}
 	q := *a
 	q.ctx = ctx
-	return q.reveal(filepath.Join(c.Folder, filepath.FromSlash(path.Dir(all[0].Path))))
+	first := all[0]
+	if l, rest, in := inLibrary(c.On, first.Path); in && said.Button == inBrowser {
+		return q.browse(q.pageOf(ctx, l, rest, false))
+	}
+	at := cmp.Or(first.To, first.Path)
+	return q.reveal(filepath.Join(c.Folder, filepath.FromSlash(path.Dir(at))))
 }
+
+// inBrowser is the button for what can be done best in the browser.
+const inBrowser = "Open in browser"
 
 // worry puts trouble with saving into the words of a notification.
 func worry(all []drive.Trouble) notice.Notice {
@@ -36,8 +46,8 @@ func worry(all []drive.Trouble) notice.Notice {
 	if all[0].Braked || all[0].Off || all[0].Stays != "" {
 		return stays(n, all)
 	}
-	if all[0].By != "" {
-		return held(n, all)
+	if all[0].Kept == "" && (all[0].By != "" || all[0].To != "" || all[0].Gone || all[0].Sent) {
+		return theirs(n, all)
 	}
 	// The same file can have been in trouble twice while nobody was told.
 	var paths, names, kept []string
@@ -59,7 +69,7 @@ func worry(all []drive.Trouble) notice.Notice {
 	}
 	switch {
 	case len(names) == 1 && conflicts == 1:
-		n.Title = "Somebody else changed " + names[0] + " too"
+		n.Title = cmp.Or(all[0].By, "Somebody else") + " changed " + names[0] + " too"
 		n.Text = "Both versions are there. Yours is now " + kept[0] + "."
 	case len(names) == 1 && hole:
 		n.Title = names[0] + " is not on SharePoint"
@@ -83,20 +93,65 @@ func worry(all []drive.Trouble) notice.Notice {
 	return n
 }
 
-// held says who else works on the documents that somebody has just opened here.
-func held(n notice.Notice, all []drive.Trouble) notice.Notice {
-	n.Tag = "open"
-	names := make([]string, len(all))
-	for i, t := range all {
-		names[i] = path.Base(t.Path)
+// theirs says what somebody else does with what is open here. All of it is of one kind.
+func theirs(n notice.Notice, all []drive.Trouble) notice.Notice {
+	first := all[0]
+	var names []string
+	for _, t := range all {
+		if name := path.Base(t.Path); !slices.Contains(names, name) {
+			names = append(names, name)
+		}
 	}
-	if len(all) == 1 {
-		n.Title = all[0].By + " has " + names[0] + " open"
-		n.Text = "What you save waits on this computer until they close it. If both of you change it, both versions are kept."
-		return n
+	one := len(names) == 1
+	switch {
+	case first.Saved:
+		n.Tag, n.Button, n.Command = "newer", inBrowser, "spoondrive web "+quoted(first.Path)
+		n.Title = first.By + " has saved " + names[0]
+		n.Text = "You have the version before that open. If you save yours too, both are kept."
+		if !one {
+			n.Title = fmt.Sprintf("%d files that you have open were saved by others", len(names))
+			n.Text = listed(names) + ". You have the versions before that. If you save yours too, both are kept."
+		}
+	case first.By != "":
+		n.Tag, n.Button, n.Command = "open", inBrowser, "spoondrive web "+quoted(first.Path)
+		n.Title = first.By + " has " + names[0] + " open"
+		n.Text = "What you save here waits until they close it. In the browser you can both write at the same time."
+		if !one {
+			n.Title = fmt.Sprintf("%d of your files are open elsewhere too", len(names))
+			n.Text = listed(names) + ". What you save here waits until they are closed there. In the browser several people can write at the same time."
+		}
+	case first.To != "":
+		n.Tag, n.Command = "elsewhere", "spoondrive open "+quoted(path.Dir(first.To))
+		to, in := path.Base(first.To), path.Dir(first.To)
+		if in == path.Dir(first.Path) {
+			n.Title = names[0] + " is called " + to + " now"
+			n.Text = "Somebody else gave it that name. What you have open goes on there."
+		} else {
+			n.Title = names[0] + " is in another folder now"
+			n.Text = "Somebody else moved it to " + first.To + ". What you have open goes on there."
+		}
+		if !one {
+			n.Title = fmt.Sprintf("%d files and folders have moved", len(names))
+			n.Text = "Somebody else moved " + listed(names) + ". What you have open goes on there."
+		}
+	case first.Gone:
+		n.Tag = "gone"
+		n.Title = "Somebody else deleted " + names[0]
+		n.Text = "You can go on with what you have open of it. When you save, it is there again."
+		if !one {
+			n.Title = fmt.Sprintf("Somebody else deleted %d files and folders", len(names))
+			n.Text = listed(names) + ". You can go on with what you have open of them. When you save, they are there again."
+		}
+	default:
+		// It takes the place of the one that said that it waits.
+		n.Tag, n.Button, n.Command = "saving", inBrowser, "spoondrive web "+quoted(first.Path)
+		n.Title = names[0] + " is on SharePoint now"
+		n.Text = "It does not wait for anybody any more. Others see what you have saved."
+		if !one {
+			n.Title = fmt.Sprintf("%d files are on SharePoint now", len(names))
+			n.Text = listed(names) + ". They do not wait for anybody any more."
+		}
 	}
-	n.Title = fmt.Sprintf("%d of your files are open elsewhere too", len(all))
-	n.Text = listed(names) + ". What you save waits on this computer until they are closed there."
 	return n
 }
 

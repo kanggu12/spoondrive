@@ -54,9 +54,22 @@ func TestWhatANotificationSays(t *testing.T) {
 		{[]drive.Trouble{{Path: "Finance/Documents/Plans", Braked: true}}, "100 files were deleted in 10 minutes",
 			"Deleting is off now. The recycle bin of SharePoint has them. To go on: spoondrive write on --delete Finance/Documents/Plans"},
 		{[]drive.Trouble{{Path: "a/Plan.docx", By: "Sora Lee"}}, "Sora Lee has Plan.docx open",
-			"What you save waits on this computer until they close it. If both of you change it, both versions are kept."},
+			"What you save here waits until they close it. In the browser you can both write at the same time."},
 		{[]drive.Trouble{{Path: "a/Plan.docx", By: "Sora Lee"}, {Path: "a/x.xlsx", By: "이소라"}}, "2 of your files are open elsewhere too",
-			"Plan.docx and x.xlsx. What you save waits on this computer until they are closed there."},
+			"Plan.docx and x.xlsx. What you save here waits until they are closed there. In the browser several people can write at the same time."},
+		{[]drive.Trouble{{Path: "a/Plan.docx", Kept: "Mine.docx", By: "Sora Lee"}}, "Sora Lee changed Plan.docx too", "Both versions are there. Yours is now Mine.docx."},
+		{[]drive.Trouble{{Path: "a/Plan.docx", By: "Sora Lee", Saved: true}}, "Sora Lee has saved Plan.docx",
+			"You have the version before that open. If you save yours too, both are kept."},
+		{[]drive.Trouble{{Path: "a/Plan.docx", By: "Sora Lee", Saved: true}, {Path: "a/x.xlsx", By: "이소라", Saved: true}}, "2 files that you have open were saved by others",
+			"Plan.docx and x.xlsx. You have the versions before that. If you save yours too, both are kept."},
+		{[]drive.Trouble{{Path: "a/b/May", To: "a/b/June"}}, "May is called June now", "Somebody else gave it that name. What you have open goes on there."},
+		{[]drive.Trouble{{Path: "a/b/May", To: "a/b/old/May"}}, "May is in another folder now", "Somebody else moved it to a/b/old/May. What you have open goes on there."},
+		{[]drive.Trouble{{Path: "a/x", To: "a/y"}, {Path: "a/z", To: "a/b/z"}}, "2 files and folders have moved", "Somebody else moved x and z. What you have open goes on there."},
+		{[]drive.Trouble{{Path: "a/Plan.docx", Gone: true}}, "Somebody else deleted Plan.docx", "You can go on with what you have open of it. When you save, it is there again."},
+		{[]drive.Trouble{{Path: "a/x", Gone: true}, {Path: "a/y", Gone: true}}, "Somebody else deleted 2 files and folders",
+			"x and y. You can go on with what you have open of them. When you save, they are there again."},
+		{[]drive.Trouble{{Path: "a/Plan.docx", Sent: true}}, "Plan.docx is on SharePoint now", "It does not wait for anybody any more. Others see what you have saved."},
+		{[]drive.Trouble{{Path: "a/x.txt", Sent: true}, {Path: "a/y.txt", Sent: true}}, "2 files are on SharePoint now", "x.txt and y.txt. They do not wait for anybody any more."},
 	} {
 		if n := worry(c.all); n.Title != c.title || n.Text != c.text || n.Button == "" || n.Tag == "" || n.Command == "" {
 			t.Errorf("%+v\nwant %s\n     %s", n, c.title, c.text)
@@ -69,6 +82,7 @@ func TestNoticesBesideEachOther(t *testing.T) {
 	seen := map[string]int{}
 	for i, one := range []drive.Trouble{
 		{Why: "x"}, {Braked: true}, {Off: true}, {Stays: "x"}, {Stays: "x", Unsure: true}, {Stays: "x", Move: true}, {Stays: "x", Move: true, Open: true}, {By: "Sora Lee"},
+		{Kept: "y.txt"}, {By: "Sora Lee", Saved: true}, {To: "a/y.txt"}, {Gone: true},
 	} {
 		one.Path = "a/x.txt"
 		tag := worry([]drive.Trouble{one}).Tag
