@@ -34,10 +34,10 @@ type minded struct {
 	was   Entry
 	// watched is what looks for changes in its folder.
 	watched *Watched
-	// told is when the person has heard of a new version last, and gone whether they have heard that it was deleted.
-	told time.Time
-	gone bool
-	over bool
+	// told is when the person has heard of a new version last, and lost when they have heard that it was deleted. gone is whether it is.
+	told, lost time.Time
+	gone       bool
+	over       bool
 }
 
 // mind begins to look after a document, because a program has put a file beside it.
@@ -165,8 +165,11 @@ func (o *outbox) lookFor(ctx context.Context, m *minded) {
 		// Nobody has to be told what they did themselves.
 		own := o.ourselves(m.p, m.id)
 		o.mu.Unlock()
-		if !own && !kept() {
-			o.tell("%s was deleted by somebody else, and somebody here has it open", m.p)
+		// Some programs delete a file and make it anew each time that they save.
+		again := !m.lost.IsZero() && time.Since(m.lost) < saidFor
+		if !own && !kept() && !again {
+			m.lost = time.Now()
+			o.tell("%s was deleted on SharePoint, and somebody here has it open", m.p)
 			o.trouble(Trouble{Path: m.p, Gone: true})
 		}
 	}

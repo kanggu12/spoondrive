@@ -23,6 +23,10 @@ var scripts = map[string]string{
   fi
   # Line by line, because the names have spaces. They come as they have to be typed.
   COMPREPLY=($(spoondrive __complete bash "${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null))
+  if [[ ${#COMPREPLY[@]} == 0 && ${COMP_WORDS[1]} == web && ${COMP_WORDS[COMP_CWORD]} != -* ]]; then
+    compopt -o filenames
+    COMPREPLY=($(compgen -f -- "${COMP_WORDS[COMP_CWORD]}"))
+  fi
 }
 complete -F _spoondrive spoondrive
 `,
@@ -35,7 +39,11 @@ _spoondrive() {
   fi
   found=("${(@f)$(spoondrive __complete zsh "${(@)words[2,CURRENT]}" 2>/dev/null)}")
   # -U also takes names that do not start with what was typed.
-  [[ -n "$found" ]] && compadd -U -a found
+  if [[ -n "$found" ]]; then
+    compadd -U -a found
+  elif [[ "$words[2]" == web && "$words[CURRENT]" != -* ]]; then
+    _files
+  fi
 }
 compdef _spoondrive spoondrive
 # As a file that zsh loads by itself, this is the first call and has to answer.
@@ -43,7 +51,7 @@ compdef _spoondrive spoondrive
 return 0
 `,
 	"fish": `complete -c spoondrive -f -a '(spoondrive __complete fish (commandline -opc)[2..] (commandline -ct))'
-complete -c spoondrive -n '__fish_seen_subcommand_from folder read' -F
+complete -c spoondrive -n '__fish_seen_subcommand_from folder read web' -F
 complete -c spoondrive -n '__fish_seen_subcommand_from login' -l browser -r -F
 `,
 	"powershell": `Register-ArgumentCompleter -Native -CommandName spoondrive -ScriptBlock {

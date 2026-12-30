@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
@@ -51,13 +52,13 @@ func worry(all []drive.Trouble) notice.Notice {
 		return theirs(n, all)
 	}
 	// The same file can have been in trouble twice while nobody was told.
-	var paths, names, kept []string
+	names := namesOf(all)
+	var paths, kept []string
 	conflicts, hole := 0, false
 	for _, t := range all {
 		hole = hole || t.Hole
-		// Two folders can have files of one name.
 		if !slices.Contains(paths, t.Path) {
-			paths, names = append(paths, t.Path), append(names, path.Base(t.Path))
+			paths = append(paths, t.Path)
 			if kept = append(kept, t.Kept); t.Kept != "" {
 				conflicts++
 			}
@@ -70,7 +71,10 @@ func worry(all []drive.Trouble) notice.Notice {
 	}
 	switch {
 	case len(names) == 1 && conflicts == 1:
-		n.Title = cmp.Or(all[0].By, "Somebody else") + " changed " + names[0] + " too"
+		// Without a name it can have been the same person, in the browser.
+		if n.Title = names[0] + " was changed on SharePoint too"; all[0].By != "" {
+			n.Title = all[0].By + " changed " + names[0] + " too"
+		}
 		n.Text = "Both versions are there. Yours is now " + kept[0] + "."
 	case len(names) == 1 && hole:
 		n.Title = names[0] + " is not on SharePoint"
@@ -82,28 +86,50 @@ func worry(all []drive.Trouble) notice.Notice {
 		n.Title = names[0] + " is not on SharePoint"
 		n.Text = upper(all[0].Why) + ". The file is safe on this computer, and is tried again."
 	case conflicts == len(names):
-		n.Title = fmt.Sprintf("Somebody else changed %d of your files too", len(names))
+		n.Title = fmt.Sprintf("%d of your files were changed on SharePoint too", len(names))
 		n.Text = "Both versions of each are there: " + which + "."
 	case conflicts == 0:
 		n.Title = fmt.Sprintf("%d files are not on SharePoint", len(names))
 		n.Text = which + ". They are safe on this computer, and are tried again."
 	default:
 		n.Title = fmt.Sprintf("%d files need a look", len(names))
-		n.Text = fmt.Sprintf("SharePoint did not take %d, and somebody else changed %d too: %s.", len(names)-conflicts, conflicts, which)
+		n.Text = fmt.Sprintf("SharePoint did not take %d, and has another version of %d: %s.", len(names)-conflicts, conflicts, which)
 	}
 	return n
 }
 
-// theirs says what somebody else does with what is open here. All of it is of one kind.
-func theirs(n notice.Notice, all []drive.Trouble) notice.Notice {
-	first := all[0]
-	var names []string
+// namesOf returns the name of each of them once. Two folders can have files of one name, and those come with their folders.
+func namesOf(all []drive.Trouble) (names []string) {
+	var paths []string
+	many := map[string]int{}
 	for _, t := range all {
-		if name := path.Base(t.Path); !slices.Contains(names, name) {
-			names = append(names, name)
+		if !slices.Contains(paths, t.Path) {
+			paths = append(paths, t.Path)
+			many[path.Base(t.Path)]++
 		}
 	}
+	for _, p := range paths {
+		name := path.Base(p)
+		if many[name] > 1 {
+			name = path.Join(path.Base(path.Dir(p)), name)
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+// together says whether several people can write in a file at the same time in the browser.
+func together(p string) bool {
+	return slices.Contains([]string{".docx", ".docm", ".xlsx", ".xlsm", ".xlsb", ".pptx", ".pptm"}, strings.ToLower(path.Ext(p)))
+}
+
+// theirs says what happens elsewhere to what is open here. All of it is of one kind. Only of what was saved or is open the server says who it
+// was: all else can have been done by the same person, in the browser.
+func theirs(n notice.Notice, all []drive.Trouble) notice.Notice {
+	first := all[0]
+	names := namesOf(all)
 	one := len(names) == 1
+	any := func(is func(t drive.Trouble) bool) bool { return slices.ContainsFunc(all, is) }
 	switch {
 	case first.Saved:
 		n.Tag, n.Button, n.Command = "newer", inBrowser, "spoondrive web "+quoted(first.Path)
@@ -116,28 +142,35 @@ func theirs(n notice.Notice, all []drive.Trouble) notice.Notice {
 	case first.By != "":
 		n.Tag, n.Button, n.Command = "open", inBrowser, "spoondrive web "+quoted(first.Path)
 		n.Title = first.By + " has " + names[0] + " open"
-		n.Text = "What you save here waits until they close it. In the browser you can both write at the same time."
+		n.Text = "What you save here waits until they close it."
 		if !one {
 			n.Title = fmt.Sprintf("%d of your files are open elsewhere too", len(names))
-			n.Text = listed(names) + ". What you save here waits until they are closed there. In the browser several people can write at the same time."
+			n.Text = listed(names) + ". What you save here waits until they are closed there."
+		}
+		switch {
+		case any(func(t drive.Trouble) bool { return !together(t.Path) }):
+		case one:
+			n.Text += " In the browser you can both write at the same time."
+		default:
+			n.Text += " In the browser several people can write at the same time."
 		}
 	case first.To != "":
 		n.Tag, n.Command = "elsewhere", "spoondrive open "+quoted(path.Dir(first.To))
 		to, in := path.Base(first.To), path.Dir(first.To)
 		if in == path.Dir(first.Path) {
 			n.Title = names[0] + " is called " + to + " now"
-			n.Text = "Somebody else gave it that name."
+			n.Text = "It was renamed on SharePoint."
 		} else {
 			n.Title = names[0] + " is in another folder now"
-			n.Text = "Somebody else moved it to " + first.To + "."
+			n.Text = "On SharePoint it was moved to " + first.To + "."
 		}
-		switch closed := slices.ContainsFunc(all, func(t drive.Trouble) bool { return t.Closed }); {
+		switch closed := any(func(t drive.Trouble) bool { return t.Closed }); {
 		case !one && closed:
 			n.Title = fmt.Sprintf("%d files and folders have moved", len(names))
-			n.Text = "Somebody else moved " + listed(names) + ", and not all of them to where you can save. The log says more: spoondrive log"
+			n.Text = listed(names) + ". Not all of them are where you can save now. The log says more: spoondrive log"
 		case !one:
 			n.Title = fmt.Sprintf("%d files and folders have moved", len(names))
-			n.Text = "Somebody else moved " + listed(names) + ". What you have open goes on there."
+			n.Text = listed(names) + ". What you have open goes on there."
 		case first.Stuck:
 			n.Text += " What you save stays on this computer. To save there: spoondrive write on " + quoted(first.To)
 		case first.Closed:
@@ -147,18 +180,21 @@ func theirs(n notice.Notice, all []drive.Trouble) notice.Notice {
 		}
 	case first.Gone:
 		n.Tag = "gone"
-		n.Title = "Somebody else deleted " + names[0]
+		n.Title = names[0] + " was deleted on SharePoint"
 		n.Text = "You can go on with what you have open of it. When you save, it is there again."
 		if first.Stuck {
 			n.Text = "You have allowed saving in this folder and not above it, so what you save stays on this computer."
 		}
 		if !one {
-			n.Title = fmt.Sprintf("Somebody else deleted %d files and folders", len(names))
-			n.Text = listed(names) + ". You can go on with what you have open of them. When you save, they are there again."
+			n.Title = fmt.Sprintf("%d files and folders were deleted on SharePoint", len(names))
+			n.Text = listed(names) + ". You can go on with what you have open of them."
+			if !any(func(t drive.Trouble) bool { return t.Stuck }) {
+				n.Text += " When you save, they are there again."
+			}
 		}
 	default:
-		// It takes the place of the one that said that it waits.
-		n.Tag, n.Button, n.Command = "saving", inBrowser, "spoondrive web "+quoted(first.Path)
+		// Others can still be in trouble, and what says so stays.
+		n.Tag, n.Button, n.Command = "sent", inBrowser, "spoondrive web "+quoted(first.Path)
 		n.Title = names[0] + " is on SharePoint now"
 		n.Text = "It does not wait for anybody any more. Others see what you have saved."
 		if !one {
@@ -196,12 +232,7 @@ func stays(n notice.Notice, all []drive.Trouble) notice.Notice {
 	case first.Unsure:
 		n.Tag = "deleting-unsure"
 	}
-	var names []string
-	for _, t := range all {
-		if name := path.Base(t.Path); !slices.Contains(names, name) {
-			names = append(names, name)
-		}
-	}
+	names := namesOf(all)
 	switch {
 	case first.Braked:
 		n.Title = fmt.Sprintf("%d files were deleted in %d minutes", service.MostDeleted, int(service.DeletedIn.Minutes()))

@@ -275,7 +275,7 @@ func (s *story) fail(format string, args ...any) {
 
 func (s *story) hearsLog(format string, args ...any) {
 	s.note("  log: "+format, args...)
-	if strings.HasSuffix(format, "somebody else has moved it") {
+	if strings.HasSuffix(format, "because it was moved on SharePoint") {
 		s.said.Lock()
 		defer s.said.Unlock()
 		s.went = append(s.went, [2]string{args[0].(string), args[1].(string)})

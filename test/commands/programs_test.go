@@ -520,8 +520,16 @@ func TestInTheBrowser(t *testing.T) {
 		{p.home, "finance/doc", "Opened Finance/Documents in the browser\n", docs},
 		// The folder of a site has its libraries in it.
 		{p.home, "Finance", "Opened Finance in the browser\n", "/sites/finance"},
-		{p.home, "Finance/Documents/Nothing here.txt", "there is no Finance/Documents/Nothing here.txt\n", ""},
+		// A person writes in any case, and a program puts paths together.
+		{p.home, "finance/documents/notes.TXT", "Opened Finance/Documents/Notes.txt in the browser\n", docs + "/Notes.txt?web=1"},
+		{p.home, "Finance/Documents/../Documents/Notes.txt", "Opened Finance/Documents/Notes.txt in the browser\n", docs + "/Notes.txt?web=1"},
+		{p.home, p.file("Finance") + "/../Finance/Documents/Quarter 3/", "Opened Finance/Documents/Quarter 3 in the browser\n", docs + "/Quarter%203"},
+		{p.file("Finance/Documents/Quarter 3"), "..", "Opened Finance/Documents in the browser\n", docs},
+		{p.home, "Finance/Documents/Nothing here.txt", `there is no "Nothing here.txt" in Finance/Documents` + "\n", ""},
 		{p.home, "", "this folder is in no library that is on\n", ""},
+		{p.home, " ", "the path is empty\n", ""},
+		{p.file(""), "", "this is the folder of all libraries, and no page shows them together\n", ""},
+		{p.home, "design/assets", "Design/Assets is not on\n", ""},
 	} {
 		var words []string
 		if c.word != "" {
@@ -536,11 +544,34 @@ func TestInTheBrowser(t *testing.T) {
 	if said, to := web(p.home, "--print", "Finance/Documents/2026 budget.xlsx"); said != p.web.URL+docs+"/2026%20budget.xlsx?web=1\n" || to != "" {
 		t.Errorf("--print said %q and opened %q", said, to)
 	}
+	// What is only here has no page yet.
+	p.want(0, "", "write", "on", "Finance/Documents")
+	refuse := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		return r.Method != http.MethodGet
+	}
+	p.way.Store(&refuse)
+	if err := errors.Join(os.WriteFile(p.file("Finance/Documents/Only here.txt"), []byte("mine"), 0o644), os.Mkdir(p.file("Finance/Documents/Mine"), 0o755), os.WriteFile(p.file("Finance/Documents/Mine/x.txt"), []byte("mine"), 0o644)); err != nil {
+		t.Error(err)
+	}
+	for _, at := range []string{"Only here.txt", "Mine", "Mine/x.txt"} {
+		p.want(1, "Finance/Documents/"+at+" is not on SharePoint yet", "web", "Finance/Documents/"+at)
+	}
+	p.way.Store(nil)
+	p.want(0, "", "send")
+	p.want(0, p.web.URL+docs+"/Mine/x.txt?web=1\n", "web", "Finance/Documents/Mine/x.txt")
 	c := p.start(p.command("mcp"))
 	one := object{}
 	if c.call(&one, "get_address", object{"path": "Finance/Documents/Notes.txt"}) || one["opened"] != false || one["address"] != p.web.URL+docs+"/Notes.txt?web=1" {
 		t.Errorf("a program got %v", one)
 	}
+	// Whoever is signed out hears that, and not what the system makes of it.
+	p.fake.Put("/sites/finance/Shared Documents/Deep/Down/Plan.txt", fakepoint.File{Data: []byte("x"), Modified: time.Now().Add(-time.Hour)})
+	p.fake.SignOut()
+	p.want(3, "signed out of", "web", "Finance/Documents/Deep/Down/Plan.txt")
+	p.want(3, "spoondrive login", "web", "--json", "Finance/Documents/Deep/Down/Plan.txt")
 }
 
 // TestAnOldProgramWithANewDrive goes on with the one from before an update, as clients do for days.

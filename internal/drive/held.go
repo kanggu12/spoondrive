@@ -41,6 +41,8 @@ type told struct {
 	// waiting too. A file that is saved again meanwhile waits on.
 	began, last time.Time
 	waits       bool
+	// open is whether they have heard who has it open, and that it would wait.
+	open bool
 }
 
 // openBy is ErrLocked with somebody to talk to.
@@ -111,8 +113,9 @@ func (o *outbox) say(p string, w told) {
 // arrived notes that a file waits for nobody any more. mu is held.
 func (o *outbox) arrived(p string) {
 	if w, some := o.said[p]; some {
-		if w.waits {
+		if w.waits || w.open && !w.began.IsZero() {
 			o.trouble(Trouble{Path: p, Sent: true})
+			w.open = false
 		}
 		w.began, w.waits = time.Time{}, false
 		o.said[p] = w
@@ -156,7 +159,7 @@ func (o *outbox) beside(p string) {
 		return
 	}
 	w := o.said[p]
-	w.at = time.Now()
+	w.at, w.open = time.Now(), true
 	o.say(p, w)
 	o.tell("%s: %v, and somebody here opens it too", p, openBy{by})
 	o.trouble(Trouble{Path: p, By: by.Name})

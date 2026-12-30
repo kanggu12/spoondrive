@@ -354,7 +354,7 @@ func (o *outbox) named(ctx context.Context, p string, e Entry) (string, error) {
 // differs gives a draft a name of its own next to a file, because somebody else has changed that too. mu is held.
 func (o *outbox) differs(d *draft, p string) {
 	name := o.free(p, "conflict", time.Now())
-	o.tell("Somebody else changed %s meanwhile. What was saved here is now %s", p, path.Base(name))
+	o.tell("%s was changed on SharePoint meanwhile. What was saved here is now %s", p, path.Base(name))
 	o.trouble(Trouble{Path: p, Kept: path.Base(name)})
 	o.move(d, name, &target{})
 }
@@ -867,9 +867,23 @@ func (f *File) leave() {
 
 // Spelled returns a path as it is written here, for a system on which programs write names in any case. What is not there stays
 // as it is, and so does all that is not in a folder that is open for changes: the server takes it in any case too, and only
-// what is kept here goes by the exact name.
+// what is kept here goes by the exact name. An old path stays the old path: what it leads to is found out with every request, and only once.
 func (d *Drive) Spelled(ctx context.Context, p string) string {
-	p = d.leads(ctx, p)
+	led := d.leads(ctx, p)
+	right := d.spelt(ctx, led)
+	if led == p {
+		return right
+	}
+	// What both have at the end is below the folder that has another name now.
+	old, now, names := strings.Split(p, "/"), strings.Split(led, "/"), strings.Split(right, "/")
+	for i := 1; i <= min(len(old), len(now)) && old[len(old)-i] == now[len(now)-i]; i++ {
+		old[len(old)-i] = names[len(names)-i]
+	}
+	return strings.Join(old, "/")
+}
+
+// spelt is Spelled for a path on the server.
+func (d *Drive) spelt(ctx context.Context, p string) string {
 	o := d.out.Load()
 	if o == nil {
 		return p

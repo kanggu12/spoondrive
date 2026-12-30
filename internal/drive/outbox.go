@@ -1370,6 +1370,21 @@ func (o *outbox) unborn(p string) bool {
 	return false
 }
 
+// OnlyHere says whether a file or a folder was made here and is not on the server yet.
+func (d *Drive) OnlyHere(p string) bool {
+	o := d.out.Load()
+	if o == nil {
+		return false
+	}
+	if o.unborn(p) {
+		return true
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	one := o.at(p)
+	return one != nil && !one.folder && (one.to == nil || one.to.now() == "")
+}
+
 // yields lets go of a draft when the server has something newer, and says whether it did. mu is held.
 func (o *outbox) yields(d *draft, f *folder) bool {
 	d.mu.Lock()

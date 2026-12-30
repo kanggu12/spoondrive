@@ -62,7 +62,7 @@ func lettered(t *testing.T) (*Mount, *fakepoint.Server) {
 		}
 	})
 	d := drive.New(files, drive.NewMemory(64<<20), nil, "test")
-	d.Browses, d.Went = Browses, func(from, to string) { m.Went(d, from, to) }
+	d.Browses, d.Vague, d.Went = Browses, Vague, func(from, to string) { m.Went(d, from, to) }
 	m.Set([]Library{{Name: "Finance/Documents", Drive: d}})
 	return m, fake
 }

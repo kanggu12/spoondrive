@@ -906,7 +906,7 @@ func (d *Drive) along(ctx context.Context, from, to, id string, folder bool, mov
 	o.meet(to)
 	d.moved(from, to, now, sure)
 	o.looksInto()
-	o.tell("%s is now %s, because somebody else has moved it", from, to)
+	o.tell("%s is now %s, because it was moved on SharePoint", from, to)
 	if busy {
 		o.trouble(Trouble{Path: from, To: to})
 	}
@@ -1226,7 +1226,7 @@ func (d *Drive) keepFolder(ctx context.Context, p string, why Trouble) {
 	o.mu.Unlock()
 	if why.Gone {
 		why.Path = top
-		o.tell("%s was deleted by somebody else. It is here until the programs that work in it are done", top)
+		o.tell("%s was deleted on SharePoint. It is here until the programs that work in it are done", top)
 	} else {
 		o.tell("%s is now %s, where nothing can be saved from here. The old one is here until the programs that work in it are done", why.Path, why.To)
 	}

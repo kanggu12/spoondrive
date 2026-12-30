@@ -20,7 +20,7 @@ func TestWhatANotificationSays(t *testing.T) {
 	}{
 		{[]drive.Trouble{full("Finance/Documents/Plan.docx")}, "Plan.docx is not on SharePoint",
 			"There is no room left for it on SharePoint. The file is safe on this computer, and is tried again."},
-		{[]drive.Trouble{both("Finance/Documents/Plan.docx")}, "Somebody else changed Plan.docx too",
+		{[]drive.Trouble{both("Finance/Documents/Plan.docx")}, "Plan.docx was changed on SharePoint too",
 			"Both versions are there. Yours is now Yours (conflict PC 2027-01-02 10.30).docx."},
 		// The same one twice is one file.
 		{[]drive.Trouble{full("a/x.txt"), full("a/y.txt"), full("a/x.txt")}, "2 files are not on SharePoint",
@@ -30,13 +30,13 @@ func TestWhatANotificationSays(t *testing.T) {
 			"Not all of it could be saved on this computer: signed out. Save it once more."},
 		{[]drive.Trouble{full("a/x.txt"), hole("a/y.txt")}, "2 files are not on SharePoint",
 			"x.txt and y.txt. Some have to be saved once more: spoondrive status says which."},
-		{[]drive.Trouble{both("a/x.txt"), both("a/y.txt"), both("a/z.txt")}, "Somebody else changed 3 of your files too",
+		{[]drive.Trouble{both("a/x.txt"), both("a/y.txt"), both("a/z.txt")}, "3 of your files were changed on SharePoint too",
 			"Both versions of each are there: x.txt, y.txt and 1 more."},
 		{[]drive.Trouble{both("a/x.txt"), full("a/y.txt"), full("a/z.txt"), full("a/ä.txt")}, "4 files need a look",
-			"SharePoint did not take 3, and somebody else changed 1 too: x.txt, y.txt and 2 more."},
+			"SharePoint did not take 3, and has another version of 1: x.txt, y.txt and 2 more."},
 		// Two folders have one of that name each.
 		{[]drive.Trouble{both("a/x.txt"), full("b/x.txt")}, "2 files need a look",
-			"SharePoint did not take 1, and somebody else changed 1 too: x.txt and x.txt."},
+			"SharePoint did not take 1, and has another version of 1: a/x.txt and b/x.txt."},
 		{[]drive.Trouble{{Path: "Finance/Documents/Plan.docx", Stays: "it is in use: somebody else has just saved it"}}, "Plan.docx was not deleted",
 			"It is in use: somebody else has just saved it. It is still there."},
 		{[]drive.Trouble{{Path: "a/x.txt", Stays: "x"}, {Path: "a/y.txt", Stays: "y"}}, "2 files were not deleted", "x.txt and y.txt. They are still there. The log says why: spoondrive log"},
@@ -62,19 +62,25 @@ func TestWhatANotificationSays(t *testing.T) {
 			"You have the version before that open. If you save yours too, both are kept."},
 		{[]drive.Trouble{{Path: "a/Plan.docx", By: "Sora Lee", Saved: true}, {Path: "a/x.xlsx", By: "이소라", Saved: true}}, "2 files that you have open were saved by others",
 			"Plan.docx and x.xlsx. You have the versions before that. If you save yours too, both are kept."},
-		{[]drive.Trouble{{Path: "a/b/May", To: "a/b/June"}}, "May is called June now", "Somebody else gave it that name. What you have open goes on there."},
-		{[]drive.Trouble{{Path: "a/b/May", To: "a/b/old/May"}}, "May is in another folder now", "Somebody else moved it to a/b/old/May. What you have open goes on there."},
+		{[]drive.Trouble{{Path: "a/b/May", To: "a/b/June"}}, "May is called June now", "It was renamed on SharePoint. What you have open goes on there."},
+		{[]drive.Trouble{{Path: "a/b/May", To: "a/b/old/May"}}, "May is in another folder now", "On SharePoint it was moved to a/b/old/May. What you have open goes on there."},
 		{[]drive.Trouble{{Path: "a/b/x.txt", To: "a/c/x.txt", Closed: true}}, "x.txt is in another folder now",
-			"Somebody else moved it to a/c/x.txt. Saving is not on there, so what you save is a new one under the old name."},
+			"On SharePoint it was moved to a/c/x.txt. Saving is not on there, so what you save is a new one under the old name."},
 		{[]drive.Trouble{{Path: "a/b", To: "a/my c", Closed: true, Stuck: true}}, "b is called my c now",
-			"Somebody else gave it that name. What you save stays on this computer. To save there: spoondrive write on \"a/my c\""},
-		{[]drive.Trouble{{Path: "a/b", Gone: true, Stuck: true}}, "Somebody else deleted b", "You have allowed saving in this folder and not above it, so what you save stays on this computer."},
+			"It was renamed on SharePoint. What you save stays on this computer. To save there: spoondrive write on \"a/my c\""},
+		{[]drive.Trouble{{Path: "a/b", Gone: true, Stuck: true}}, "b was deleted on SharePoint", "You have allowed saving in this folder and not above it, so what you save stays on this computer."},
 		{[]drive.Trouble{{Path: "a/x", To: "a/y"}, {Path: "a/z", To: "b/z", Closed: true}}, "2 files and folders have moved",
-			"Somebody else moved x and z, and not all of them to where you can save. The log says more: spoondrive log"},
-		{[]drive.Trouble{{Path: "a/x", To: "a/y"}, {Path: "a/z", To: "a/b/z"}}, "2 files and folders have moved", "Somebody else moved x and z. What you have open goes on there."},
-		{[]drive.Trouble{{Path: "a/Plan.docx", Gone: true}}, "Somebody else deleted Plan.docx", "You can go on with what you have open of it. When you save, it is there again."},
-		{[]drive.Trouble{{Path: "a/x", Gone: true}, {Path: "a/y", Gone: true}}, "Somebody else deleted 2 files and folders",
+			"x and z. Not all of them are where you can save now. The log says more: spoondrive log"},
+		{[]drive.Trouble{{Path: "a/x", To: "a/y"}, {Path: "a/z", To: "a/b/z"}}, "2 files and folders have moved", "x and z. What you have open goes on there."},
+		{[]drive.Trouble{{Path: "a/Plan.docx", Gone: true}}, "Plan.docx was deleted on SharePoint", "You can go on with what you have open of it. When you save, it is there again."},
+		{[]drive.Trouble{{Path: "a/x", Gone: true}, {Path: "a/y", Gone: true}}, "2 files and folders were deleted on SharePoint",
 			"x and y. You can go on with what you have open of them. When you save, they are there again."},
+		{[]drive.Trouble{{Path: "a/x", Gone: true}, {Path: "a/y", Gone: true, Stuck: true}}, "2 files and folders were deleted on SharePoint", "x and y. You can go on with what you have open of them."},
+		// Two folders can have files of one name.
+		{[]drive.Trouble{{Path: "a/Q1/Plan.odt", Gone: true}, {Path: "a/Q2/Plan.odt", Gone: true}}, "2 files and folders were deleted on SharePoint",
+			"Q1/Plan.odt and Q2/Plan.odt. You can go on with what you have open of them. When you save, they are there again."},
+		// Only in documents of Office several people can write in the browser.
+		{[]drive.Trouble{{Path: "a/data.csv", By: "Sora Lee"}}, "Sora Lee has data.csv open", "What you save here waits until they close it."},
 		{[]drive.Trouble{{Path: "a/Plan.docx", Sent: true}}, "Plan.docx is on SharePoint now", "It does not wait for anybody any more. Others see what you have saved."},
 		{[]drive.Trouble{{Path: "a/x.txt", Sent: true}, {Path: "a/y.txt", Sent: true}}, "2 files are on SharePoint now", "x.txt and y.txt. They do not wait for anybody any more."},
 	} {
@@ -89,7 +95,7 @@ func TestNoticesBesideEachOther(t *testing.T) {
 	seen := map[string]int{}
 	for i, one := range []drive.Trouble{
 		{Why: "x"}, {Braked: true}, {Off: true}, {Stays: "x"}, {Stays: "x", Unsure: true}, {Stays: "x", Move: true}, {Stays: "x", Move: true, Open: true}, {By: "Sora Lee"},
-		{Kept: "y.txt"}, {By: "Sora Lee", Saved: true}, {To: "a/y.txt"}, {Gone: true},
+		{Kept: "y.txt"}, {By: "Sora Lee", Saved: true}, {To: "a/y.txt"}, {Gone: true}, {Sent: true},
 	} {
 		one.Path = "a/x.txt"
 		tag := worry([]drive.Trouble{one}).Tag

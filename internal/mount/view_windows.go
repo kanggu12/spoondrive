@@ -375,6 +375,9 @@ func (m *Mount) Went(d *drive.Drive, from, to string) {
 	}
 }
 
+// Vague is whether every new file is asked for as if the program had said that nothing may be there yet. WinFsp does so, and what the program has said does not get here.
+const Vague = true
+
 // Browses says whether a program is one with which people look through folders, or one that does so by itself. What it reads says nothing about
 // what it works with.
 func Browses(program int) bool { return browses(programOf(uint32(program))) }

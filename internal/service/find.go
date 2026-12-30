@@ -231,21 +231,8 @@ func (s *service) targets(place string) ([]target, error) {
 		}
 		return nil, &Refusal{Text: "that library is not on", Kind: "failed", Try: "spoondrive on '" + place + "'"}
 	}
-	if runtime.GOOS == "windows" {
-		place, folder = filepath.ToSlash(place), filepath.ToSlash(folder)
-	}
-	if rest, home := strings.CutPrefix(place, "~/"); home {
-		place = path.Join(filepath.ToSlash(s.places.Home), rest)
-	}
-	// Clean takes out "..", which leads nowhere here.
-	clean := path.Clean("/" + strings.TrimPrefix(place, "/"))
-	if runtime.GOOS == "windows" {
-		clean = path.Clean(place)
-	}
-	if rest, in := below(clean, strings.TrimSuffix(folder, "/")); in {
-		clean = rest
-	}
-	if clean = strings.Trim(clean, "/"); clean == "" || clean == "." {
+	clean := s.within(folder, place)
+	if clean == "" {
 		return all, nil
 	}
 	for _, t := range all {
@@ -280,6 +267,28 @@ func (s *service) targets(place string) ([]target, error) {
 		}
 	}
 	return nil, r
+}
+
+// within returns what of a path comes after the folder of all libraries, or "" for that folder itself.
+func (s *service) within(folder, place string) string {
+	if runtime.GOOS == "windows" {
+		place, folder = filepath.ToSlash(place), filepath.ToSlash(folder)
+	}
+	if rest, home := strings.CutPrefix(place, "~/"); home {
+		place = path.Join(filepath.ToSlash(s.places.Home), rest)
+	}
+	// Clean takes out "..", which leads nowhere here.
+	clean := path.Clean("/" + strings.TrimPrefix(place, "/"))
+	if runtime.GOOS == "windows" {
+		clean = path.Clean(place)
+	}
+	if rest, in := below(clean, strings.TrimSuffix(folder, "/")); in {
+		clean = rest
+	}
+	if clean = strings.Trim(clean, "/"); clean == "." {
+		return ""
+	}
+	return clean
 }
 
 // isOff returns the library that a path is in when that is known and not on, or "".
@@ -789,6 +798,54 @@ func (s *service) read(ctx context.Context, place, about string, offset, most in
 	return out.First(cmp.Or(most, ofText)).(Text), nil
 }
 
+// Address is where a browser shows a file, a folder, a library or a site.
+type Address struct {
+	Path    string `json:"path"`
+	Address string `json:"address"`
+}
+
+// address finds what somebody means, and where a browser shows it.
+func (s *service) address(ctx context.Context, place string) (Address, error) {
+	if strings.TrimSpace(place) == "" {
+		return Address{}, usage("path is empty")
+	}
+	on, folder := s.on()
+	if len(on) > 0 && !sharepoint.IsAddress(place) {
+		clean := s.within(folder, strings.TrimSpace(place))
+		if clean == "" {
+			return Address{}, &Refusal{Text: "this is the folder of all libraries, and no page shows them together", Kind: "failed", Try: "spoondrive status"}
+		}
+		// The folder of a site has its libraries in it.
+		for _, t := range on {
+			if site := path.Dir(t.Name); drive.Fold(site) == drive.Fold(clean) {
+				return Address{site, sharepoint.Page(t.Host, t.Web, "", true)}, nil
+			}
+		}
+	}
+	all, err := s.targets(place)
+	if err != nil {
+		return Address{}, err
+	}
+	t := all[0]
+	if t.path == "" {
+		return Address{t.Name, sharepoint.Page(t.Host, t.Root, "", true)}, nil
+	}
+	if t.drive == nil {
+		return Address{}, drive.ErrSignedOut
+	}
+	p, e, err := t.drive.Named(ctx, t.path)
+	switch {
+	case errors.Is(err, drive.ErrNotFound), errors.Is(err, drive.ErrNotFolder):
+		return Address{}, notThere(t)
+	case err != nil:
+		return Address{}, inside(t, err)
+	case t.drive.OnlyHere(p):
+		// The page would say that there is nothing.
+		return Address{}, &Refusal{Text: t.name(p) + " is not on SharePoint yet", Kind: "failed", Try: "spoondrive send"}
+	}
+	return Address{t.name(p), sharepoint.Page(t.Host, t.Root, p, e.Folder)}, nil
+}
+
 const (
 	// mostFound is how many results of the search one answer has at most, which is how many SharePoint sends.
 	mostFound = 500
@@ -980,6 +1037,12 @@ func (s *service) answering(m *http.ServeMux) {
 	files("GET /api/folder", []string{"in", "offset", "limit"}, func(ctx context.Context, q question) (any, error) { return s.list(ctx, q) })
 	files("GET /api/count", append([]string{"by"}, filters...), func(ctx context.Context, q question) (any, error) { return s.count(ctx, q) })
 	files("GET /api/search", []string{"words", "in", "types", "offset", "limit"}, func(ctx context.Context, q question) (any, error) { return s.search(ctx, q) })
+	m.HandleFunc("GET /api/address", func(w http.ResponseWriter, r *http.Request) {
+		if only(w, r, "path") {
+			got, err := s.address(r.Context(), r.Form.Get("path"))
+			send(w, got, err)
+		}
+	})
 	m.HandleFunc("GET /api/text", func(w http.ResponseWriter, r *http.Request) {
 		if !only(w, r, "path", "about", "offset", "limit") {
 			return

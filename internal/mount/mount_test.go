@@ -110,7 +110,7 @@ func setup(t *testing.T) (string, *Mount, *fakepoint.Server, []Library) {
 		"서울 사무소/문서":         {"/sites/seoul/Shared Documents", "/sites/seoul"},
 	} {
 		d := drive.New(server.Files(at[0], at[1]), drive.NewMemory(8<<20), nil, at[0])
-		d.Browses, d.Went = Browses, func(from, to string) { m.Went(d, from, to) }
+		d.Browses, d.Vague, d.Went = Browses, Vague, func(from, to string) { m.Went(d, from, to) }
 		all = append(all, Library{Name: name, Drive: d})
 	}
 	m.Set(all)

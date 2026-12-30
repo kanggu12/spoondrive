@@ -94,6 +94,9 @@ func (e *errand) brings(in *node, name string) bool {
 	return e != nil && e.Deed == went && e.As == name && e.To == in.tree.herald.at(in.library, in.where(""))
 }
 
+// Vague is whether every new file is asked for as if the program had said that nothing may be there yet. Linux passes on what the program has said.
+const Vague = false
+
 // Browses says whether a program is one with which people look through folders, or one that does so by itself. What it reads says nothing about
 // what it works with.
 func Browses(program int) bool {

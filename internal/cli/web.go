@@ -3,104 +3,77 @@ package cli
 import (
 	"context"
 	"errors"
-	"io/fs"
-	"os"
+	"net/url"
 	"os/exec"
-	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/notice"
-	"github.com/kanggu12/spoondrive/internal/sharepoint"
+	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/signin"
 )
 
 // page is where a browser shows something, for a program.
 type page struct {
-	Path    string `json:"path"`
-	Address string `json:"address"`
+	service.Address
 	// Opened is whether a browser was started.
 	Opened bool `json:"opened"`
 }
 
 // web shows a file or a folder in the browser, where several people can work in one document at the same time.
 func (a *app) web(words []string) error {
-	c, err := config.Load(a.places)
-	if err != nil {
-		return err
-	}
 	// Without a path it is the folder that the shell is in.
 	word := "."
 	if len(words) > 0 {
-		if err := filled("web", words); err != nil {
-			return err
+		if word = strings.Join(words, " "); strings.TrimSpace(word) == "" {
+			return &problem{code: misused, text: "the path is empty", try: "spoondrive help web"}
 		}
-		word = strings.Join(words, " ")
 	}
-	to, err := a.pageOf(c, word)
-	if err != nil {
-		if len(words) == 0 {
-			return wrong("spoondrive help web", "this folder is in no library that is on")
-		}
+	if err := a.running(); err != nil {
 		return err
 	}
+	at := a.place(word)
+	if filepath.IsAbs(at) && len(words) == 0 {
+		if c, err := config.Load(a.places); err == nil && !within(c.Folder, at) {
+			return wrong("spoondrive help web", "this folder is in no library that is on")
+		}
+	}
+	var to page
+	err := a.patiently("Page", "looking for it", func() error { return a.client.Ask(a.ctx, "address", url.Values{"path": {at}}, &to.Address) })
+	a.arrived()
+	if err != nil {
+		return a.answered("web", err)
+	}
 	if !a.has("print") {
-		to.Opened = a.browse(to.Address) == nil
+		to.Opened = a.browse(to.Address.Address) == nil
 	}
 	a.answer = to
 	if !to.Opened {
 		// Also on a computer without a screen this is of use: somebody copies it.
-		a.say("%s", to.Address)
+		a.say("%s", to.Address.Address)
 		return nil
 	}
 	a.say("Opened %s in the browser", to.Path)
 	return nil
 }
 
-// pageOf finds what somebody means and where a browser shows it. That takes no answer of the server.
-func (a *app) pageOf(c config.Config, word string) (page, error) {
-	at := strings.TrimSuffix(a.inside(c, word), "/")
-	l, rest, in := inLibrary(c.On, at)
-	if in && rest == "" {
-		return page{Path: at, Address: sharepoint.Page(l.Host, l.Root, "", true)}, nil
-	}
-	if in {
-		// The folder says whether it is one, and whether it is there.
-		if err := a.running(); err != nil {
-			return page{}, err
-		}
-		is, err := os.Stat(filepath.Join(c.Folder, filepath.FromSlash(at)))
-		if errors.Is(err, fs.ErrNotExist) {
-			return page{}, wrong("spoondrive find "+quoted(path.Base(at)), "there is no %s", at)
-		}
-		if err != nil {
-			return page{}, err
-		}
-		return page{Path: at, Address: sharepoint.Page(l.Host, l.Root, rest, is.IsDir())}, nil
-	}
-	// The folder of a site has its libraries in it.
-	if i := slices.IndexFunc(c.On, func(l config.Library) bool { return path.Dir(l.Name) == at }); i >= 0 {
-		return page{Path: at, Address: sharepoint.Page(c.On[i].Host, c.On[i].Web, "", true)}, nil
-	}
-	// A part of the name of a library does, as for the other commands.
-	if found := amongOn(c.On, word); len(found) > 0 {
-		l, err := one(word, found, "web")
-		if err != nil {
-			return page{}, err
-		}
-		return page{Path: l.Name, Address: sharepoint.Page(l.Host, l.Root, "", true)}, nil
-	}
-	return page{}, wrong("spoondrive find "+quoted(path.Base(filepath.ToSlash(word))), "there is no %s in a library that is on", word)
+// within says whether a path is a folder or something in it.
+func within(folder, at string) bool {
+	rest, err := filepath.Rel(folder, at)
+	return err == nil && rest != ".." && !strings.HasPrefix(rest, ".."+string(filepath.Separator))
 }
 
 // fromMenu is web for the menu of Explorer. There is no terminal, so a notification says what went wrong.
 func (a *app) fromMenu(words []string) error {
 	err := a.web(words)
 	if err == nil {
-		return nil
+		to, is := a.answer.(page)
+		if !is || to.Opened {
+			return nil
+		}
+		err = errors.New("no browser started. The address is " + to.Address.Address)
 	}
 	ctx, stop := context.WithTimeout(a.ctx, time.Minute)
 	defer stop()
