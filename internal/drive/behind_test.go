@@ -15,6 +15,8 @@ func TestWhatProgramsLeaveBehind(t *testing.T) {
 		p := play(t, dir)
 		p.c.with(func() { p.c.folders["open/old"] = true })
 		looks(t, p.d)
+		// It has ended. While it runs, a folder in which it works stays for it.
+		runsHere(p.d, func(int) bool { return false })
 		for _, at := range []string{"open/film.mkv.crdownload", "open/old/film.mkv.crdownload", "open/old/used.tmp"} {
 			p.writes(saver, at, "half of it")
 		}

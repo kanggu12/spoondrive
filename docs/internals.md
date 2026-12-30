@@ -222,7 +222,8 @@ a file contradict each other ten times in a row, that counts as refused, so the 
 version of the old file, so that its history, its links and its permissions stay. If a program moves the old file out of
 the way first, it moves only on this computer, and comes back after a minute if nothing takes its place. Files that
 programs make for themselves, such as `~$Plan.docx`, `.Plan.txt.swp`, `#Plan.txt#` or `x.tmp`, never go out. If somebody
-elsewhere deletes the folder of such a file, the drive deletes it from this disk after a week without use.
+elsewhere deletes the folder of such a file, the drive deletes it from this disk after a week without use, once the program
+that made it has ended.
 
 **A write that fails**, on a full disk for example, leaves a hole in the file. The program gets the error, and once more
 when it closes the file. The drive does not send such a file: SharePoint keeps the last version that was whole. The

@@ -951,9 +951,14 @@ func (d *Drive) SetTime(p string, e Entry, at time.Time) {
 	}
 }
 
-// taken looks for a name in a folder as SharePoint does, for which Plan.txt and plan.TXT are one file.
+// taken looks for a name in a folder as SharePoint does, for which Plan.txt and plan.TXT are one file. With errAgain the folder is somewhere
+// else by now.
 func (o *outbox) taken(ctx context.Context, p string) error {
 	f, err := o.drive.folder(ctx, parent(p), recent)
+	if errors.Is(err, ErrNotFound) && o.drive.leads(ctx, p) != p {
+		// Somebody else has moved the folder, and that has just come out.
+		return errAgain
+	}
 	if err != nil {
 		return err
 	}
@@ -1016,7 +1021,9 @@ func (d *Drive) Create(ctx context.Context, p string, only bool) (*File, error) 
 			p = as
 			continue
 		}
-		if err := o.taken(ctx, p); err != nil {
+		if err := o.taken(ctx, p); errors.Is(err, errAgain) {
+			continue
+		} else if err != nil {
 			return nil, err
 		}
 		// The program may have put the old one out of the way a moment ago.

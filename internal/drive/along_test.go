@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -55,7 +56,10 @@ func opensInWord(t *testing.T, d *Drive, p string, program int) (closes func() e
 // savesInWord writes a document as Word does.
 func savesInWord(t *testing.T, d *Drive, p, text string, program int) error {
 	t.Helper()
-	ctx := By(t.Context(), program)
+	return savesAs(By(t.Context(), program), d, p, text)
+}
+
+func savesAs(ctx context.Context, d *Drive, p, text string) error {
 	fresh, old := parent(p)+"/1A2B3C4D.tmp", parent(p)+"/5E6F7A8B.tmp"
 	f, err := d.Create(ctx, fresh, true)
 	if err != nil {
@@ -159,6 +163,83 @@ func TestSomebodyMovesTheFolderOfADocument(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// TestAtAnyMomentOfASave has the folder go elsewhere, or go for good, in the middle of saving, once at each point at which the drive wants to know
+// which program asks. The drive finds out about it right then.
+func TestAtAnyMomentOfASave(t *testing.T) {
+	const p = "open/team/may/Plan of May.docx"
+	for _, c := range []struct{ name, from, to string }{
+		{"its folder", "open/team/may", "open/team/June"}, {"the one above", "open/team", "open/group"}, {"gone", "open/team/may", ""}, {"all of it gone", "open/team", ""},
+		{"the document", p, "open/team/may/Plan of June.docx"}, {"to another folder", p, "open/team/Plan of May.docx"}, {"the document gone", p, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for moment, more := 1, true; more; moment++ {
+				synctest.Test(t, func(t *testing.T) {
+					k, d := withAFolder(t, "open/side/x.docx")
+					defer finish(t, d)
+					k.with(func() { k.folders["open/side"] = true })
+					time.Sleep(time.Minute)
+					d.names(t, "open")
+					time.Sleep(time.Minute)
+					d.names(t, "open/side")
+					// The program is not asked for before there is anything that leads elsewhere.
+					ends := opensInWord(t, d, "open/side/x.docx", 7)
+					k.carry("open/side", "open/aside")
+					time.Sleep(time.Minute)
+					_, _ = d.List(By(t.Context(), 9), "open")
+					time.Sleep(time.Minute)
+					closes, was, asked := opensInWord(t, d, p, 7), k.names(), 0
+					ctx := Whose(t.Context(), func() int {
+						if o := d.out.Load(); !o.mu.TryLock() {
+							// Nothing else can happen while somebody has that.
+							return 7
+						} else {
+							o.mu.Unlock()
+						}
+						if asked++; asked == moment {
+							if c.to == "" {
+								k.discard(c.from)
+							} else {
+								k.carry(c.from, c.to)
+								was = k.names()
+							}
+							for _, at := range []string{"open/team/may", "open/team", "open"} {
+								_, _ = d.renew(at)
+							}
+							time.Sleep(time.Second)
+						}
+						return 7
+					})
+					err := savesAs(ctx, d, p, "two")
+					if c.to == "" && errors.Is(err, ErrNotFound) {
+						// The program has just seen the document, wants to put it out of the way, and hears that it is gone. That is so, and
+						// the person saves once more.
+						err = d.Remove(ctx, "open/team/may/1A2B3C4D.tmp", nil)
+					}
+					if err != nil {
+						t.Errorf("at moment %d: %v", moment, err)
+					}
+					more = asked >= moment
+					if err := errors.Join(savesInWord(t, d, p, "three", 7), closes(), ends()); err != nil {
+						t.Errorf("after moment %d: %v", moment, err)
+					}
+					time.Sleep(time.Hour)
+					now := p
+					if c.to != "" && more {
+						now = c.to + strings.TrimPrefix(p, c.from)
+						expect(t, "the server", k.names(), was)
+					}
+					if got := part(k.has(now), "word/document.xml"); !strings.Contains(got, "three") {
+						t.Errorf("at moment %d: %s has %q, and there are %q", moment, now, got, k.names())
+					}
+				})
+				if t.Failed() || moment > 200 {
+					return
+				}
+			}
+		})
 	}
 }
 
