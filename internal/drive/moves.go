@@ -344,6 +344,7 @@ func (o *outbox) land(ctx context.Context, v *voyage, err error) {
 		stop()
 		drafts = o.relocate(v, now, sure)
 		o.drive.moved(v.From, v.To, now, sure)
+		o.looksInto()
 		o.tell("%s is now %s%s", v.From, v.To, called(ctx))
 	} else if v.key != "" {
 		o.drive.forget(v.From)
@@ -410,16 +411,38 @@ func (o *outbox) relocate(v *voyage, now Entry, sure bool) (drafts []*draft) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	d := o.drive
+	var ways []*way
 	if v.theirs {
-		o.goesOn(v)
+		ways = o.goesOn(v)
 	}
 	o.endWays(func(w *way) bool {
-		if below(v.From, w.to) && w.to != "" {
+		if w.to == "" {
+			if below(v.To, w.from) {
+				return true
+			}
+			if below(v.From, w.from) {
+				// It is still nowhere, and would be there now.
+				w.from = at(w.from)
+				rekey(w.folders, v.From, at)
+			}
+			return false
+		}
+		// What had one of these paths before is not meant any more, except by those who had something of it in hand. Whether what comes there
+		// now has other things with such names is not known before somebody lists it.
+		over := false
+		if w.folder && len(w.others) == 0 && (below(v.To, w.from) || strings.EqualFold(v.From, w.from)) {
+			over = o.givesUp(w, w.from)
+		} else if !w.folder || len(w.others) > 0 {
+			over = o.givesUp(w, v.To)
+		}
+		if below(v.From, w.to) {
 			w.to = at(w.to)
 		}
-		// What had this path before is not meant any more.
-		return below(v.To, w.from)
+		return over
 	})
+	for _, w := range ways {
+		o.addWay(w)
+	}
 	r := relocation{from: v.From, to: v.To}
 	if sure && !v.Folder {
 		r.was, r.now = Entry{Size: v.Size, ETag: v.Tag}, now
@@ -531,6 +554,10 @@ func (o *outbox) relocate(v *voyage, now Entry, sure bool) (drafts []*draft) {
 	}
 	maps.DeleteFunc(o.tombs, func(p string, _ tomb) bool { return below(v.To, p) })
 	maps.DeleteFunc(o.thrown, func(p string, _ thrown) bool { return below(v.To, p) })
+	maps.DeleteFunc(o.shut, func(p string, _ map[int]bool) bool { return below(v.To, p) })
+	rekey(o.shut, v.From, at)
+	rekey(o.tombs, v.From, at)
+	rekey(o.thrown, v.From, at)
 	o.tombs[v.From] = tomb{guid: cmp.Or(guid(v.Tag), strings.ToLower(v.ID)), folder: v.Folder, at: time.Now()}
 	return drafts
 }

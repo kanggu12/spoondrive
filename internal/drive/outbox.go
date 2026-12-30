@@ -552,6 +552,8 @@ type outbox struct {
 	ways   []*way
 	waysAt time.Time
 	onWays atomic.Int32
+	// shut are the documents that programs have closed, with the numbers of those.
+	shut map[string]map[int]bool
 	// offs is when a person heard last that nothing can be deleted in a folder.
 	offs map[string]time.Time
 	// voyages are the moves whose end is not known yet.
@@ -641,7 +643,7 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 	if begins {
 		// Also when nothing is open. An editor can have a file on the screen before somebody opens its folder, and saves it after that.
 		o = &outbox{drive: d, remote: remote, dir: dir, tell: tell, sync: (*os.File).Sync, runs: system.Runs, in: map[string]map[string]*draft{}, numbers: map[uint64]*draft{}, loose: map[*draft]bool{},
-			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]*starting{}, tombs: map[string]tomb{}, fromUs: map[string]ours{}, thrown: map[string]thrown{}, voyages: map[*voyage]bool{}, ghosts: map[string]*ghost{}, offs: map[string]time.Time{}, wake: make(chan struct{}, 1), moved: make(chan struct{})}
+			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]*starting{}, tombs: map[string]tomb{}, shut: map[string]map[int]bool{}, fromUs: map[string]ours{}, thrown: map[string]thrown{}, voyages: map[*voyage]bool{}, ghosts: map[string]*ghost{}, offs: map[string]time.Time{}, wake: make(chan struct{}, 1), moved: make(chan struct{})}
 		o.remover, _ = remote.(Remover)
 		if err := o.load(); err != nil {
 			return err
@@ -1454,6 +1456,7 @@ func (o *outbox) rest() {
 	o.expire()
 	maps.DeleteFunc(o.tombs, func(_ string, t tomb) bool { return time.Since(t.at) > entombed })
 	maps.DeleteFunc(o.thrown, func(_ string, t thrown) bool { return time.Since(t.at) > aside })
+	maps.DeleteFunc(o.shut, func(p string, _ map[int]bool) bool { return len(o.views[p]) == 0 })
 	maps.DeleteFunc(o.fromUs, func(_ string, v ours) bool { return time.Since(v.at) > oursFor })
 	if len(o.fromUs) > mostViews {
 		all := slices.SortedFunc(maps.Values(o.fromUs), func(a, b ours) int { return a.at.Compare(b.at) })

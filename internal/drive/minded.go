@@ -163,7 +163,7 @@ func (o *outbox) lookFor(ctx context.Context, m *minded) {
 		m.gone = true
 		o.mu.Lock()
 		// Nobody has to be told what they did themselves.
-		own := o.ourselves(m.p)
+		own := o.ourselves(m.p, m.id)
 		o.mu.Unlock()
 		if !own && !kept() {
 			o.tell("%s was deleted by somebody else, and somebody here has it open", m.p)

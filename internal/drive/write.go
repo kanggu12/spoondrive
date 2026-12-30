@@ -951,14 +951,10 @@ func (d *Drive) SetTime(p string, e Entry, at time.Time) {
 	}
 }
 
-// taken looks for a name in a folder as SharePoint does, for which Plan.txt and plan.TXT are one file. With errAgain the folder is somewhere
-// else by now.
+// taken looks for a name in a folder as SharePoint does, for which Plan.txt and plan.TXT are one file. With ErrNotFound somebody else can have
+// moved the folder a moment ago.
 func (o *outbox) taken(ctx context.Context, p string) error {
 	f, err := o.drive.folder(ctx, parent(p), recent)
-	if errors.Is(err, ErrNotFound) && o.drive.leads(ctx, p) != p {
-		// Somebody else has moved the folder, and that has just come out.
-		return errAgain
-	}
 	if err != nil {
 		return err
 	}
@@ -996,14 +992,20 @@ func (d *Drive) allowed(p string) (*outbox, error) {
 
 // Create opens a file for writing that is not there yet, or that may be there when only is not set.
 func (d *Drive) Create(ctx context.Context, p string, only bool) (*File, error) {
-	o, err := d.allowed(d.leads(ctx, p))
+	asked := p
+	o, err := d.allowed(d.leads(ctx, asked))
 	if err != nil {
 		return nil, err
 	}
 	for {
 		moves := d.trail.length()
-		p = d.leads(ctx, p)
+		at := d.leads(ctx, asked)
+		p = at
 		e, err := d.lookup(ctx, p)
+		if as := o.away(p); errors.Is(err, ErrNotFound) && as != p {
+			p = as
+			e, err = d.lookup(ctx, p)
+		}
 		switch {
 		case err == nil && only:
 			return nil, ErrExists
@@ -1013,15 +1015,12 @@ func (d *Drive) Create(ctx context.Context, p string, only bool) (*File, error) 
 			return d.openAt(p, e, new(Seen)).By(asks(ctx)), nil
 		case !errors.Is(err, ErrNotFound):
 			return nil, err
-		case !only && d.anew(ctx, p, p):
+		case !only && d.anew(ctx, asked, at):
 			// Somebody else has moved it, and that has just come out.
 			continue
 		}
-		if as := o.away(p); as != p {
-			p = as
-			continue
-		}
-		if err := o.taken(ctx, p); errors.Is(err, errAgain) {
+		if err := o.taken(ctx, p); errors.Is(err, ErrNotFound) && d.leads(ctx, asked) != at {
+			// The same with its folder.
 			continue
 		} else if err != nil {
 			return nil, err
@@ -1036,7 +1035,8 @@ func (d *Drive) Create(ctx context.Context, p string, only bool) (*File, error) 
 		if err != nil {
 			return nil, err
 		}
-		if f, err := o.create(p, asks(ctx), moves); f != nil || err != nil {
+		// A program that takes only a name which nothing has makes something new, whatever it has read there before.
+		if f, err := o.create(p, asks(ctx), moves, only && !d.Vague); f != nil || err != nil {
 			if err == nil && besides(path.Base(p)) {
 				// The program does not wait for it.
 				go o.beside(p)
@@ -1048,8 +1048,8 @@ func (d *Drive) Create(ctx context.Context, p string, only bool) (*File, error) 
 }
 
 // create makes an empty file, unless there is something at its path by now, or the path may be another one: moves is how many there
-// were when somebody looked.
-func (o *outbox) create(p string, program, moves int) (*File, error) {
+// were when somebody looked. another is whether it is no next version of one that was there before.
+func (o *outbox) create(p string, program, moves int, another bool) (*File, error) {
 	o.mu.Lock()
 	n := o.newDraft(p)
 	o.mu.Unlock()
@@ -1069,7 +1069,7 @@ func (o *outbox) create(p string, program, moves int) (*File, error) {
 		return nil, nil
 	}
 	if !scratch(path.Base(p)) {
-		n.to = o.place(p, program)
+		n.to = o.place(p, another, program)
 	}
 	var older *draft
 	if a := o.aways[p]; a != nil {
@@ -1102,9 +1102,12 @@ func (o *outbox) create(p string, program, moves int) (*File, error) {
 // Mkdir makes a folder. It goes to the server as soon as something is in it, or after a moment.
 func (d *Drive) Mkdir(ctx context.Context, p string) (Entry, error) {
 	for {
-		if e, err := d.mkdir(ctx, d.leads(ctx, p)); !errors.Is(err, errAgain) {
-			return e, err
+		at := d.leads(ctx, p)
+		e, err := d.mkdir(ctx, at)
+		if errors.Is(err, errAgain) || errors.Is(err, ErrNotFound) && d.leads(ctx, p) != at {
+			continue
 		}
+		return e, err
 	}
 }
 
@@ -1207,12 +1210,13 @@ const longestCalm = 20 * time.Second
 // old one out of the way first. It gets that other name only here.
 func (d *Drive) Rename(ctx context.Context, from, to string, replace bool) error {
 	for {
+		goal := d.leads(ctx, to)
 		at, next, beside := d.bothLead(ctx, from, to)
 		err := d.rename(ctx, at, next, replace)
 		if errors.Is(err, errAgain) {
 			continue
 		}
-		if errors.Is(err, ErrNotFound) && d.anew(ctx, from, at) {
+		if errors.Is(err, ErrNotFound) && (d.anew(ctx, from, at) || d.leads(ctx, to) != goal) {
 			continue
 		}
 		if err == nil && beside {
@@ -1487,7 +1491,7 @@ func (o *outbox) moveFolder(d *draft, to string) {
 
 // replace gives a draft that is only here another name. If a file has that name, the draft becomes its next version. mu is held.
 func (o *outbox) replace(d *draft, p string, there Entry, exists bool) error {
-	to := o.place(p, d.writers()...)
+	to := o.place(p, false, d.writers()...)
 	d.mu.Lock()
 	from := ""
 	if scratch(path.Base(p)) {

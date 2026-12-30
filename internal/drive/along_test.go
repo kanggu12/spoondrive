@@ -175,6 +175,7 @@ func TestAtAnyMomentOfASave(t *testing.T) {
 		{"the document", p, "open/team/may/Plan of June.docx"}, {"to another folder", p, "open/team/Plan of May.docx"}, {"the document gone", p, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			for moment, more := 1, true; more; moment++ {
 				synctest.Test(t, func(t *testing.T) {
 					k, d := withAFolder(t, "open/side/x.docx")

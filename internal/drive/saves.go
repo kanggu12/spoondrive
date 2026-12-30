@@ -340,8 +340,8 @@ func (o *outbox) awayAs(p string) string {
 }
 
 // place is where a new file goes. If one of its programs has just deleted the one that was there, that is to come back first.
-// mu is held.
-func (o *outbox) place(p string, programs ...int) *target {
+// another is whether it is no next version of one that the program has read. mu is held.
+func (o *outbox) place(p string, another bool, programs ...int) *target {
 	t := &target{}
 	if was, there := o.thrown[p]; there && time.Since(was.at) < aside && slices.Contains(programs, was.program) {
 		t.back = &was.recall
@@ -354,10 +354,14 @@ func (o *outbox) place(p string, programs ...int) *target {
 		// The same, when nobody knows which program that was.
 		t.tried, t.unheard = slices.Clone(g.Tried), slices.Clone(g.Unheard)
 	}
-	if _, ours := o.tombs[p]; !ours && t.back == nil {
+	if t.back == nil && !another && !slices.ContainsFunc(programs, func(program int) bool { return o.shut[p][program] }) {
 		// What a file manager puts here is what a person has chosen, and no next version.
 		programs = slices.DeleteFunc(slices.Clone(programs), func(program int) bool { return program == 0 || o.browses(program) })
-		if v := o.own(p, programs); v != nil && !v.past && guid(v.ETag) != "" {
+		v := o.own(p, programs)
+		if v == nil || v.past || guid(v.ETag) == "" {
+			return t
+		}
+		if gone, ours := o.tombs[p]; !ours || gone.another(guid(v.ETag)) {
 			t.after, t.afterOf = v.Entry, v.of
 		}
 	}

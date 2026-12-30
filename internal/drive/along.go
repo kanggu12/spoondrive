@@ -20,15 +20,23 @@ type Finder interface {
 // way is what programs still have under a path that the server has given up: somebody else has moved the file or the folder that was
 // there, or deleted the folder, while they worked with it. They know only the old path, and what they save there has to arrive.
 type way struct {
+	// from is the path that they know. For a folder that is nowhere it is the one where that would be now.
 	from string
 	// to is where it is now, or "" for a folder that is nowhere. That one is there for these programs only, with nothing in it but what they
-	// write, and none of it is on the server until somebody saves a file of their own there.
+	// write, and none of it is on the server until somebody saves a file or makes a folder there.
 	to string
 	// id is its number. When something with another one has the old path, that is what everybody means from then on.
 	id     string
 	folder bool
 	// folders are those that are kept, when it is nowhere: the ones that programs work in, and all above them.
 	folders map[string]bool
+	// others are paths that something else has by now, first of all the old one of the folder. Somebody has made a new folder with that name, for
+	// instance. Below them only what the programs had in hand by then still leads to where it is, and that is held. Both are in small letters, and
+	// held is in order.
+	others map[string]bool
+	held   []string
+	// unlisted are those of the others in which there may be something with the name of what is held.
+	unlisted []string
 	// stays is whether windows on it stay as well. They do while somebody has something in hand there, and not only read it.
 	stays bool
 	// programs are those that worked with it. All others get to know nothing of the old path. unknown is whether there was one without a number.
@@ -37,8 +45,8 @@ type way struct {
 	// beside is whether it is only what a program has put out of the way of a new version, beside a file that is in another folder now.
 	beside bool
 	at     time.Time
-	// used is when a program had something of it in hand last.
-	used time.Time
+	// used is when a program had something of it in hand last, and looked when somebody looked last whether a folder that is nowhere is back.
+	used, looked time.Time
 }
 
 // hands is who works with something here.
@@ -79,7 +87,164 @@ func (o *outbox) browses(program int) bool {
 // else gets that far.
 func (w *way) passes(program int) bool { return program == 0 || w.programs[program] }
 
-// leads returns where a path is now for the program that asks.
+// leadsOn says whether it leads a program from a path to somewhere else. mu is held.
+func (w *way) leadsOn(program int, p string) bool {
+	if w.to == "" || !w.passes(program) || !under(w.from, p) {
+		return false
+	}
+	if len(w.others) == 0 {
+		return true
+	}
+	at, next := strings.ToLower(p), ""
+	for ; !w.others[at]; at = parent(at) {
+		if next = at; at == "" {
+			return false
+		}
+	}
+	// next is the first on the way that nothing else has. It is not in the new folder, and so it is the one that the program means.
+	return next != "" && w.holds(next)
+}
+
+// holds says whether programs had something in hand at a path or below it, which is in small letters.
+func (w *way) holds(p string) bool {
+	_, is := slices.BinarySearch(w.held, p)
+	i, _ := slices.BinarySearch(w.held, p+"/")
+	return is || i < len(w.held) && below(p, w.held[i])
+}
+
+// done says whether something else has all the paths that led on.
+func (w *way) done() bool {
+	return !slices.ContainsFunc(w.held, func(p string) bool { return !w.others[p] })
+}
+
+// givesUp notes that something else has a path by now, which may be an old one of something, and says whether nothing leads on there any more. mu is
+// held.
+func (o *outbox) givesUp(w *way, p string) bool {
+	switch at := strings.ToLower(p); {
+	case w.to == "":
+		delete(w.folders, p)
+		return len(w.folders) == 0
+	case !w.folder && strings.EqualFold(w.from, p):
+		o.behind(w, p)
+		return true
+	case !w.folder:
+		return false
+	case len(w.others) > 0:
+		if w.others[parent(at)] {
+			o.misses(w, p)
+		}
+	case strings.EqualFold(w.from, p):
+		w.others = map[string]bool{}
+		o.holding(w)
+		o.misses(w, p)
+	default:
+		return false
+	}
+	return w.done()
+}
+
+// holding finds out what programs have in hand of a folder that they know under an old path. mu is held.
+func (o *outbox) holding(w *way) {
+	held := map[string]bool{}
+	for _, p := range w.held {
+		held[p] = true
+	}
+	o.uses(func(at string) bool { return at != w.to && below(w.to, at) }, func(at string, program int, _ bool) {
+		if w.programs[program] || program == 0 && w.unknown {
+			held[strings.ToLower(w.from+at[len(w.to):])] = true
+		}
+	})
+	w.held = slices.Sorted(maps.Keys(held))
+}
+
+// misses notes that something else has a path at which programs had something in hand, or below it. mu is held.
+func (o *outbox) misses(w *way, p string) {
+	at := strings.ToLower(p)
+	if w.others[at] || !w.holds(at) {
+		return
+	}
+	w.others[at] = true
+	if _, only := slices.BinarySearch(w.held, at); !only {
+		w.unlisted = append(w.unlisted, p)
+	}
+	o.behind(w, p)
+}
+
+// behind leaves what programs have read by a way at the path that they know, now that something else gets it. Without that they would write over
+// a file that they have never seen, as if they had meant that one. mu is held.
+func (o *outbox) behind(w *way, p string) {
+	now := w.to + p[len(w.from):]
+	for at, all := range maps.Clone(o.views) {
+		if !under(now, at) {
+			continue
+		}
+		was := p + at[len(now):]
+		for _, v := range present(all) {
+			if !v.read || len(v.by) == 0 {
+				continue
+			}
+			i := slices.IndexFunc(o.views[was], func(one *view) bool { return one.past && one.is(v.Entry) })
+			if i < 0 {
+				o.views[was] = append(o.views[was], &view{Entry: v.Entry, of: v.of, at: v.at, left: time.Now(), read: true, past: true})
+				i = len(o.views[was]) - 1
+			}
+			for program := range v.by {
+				// Windows does not say who asks for a file under the old path, and so any of them can know only that.
+				o.goes(was, program, o.views[was][i])
+			}
+		}
+	}
+}
+
+// joins has a way be there for a program too that has opened a file by it.
+func (d *Drive) joins(program int, asked string) {
+	o := d.out.Load()
+	if o == nil || program == 0 {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.browses(program) {
+		return
+	}
+	at := o.leadsTo(0, asked)
+	for _, w := range o.ways {
+		if w.programs != nil && w.leadsOn(0, asked) && w.to+asked[len(w.from):] == at {
+			w.programs[program] = true
+		}
+	}
+}
+
+// closes notes that programs have closed a document, because they have deleted the file beside it that said so. What they save under its name after
+// that can be another document. mu is held.
+func (o *outbox) closes(lock string, programs map[int]bool) {
+	of := func(p string) bool { return parent(p) == parent(lock) && documentOf(path.Base(lock), path.Base(p)) }
+	shut := map[string]bool{}
+	for p := range o.views {
+		if of(p) {
+			shut[p] = true
+		}
+	}
+	o.endWays(func(w *way) bool {
+		if w.folder || w.to == "" || !of(w.from) && !of(w.to) {
+			return false
+		}
+		shut[w.to] = true
+		maps.DeleteFunc(w.programs, func(program int, _ bool) bool { _, is := programs[program]; return is })
+		return len(w.programs) == 0 && !w.unknown
+	})
+	for p := range shut {
+		if o.shut[p] == nil {
+			o.shut[p] = map[int]bool{}
+		}
+		for program := range programs {
+			o.shut[p][program] = true
+		}
+	}
+}
+
+// leads returns where a path is now for the program that asks. What comes out is a path of the server, and no program knows it by that. So
+// nobody may ask with it again: two folders can have changed their names with each other.
 func (d *Drive) leads(ctx context.Context, p string) string {
 	if o := d.out.Load(); o == nil || o.onWays.Load() == 0 {
 		return p
@@ -94,27 +259,33 @@ func (d *Drive) leadsFor(program int, p string) string {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	for range mostWays {
-		var next *way
-		for _, w := range o.ways {
-			// The nearest one counts: a file can have gone out of a folder that went elsewhere after that.
-			if w.to != "" && w.passes(program) && under(w.from, p) && (next == nil || len(w.from) > len(next.from)) {
-				next = w
-			}
+	return o.leadsTo(program, p)
+}
+
+// leadsTo is leads for who holds mu.
+func (o *outbox) leadsTo(program int, p string) string {
+	var next *way
+	for _, w := range o.ways {
+		if !w.leadsOn(program, p) {
+			continue
 		}
-		if next == nil {
-			break
+		// The nearest one counts: a file can have gone out of a folder that went elsewhere after that. Of two folders that had the same name one
+		// after the other, the first one leads only to what was in hand there.
+		if next == nil || len(w.from) > len(next.from) || len(w.from) == len(next.from) && (len(w.others) > 0 || len(next.others) == 0) {
+			next = w
 		}
-		p = next.to + p[len(next.from):]
 	}
-	return p
+	if next == nil {
+		return p
+	}
+	return next.to + p[len(next.from):]
 }
 
 // bothLead is leads for a file and for the name that it gets. A program that puts an old version out of the way does that in the same folder.
 // When somebody else has moved the file into another one, that other name is there too, and beside is true.
 func (d *Drive) bothLead(ctx context.Context, from, to string) (at, next string, beside bool) {
 	at, next = d.leads(ctx, from), d.leads(ctx, to)
-	if at == from || next != to || !strings.EqualFold(parent(from), parent(to)) || strings.EqualFold(parent(at), parent(to)) {
+	if at == from || !strings.EqualFold(parent(from), parent(to)) || strings.EqualFold(parent(at), parent(next)) {
 		return at, next, false
 	}
 	if near := path.Join(parent(at), path.Base(to)); scratch(path.Base(to)) || backupName(from, to) {
@@ -130,7 +301,7 @@ func (d *Drive) goesBeside(ctx context.Context, file, from, to string) {
 	defer o.mu.Unlock()
 	w := &way{from: from, to: to, beside: true, programs: map[int]bool{}, unknown: program == 0}
 	for _, one := range o.ways {
-		if one.to != "" && under(one.from, file) && one.passes(program) {
+		if one.leadsOn(program, file) {
 			maps.Copy(w.programs, one.programs)
 		}
 	}
@@ -189,7 +360,7 @@ func (d *Drive) wanted(ctx context.Context, p string) {
 	}
 	o.mu.Lock()
 	moves, v := d.trail.length(), o.own(p, []int{program})
-	if v == nil || v.past || v.nowhere || o.browses(program) || o.ourselves(p) || o.at(p) != nil || o.aways[p] != nil {
+	if v == nil || v.past || v.nowhere || o.shut[p][program] || o.browses(program) || o.ourselves(p, guid(v.ETag)) || o.at(p) != nil || o.aways[p] != nil {
 		o.mu.Unlock()
 		return
 	}
@@ -209,11 +380,25 @@ func (o *outbox) kept(ctx context.Context, p string) (Entry, bool) {
 	}
 	program := asks(ctx)
 	o.mu.Lock()
-	defer o.mu.Unlock()
-	if w := o.keepsNow(p); w != nil && w.passes(program) {
-		return Entry{Name: path.Base(p), Folder: true, Modified: w.at.UTC().Truncate(time.Second)}, true
+	w := o.keepsNow(p)
+	if w == nil || !w.passes(program) {
+		o.mu.Unlock()
+		return Entry{}, false
 	}
-	return Entry{}, false
+	is, above := Entry{Name: path.Base(p), Folder: true, Modified: w.at.UTC().Truncate(time.Second)}, parent(w.from)
+	look := time.Since(w.looked) > fresh
+	if look {
+		w.looked = time.Now()
+	}
+	o.mu.Unlock()
+	if look {
+		// Somebody can have taken it out of the bin, and nothing else that the program in it asks for would show that.
+		if f, err := o.drive.folder(ctx, above, fresh); err == nil {
+			o.listedAgain(above, f.byName, f.asked)
+			return o.kept(ctx, p)
+		}
+	}
+	return is, true
 }
 
 // keepsNow returns what keeps a folder that the server does not have any more, or nil. mu is held.
@@ -293,7 +478,9 @@ func (o *outbox) uses(wanted func(at string) bool, one func(at string, program i
 				continue
 			}
 			for program, open := range v.by {
-				uses(at, program, open > 0)
+				if open > 0 || !o.shut[at][program] {
+					uses(at, program, open > 0)
+				}
 			}
 			uses(at, 0, v.unknown && v.users > 0)
 		}
@@ -372,17 +559,23 @@ func (d *Drive) viewed(p string) []string {
 	return slices.Collect(maps.Keys(all))
 }
 
-// ourselves says whether something is gone from a path because of what was done here, or somebody is finding out about that. mu is held.
-func (o *outbox) ourselves(p string) bool {
+// ourselves says whether something is gone from a path because of what was done here, or somebody is finding out about that. id is its number, or
+// "" when nobody knows that: something else can have been there before. mu is held.
+func (o *outbox) ourselves(p, id string) bool {
 	if o.waits(p) {
 		return true
 	}
 	for at := p; at != ""; at = parent(at) {
-		if _, gone := o.tombs[at]; gone {
+		if t, gone := o.tombs[at]; gone && (at != p || !t.another(id)) {
 			return true
 		}
 	}
 	return false
+}
+
+// another says whether a number is that of something else than what went away.
+func (t tomb) another(id string) bool {
+	return id != "" && t.guid != "" && !strings.EqualFold(id, t.guid)
 }
 
 // lostFolder finds out what became of a folder that the server does not have, if anybody here has something to do with it, and does what
@@ -401,7 +594,7 @@ func (d *Drive) lostFolder(ctx context.Context, p string) error {
 		return d.onlySeen(ctx, finder, p, id)
 	}
 	o.mu.Lock()
-	known, h, moves := o.ourselves(p), o.inHands(p), d.trail.length()
+	known, h, moves := o.ourselves(p, id), o.inHands(p), d.trail.length()
 	o.mu.Unlock()
 	if known || !h.some && !viewed {
 		return ErrNotFound
@@ -412,6 +605,11 @@ func (d *Drive) lostFolder(ctx context.Context, p string) error {
 	} else if _, e := o.remote.Stat(ctx, p); !errors.Is(e, ErrNotFound) {
 		// Once can be a mistake of the server.
 		return errStill
+	} else if up := parent(p); d.numberOf(up) != "" {
+		// Nobody has listed the folder above since that went elsewhere. It can have done so once more, with this one in it.
+		if _, e := o.remote.Stat(ctx, up); errors.Is(e, ErrNotFound) {
+			return d.lostFolder(ctx, up)
+		}
 	}
 	switch {
 	case err == nil && now == p, err != nil && !errors.Is(err, ErrNotFound):
@@ -419,6 +617,9 @@ func (d *Drive) lostFolder(ctx context.Context, p string) error {
 	case err == nil:
 		from, to := d.highest(ctx, p, now)
 		if o.fits(from, to) {
+			if from != p {
+				id = d.numberOf(from)
+			}
 			if d.along(ctx, from, to, id, true, moves) != nil {
 				return errStill
 			}
@@ -429,6 +630,26 @@ func (d *Drive) lostFolder(ctx context.Context, p string) error {
 	}
 	d.keepFolder(ctx, p, Trouble{Gone: true})
 	return ErrNotFound
+}
+
+// replaced takes along what programs here have in hand in a folder that somebody else has moved, when another one has its name already. id is the
+// number of the one that they know. Windows stay: they show what is in the folder with that name.
+func (d *Drive) replaced(ctx context.Context, p, id string) {
+	finder, can := d.remote.(Finder)
+	o := d.out.Load()
+	if !can || o == nil {
+		return
+	}
+	o.mu.Lock()
+	known, h, moves := o.ourselves(p, id), o.inHands(p), d.trail.length()
+	o.mu.Unlock()
+	if known || !h.some {
+		return
+	}
+	if now, err := finder.Whereabouts(ctx, id, true); err == nil && now != p && o.fits(p, now) {
+		// If that fails, what is saved goes beside what the new folder has.
+		_ = d.along(ctx, p, now, id, true, moves)
+	}
 }
 
 // onlySeen is lostFolder in a library from which nothing is saved. Only the windows go along there.
@@ -444,6 +665,9 @@ func (d *Drive) onlySeen(ctx context.Context, finder Finder, p, id string) error
 	if d.goes(from, false) {
 		// Another listing has said so already.
 		return ErrNotFound
+	}
+	if from != p {
+		id = d.numberOf(from)
 	}
 	d.setOff(1, from, to)
 	d.moved(from, to, movedFolder(to, id), true)
@@ -469,9 +693,16 @@ func (d *Drive) lostFile(ctx context.Context, p, id string, moves int) error {
 		return ErrNotFound
 	case err != nil, now == p:
 		return errStill
-	case !d.out.Load().fits(p, now):
+	}
+	folder := false
+	from, to := d.highest(ctx, p, now)
+	if from != p {
+		id, folder = d.numberOf(from), true
+	}
+	switch o := d.out.Load(); {
+	case !o.fits(from, to):
 		return ErrNotFound
-	case d.along(ctx, p, now, id, false, moves) != nil:
+	case d.along(ctx, from, to, id, folder, moves) != nil:
 		return errStill
 	}
 	return ErrNotFound
@@ -485,8 +716,33 @@ func (d *Drive) missed(ctx context.Context, p string, entries []Entry, asked tim
 		return entries
 	}
 	there := make(map[string]bool, len(entries))
+	// others are the folders that have the name of another one, with the number of that.
+	others := map[string]string{}
+	d.mu.Lock()
+	before := d.last(p)
 	for _, e := range entries {
 		there[e.Name] = true
+		id := guid(e.ETag)
+		if o == nil || before == nil || id == "" || !e.Folder {
+			continue
+		}
+		at, was := path.Join(p, e.Name), before.self
+		if e.Name != itself {
+			if was = guid(before.byName[e.Name].ETag); !before.byName[e.Name].Folder {
+				continue
+			}
+			if inside := d.last(at); inside != nil && inside.self != "" {
+				// Somebody has listed that one since, and all that is known there is about it.
+				was = inside.self
+			}
+		}
+		if was != "" && !strings.EqualFold(was, id) {
+			others[at] = was
+		}
+	}
+	d.mu.Unlock()
+	for _, at := range slices.Sorted(maps.Keys(others))[:min(len(others), mostMissed)] {
+		d.replaced(ctx, at, others[at])
 	}
 	// step is the first name on the way from the folder to a path, and whether there are more.
 	step := func(at string) (name string, more bool) {
@@ -544,7 +800,7 @@ func (o *outbox) lacks(p string, step func(at string) (string, bool), there, gon
 	maps.DeleteFunc(gone, func(name string, folder bool) bool {
 		at := path.Join(p, name)
 		one := o.at(at)
-		if o.ourselves(at) || o.aways[at] != nil {
+		if o.aways[at] != nil {
 			return true
 		}
 		if one != nil && (one.to == nil || one.to.now() == "" || one.rested() && !asked.After(one.settledAt)) {
@@ -552,6 +808,7 @@ func (o *outbox) lacks(p string, step func(at string) (string, bool), there, gon
 			return true
 		}
 		if folder {
+			// Whoever looks for it knows its number.
 			return false
 		}
 		if one != nil {
@@ -559,7 +816,7 @@ func (o *outbox) lacks(p string, step func(at string) (string, bool), there, gon
 		} else if v := lastSeen(present(o.views[at])); v != nil {
 			ids[name] = guid(v.ETag)
 		}
-		return ids[name] == "" || !o.openWith(at).busy
+		return ids[name] == "" || o.ourselves(at, ids[name]) || !o.openWith(at).busy
 	})
 	return moves
 }
@@ -648,6 +905,7 @@ func (d *Drive) along(ctx context.Context, from, to, id string, folder bool, mov
 	drafts := o.relocate(v, now, sure)
 	o.meet(to)
 	d.moved(from, to, now, sure)
+	o.looksInto()
 	o.tell("%s is now %s, because somebody else has moved it", from, to)
 	if busy {
 		o.trouble(Trouble{Path: from, To: to})
@@ -768,20 +1026,36 @@ func (o *outbox) calmBelow(ctx context.Context, until time.Time, from, to string
 	}
 }
 
-// goesOn makes the way for the programs that work with something which somebody else has moved. mu is held.
-func (o *outbox) goesOn(v *voyage) {
+// goesOn returns the ways for the programs that work with something which somebody else is about to have moved. mu is held.
+func (o *outbox) goesOn(v *voyage) (all []*way) {
 	h := o.inHands(v.From)
 	if !v.Folder {
 		h = o.openWith(v.From)
 	}
-	if len(h.programs) == 0 && !h.unknown {
-		return
+	goes := func(from string, programs map[int]bool, unknown bool) {
+		if len(programs) > 0 || unknown {
+			all = append(all, &way{from: from, to: v.To, id: v.ID, folder: v.Folder, programs: programs, unknown: unknown})
+		}
 	}
-	o.addWay(&way{from: v.From, to: v.To, id: v.ID, folder: v.Folder, programs: h.programs, unknown: h.unknown})
+	goes(v.From, maps.Clone(h.programs), h.unknown)
+	for _, w := range o.ways {
+		if w.to == "" || w.to == v.From || !below(w.to, v.From) {
+			continue
+		}
+		// It is in a folder that they know under an older name, and that is how they ask for it.
+		from, programs := w.from+v.From[len(w.to):], map[int]bool{}
+		for program := range h.programs {
+			if o.leadsTo(program, from) == v.From {
+				programs[program] = true
+			}
+		}
+		goes(from, programs, h.unknown && w.unknown)
+	}
+	return all
 }
 
 func (o *outbox) addWay(w *way) {
-	w.at, w.used = time.Now(), time.Now()
+	w.at, w.used, w.looked = time.Now(), time.Now(), time.Now()
 	if len(o.ways) >= mostWays {
 		o.ways = slices.Delete(o.ways, 0, 1)
 	}
@@ -800,10 +1074,7 @@ func (o *outbox) newAt(p string) {
 	if len(o.ways) == 0 {
 		return
 	}
-	o.endWays(func(w *way) bool {
-		delete(w.folders, p)
-		return w.to != "" && under(w.from, p) && len(w.from) == len(p) || w.to == "" && len(w.folders) == 0
-	})
+	o.endWays(func(w *way) bool { return o.givesUp(w, p) })
 }
 
 // listedAgain notes that the server has something in a folder that was gone from there. asked is when it was asked for that. The same thing in
@@ -817,16 +1088,58 @@ func (o *outbox) listedAgain(p string, all map[string]Entry, asked time.Time) {
 	maps.DeleteFunc(o.tombs, func(at string, t tomb) bool {
 		e, there := all[path.Base(at)]
 		// Whatever becomes of this one was not done here.
-		return parent(at) == p && there && e.Folder && t.folder && asked.Sub(t.at) > buried
+		return parent(at) == p && there && e.Folder && t.folder && (asked.Sub(t.at) > buried || t.another(guid(e.ETag)))
 	})
+	in := strings.ToLower(p)
 	o.endWays(func(w *way) bool {
+		if w.others[in] {
+			o.holding(w)
+			for name := range all {
+				o.misses(w, path.Join(p, name))
+			}
+			return w.done()
+		}
 		e, there := all[path.Base(w.from)]
-		if parent(w.from) != p || !there {
+		if parent(w.from) != p || !there || len(w.others) > 0 {
 			return false
 		}
-		id := guid(e.ETag)
-		return id != "" && w.id != "" && id != w.id || asked.Sub(w.at) > buried
+		switch id := guid(e.ETag); {
+		case (id == "" || w.id == "" || strings.EqualFold(id, w.id)) && asked.Sub(w.at) <= buried:
+			// Nobody knows whether this is another one, or this listing is behind.
+			return false
+		case w.to == "":
+			for at := range w.folders {
+				go o.drive.tell(at, false)
+			}
+			return true
+		case id != "" && strings.EqualFold(id, w.id):
+			// It is back.
+			return true
+		}
+		return o.givesUp(w, w.from)
 	})
+}
+
+// looksInto lists the folders that have got an old path of others, to know what they have in the place of what programs have in hand.
+func (o *outbox) looksInto() {
+	if o == nil || o.onWays.Load() == 0 {
+		return
+	}
+	var all []string
+	o.mu.Lock()
+	for _, w := range o.ways {
+		all, w.unlisted = append(all, w.unlisted...), nil
+	}
+	o.mu.Unlock()
+	for _, p := range all {
+		go func() {
+			if f, err := o.drive.folder(context.Background(), p, fresh); err == nil {
+				// It can have been listed before anybody knew that this one is another.
+				o.listedAgain(p, f.byName, f.asked)
+				o.looksInto()
+			}
+		}()
+	}
 }
 
 // restWays forgets the ways that no program goes any more. mu is held.
@@ -882,7 +1195,7 @@ func (d *Drive) keepFolder(ctx context.Context, p string, why Trouble) {
 	}
 	id := d.numberOf(top)
 	o.mu.Lock()
-	if o.ourselves(top) {
+	if o.ourselves(top, id) {
 		o.mu.Unlock()
 		return
 	}
@@ -907,7 +1220,7 @@ func (d *Drive) keepFolder(ctx context.Context, p string, why Trouble) {
 		}
 	}
 	o.addWay(&way{from: top, id: id, folder: true, folders: h.folders, programs: h.programs, unknown: h.unknown, stays: h.busy})
-	o.tombs[top] = tomb{folder: true, at: time.Now()}
+	o.tombs[top] = tomb{guid: strings.ToLower(id), folder: true, at: time.Now()}
 	// Nothing from here makes the folder again that a person has opened for changes, because that would be outside of it.
 	why.Stuck = slices.ContainsFunc(o.open, func(f string) bool { return below(top, f) })
 	o.mu.Unlock()

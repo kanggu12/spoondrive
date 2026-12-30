@@ -597,7 +597,8 @@ func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *P
 	case errors.Is(err, ErrNotFound) && base == "" && part.Tag == "":
 		return "", o.above(j.path)
 	case errors.Is(err, ErrNotFound):
-		if err := o.sought(ctx, j.path, guid(base), false); err != nil {
+		// One that goes out in parts has a number from the first of them on.
+		if err := o.sought(ctx, j.path, guid(cmp.Or(base, part.Tag)), false); err != nil {
 			return "", err
 		}
 		// Somebody deleted it. What was written here since then is all there is, and it comes back.

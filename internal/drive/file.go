@@ -341,6 +341,8 @@ type File struct {
 	// them.
 	who   int
 	heard *draft
+	// asked is the path that the program knows, when it is an old one. Nobody changes that once others know of the file.
+	asked string
 	// opened is when somebody opened it, view is the version as one that is known here, and read is whether something of it was read
 	// through this one. failed is why something that a program wrote is not in the draft. mu guards these too.
 	opened time.Time
@@ -422,7 +424,12 @@ func (d *Drive) file(p string, e Entry, seen *Seen) *File {
 // OpenAt opens the version of a file that was seen before. When the server has another one by
 // now, reading fails with ErrChanged.
 func (d *Drive) OpenAt(p string, e Entry, seen *Seen) *File {
-	return d.openAt(d.leadsFor(0, p), e, seen)
+	at := d.leadsFor(0, p)
+	f := d.openAt(at, e, seen)
+	if at != p {
+		f.asked = p
+	}
+	return f
 }
 
 func (d *Drive) openAt(p string, e Entry, seen *Seen) *File {

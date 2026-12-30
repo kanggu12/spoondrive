@@ -325,7 +325,7 @@ func (o *outbox) push(ctx context.Context, until time.Time, wanted func(*draft) 
 
 // tomb is what was deleted or moved away.
 type tomb struct {
-	// guid is its number, or "" for a folder, of which a listing says none.
+	// guid is its number, or "" for a folder of which nobody knows it.
 	guid   string
 	folder bool
 	at     time.Time
@@ -344,7 +344,7 @@ func (o *outbox) hidden(p string, e Entry, asked time.Time) bool {
 		return true
 	}
 	t, there := o.tombs[p]
-	if !there || t.folder != e.Folder || !e.Folder && e.ETag != "" && guid(e.ETag) != t.guid {
+	if !there || t.folder != e.Folder || !e.Folder && e.ETag != "" && guid(e.ETag) != t.guid || t.another(guid(e.ETag)) {
 		// Another one has the name.
 		return false
 	}
@@ -456,6 +456,9 @@ func (o *outbox) remove(ctx context.Context, until time.Time, p string, shown *E
 		if really && !o.goesHome(one) {
 			o.leaves(p, one.programs, one.to)
 			o.haunts(p, one.to)
+			if besides(path.Base(p)) {
+				o.closes(p, one.programs)
+			}
 			o.drop(one)
 		}
 		o.mu.Unlock()

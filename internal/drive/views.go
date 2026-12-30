@@ -93,6 +93,9 @@ func (f *File) By(program int) *File {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.who = program
+	if f.asked != "" {
+		f.drive.joins(program, f.asked)
+	}
 	return f
 }
 
@@ -253,6 +256,10 @@ func (o *outbox) goes(p string, program int, by *view) {
 		by.by = map[int]int{}
 	}
 	by.by[program] += 0
+	if by.users > 0 {
+		// It has opened it once more.
+		delete(o.shut[p], program)
+	}
 	if len(by.by) > mostPrograms {
 		maps.DeleteFunc(by.by, func(one, open int) bool { return one != program && open == 0 && !o.runs(one) })
 	}

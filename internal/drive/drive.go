@@ -104,6 +104,8 @@ type Drive struct {
 	Elsewhere func(p string) string
 	// Browses says whether the process with a number is a file manager, and may be nil.
 	Browses func(program int) bool
+	// Vague is whether the system says of every new file that nothing may be there yet, whatever the program has said. Windows does.
+	Vague bool
 	// Went is told both paths of a folder that somebody else has moved, when somebody here works in it or has it in view. It may be nil, and may
 	// take its time.
 	Went func(from, to string)
@@ -824,6 +826,7 @@ func (d *Drive) fetch(p string, f *folder) {
 	}
 	if err == nil {
 		d.out.Load().listedAgain(p, f.byName, asked)
+		d.out.Load().looksInto()
 		// Somebody may have the one before on the screen.
 		d.tell(p, false)
 	}
