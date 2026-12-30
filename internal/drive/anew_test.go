@@ -590,6 +590,59 @@ func TestSavedUnderBothNames(t *testing.T) {
 	}
 }
 
+// TestSavedUnderTheNameThatCameBack: a folder gets another name and then its old one again, and what a program saves in between waits. The program reads
+// the document under the name that is back, which is the version that it has saved there before. What it saves after that has nothing of what waits.
+func TestSavedUnderTheNameThatCameBack(t *testing.T) {
+	const doc = "open/team/may/Notes.txt"
+	for _, how := range []int{0, 1, 4, 5} {
+		for _, after := range []time.Duration{0, time.Second, 5 * time.Second, time.Minute} {
+			t.Run(fmt.Sprintf("%d, %v after that", how, after), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c, d := withAFolder(t, doc)
+					defer finish(t, d)
+					defer time.Sleep(time.Hour)
+					allow := func(folders ...string) {
+						if err := d.Allow(folders, "", t.Logf); err != nil {
+							t.Fatal(err)
+						}
+						d.AllowDeleting(folders)
+					}
+					readBy(t, d, doc, 7)
+					time.Sleep(time.Minute)
+					c.carry("open", "new")
+					allow("new")
+					waitsFor(d, time.Minute)
+					sees(t, d, "", "new", "new/team", "new/team/may")
+					if err := saves(t, d, doc, "one", 0, 7); err != nil {
+						t.Fatal(err)
+					}
+					waitsFor(d, 10*time.Minute)
+					expect(t, "the document", c.has("new/team/may/Notes.txt"), "one")
+					c.carry("new", "open")
+					waitsFor(d, 2*time.Minute)
+					if err := saves(t, d, doc, "this waits", 0, 7); err != nil {
+						t.Fatal(err)
+					}
+					waitsFor(d, 16*time.Minute)
+					sees(t, d, "", "open", "open/team", "open/team/may")
+					readBy(t, d, doc, 7)
+					allow("open", "new")
+					time.Sleep(after)
+					if err := saves(t, d, doc, "one, and another", how, 7); err != nil {
+						t.Fatal(err)
+					}
+					waitsFor(d, time.Hour)
+					for _, text := range []string{"this waits", "one, and another"} {
+						if !isIn(c, text) {
+							t.Errorf("%q is not there: %q", text, texts(c))
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
 // TestAnotherLooksUnderTheNewName: a program has saved a document in a folder that got another name, and that waits. Another one, such as one that makes
 // small pictures of files, reads it under the new name. What the first one saves after that is the next version of its own text, and needs no second file.
 func TestAnotherLooksUnderTheNewName(t *testing.T) {

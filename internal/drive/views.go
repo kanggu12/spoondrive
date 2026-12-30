@@ -224,6 +224,10 @@ func (f *File) goesBy(o *outbox) {
 		i = len(o.views[f.here().path]) - 1
 	}
 	f.view = o.views[f.here().path][i]
+	if f.view.ETag != "" && f.view.ETag != outdated {
+		// It is there again, if it ever was elsewhere.
+		f.view.past = false
+	}
 	f.view.users++
 	if f.who != 0 {
 		o.goes(f.here().path, f.who, f.view, time.Now())
