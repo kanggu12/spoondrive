@@ -43,6 +43,7 @@ The answer goes to standard output, in one piece and with nothing else. All comm
 | `find --count-by` | the number of `files` and `folders`, their `bytes`, and the `groups`, each with `name`, `files` and `bytes` |
 | `read` | [the text](#files) |
 | `open`, `folder` | the path of the `folder` |
+| `web` | the `path` of the file or folder, its `address` in the browser, and whether it was `opened` there |
 | `cache`, `cache size` | the `folder` of the copies, how many `bytes` they have, and their `limit` |
 | `cache clear` | how many `bytes` were deleted |
 | `renew` | `renew`, which is `auto`, `ask` or `off` |
