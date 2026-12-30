@@ -284,6 +284,9 @@ func TestItWaitsAgain(t *testing.T) {
 		if c.has(p) != "one" {
 			t.Fatal("it did not go out")
 		}
+		if got := heard(); !slices.Equal(got, []Trouble{{Path: p, Sent: true}}) {
+			t.Errorf("it went out, and they heard %+v", got)
+		}
 		locks(true)
 		waits("two", 15*time.Minute, 0)
 		time.Sleep(3 * time.Hour)

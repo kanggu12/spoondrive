@@ -610,6 +610,7 @@ func (d *Drive) along(ctx context.Context, from, to, id string, folder bool, mov
 		o.mu.Unlock()
 		return nil
 	}
+	busy := o.openWith(from).busy
 	grip := o.hold(true, from, to)
 	err := o.calmBelow(ctx, until, from, to)
 	o.mu.Unlock()
@@ -645,6 +646,9 @@ func (d *Drive) along(ctx context.Context, from, to, id string, folder bool, mov
 	o.meet(to)
 	d.moved(from, to, now, sure)
 	o.tell("%s is now %s, because somebody else has moved it", from, to)
+	if busy {
+		o.trouble(Trouble{Path: from, To: to})
+	}
 	for _, one := range drafts {
 		one.io.Lock()
 		if err := one.note(); err != nil {
@@ -903,6 +907,9 @@ func (d *Drive) keepFolder(ctx context.Context, p string) {
 	o.tombs[top] = tomb{folder: true, at: time.Now()}
 	o.mu.Unlock()
 	o.tell("%s was deleted by somebody else. It is here until the programs that work in it are done", top)
+	if h.busy {
+		o.trouble(Trouble{Path: top, Gone: true})
+	}
 	d.unlist(top, true)
 	// Windows on what is kept see only what is from here now, and all others are left.
 	for _, at := range d.viewed(top) {

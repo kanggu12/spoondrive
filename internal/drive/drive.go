@@ -235,6 +235,11 @@ func (d *Drive) Rest() {
 // Close forgets what is known of this library, and keeps no more copies. Files that are open can
 // still be read, and Reopen takes it into use again.
 func (d *Drive) Close() {
+	if o := d.out.Load(); o != nil {
+		o.mu.Lock()
+		o.restMinds(true)
+		o.mu.Unlock()
+	}
 	d.blocks.closed.Store(true)
 	d.walk.mu.Lock()
 	d.begin()

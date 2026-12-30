@@ -111,6 +111,9 @@ func (o *outbox) say(p string, w told) {
 // arrived notes that a file waits for nobody any more. mu is held.
 func (o *outbox) arrived(p string) {
 	if w, some := o.said[p]; some {
+		if w.waits {
+			o.trouble(Trouble{Path: p, Sent: true})
+		}
 		w.began, w.waits = time.Time{}, false
 		o.said[p] = w
 	}
@@ -120,7 +123,7 @@ func (o *outbox) arrived(p string) {
 // begins to work on that, and is early enough to hear that somebody else does so already.
 func (o *outbox) beside(p string) {
 	remote, can := o.remote.(Holding)
-	dir, name := parent(p), path.Base(p)
+	lock, dir, name := p, parent(p), path.Base(p)
 	if !can || !besides(name) {
 		return
 	}
@@ -136,6 +139,7 @@ func (o *outbox) beside(p string) {
 		return
 	}
 	p = path.Join(dir, of)
+	o.mind(ctx, lock, p, all[slices.IndexFunc(all, func(e Entry) bool { return e.Name == of })])
 	o.mu.Lock()
 	again := time.Since(o.said[p].at) < saidFor
 	o.mu.Unlock()

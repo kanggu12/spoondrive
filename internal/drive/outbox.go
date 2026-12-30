@@ -546,6 +546,8 @@ type outbox struct {
 	tombs map[string]tomb
 	// fromUs has what went to the server from here, so that nobody takes it for what somebody else saved.
 	fromUs map[string]ours
+	// minds are the documents that somebody has open here.
+	minds []*minded
 	// ways are the old paths that programs still have of what somebody else has moved or deleted, and onWays is how many there are.
 	ways   []*way
 	waysAt time.Time
@@ -605,8 +607,15 @@ type Trouble struct {
 	Off, Braked bool
 	// Hole is whether only a part of the file is here. It goes out when somebody saves it once more, and not by itself.
 	Hole bool
-	// By is who has the file open on SharePoint, when somebody here begins to work on it too. Nothing has gone wrong then.
-	By string
+	// By is who has the file open on SharePoint, when somebody here begins to work on it too. Nothing has gone wrong then. With Saved, they have
+	// saved it while it is open here, and with Kept it is who has changed the file too, as far as somebody has found that out.
+	By    string
+	Saved bool
+	// To is where the file or the folder is now that somebody here works with, after somebody else has moved it. With Gone they have deleted it.
+	To   string
+	Gone bool
+	// Sent is set when a file has gone out of which a person has heard that it waits.
+	Sent bool
 }
 
 // trouble hands on what a person should know about.
@@ -817,6 +826,14 @@ func (o *outbox) take(d *draft) {
 		}
 	}
 	d.here = false
+	if len(o.minds) > 0 && besides(path.Base(d.path)) {
+		// The program has closed the document, or the file goes to another place with its folder. Whoever has this lock knows which.
+		go func() {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			o.restMinds(false)
+		}()
+	}
 	if d.users > 0 {
 		o.loose[d] = true
 	}
@@ -1441,6 +1458,7 @@ func (o *outbox) rest() {
 		maps.DeleteFunc(o.fromUs, func(_ string, v ours) bool { return v.at.Before(all[len(all)/2].at) })
 	}
 	o.restWays()
+	o.restMinds(false)
 	if now := time.Now(); now.Sub(o.tidied) > time.Minute {
 		o.tidied = now
 		o.tidyAll()

@@ -1967,6 +1967,9 @@ func TestAPersonHearsOfWhatNeedsOne(t *testing.T) {
 		}
 		because(nil)
 		time.Sleep(time.Minute)
+		if all := take(); len(all) != 1 || all[0] != (Trouble{Path: "open/locked.txt", Sent: true}) {
+			t.Errorf("it went out after that: %+v", all)
+		}
 		because(ErrFull)
 		shut(t, create(t, d, "open/full.txt", "x"))
 		time.Sleep(5 * time.Hour)
