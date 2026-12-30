@@ -528,6 +528,7 @@ func TestInTheBrowser(t *testing.T) {
 		{p.file("Finance/Documents/Quarter 3"), "..", "Opened Finance/Documents in the browser\n", docs},
 		{p.home, "Finance/Documents/Nothing here.txt", `there is no "Nothing here.txt" in Finance/Documents` + "\n", ""},
 		{p.home, "", "this folder is in no library that is on\n", ""},
+		{p.home, ".", "this folder is in no library that is on\n", ""},
 		{p.home, " ", "the path is empty\n", ""},
 		{p.file(""), "", "this is the folder of all libraries, and no page shows them together\n", ""},
 		{p.home, "design/assets", "Design/Assets is not on\n", ""},

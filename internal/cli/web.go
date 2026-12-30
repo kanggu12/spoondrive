@@ -35,7 +35,7 @@ func (a *app) web(words []string) error {
 		return err
 	}
 	at := a.place(word)
-	if filepath.IsAbs(at) && len(words) == 0 {
+	if filepath.IsAbs(at) && (word == "." || word == "./") {
 		if c, err := config.Load(a.places); err == nil && !within(c.Folder, at) {
 			return wrong("spoondrive help web", "this folder is in no library that is on")
 		}
