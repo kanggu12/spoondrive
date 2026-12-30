@@ -692,8 +692,15 @@ func (o *outbox) above(p string) error {
 	case err != nil && !errors.Is(err, ErrNotFound):
 		return err
 	}
-	if err := o.sought(context.Background(), up, o.drive.numberOf(up), true); err != nil {
-		return err
+	at, id := up, o.drive.numberOf(up)
+	if id == "" {
+		at, id = o.marked(up)
+	}
+	if below(at, up) {
+		// One further up can be where it was. Then nobody knows anything of this one.
+		if err := o.sought(context.Background(), at, id, true); err != nil && !(at != up && errors.Is(err, errAgain)) {
+			return err
+		}
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -712,10 +719,26 @@ func (o *outbox) above(p string) error {
 		o.drop(d)
 	}
 	d := o.newDraft(up)
-	d.folder, d.to = true, &target{}
+	d.folder, d.to, d.remade = true, &target{}, true
 	o.put(d)
 	d.urgent.Store(true)
 	return errAgain
+}
+
+// needless takes out the folders that are to be made again, and into which nothing belongs any more. mu is held.
+func (o *outbox) needless() {
+	for again := true; again; {
+		again = false
+		for _, some := range o.in {
+			for _, d := range some {
+				if d.remade && !d.going && d.to != nil && !d.to.busy && d.to.now() == "" && len(o.in[d.path]) == 0 {
+					o.drop(d)
+					// With it, the one above can be needless too.
+					again = true
+				}
+			}
+		}
+	}
 }
 
 // same says whether a file on the server is the one that went out from here, to the last byte. A document of Office in which

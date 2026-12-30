@@ -545,6 +545,49 @@ func (d *Drive) numberOf(p string) string {
 	return ""
 }
 
+// remembers keeps the numbers of folders that nobody can list any more.
+func (d *Drive) remembers(folders map[string]bool) {
+	numbers := map[string]string{}
+	for p := range folders {
+		if id := d.numberOf(p); id != "" {
+			numbers[p] = id
+		}
+	}
+	d.wasAt(numbers)
+}
+
+// wasAt notes the numbers of folders at paths where they are not any more.
+func (d *Drive) wasAt(numbers map[string]string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.goneNumbers == nil || len(d.goneNumbers) > mostGone {
+		d.goneNumbers = map[string]string{}
+	}
+	maps.Copy(d.goneNumbers, numbers)
+}
+
+// mostGone is how many of these are kept.
+const mostGone = 1000
+
+// isThere forgets the numbers of folders that were at a path before, when a listing has another one there. mu is held.
+func (d *Drive) isThere(p string, f *folder) {
+	for at, id := range d.goneNumbers {
+		if e, there := f.byName[path.Base(at)]; parent(at) == p && there && e.Folder && !strings.EqualFold(guid(e.ETag), id) {
+			maps.DeleteFunc(d.goneNumbers, func(one, _ string) bool { return below(at, one) })
+		}
+	}
+}
+
+// numberBefore is numberOf, also for a folder that is gone.
+func (d *Drive) numberBefore(p string) string {
+	if id := d.numberOf(p); id != "" {
+		return id
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.goneNumbers[p]
+}
+
 // viewed are the folders at a path and below it that somebody has in view.
 func (d *Drive) viewed(p string) []string {
 	l := &d.lookout
@@ -619,7 +662,8 @@ func (d *Drive) lostFolder(ctx context.Context, p string) error {
 	if !can || p == "" {
 		return ErrNotFound
 	}
-	viewed, id := len(d.viewed(p)) > 0 || len(d.stands(p)) > 0, d.numberOf(p)
+	// It can be one that was nowhere for some time.
+	viewed, id := len(d.viewed(p)) > 0 || len(d.stands(p)) > 0, d.numberBefore(p)
 	if o == nil {
 		if !viewed || id == "" {
 			return ErrNotFound
@@ -635,6 +679,11 @@ func (d *Drive) lostFolder(ctx context.Context, p string) error {
 	now, err := "", ErrNotFound
 	if id != "" {
 		now, err = d.whereabouts(ctx, finder, id, true)
+	} else if at, e := o.traced(ctx, finder, p); e != nil {
+		return errStill
+	} else if at != "" {
+		// The drive has started again since somebody listed it, and still something from here belongs there.
+		now, err = at, nil
 	} else if _, e := o.remote.Stat(ctx, p); !errors.Is(e, ErrNotFound) {
 		// Once can be a mistake of the server.
 		return errStill
@@ -651,7 +700,7 @@ func (d *Drive) lostFolder(ctx context.Context, p string) error {
 		from, to := d.highest(ctx, p, now)
 		if o.fits(from, to) {
 			if from != p {
-				id = d.numberOf(from)
+				id = d.numberBefore(from)
 			}
 			if d.along(ctx, from, to, id, true, moves) != nil {
 				return errStill
@@ -912,46 +961,181 @@ func (o *outbox) fits(from, to string) bool {
 // regains looks once more for the folders that are only here, because a person has opened others for changes. One of those can be where such a folder
 // is now, and then all that was saved in it goes there. mu is held.
 func (o *outbox) regains() {
+	// Whoever is at it already starts from the beginning.
+	close(o.lately)
+	o.lately = make(chan struct{})
 	finder, can := o.remote.(Finder)
 	if !can {
 		return
 	}
 	for _, w := range o.ways {
-		if w.to != "" || w.id == "" {
+		if w.to == "" {
+			o.until(w, func() error { return o.regain(finder, w) })
+		}
+	}
+	for in := range o.in {
+		if up := o.at(in); up == nil || !up.remade || up.to == nil || up.to.now() != "" || o.keepsNow(in) != nil {
 			continue
 		}
-		go func() {
+		// The drive has started again since something was saved there, and no program works in it any more.
+		o.until(in, func() error {
+			at, id := o.marked(in)
+			if id == "" || !below(at, in) {
+				return nil
+			}
 			ctx, stop := context.WithTimeout(context.Background(), awaited)
 			defer stop()
-			now, err := o.drive.whereabouts(ctx, finder, w.id, true)
-			if err != nil || now == w.from || !o.fits(w.from, now) {
-				return
+			err := o.sought(ctx, at, id, true)
+			if errors.Is(err, errElsewhere) || errors.Is(err, errAgain) {
+				return nil
 			}
-			o.mu.Lock()
-			is, was := slices.Contains(o.ways, w), o.tombs[w.from]
-			if is {
-				// It is not gone any more, and nothing was done here.
-				o.endWays(func(one *way) bool { return one == w })
-				delete(o.tombs, w.from)
-			}
-			moves := o.drive.trail.length()
-			o.mu.Unlock()
-			if !is {
-				return
-			}
-			err = o.drive.along(ctx, w.from, now, w.id, true, moves)
-			o.mu.Lock()
-			defer o.mu.Unlock()
-			if err != nil {
-				o.tell("%s is now %s on SharePoint, and what is here could not follow it yet: %v", w.from, now, err)
-				if o.addWay(w); was.folder {
-					o.tombs[w.from] = was
-				}
-			}
-			// What was refused where nothing is any more has a place again.
-			o.again()
-		}()
+			return err
+		})
 	}
+}
+
+// until does something in the background until it goes well, with a pause after each time that it does not. of is what it is for, and nobody does
+// two of them for the same. It ends when nothing is open for changes any more. mu is held.
+func (o *outbox) until(of any, do func() error) {
+	if o.regaining[of] {
+		return
+	}
+	o.regaining[of] = true
+	go func() {
+		wait := soonest
+		for n := 1; ; n++ {
+			o.mu.Lock()
+			opened, may := o.lately, len(o.open) > 0
+			o.mu.Unlock()
+			var err error
+			if may {
+				err = do()
+			}
+			o.mu.Lock()
+			if o.lately == opened && (err == nil || n >= mostRegains) {
+				// After a sign-in, or when a person has the drive send what waits, somebody looks again.
+				delete(o.regaining, of)
+				o.mu.Unlock()
+				return
+			}
+			o.mu.Unlock()
+			pause := time.NewTimer(wait)
+			select {
+			case <-opened:
+				// A person has opened another folder, and that can be the right one.
+				wait, n = soonest, 0
+			case <-pause.C:
+				wait = min(2*wait, latest)
+			}
+			pause.Stop()
+		}
+	}()
+}
+
+// mostRegains is how often somebody looks when there is no answer.
+const mostRegains = 12
+
+// marked returns a folder whose number is known because something was saved in it or below it, also before the drive started again: the one at a
+// path, or the nearest one above it, or one below it. id is "" when there is none.
+func (o *outbox) marked(p string) (at, id string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	better := func(of string) bool {
+		switch {
+		case below(of, p):
+			return id == "" || !below(at, p) || len(of) > len(at)
+		case below(p, of):
+			return id == "" || !below(at, p) && len(of) < len(at)
+		}
+		return false
+	}
+	for _, some := range o.in {
+		for _, d := range some {
+			d.mu.Lock()
+			if d.inside != "" && better(d.insideOf) {
+				at, id = d.insideOf, d.inside
+			}
+			d.mu.Unlock()
+		}
+	}
+	return at, id
+}
+
+// traced asks where a folder is whose number nobody knows, by one that is marked. It returns "" when that says nothing about this one.
+func (o *outbox) traced(ctx context.Context, finder Finder, p string) (string, error) {
+	at, id := o.marked(p)
+	if id == "" {
+		return "", nil
+	}
+	is, err := o.drive.whereabouts(ctx, finder, id, true)
+	switch {
+	case errors.Is(err, ErrNotFound) || err == nil && at != p && below(at, p) && is == at:
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+	// What is saved there from now on is not marked by any listing.
+	o.drive.wasAt(map[string]string{at: id})
+	if below(at, p) {
+		return is + p[len(at):], nil
+	}
+	if now, same := strings.CutSuffix(is, at[len(p):]); same {
+		return now, nil
+	}
+	// It went out of this one.
+	return "", nil
+}
+
+// regain takes what is kept of a folder that was nowhere to where that is now, if something can be saved there. An error means that nobody knows yet.
+func (o *outbox) regain(finder Finder, w *way) error {
+	ctx, stop := context.WithTimeout(context.Background(), awaited)
+	defer stop()
+	o.mu.Lock()
+	from := w.from
+	o.mu.Unlock()
+	now, err := "", error(nil)
+	if w.id != "" {
+		now, err = o.drive.whereabouts(ctx, finder, w.id, true)
+	} else {
+		now, err = o.traced(ctx, finder, from)
+	}
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if now == "" || now == from || !o.fits(from, now) {
+		return nil
+	}
+	o.mu.Lock()
+	if !slices.Contains(o.ways, w) || w.from != from {
+		// The programs in it are done, or a folder above it has another name.
+		still := slices.Contains(o.ways, w)
+		o.mu.Unlock()
+		if still {
+			return errAgain
+		}
+		return nil
+	}
+	// It is not gone any more, and nothing was done here.
+	was := o.tombs[from]
+	o.endWays(func(one *way) bool { return one == w })
+	delete(o.tombs, from)
+	moves := o.drive.trail.length()
+	o.mu.Unlock()
+	err = o.drive.along(ctx, from, now, w.id, true, moves)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err != nil {
+		if o.addWay(w); was.folder {
+			o.tombs[from] = was
+		}
+		return err
+	}
+	// What was refused where nothing is any more has a place again.
+	o.needless()
+	o.again()
+	return nil
 }
 
 // along takes everything that is known here of a file or a folder to where somebody else has moved it, as if that had been done here. moves is
@@ -1313,6 +1497,7 @@ func (d *Drive) keepFolder(ctx context.Context, p string, why Trouble) {
 		h.folders[dir] = true
 	}
 	h.folders[top] = true
+	folders := maps.Clone(h.folders)
 	var gone []*draft
 	for in, some := range o.in {
 		for _, d := range some {
@@ -1342,6 +1527,7 @@ func (d *Drive) keepFolder(ctx context.Context, p string, why Trouble) {
 	if h.busy {
 		o.trouble(why)
 	}
+	d.remembers(folders)
 	d.unlist(top, true)
 	// Windows on what is kept see only what is from here now, and all others are left.
 	for _, at := range d.viewed(top) {
@@ -1375,16 +1561,24 @@ func (o *outbox) sought(ctx context.Context, p, id string, folder bool) error {
 		return nil
 	}
 	if from != p {
-		id, folder = o.drive.numberOf(from), true
+		id, folder = o.drive.numberBefore(from), true
 	}
 	// That waits until everything on its way there has its answer, and so does this one.
 	go func() {
 		late, stop := context.WithTimeout(context.Background(), awaited)
 		defer stop()
-		if err := o.drive.along(late, from, to, id, folder, moves); err != nil {
+		err := o.drive.along(late, from, to, id, folder, moves)
+		if err != nil {
 			o.tell("%s is now %s on SharePoint, and what is here could not follow it yet: %v", from, to, err)
 		}
-		o.kick()
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if o.needless(); err != nil {
+			o.kick()
+			return
+		}
+		// What was refused where nothing is any more has a place again.
+		o.again()
 	}()
 	return errElsewhere
 }

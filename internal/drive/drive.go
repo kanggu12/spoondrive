@@ -123,6 +123,8 @@ type Drive struct {
 	waited []time.Time
 	// coming are the requests for listings that are under way.
 	coming map[string]*folder
+	// goneNumbers are those of folders that were here for the programs in them only, because the server did not have them any more.
+	goneNumbers map[string]string
 	// forgotten are listings that count no more. The next one is held against them, to find what is new in it.
 	forgotten map[string]*folder
 	// unread are the news of folders without a listing here, by the paths of the files.
@@ -793,6 +795,7 @@ func (d *Drive) fetch(p string, f *folder) {
 		}
 		d.makeRoom()
 		d.folders[p] = f
+		d.isThere(p, f)
 	case errors.Is(err, ErrNotFound) || errors.Is(err, ErrDenied):
 		// Once can be a mistake of the server. The next listing is held against the one before all the same.
 		if have := d.folders[p]; have != nil {

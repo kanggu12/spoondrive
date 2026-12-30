@@ -351,6 +351,9 @@ type draft struct {
 	closed bool
 	// origin is the path under which something was saved that the server does not have, after a program gave it a name for itself.
 	origin string
+	// inside is the number of the nearest folder above that has one, and insideOf its path. When the drive starts again nobody has listed that folder,
+	// and it can be somewhere else.
+	inside, insideOf string
 
 	// The lock of the outbox guards these.
 	//
@@ -369,6 +372,8 @@ type draft struct {
 	programs map[int]bool
 	// left is when the last of them was closed.
 	left time.Time
+	// remade is whether it is a folder that is made again only because something belongs into it.
+	remade bool
 	// since is when the server got the version before this one, or when the first one was made here if it has none yet. It is zero if this
 	// is that one.
 	since time.Time
@@ -458,7 +463,10 @@ type record struct {
 	After   *version `json:",omitempty"`
 	AfterOf string   `json:",omitempty"`
 	Origin  string   `json:",omitempty"`
-	Data    string   `json:",omitempty"`
+	// Inside is the number of the folder above, or of the one with the path InsideOf that is further up.
+	Inside   string `json:",omitempty"`
+	InsideOf string `json:",omitempty"`
+	Data     string `json:",omitempty"`
 	// Half is what there is of the next version, which a program is writing. All else is about the one before it.
 	Half string `json:",omitempty"`
 	// Before is the version before a whole one, as long as the program that wrote this has the file open.
@@ -577,6 +585,10 @@ type outbox struct {
 	// busy counts what is on its way, and moved is closed whenever something was sent or failed.
 	busy  int
 	moved chan struct{}
+	// lately is closed whenever a person has opened or closed a folder, or has the drive send what waits, and regaining has what somebody looks for
+	// since then.
+	lately    chan struct{}
+	regaining map[any]bool
 	// full is whether something that somebody waits for has no place to go out, because others are on their way.
 	full atomic.Bool
 	// hurry counts those who want what is whole to go out at once.
@@ -655,7 +667,7 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 	if begins {
 		// Also when nothing is open. An editor can have a file on the screen before somebody opens its folder, and saves it after that.
 		o = &outbox{drive: d, remote: remote, dir: dir, tell: tell, sync: (*os.File).Sync, runs: system.Runs, in: map[string]map[string]*draft{}, numbers: map[uint64]*draft{}, loose: map[*draft]bool{},
-			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]*starting{}, tombs: map[string]tomb{}, shut: map[string]map[int]bool{}, fromUs: map[string]ours{}, thrown: map[string]thrown{}, voyages: map[*voyage]bool{}, ghosts: map[string]*ghost{}, offs: map[string]time.Time{}, wake: make(chan struct{}, 1), moved: make(chan struct{})}
+			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]*starting{}, tombs: map[string]tomb{}, shut: map[string]map[int]bool{}, fromUs: map[string]ours{}, thrown: map[string]thrown{}, voyages: map[*voyage]bool{}, ghosts: map[string]*ghost{}, offs: map[string]time.Time{}, wake: make(chan struct{}, 1), moved: make(chan struct{}), lately: make(chan struct{}), regaining: map[any]bool{}}
 		o.remover, _ = remote.(Remover)
 		if err := o.load(); err != nil {
 			return err
@@ -709,6 +721,7 @@ func (d *Drive) Retry() {
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		o.again()
+		o.regains()
 	}
 }
 
@@ -1002,7 +1015,19 @@ func (d *draft) record() (r record, needed bool) {
 // recordAs is record for the moment at which the contents are whole, or are not.
 func (d *draft) recordAs(ready bool) (r record, needed bool) {
 	d.mu.Lock()
+	in := parent(d.path)
+	d.mu.Unlock()
+	of, inside := in, ""
+	for ; of != ""; of = parent(of) {
+		if inside = d.out.drive.numberBefore(of); inside != "" {
+			break
+		}
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
+	if inside != "" && in == parent(d.path) && (!below(d.insideOf, in) || len(of) >= len(d.insideOf)) {
+		d.inside, d.insideOf = inside, of
+	}
 	r = record{Path: d.path, Folder: d.folder, Data: d.id, Size: d.size, Modified: d.modified, Made: d.made, Touched: d.touched, Ready: ready || d.folder}
 	switch old := d.spare; {
 	case old == nil:
@@ -1029,6 +1054,11 @@ func (d *draft) recordAs(ready bool) (r record, needed bool) {
 		r.Back = d.to.recalls()
 	}
 	r.Origin = d.origin
+	if d.inside != "" && below(d.insideOf, in) {
+		if r.Inside = d.inside; d.insideOf != in {
+			r.InsideOf = d.insideOf
+		}
+	}
 	// One with a name that a program gave it for itself is only here under that, although the server had it under the one before.
 	return r, !d.dead && d.from == nil && !(d.settled && (d.to != nil || d.folder))
 }
@@ -1262,6 +1292,7 @@ func (o *outbox) revive(key string, r record) (d *draft, changed bool, err error
 		d.key, d.begun = d.key+".json", true
 	}
 	d.made, d.modified, d.touched, d.size, d.ready, d.origin = r.Made, r.Modified, r.Touched, r.Size, r.Ready, r.Origin
+	d.inside, d.insideOf = r.Inside, cmp.Or(r.InsideOf, parent(r.Path))
 	for _, at := range []*time.Time{&d.made, &d.touched} {
 		// The clock may have been wrong, and this would wait until it is that late.
 		if now := time.Now(); at.After(now) {
