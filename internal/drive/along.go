@@ -1024,17 +1024,25 @@ func (o *outbox) regains() {
 		}
 		// The drive has started again since something was saved there, and no program works in it any more.
 		o.until(in, func() error {
-			at, id := o.marked(in)
-			if id == "" || !below(at, in) {
-				return nil
-			}
 			ctx, stop := context.WithTimeout(context.Background(), awaited)
 			defer stop()
-			err := o.sought(ctx, at, id, true)
-			if errors.Is(err, errElsewhere) || errors.Is(err, errAgain) {
-				return nil
+			var gone []string
+			for {
+				at, id := o.marked(in, gone...)
+				if id == "" || !below(at, in) {
+					return nil
+				}
+				if _, err := o.drive.whereabouts(ctx, finder, id, true); errors.Is(err, ErrNotFound) {
+					// Somebody has deleted it, and the one above it can still be there.
+					gone = append(gone, id)
+					continue
+				}
+				err := o.sought(ctx, at, id, true)
+				if errors.Is(err, errElsewhere) || errors.Is(err, errAgain) {
+					return nil
+				}
+				return err
 			}
-			return err
 		})
 	}
 }
@@ -1087,8 +1095,8 @@ func (o *outbox) until(of any, do func() error) {
 const mostRegains = 12
 
 // marked returns a folder whose number is known because something was saved in it or below it, also before the drive started again: the one at a
-// path, or the nearest one above it, or one below it. id is "" when there is none.
-func (o *outbox) marked(p string) (at, id string) {
+// path, or the nearest one above it, or one below it. id is "" when there is none. Those in but do not count.
+func (o *outbox) marked(p string, but ...string) (at, id string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	better := func(of string) bool {
@@ -1103,8 +1111,10 @@ func (o *outbox) marked(p string) (at, id string) {
 	for _, some := range o.in {
 		for _, d := range some {
 			d.mu.Lock()
-			if d.inside != "" && better(d.insideOf) {
-				at, id = d.insideOf, d.inside
+			for _, n := range d.inside {
+				if !slices.Contains(but, n.ID) && better(n.Of) {
+					at, id = n.Of, n.ID
+				}
 			}
 			d.mu.Unlock()
 		}

@@ -505,9 +505,11 @@ func (o *outbox) relocates(v *voyage, now Entry, sure bool) (drafts []*draft) {
 		o.take(one)
 		one.mu.Lock()
 		one.path = at(one.path)
-		if below(v.From, one.insideOf) {
-			// The folder is the same one.
-			one.insideOf = at(one.insideOf)
+		for i, n := range one.inside {
+			if below(v.From, n.Of) {
+				// The folder is the same one.
+				one.inside[i].Of = at(n.Of)
+			}
 		}
 		one.mu.Unlock()
 		if one.to != nil && !v.Folder {

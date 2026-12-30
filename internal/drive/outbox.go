@@ -351,9 +351,9 @@ type draft struct {
 	closed bool
 	// origin is the path under which something was saved that the server does not have, after a program gave it a name for itself.
 	origin string
-	// inside is the number of the nearest folder above that has one, and insideOf its path. When the drive starts again nobody has listed that folder,
-	// and it can be somewhere else.
-	inside, insideOf string
+	// inside are the numbers of the folders above that have one, the nearest first. When the drive starts again nobody has listed those folders,
+	// and they can have another name by then, or not be there any more.
+	inside []numbered
 
 	// The lock of the outbox guards these.
 	//
@@ -450,6 +450,12 @@ type summed struct {
 	of     string
 }
 
+// numbered is a folder with its number, and the path at which it is as far as anybody knows.
+type numbered struct {
+	Of string
+	ID string
+}
+
 // record is a draft on the disk.
 type record struct {
 	Path   string
@@ -465,10 +471,9 @@ type record struct {
 	After   *version `json:",omitempty"`
 	AfterOf string   `json:",omitempty"`
 	Origin  string   `json:",omitempty"`
-	// Inside is the number of the folder above, or of the one with the path InsideOf that is further up.
-	Inside   string `json:",omitempty"`
-	InsideOf string `json:",omitempty"`
-	Data     string `json:",omitempty"`
+	// Inside are the numbers of the folders above, the nearest first.
+	Inside []numbered `json:",omitempty"`
+	Data   string     `json:",omitempty"`
 	// Half is what there is of the next version, which a program is writing. All else is about the one before it.
 	Half string `json:",omitempty"`
 	// Before is the version before a whole one, as long as the program that wrote this has the file open.
@@ -1019,16 +1024,25 @@ func (d *draft) recordAs(ready bool) (r record, needed bool) {
 	d.mu.Lock()
 	in := parent(d.path)
 	d.mu.Unlock()
-	of, inside := in, ""
-	for ; of != ""; of = parent(of) {
-		if inside = d.out.drive.numberBefore(of); inside != "" {
-			break
-		}
+	known := map[string]string{}
+	for of := in; of != ""; of = parent(of) {
+		known[of] = d.out.drive.numberBefore(of)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if inside != "" && in == parent(d.path) && (!below(d.insideOf, in) || len(of) >= len(d.insideOf)) {
-		d.inside, d.insideOf = inside, of
+	if in == parent(d.path) {
+		was := d.inside
+		d.inside = nil
+		for of := in; of != ""; of = parent(of) {
+			// Nobody can list one that is gone, and what was known of it before still counts.
+			i := slices.IndexFunc(was, func(n numbered) bool { return n.Of == of })
+			switch {
+			case known[of] != "":
+				d.inside = append(d.inside, numbered{of, known[of]})
+			case i >= 0:
+				d.inside = append(d.inside, was[i])
+			}
+		}
 	}
 	r = record{Path: d.path, Folder: d.folder, Data: d.id, Size: d.size, Modified: d.modified, Made: d.made, Touched: d.touched, Ready: ready || d.folder}
 	switch old := d.spare; {
@@ -1056,11 +1070,7 @@ func (d *draft) recordAs(ready bool) (r record, needed bool) {
 		r.Back = d.to.recalls()
 	}
 	r.Origin = d.origin
-	if d.inside != "" && below(d.insideOf, in) {
-		if r.Inside = d.inside; d.insideOf != in {
-			r.InsideOf = d.insideOf
-		}
-	}
+	r.Inside = slices.DeleteFunc(slices.Clone(d.inside), func(n numbered) bool { return !below(n.Of, in) })
 	// One with a name that a program gave it for itself is only here under that, although the server had it under the one before.
 	return r, !d.dead && d.from == nil && !(d.settled && (d.to != nil || d.folder))
 }
@@ -1294,7 +1304,7 @@ func (o *outbox) revive(key string, r record) (d *draft, changed bool, err error
 		d.key, d.begun = d.key+".json", true
 	}
 	d.made, d.modified, d.touched, d.size, d.ready, d.origin = r.Made, r.Modified, r.Touched, r.Size, r.Ready, r.Origin
-	d.inside, d.insideOf = r.Inside, cmp.Or(r.InsideOf, parent(r.Path))
+	d.inside = r.Inside
 	for _, at := range []*time.Time{&d.made, &d.touched} {
 		// The clock may have been wrong, and this would wait until it is that late.
 		if now := time.Now(); at.After(now) {
