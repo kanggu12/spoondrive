@@ -481,3 +481,67 @@ func TestTheNameOfOneThatWentElsewhere(t *testing.T) {
 		}
 	}
 }
+
+// TestTheFolderAboveStays: a folder that got another name goes along when a person opens it under the new one, and just then the network goes, or the
+// server takes long to answer. The folder above can be seen all the time, as whenever the network goes.
+func TestTheFolderAboveStays(t *testing.T) {
+	const doc = "open/team/may/Notes.txt"
+	for _, waits := range []bool{false, true} {
+		for _, gone := range []int{0, 1, 2, 3} {
+			t.Run(fmt.Sprintf("something waits %v, gone after %d", waits, gone), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					c, d := withAFolder(t, doc)
+					defer finish(t, d)
+					defer time.Sleep(time.Hour)
+					readBy(t, d, doc, 7)
+					time.Sleep(time.Minute)
+					c.carry("open", "new")
+					waitsFor(d, time.Minute)
+					sees(t, d, "", "open", "open/team", "open/team/may")
+					if waits {
+						if err := saves(t, d, doc, "mine", 0, 7); err != nil {
+							t.Fatal(err)
+						}
+					}
+					waitsFor(d, 5*time.Minute)
+					sees(t, d, "")
+					c.with(func() {
+						if gone == 0 {
+							c.late = 30 * time.Second
+							return
+						}
+						// It is there for so many of the questions where something is, and then away for ten minutes.
+						asked, back := 0, time.Time{}
+						c.fail = func(what, _ string) error {
+							if what == "where" {
+								if asked++; asked == gone {
+									back = time.Now().Add(10 * time.Minute)
+									return nil
+								}
+							}
+							if time.Now().Before(back) {
+								return ErrOffline
+							}
+							return nil
+						}
+					})
+					if err := d.Allow([]string{"new", "open"}, "", t.Logf); err != nil {
+						t.Fatal(err)
+					}
+					for range 300 {
+						time.Sleep(200 * time.Millisecond)
+						began := time.Now()
+						if _, err := d.folder(t.Context(), "", time.Minute); err != nil {
+							t.Fatalf("the folder above cannot be seen: %v", err)
+						}
+						if long := time.Since(began); long > 2*enough {
+							t.Fatalf("somebody who looks at the folder above waits %v", long)
+						}
+					}
+					c.with(func() { c.fail, c.late = nil, 0 })
+				})
+			})
+		}
+	}
+}

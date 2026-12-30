@@ -768,10 +768,26 @@ func (d *Drive) replaced(ctx context.Context, p, id string) {
 // there is none. The next one has the new folder, and with that those who worked in the old one find what is in there too. Windows asks for a whole
 // path at once, and never for the one above.
 func (d *Drive) afresh(ctx context.Context, p string) {
-	d.forget(p)
+	above, o := parent(p), d.out.Load()
+	if _, kept := o.kept(ctx, above); kept || o != nil && o.unborn(above) {
+		// That one is only here, and the server knows nothing of it.
+		return
+	}
+	d.index.doubt(above)
+	d.mu.Lock()
+	// The listing that is here stays until there is an answer. Without a network it is all that there is to see.
+	next := d.coming[above]
+	if next == nil {
+		next = d.start(above)
+	}
+	d.mu.Unlock()
+	next.wanted.Store(true)
 	soon, cancel := context.WithTimeout(ctx, enough)
 	defer cancel()
-	_, _ = d.folder(soon, parent(p), 0)
+	select {
+	case <-next.done:
+	case <-soon.Done():
+	}
 }
 
 // onlySeen is lostFolder in a library from which nothing is saved. Only the windows go along there.
