@@ -38,6 +38,8 @@ what, and the browser is one press away.
   could go on showing the old list. It is now told of that as soon as the drive knows of the window.
 - What a program wrote was lost if it had a document open while another program on this computer saved that twice, and
   somebody else had saved it as well. Now it is in a version of its own.
+- If a program gave a file the name of a backup and wrote to it, and you turned saving off for the folder within a minute,
+  what it wrote could be lost. Now it is always with the rest that was not on SharePoint yet.
 
 ## [0.13.1] - 2026-12-30
 
