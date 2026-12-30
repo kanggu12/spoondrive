@@ -114,6 +114,7 @@ func (o *outbox) say(p string, w told) {
 func (o *outbox) arrived(p string) {
 	if w, some := o.said[p]; some {
 		if w.waits || w.open && !w.began.IsZero() {
+			o.tell("%s is on SharePoint now", p)
 			o.trouble(Trouble{Path: p, Sent: true})
 			w.open = false
 		}
