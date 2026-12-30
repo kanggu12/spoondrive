@@ -36,6 +36,8 @@ what, and the browser is one press away.
   that says nothing, and it was tried again for good. Now it goes beside the new file, as after any other conflict.
 - A window of Explorer or a file manager that was opened a few seconds before somebody else changed something in the folder
   could go on showing the old list. It is now told of that as soon as the drive knows of the window.
+- What a program wrote was lost if it had a document open while another program on this computer saved that twice, and
+  somebody else had saved it as well. Now it is in a version of its own.
 
 ## [0.13.1] - 2026-12-30
 
