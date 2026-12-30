@@ -11,9 +11,9 @@ A correction for taking the drive down on Linux, which every update does.
 ### Fixed
 
 - On Linux, `spoondrive down` and an update took the folder off the system and then waited for good if a container or a
-  service that started after the drive still had a copy of the folder. The folder stayed empty, and `spoondrive up` said that
-  the drive does not answer. Now the drive ends a second later, and the update goes on. Files that wait for SharePoint were
-  not lost.
+  service that started after the drive still had a copy of the folder, or if it was bound to a second place. The folder
+  stayed empty, and `spoondrive up` said that the drive does not answer. Now the drive ends a second later, and the update
+  goes on. Files that wait for SharePoint were not lost.
 - An older drive that waits like this is ended by `spoondrive up` and `spoondrive down` of this version, after 15 seconds.
 - If the folder is taken off with another tool while a container has such a copy, the drive ends as it does otherwise.
   `spoondrive status` went on saying that it is up.
