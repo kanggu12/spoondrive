@@ -95,6 +95,8 @@ type Drive struct {
 	blocks *blocks
 	// Activity is what is being read.
 	*Activity
+	// Name is what a person calls the library. It goes before a path that they are to type.
+	Name string
 	// Trouble hears of changes that a person should know about, and may be nil. It is set before Allow, and must not wait.
 	Trouble func(Trouble)
 	// These are set before Allow too, where something may be deleted. The brake is asked before each time, and without one nothing is.

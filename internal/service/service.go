@@ -433,6 +433,7 @@ func (s *service) apply(c config.Config) (moved Moved) {
 			d.Reopen()
 		} else {
 			d := drive.New(s.server(l.Host).Files(l.Root, l.Web), s.memory, s.copies, id)
+			d.Name = l.Name
 			d.Trouble = func(t drive.Trouble) {
 				if t.Kept != "" {
 					s.pairs.add(pair{id, t.Path, t.Kept, time.Now()})

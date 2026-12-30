@@ -1607,6 +1607,10 @@ func (d *Drive) Changes() []Change {
 	var all []Change
 	for _, some := range o.in {
 		for _, d := range some {
+			if d.remade {
+				// Nobody here has made it. What belongs into it is in this list, and says what is the matter.
+				continue
+			}
 			d.mu.Lock()
 			// One with the name of a backup has no place on the server until the old version is there under that name.
 			own := d.to == nil && scratch(path.Base(d.path))
@@ -1638,6 +1642,15 @@ func (d *Drive) Changes() []Change {
 				c.State, c.Sent = Sending, min(c.Size, d.gone.Load())
 			case d.refused:
 				c.State = Refused
+			case c.Why == "":
+				// It can wait for a folder above it, and what is the matter with that is what a person has to know.
+				for up := parent(d.path); up != ""; up = parent(up) {
+					if above := o.at(up); above != nil && above.refused && above.why != nil {
+						c.State = Refused
+						c.Why, _, _ = strings.Cut(above.why.Error(), "\n")
+						break
+					}
+				}
 			}
 			all = append(all, c)
 		}

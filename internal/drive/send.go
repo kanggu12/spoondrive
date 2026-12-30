@@ -293,7 +293,9 @@ func (o *outbox) send(j job) {
 			o.tell("%s was not sent: %v", j.path, err)
 			// One that was on its way while somebody closed its folder is taken care of by them.
 			if refused(err) && !errors.Is(err, ErrClosed) {
-				o.trouble(Trouble{Path: j.path, Why: err.Error(), Hole: errors.Is(err, errHole)})
+				for _, p := range o.about(d) {
+					o.trouble(Trouble{Path: p, Why: err.Error(), Hole: errors.Is(err, errHole)})
+				}
 			}
 		}
 		wait := min(soonest<<min(d.fails, 10), latest)
@@ -312,6 +314,23 @@ func (o *outbox) send(j job) {
 		d.next = time.Now().Add(wait)
 	}
 	o.stir()
+}
+
+// about is what a person has to hear of when something does not go out. A folder that is only made again for the files that belong into it says
+// nothing to them, and the files do. mu is held.
+func (o *outbox) about(d *draft) (all []string) {
+	if !d.remade {
+		return []string{d.path}
+	}
+	for in, some := range o.in {
+		for _, one := range some {
+			if below(d.path, in) && !one.folder && one.to != nil && !one.rested() {
+				all = append(all, one.path)
+			}
+		}
+	}
+	slices.Sort(all)
+	return all
 }
 
 // refused says whether trying again soon would change nothing.
@@ -707,7 +726,7 @@ func (o *outbox) above(p string) error {
 	o.mu.Unlock()
 	if closed {
 		// This is the one that a person has opened for changes. Only that person can open the next one.
-		return fmt.Errorf("%w: %s", ErrRefused, o.whatOf(up))
+		return unplaced(o.whatOf(up))
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -715,7 +734,7 @@ func (o *outbox) above(p string) error {
 		switch {
 		case !d.folder:
 			// A file has its name.
-			return fmt.Errorf("%w: the folder is not there any more", ErrRefused)
+			return unplaced(noFolder)
 		case d.to.now() == "":
 			// It is on its way.
 			return errAgain
@@ -729,12 +748,21 @@ func (o *outbox) above(p string) error {
 	return errAgain
 }
 
+// unplaced is why something has no place on SharePoint. It counts as refused, and nobody has asked SharePoint.
+type unplaced string
+
+func (u unplaced) Error() string { return string(u) }
+
+func (u unplaced) Is(target error) bool { return target == ErrRefused }
+
+// noFolder is what there is to say when nobody knows more.
+const noFolder = "the folder is not there any more"
+
 // whatOf says in words what has become of a folder that is not there any more.
 func (o *outbox) whatOf(p string) string {
-	const nobodyKnows = "the folder is not there any more"
 	finder, can := o.remote.(Finder)
 	if !can {
-		return nobodyKnows
+		return noFolder
 	}
 	ctx, stop := context.WithTimeout(context.Background(), awaited)
 	defer stop()
@@ -748,9 +776,15 @@ func (o *outbox) whatOf(p string) string {
 	case errors.Is(err, ErrNotFound):
 		return "the folder was deleted, and saving is not on in the one above it"
 	case err != nil || now == "" || now == p:
-		return nobodyKnows
+		return noFolder
 	}
-	return "the folder is " + now + " now, and saving is not on there"
+	// A person can type this name after write on.
+	at := "the folder is " + path.Join(o.drive.Name, now) + " now, and "
+	if o.drive.May(path.Join(now, "x")) {
+		// They have done that, and something there is under way that has to be over first.
+		return at + "this goes there soon"
+	}
+	return at + "saving is not on there"
 }
 
 // needless takes out the folders that are to be made again, and into which nothing belongs any more. mu is held.
