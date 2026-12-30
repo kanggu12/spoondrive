@@ -190,7 +190,7 @@ func (o *outbox) behind(w *way, p string) {
 			}
 			for program := range v.by {
 				// Windows does not say who asks for a file under the old path, and so any of them can know only that.
-				o.goes(was, program, o.views[was][i])
+				o.goes(was, program, o.views[was][i], v.when[program])
 			}
 		}
 	}

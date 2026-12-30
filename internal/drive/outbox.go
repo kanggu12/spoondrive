@@ -372,6 +372,8 @@ type draft struct {
 	// hands is how many of them can write to it.
 	hands    int
 	programs map[int]bool
+	// when is when each of these programs did that last.
+	when map[int]time.Time
 	// left is when the last of them was closed.
 	left time.Time
 	// remade is whether it is a folder that is made again only because something belongs into it.

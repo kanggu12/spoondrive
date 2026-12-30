@@ -26,6 +26,8 @@ type view struct {
 	// by are the programs that go by this version, by the numbers of their processes, and how many files each of them has open at
 	// it. A file manager that looks at a newer one changes nothing for the editor that has this one on the screen.
 	by map[int]int
+	// when is when they did that last, for those that did while something waited here to go out. Nobody asks for the others.
+	when map[int]time.Time
 	// unknown is whether a program without a number has read it, which can still be there.
 	unknown bool
 	// read is whether somebody has read something of it, as far as anybody knows, or it came from here. One that was only opened may
@@ -115,15 +117,20 @@ func (f *File) Reading() *File {
 
 // by notes a program that has read a draft, or written something in it. The lock of the outbox is held.
 func (d *draft) by(program int, wrote bool) {
-	if has, known := d.programs[program]; program == 0 || known && (has || !wrote) {
+	if program == 0 {
 		return
 	}
 	if d.programs == nil {
-		d.programs = map[int]bool{}
+		d.programs, d.when = map[int]bool{}, map[int]time.Time{}
+	}
+	d.when[program] = time.Now()
+	if has, known := d.programs[program]; known && (has || !wrote) {
+		return
 	}
 	d.programs[program] = wrote
 	if len(d.programs) > mostPrograms {
 		maps.DeleteFunc(d.programs, func(one int, _ bool) bool { return one != program && !d.out.runs(one) })
+		maps.DeleteFunc(d.when, func(one int, _ time.Time) bool { _, is := d.programs[one]; return !is })
 	}
 }
 
@@ -219,7 +226,7 @@ func (f *File) goesBy(o *outbox) {
 	f.view = o.views[f.here().path][i]
 	f.view.users++
 	if f.who != 0 {
-		o.goes(f.here().path, f.who, f.view)
+		o.goes(f.here().path, f.who, f.view, time.Now())
 		f.view.by[f.who]++
 	} else {
 		f.view.unknown = true
@@ -227,10 +234,12 @@ func (f *File) goesBy(o *outbox) {
 	if f.opened.After(f.view.at) {
 		f.view.at = f.opened
 	}
-	if d := o.at(f.here().path); d != nil && d.brought && !d.rested() && d.to != nil && f.view.ETag != "" && f.view.ETag == d.to.base() {
+	if d := o.at(f.here().path); d != nil && d.brought && !d.rested() && d.to != nil {
 		// It was on its way to this one when that came here from another folder, and has not seen it.
-		f.view.ETag, f.view.of = outdated, ""
-		f.view.instead(d, o.views[f.here().path])
+		if f.view.ETag != "" && f.view.ETag == d.to.base() {
+			f.view.ETag, f.view.of = outdated, ""
+		}
+		f.view.instead(map[int]bool{f.who: true}, d, o.views[f.here().path])
 	}
 	o.tidy(f.here().path)
 }
@@ -250,23 +259,31 @@ func (f *File) lookedAt(d *draft) {
 	d.known()
 }
 
-// goes notes that a program goes by this version of a file from now on. mu is held.
-func (o *outbox) goes(p string, program int, by *view) {
+// goes notes that a program goes by this version of a file from now on, and when it has read or saved that. mu is held.
+func (o *outbox) goes(p string, program int, by *view, at time.Time) {
 	for _, v := range o.views[p] {
 		if v != by && v.by[program] == 0 {
 			delete(v.by, program)
+			delete(v.when, program)
 		}
 	}
 	if by.by == nil {
 		by.by = map[int]int{}
 	}
 	by.by[program] += 0
+	if len(o.in) > 0 && at.After(by.when[program]) {
+		if by.when == nil {
+			by.when = map[int]time.Time{}
+		}
+		by.when[program] = at
+	}
 	if by.users > 0 {
 		// It has opened it once more.
 		delete(o.shut[p], program)
 	}
 	if len(by.by) > mostPrograms {
 		maps.DeleteFunc(by.by, func(one, open int) bool { return one != program && open == 0 && !o.runs(one) })
+		maps.DeleteFunc(by.when, func(one int, _ time.Time) bool { _, is := by.by[one]; return !is })
 	}
 }
 
@@ -418,7 +435,7 @@ func (o *outbox) takeAlong(from string, at func(string) string) {
 				// Whoever comes there by the old name has read this one, and not what has the name now.
 				if to := at(p); !slices.ContainsFunc(o.views[to], func(one *view) bool { return one.is(v.Entry) }) {
 					also := *v
-					also.by = maps.Clone(v.by)
+					also.by, also.when = maps.Clone(v.by), maps.Clone(v.when)
 					o.views[to] = append(o.views[to], &also)
 				}
 				continue
@@ -444,42 +461,46 @@ func (o *outbox) takeAlong(from string, at func(string) string) {
 }
 
 // strangers are the programs that have read a file under its new name, while something waited here under the old one. It comes there now, and none
-// of them knows what is in it: what they save goes beside it. One that has saved what waits, and has opened the other one after that, goes on with
-// the other one. before returns the old path of a new one. mu is held.
+// of them knows what is in it: what they save goes beside it. One that has saved what waits, and has gone on with the file under its new name after
+// that, is one of them too. before returns the old path of a new one. mu is held.
 func (o *outbox) strangers(drafts []*draft, before func(string) string) {
 	for _, d := range drafts {
 		if d.dead || d.folder || d.to == nil {
 			continue
 		}
 		d.brought = true
-		base := d.to.base()
 		d.mu.Lock()
 		touched := d.touched
 		d.mu.Unlock()
 		for _, v := range present(o.views[d.path]) {
-			if base == "" || v.ETag != base || !v.read {
+			if !v.read {
 				continue
 			}
-			since := !v.at.Before(touched)
-			if !since && subset(slices.Collect(maps.Keys(v.by)), slices.Collect(maps.Keys(d.programs))) {
-				continue
+			some := map[int]bool{}
+			for program := range v.by {
+				// Each has done one of the two last, whatever the others did meanwhile.
+				if _, knows := d.programs[program]; !knows || !v.when[program].Before(d.when[program]) {
+					some[program] = true
+				}
 			}
-			// It is not there any more for them, and that is what this says.
-			v.ETag, v.of = outdated, ""
-			if since {
-				v.instead(d, o.views[before(d.path)])
+			// Of one without a number only the time is known at which it was here.
+			nobody := (v.unknown || len(v.by) == 0) && !v.at.Before(touched)
+			if base := d.to.base(); base != "" && v.ETag == base && (len(some) > 0 || nobody) {
+				// It is not there any more for them, and that is what this says.
+				v.ETag, v.of = outdated, ""
 			}
+			v.instead(some, d, o.views[before(d.path)])
 		}
 	}
 }
 
-// instead notes that what the programs of a version have on the screen is not what they have saved before in a draft, and not one of these older
-// versions either. The lock of the outbox is held.
-func (v *view) instead(d *draft, older []*view) {
-	maps.DeleteFunc(d.programs, func(program int, _ bool) bool { _, is := v.by[program]; return is })
+// instead notes that what some programs have on the screen is this version. It is not what they have saved before in a draft, and not one of these
+// older versions either. The lock of the outbox is held.
+func (v *view) instead(programs map[int]bool, d *draft, older []*view) {
+	maps.DeleteFunc(d.programs, func(program int, _ bool) bool { return programs[program] })
 	for _, old := range older {
 		if old != v {
-			maps.DeleteFunc(old.by, func(program, open int) bool { _, is := v.by[program]; return is && open == 0 })
+			maps.DeleteFunc(old.by, func(program, open int) bool { return open == 0 && programs[program] })
 		}
 	}
 }
@@ -503,7 +524,7 @@ func (o *outbox) leaves(p string, programs map[int]bool, to *target) {
 	v := &view{Entry: Entry{ETag: outdated}, of: tried[len(tried)-1], at: time.Now(), left: time.Now(), read: true, past: true, tried: tried, unheard: to.silences()}
 	o.views[p] = append(slices.DeleteFunc(o.views[p], func(one *view) bool { return one.past && one.ETag == outdated }), v)
 	for program := range programs {
-		o.goes(p, program, v)
+		o.goes(p, program, v, time.Now())
 	}
 	o.tidy(p)
 }
@@ -618,7 +639,7 @@ func (o *outbox) turns(p string, i int, to Entry, of string) {
 			is.beside, is.copy = "", nil
 		}
 		for program, open := range was.by {
-			o.goes(p, program, is)
+			o.goes(p, program, is, was.when[program])
 			is.by[program] += open
 		}
 		is.unknown, is.read = is.unknown || was.unknown, is.read || was.read
@@ -647,7 +668,7 @@ func (o *outbox) began(d *draft, p, tag, of string) *view {
 	v := o.views[p][i]
 	v.read = true
 	for program := range d.programs {
-		o.goes(p, program, v)
+		o.goes(p, program, v, d.when[program])
 	}
 	o.tidy(p)
 	return v

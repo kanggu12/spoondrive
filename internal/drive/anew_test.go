@@ -550,6 +550,50 @@ func TestSavedSoonAfterOpeningTheNewName(t *testing.T) {
 	}
 }
 
+// TestAnotherLooksUnderTheNewName: a program has saved a document in a folder that got another name, and that waits. Another one, such as one that makes
+// small pictures of files, reads it under the new name. What the first one saves after that is the next version of its own text, and needs no second file.
+func TestAnotherLooksUnderTheNewName(t *testing.T) {
+	const doc, now = "open/team/may/Notes.txt", "new/team/may/Notes.txt"
+	for _, both := range []bool{false, true} {
+		for _, how := range []int{0, 1, 4} {
+			for _, wait := range []time.Duration{0, time.Second, time.Minute} {
+				t.Run(fmt.Sprintf("the first one too %v, %d, %v after that", both, how, wait), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						c, d := withAFolder(t, doc)
+						defer finish(t, d)
+						defer time.Sleep(time.Hour)
+						readBy(t, d, doc, 7)
+						time.Sleep(time.Minute)
+						c.carry("open", "new")
+						waitsFor(d, time.Minute)
+						sees(t, d, "", "open", "open/team", "open/team/may")
+						if both {
+							// It has read that before it saved, and goes on with what it has saved.
+							readBy(t, d, now, 7)
+							time.Sleep(time.Second)
+						}
+						if err := saves(t, d, doc, "mine", 0, 7); err != nil {
+							t.Fatal(err)
+						}
+						waitsFor(d, 5*time.Minute)
+						readBy(t, d, now, 9)
+						opensAnew(t, d)
+						time.Sleep(wait)
+						if err := saves(t, d, doc, "mine, and more", how, 7); err != nil {
+							t.Fatal(err)
+						}
+						waitsFor(d, time.Hour)
+						expect(t, "the document", c.has(now), "mine, and more")
+						if all := c.names(); slices.ContainsFunc(all, func(p string) bool { return strings.Contains(p, "conflict") }) {
+							t.Errorf("there is a copy beside it for nothing: %q", all)
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
 // TestTheNewNameIsNeverEmpty lists the folder with its new name while what waited goes there. All that has always been in it is there all the time.
 func TestTheNewNameIsNeverEmpty(t *testing.T) {
 	const notes = "open/team/may/Notes.txt"

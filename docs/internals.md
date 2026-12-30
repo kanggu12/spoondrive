@@ -204,8 +204,12 @@ name in that, the old path could mean either, and what the program saves goes be
 a file at the old path gets a new file.
 
 Nothing follows to a folder that is not open for changes. What was saved for it waits here, also over a restart, and goes out
-once somebody opens the folder under its new name. If a program has read the file under that name meanwhile and saves it too,
-both versions are kept.
+once somebody opens the folder under its new name. For that, the drive notes the numbers of all folders above a file that
+waits. So it finds the place also when a folder in between is gone, which is then made again. It looks when somebody opens a
+folder, and every 10 minutes for as long as something waits.
+
+If a program has read the file under the new name meanwhile and saves it too, both versions are kept. What counts is what that
+program did last. One that has saved what waits, and has not read the other version since, goes on with its own.
 
 **Folders that somebody else deletes.** If a program here has a file open in one, or has written something there that has
 not gone out, the folder stays for that program, empty but for what it writes itself. No listing has it. Otherwise Word
