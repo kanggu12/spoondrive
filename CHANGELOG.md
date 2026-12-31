@@ -39,6 +39,8 @@ fixes raises the patch number. Each release's section here is its release notes.
   file of that name was given the old name. The next save of the program went over the file in there, which it had never
   seen. Now that file stays, and what was saved goes beside it. SharePoint has the older version in the version history
   of the file.
+- If you turned on a single folder by its address and somebody renames that one, `spoondrive status` says so. Before,
+  the reason for files that wait was that the folder had been deleted, or that something had their name.
 
 ## [0.14.1] - 2026-12-30
 

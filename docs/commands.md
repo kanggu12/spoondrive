@@ -393,6 +393,9 @@ new `Plans`, you can save in both. `spoondrive write` lists both, and `write off
 **Save there** keeps what you allowed in the folder, deleting too. `write on` with the new place is for saving, and with
 `--delete` for deleting too, as always.
 
+All this is about folders in a library that is on. If you turned on a single folder by its address and somebody renames
+that one, turn it on again with its new address: `spoondrive status` says that nothing is at the old one any more.
+
 "Open" is what Word, Excel, PowerPoint and LibreOffice say by putting a file such as `~$Plan.docx` beside the document.
 Notifications about what others save and delete are for those. The rest is for all programs. A notification about something
 that was moved or deleted comes only if you have it in use.

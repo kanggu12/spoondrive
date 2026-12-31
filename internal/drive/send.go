@@ -727,6 +727,8 @@ func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *P
 func (o *outbox) above(ctx context.Context, p string) error {
 	up := parent(p)
 	switch e, err := o.remote.Stat(ctx, up); {
+	case up == "" && errors.Is(err, ErrNotFound):
+		return o.drive.adrift()
 	case up == "" || err == nil && e.Folder:
 		// The folder is there after all, and the server does not say what is in the way.
 		return fmt.Errorf("%w: something has this name there that you cannot see", ErrRefused)
@@ -922,6 +924,10 @@ func (o *outbox) whatOf(ctx context.Context, p string) error {
 	}
 	switch {
 	case errors.Is(err, ErrNotFound):
+		if _, err := o.remote.Stat(ctx, ""); errors.Is(err, ErrNotFound) {
+			// It is not the only thing that is missing: a single folder can be on by its own address, and that one is somewhere else.
+			return o.drive.adrift()
+		}
 		return unplaced("the folder was deleted, and saving is not on in the one above it")
 	case err != nil || now == "" || now == p:
 		return unplaced(noFolder)
@@ -937,6 +943,11 @@ func (o *outbox) whatOf(ctx context.Context, p string) error {
 		return o.drive.cannotFollow(p, from, o.isAt(from, o.drive.numberBefore(from), to, opened))
 	}
 	return unplaced(at + "saving is not on there")
+}
+
+// adrift is the reason when even the top is not there any more. What is on is on by its address, and nobody can look for it above that.
+func (d *Drive) adrift() error {
+	return unplaced("nothing is at the address of " + d.Name + " any more. Somebody has renamed, moved or deleted it")
 }
 
 // openedAt returns where a folder is now that a person has opened for changes, when it went from one path to another, or a folder above it did.

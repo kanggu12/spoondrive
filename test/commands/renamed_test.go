@@ -216,3 +216,29 @@ func TestDeletingGoesAlong(t *testing.T) {
 		t.Error("it is still on SharePoint")
 	}
 }
+
+// TestWhatIsOnIsSomewhereElse has a single folder on by its address, and somebody gives that one another name. Nobody can look for it above that.
+func TestWhatIsOnIsSomewhereElse(t *testing.T) {
+	const why = "nothing is at the address of Finance/Plans any more. Somebody has renamed, moved or deleted it"
+	p := newPerson(t)
+	p.signIn()
+	p.fake.Folder(plans)
+	p.fake.Folder(plans + "/Drafts")
+	p.want(0, "", "on", p.host+"/sites/finance/Shared%20Documents/Plans")
+	p.want(0, "", "write", "on", "Finance/Plans")
+	saves := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(p.file("Finance/Plans/"+name), []byte("one\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saves("a.txt")
+	saves("Drafts/a.txt")
+	p.want(0, "", "send")
+	p.fake.Move(plans, plans+" 2027")
+	saves("b.txt")
+	saves("Drafts/c.txt")
+	if out := p.want(1, "Finance/Plans/b.txt: "+why, "send"); !strings.Contains(out, "Finance/Plans/Drafts/c.txt: "+why) {
+		t.Errorf("%s", out)
+	}
+}
