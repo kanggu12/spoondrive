@@ -331,6 +331,8 @@ type tomb struct {
 	guid   string
 	folder bool
 	at     time.Time
+	// to is where it is now, if it was only moved.
+	to string
 }
 
 // ours is what went to the server from here: the number of the file, the sum of what was in it, and when.

@@ -217,6 +217,74 @@ func TestAFolderGetsItsOldNameBack(t *testing.T) {
 }
 
 // TestAFileComesBackAndGoesOnceMore: a file that was saved here has followed its folder to another name, and is back with that. Another program saves
+// TestTheOneAboveGetsItsOldNameBack: somebody renames the folder above one that is open for changes, and takes that back a little later. The drive can hear
+// of the one in it first. What it knows of the old place of that is not true for the new place, where the folder is.
+func TestTheOneAboveGetsItsOldNameBack(t *testing.T) {
+	const p = "plans/work/may/0.txt"
+	for how := range ways {
+		for _, first := range []string{"the one in it first", "the one above first"} {
+			t.Run(fmt.Sprintf("%d, %s", how, first), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c, s := aLibrary(), &settings{open: []string{"plans/work"}}
+					c.save(p, "one")
+					d := s.opens(t, c, t.TempDir())
+					defer finish(t, d)
+					// It writes down the number of the folder first.
+					time.Sleep(time.Second)
+					looks := func(top string) (names []string) {
+						for _, f := range []string{"", top, top + "/work", top + "/work/may"} {
+							all, _ := d.List(By(t.Context(), 9), f)
+							for _, e := range all {
+								names = append(names, path.Join(f, e.Name))
+							}
+						}
+						return names
+					}
+					looks("plans")
+					if got := readBy(t, d, p, 11); got != "one" {
+						t.Fatalf("it reads %q", got)
+					}
+					above, in := d.numberOf("plans"), d.numberOf("plans/work")
+					c.carry("plans", "all")
+					if first == "the one in it first" {
+						if err := d.along(t.Context(), "plans/work", "all/work", in, true, d.trail.length()); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if err := d.along(t.Context(), "plans", "all", above, true, d.trail.length()); err != nil {
+						t.Fatal(err)
+					}
+					// It is there at once for whoever looks.
+					if got := looks("all"); !slices.Contains(got, "all/work") || !slices.Contains(got, "all/work/may/0.txt") {
+						t.Errorf("a window shows %q", got)
+					}
+					// The new place is opened too.
+					if err := d.trace(t.Context(), []string{"plans/work"}); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(time.Second)
+					if err := saves(t, d, p, "two", how, 11); err != nil {
+						t.Errorf("the first time: %v", err)
+					}
+					time.Sleep(time.Minute)
+					if got := c.has("all/work/may/0.txt"); got != "two" {
+						t.Errorf("it has %q", got)
+					}
+					c.carry("all", "plans")
+					time.Sleep(100 * time.Millisecond)
+					if err := saves(t, d, p, "three", how, 11); err != nil {
+						t.Errorf("under its old name: %v", err)
+					}
+					time.Sleep(20 * time.Minute)
+					if got := c.has(p); got != "three" {
+						t.Errorf("it has %q, and these wait: %+v", got, d.Changes())
+					}
+				})
+			})
+		}
+	}
+}
+
 // it then, right when the folder is renamed once more. There is one version of it after that, and no copy beside it.
 func TestAFileComesBackAndGoesOnceMore(t *testing.T) {
 	const txt = "plans/work/may/Notes.txt"

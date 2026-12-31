@@ -616,8 +616,17 @@ func (o *outbox) relocates(v *voyage, now Entry, sure bool) (drafts []*draft) {
 	maps.DeleteFunc(o.shut, func(p string, _ map[int]bool) bool { return below(v.To, p) })
 	rekey(o.shut, v.From, at)
 	rekey(o.tombs, v.From, at)
+	for p, t := range o.tombs {
+		if t.to != "" && below(v.From, t.to) {
+			// What went into this folder before is where that is now.
+			t.to = at(t.to)
+			o.tombs[p] = t
+		}
+	}
+	// If only the folder above got another name, and the one in it was noticed first, the new path of what went away is the very place where it is.
+	maps.DeleteFunc(o.tombs, func(p string, t tomb) bool { return strings.EqualFold(p, t.to) })
 	rekey(o.thrown, v.From, at)
-	o.tombs[v.From] = tomb{guid: cmp.Or(guid(v.Tag), strings.ToLower(v.ID)), folder: v.Folder, at: time.Now()}
+	o.tombs[v.From] = tomb{guid: cmp.Or(guid(v.Tag), strings.ToLower(v.ID)), folder: v.Folder, at: time.Now(), to: v.To}
 	// What it is in now can have an old name of something too. By that name programs mean it from now on, and only what they have in hand elsewhere is
 	// still where the name led.
 	o.endWays(func(w *way) bool {
