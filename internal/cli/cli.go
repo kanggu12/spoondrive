@@ -85,8 +85,8 @@ type app struct {
 	stdin  *os.File
 	// keys is what comes from the terminal, once somebody is asked for something.
 	keys *keyboard
-	// barred are the libraries that the drive could not open, for a list of them.
-	barred map[string]bool
+	// barred are the libraries that the drive could not open, for a list of them, each with its state.
+	barred map[string]string
 	// alone is whether nobody is there who could sign in.
 	alone bool
 	// done is called with a sign-in that works, while its window is still there.

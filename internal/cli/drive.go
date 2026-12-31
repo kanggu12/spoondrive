@@ -78,7 +78,7 @@ func (a *app) again(words []string) error {
 
 // colours of the states.
 var colours = map[string]string{service.Good: plain, service.On: green, service.Reading: green, service.SignedOut: red,
-	service.Offline: yellow, service.Resting: yellow, service.Checking: yellow, service.Down: red, service.NoAccess: red}
+	service.Offline: yellow, service.Resting: yellow, service.Checking: yellow, service.Down: red, service.NoAccess: red, service.NotThere: red}
 
 // check says whether the drive is up, and with ready also whether everything can be read. It is what
 // Docker and Kubernetes ask.

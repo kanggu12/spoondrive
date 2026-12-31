@@ -146,6 +146,8 @@ type Drive struct {
 	// barred is whether the server gave no listing of the library itself the last time, because this account may not see it, or
 	// because it is not there any more.
 	barred bool
+	// missing is whether that was because nothing is there.
+	missing bool
 	// knocked is when somebody looked last whether that is still so.
 	knocked time.Time
 	// absent are the folders of which the server has said once that they are not there.
@@ -296,6 +298,13 @@ func (d *Drive) Barred() bool {
 	return d.barred
 }
 
+// Missing says whether nothing is at the address of this library, as far as this account can see.
+func (d *Drive) Missing() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.barred && d.missing
+}
+
 // Knock finds out whether a library that is barred can be opened again. No program may look into it any more, and once can be a mistake
 // of the server.
 func (d *Drive) Knock(ctx context.Context) {
@@ -307,6 +316,20 @@ func (d *Drive) Knock(ctx context.Context) {
 	d.mu.Unlock()
 	if !early {
 		_, _ = d.List(ctx, "")
+	}
+}
+
+// Check finds out whether the folder of the library is still there, although no program looks into it. For one that was turned on by its own address
+// nothing else says so. Whoever asks often gets the answer of the last minute.
+func (d *Drive) Check(ctx context.Context) {
+	d.mu.Lock()
+	early := time.Since(d.knocked) < latest
+	if !early {
+		d.knocked = time.Now()
+	}
+	d.mu.Unlock()
+	if !early {
+		d.newest(ctx, "")
 	}
 }
 
@@ -811,7 +834,7 @@ func (d *Drive) fetch(p string, f *folder) {
 		err, at, asked = nil, since, since
 	}
 	if answers := err == nil && !indexed && !known; answers || p == "" && (errors.Is(err, ErrDenied) || errors.Is(err, ErrNotFound)) {
-		d.barred = !answers
+		d.barred, d.missing = !answers, errors.Is(err, ErrNotFound)
 	}
 	f.asked = asked
 	f.err, f.at = err, at

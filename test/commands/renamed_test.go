@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/fakepoint"
+	"github.com/kanggu12/spoondrive/internal/service"
 )
 
 // docs is the library of the tests, as the server calls it.
@@ -356,4 +357,11 @@ func TestWhatIsOnIsSomewhereElse(t *testing.T) {
 	if out := p.want(1, "2 files are not on SharePoint yet: "+why, "send"); !strings.Contains(out, "Finance/Plans/b.txt\n") || !strings.Contains(out, "Finance/Plans/Drafts/c.txt\n") {
 		t.Errorf("%s", out)
 	}
+	// Also when nothing waits, and before any program has looked there.
+	p.want(0, "", "write", "off", "--now")
+	p.want(0, "", "down")
+	p.want(0, "", "up")
+	p.soon("the status says that nothing is there", func() bool { return p.status().Libraries[0].State == service.NotThere })
+	p.want(0, "not there", "status")
+	p.want(1, "you cannot open Finance/Plans. Somebody has renamed, moved or deleted it, or you have no right to it any more", "doctor")
 }

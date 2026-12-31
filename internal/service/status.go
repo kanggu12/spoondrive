@@ -21,6 +21,7 @@ const (
 	On        = "on"
 	Reading   = "reading"
 	NoAccess  = "no access"
+	NotThere  = "not there"
 	Down      = "down"
 )
 

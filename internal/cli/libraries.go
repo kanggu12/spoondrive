@@ -176,9 +176,13 @@ func (a *app) ls(words []string) error {
 		return wrong("spoondrive on 'https://...'", "no library has %q in its name. Any works by its address from the browser", strings.Join(words, " "))
 	}
 	if st, err := a.client.Status(); len(c.On) > 0 && err == nil {
-		a.barred = map[string]bool{}
+		a.barred = map[string]string{}
 		for _, l := range c.On {
-			a.barred[l.ID()] = slices.ContainsFunc(st.Libraries, func(one service.Library) bool { return one.Name == l.Name && one.State == service.NoAccess })
+			for _, one := range st.Libraries {
+				if one.Name == l.Name && (one.State == service.NoAccess || one.State == service.NotThere) {
+					a.barred[l.ID()] = one.State
+				}
+			}
 		}
 	}
 	a.list(all, c)
@@ -220,8 +224,8 @@ func (a *app) rows(all []config.Known, c config.Config) (columns []column, rows 
 		state := cell{}
 		if isOn(c, k.Library) {
 			state = cell{"on", green}
-			if a.barred[k.ID()] {
-				state = cell{service.NoAccess, colours[service.NoAccess]}
+			if why := a.barred[k.ID()]; why != "" {
+				state = cell{why, colours[why]}
 			}
 		}
 		rows = append(rows, []cell{{k.Name, plain}, {a.day(k.Changed), plain}, state})

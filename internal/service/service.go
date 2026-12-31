@@ -930,9 +930,15 @@ func (s *service) status() Status {
 				one.State = Reading
 			}
 			if d := s.drives[l.ID()]; d != nil && d.Barred() {
-				one.State = NoAccess
+				if one.State = NoAccess; l.Single() && d.Missing() {
+					// Somebody can have given it another name, and then the way on is its new address.
+					one.State = NotThere
+				}
 				// Whoever asks once more hears whether that has changed.
 				go d.Knock(s.ctx)
+			} else if d != nil && l.Single() {
+				// No listing above it says that it has gone, and a program may not have looked into it for long.
+				go d.Check(drive.Unattended(s.ctx))
 			}
 		}
 		st.Libraries = append(st.Libraries, one)

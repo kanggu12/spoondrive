@@ -425,12 +425,18 @@ func refused(err error) bool {
 	return errors.Is(err, drive.ErrNotFound) || errors.Is(err, drive.ErrDenied)
 }
 
-// Closed is what there is to say about a library with the state NoAccess. SharePoint does not tell the two apart.
-const Closed = "It was deleted, or you have no right to it any more"
+// Closed is what there is to say about a library with the state NoAccess or NotThere. SharePoint does not tell the reasons apart.
+func Closed(l config.Library) string {
+	if l.Single() {
+		// This one can also have another name now, and nobody can look for it from here.
+		return "Somebody has renamed, moved or deleted it, or you have no right to it any more"
+	}
+	return "It was deleted, or you have no right to it any more"
+}
 
 // closed is the error for a library that nobody can open here any more.
 func closed(t target, err error) error {
-	return &Refusal{Text: "you cannot open " + t.Name + ". " + Closed, Kind: "failed", Try: "spoondrive off " + system.Quoted(t.Name), err: err}
+	return &Refusal{Text: "you cannot open " + t.Name + ". " + Closed(t.Library), Kind: "failed", Try: "spoondrive off " + system.Quoted(t.Name), err: err}
 }
 
 // inside makes an error about something in a library one about the library itself, if that is what is wrong.

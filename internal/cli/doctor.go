@@ -135,7 +135,7 @@ func (a *app) doctor([]string) error {
 	}
 
 	for _, l := range a.closed(c) {
-		add("Library", false, "you cannot open "+l.Name+". "+service.Closed, "spoondrive off "+quoted(l.Name))
+		add("Library", false, "you cannot open "+l.Name+". "+service.Closed(l), "spoondrive off "+quoted(l.Name))
 	}
 
 	bad := 0
