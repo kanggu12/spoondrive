@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -829,6 +830,94 @@ func TestAStrangerGetsTheName(t *testing.T) {
 					})
 				})
 			}
+		}
+	}
+}
+
+// TestANewFileAndAStranger: nothing tells the drive that another folder has got the name of the open one, and the network is there all the time. A new file
+// or folder does not go into that one, whether the server has refused it before or not.
+func TestANewFileAndAStranger(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		for _, what := range []string{"a file", "a folder"} {
+			t.Run(fmt.Sprintf("%s, refused before %v", what, refused), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c, s := aLibrary(), &settings{open: []string{"plans/work"}}
+					d := s.opens(t, c, t.TempDir())
+					defer func() { finish(t, d) }()
+					time.Sleep(time.Minute)
+					for _, p := range []string{"", "plans", "plans/work", "archive"} {
+						_, _ = d.List(By(t.Context(), 9), p)
+					}
+					c.with(func() {
+						c.folders["archive"] = true
+						if refused {
+							c.fail = func(what, _ string) error {
+								if what == "put" || what == "folder" {
+									return ErrFull
+								}
+								return nil
+							}
+						}
+					})
+					moves := func() {
+						c.carry("plans/work", "archive/work")
+						c.with(func() { c.folders["plans/work"] = true })
+					}
+					if !refused {
+						// The listing that the program goes by is not older than it can be, and the numbers are.
+						time.Sleep(10 * time.Minute)
+						_, _ = d.List(By(t.Context(), 9), "plans/work")
+						moves()
+					}
+					at := "plans/work/New.txt"
+					if what == "a folder" {
+						at = "plans/work/New/In it.txt"
+						if _, err := d.Mkdir(By(t.Context(), 8), "plans/work/New"); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if err := saves(t, d, at, "mine", 0, 8); err != nil {
+						t.Fatal(err)
+					}
+					if refused {
+						// It is tried again a few seconds after that, because a person says so.
+						time.Sleep(30 * time.Second)
+						moves()
+						c.with(func() { c.fail = nil })
+						time.Sleep(3 * time.Second)
+						ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+						d.Settle(ctx)
+						stop()
+					}
+					time.Sleep(time.Hour)
+					for p := range c.texts() {
+						if below("plans/work", p) {
+							t.Errorf("%s has what was saved in the other one", p)
+						}
+					}
+					c.with(func() {
+						if c.folders["plans/work/New"] {
+							t.Error("the folder is in the other one")
+						}
+					})
+					if len(d.Changes()) == 0 {
+						t.Error("nothing waits")
+					}
+					// The place where the first one is gets it once it is open.
+					s.mu.Lock()
+					s.open = append(s.open, "archive/work")
+					open := slices.Clone(s.open)
+					s.mu.Unlock()
+					if err := d.Allow(open, d.out.Load().dir, t.Logf); err != nil {
+						t.Fatal(err)
+					}
+					d.AllowDeleting(open)
+					time.Sleep(time.Hour)
+					if all := c.texts(); all["archive/work"+at[len("plans/work"):]] != "mine" || len(d.Changes()) > 0 {
+						t.Errorf("after that the server has %q, and these wait: %+v", all, d.Changes())
+					}
+				})
+			})
 		}
 	}
 }

@@ -24,6 +24,8 @@ type ground struct {
 	// now is where it was when the server was asked last, at asked. It is "" when it was nowhere.
 	now   string
 	asked time.Time
+	// seen is when the server said last that it is there, to somebody who wanted to know only that.
+	seen time.Time
 	// follows is how many are at taking along what waits in it, and seeks whether somebody is finding out where it is.
 	follows int
 	seeks   bool
@@ -74,7 +76,9 @@ func (o *outbox) readGrounds() {
 }
 
 // doubt has what waits in a folder wait until somebody knows whether it is still where it was.
-func (g *ground) doubt() { g.asked, g.since, g.unsure = time.Time{}, time.Now(), true }
+func (g *ground) doubt() {
+	g.asked, g.seen, g.since, g.unsure = time.Time{}, time.Time{}, time.Now(), true
+}
 
 // doubts does that with all of them, after a time in which nobody could ask. mu is held.
 func (o *outbox) doubts() {

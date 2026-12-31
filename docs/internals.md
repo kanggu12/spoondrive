@@ -271,7 +271,8 @@ deleting by itself goes along in the same way.
 
 After a start, and after a time without a network, nothing goes out into such a folder before the drive has asked where it
 is. What waits has the number of the folder in which it was saved, and does not go into another one that has the name by
-now.
+now. A new file meets nothing on SharePoint that would tell it from one of the other folder. So the drive asks for the
+number of the folder before it sends one, if the last answer is older than 30 seconds.
 
 The name that you gave stays open. As long as nothing has it, no list shows it. Once another folder has it, the two have
 nothing to do with each other any more: both are open, and each is closed by itself. If two open folders get the names

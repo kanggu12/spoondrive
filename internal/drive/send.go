@@ -227,7 +227,7 @@ func (o *outbox) send(j job) {
 	var e Entry
 	var err error
 	if err = o.isAway(d, j.path); err == nil {
-		err = o.fromAnother(d, j.path)
+		err = o.fromAnother(d, j.path, j.to.now() == "")
 	}
 	if err != nil {
 		// It waits, and nothing goes out.
@@ -836,18 +836,26 @@ func (o *outbox) isAway(d *draft, p string) error {
 	return nil
 }
 
-// fromAnother is strays for something that was saved in another folder than the one that has the name now, as far as that is known here. A new file meets
-// nothing in there that would say so.
-func (o *outbox) fromAnother(d *draft, p string) error {
+// fromAnother is strays for something that was saved in another folder than the one that has the name now, as far as that is known here. isNew says that
+// the server does not have it yet. Such a file meets nothing in there that would say so, and what is known has to be new too.
+func (o *outbox) fromAnother(d *draft, p string, isNew bool) error {
 	o.mu.Lock()
 	f := o.openAbove(p)
 	// It can be known too that this folder itself is somewhere else now, and that place can be open.
-	id, number, there := d.insideOf(f), "", false
+	id, number, there, known := d.insideOf(f), "", false, time.Time{}
 	if g := o.grounds[f]; g != nil {
-		number, there = g.number(), g.now == f
+		number, there, known = g.number(), g.now == f, g.asked
+		if g.seen.After(known) {
+			known = g.seen
+		}
+	}
+	// A program goes by a listing that can be as old as that. What has waited did so for as long as somebody needs to do something about it.
+	most := fresh
+	if d.fails > 0 {
+		most = enough
 	}
 	o.mu.Unlock()
-	if id == "" || number == "" || there && strings.EqualFold(id, number) {
+	if id == "" || number == "" || there && strings.EqualFold(id, number) && (!isNew || time.Since(known) < most) {
 		return nil
 	}
 	return o.strays(o.sends(d), d, p)
@@ -893,6 +901,9 @@ func (o *outbox) strays(ctx context.Context, d *draft, p string) error {
 	case strings.EqualFold(is.ID, id):
 		o.mu.Lock()
 		delete(o.movedOff, f)
+		if g := o.grounds[f]; g != nil && strings.EqualFold(g.number(), id) {
+			g.seen = time.Now()
+		}
 		o.mu.Unlock()
 		return nil
 	}
