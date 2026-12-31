@@ -36,7 +36,8 @@ func (a *app) warn(ctx context.Context, all []drive.Trouble) error {
 	if l, rest, in := inLibrary(c.On, first.Path); in && said.Button == inBrowser {
 		return q.browse(sharepoint.Page(l.Host, l.Root, rest, false))
 	} else if in && said.Button == saveThere {
-		return q.goesAlong(l, rest, strings.TrimPrefix(first.To, l.Name+"/"))
+		// One press is for all that it names.
+		return q.goAlong(all)
 	}
 	at := cmp.Or(first.To, first.Path)
 	return q.reveal(filepath.Join(c.Folder, filepath.FromSlash(path.Dir(at))))
@@ -48,18 +49,26 @@ const inBrowser = "Open in browser"
 // saveThere is the button for a folder that a person has opened for changes, and that somebody else has moved to where other people may see it.
 const saveThere = "Save there"
 
-// goesAlong has a folder open for changes where it is now, for saving and for deleting as before.
-func (a *app) goesAlong(l config.Library, from, to string) error {
+// goAlong has folders open for changes where they are now, for saving and for deleting as before.
+func (a *app) goAlong(all []drive.Trouble) error {
+	var closed []error
 	if _, err := config.Change(a.places, func(c *config.Config) error {
-		if !c.Follow(l, from, to) {
-			return errors.New(path.Join(l.Name, from) + " is not open for changes any more")
+		closed = nil
+		for _, t := range all {
+			if l, from, in := inLibrary(c.On, t.Path); !in || !c.Follow(l, from, strings.TrimPrefix(t.To, l.Name+"/")) {
+				closed = append(closed, errors.New(t.Path+" is not open for changes any more"))
+			}
+		}
+		if len(closed) == len(all) {
+			// Nothing has changed, and nobody has to read that again.
+			return errors.Join(closed...)
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
 	_, err := a.client.Reload()
-	return err
+	return errors.Join(append(closed, err)...)
 }
 
 // worry puts trouble with saving into the words of a notification.
@@ -179,6 +188,10 @@ func theirs(n notice.Notice, all []drive.Trouble) notice.Notice {
 		}
 	case first.To != "":
 		n.Tag, n.Command = "elsewhere", "spoondrive open "+quoted(path.Dir(first.To))
+		if first.Stuck {
+			// It asks something, and stays when one comes that only tells.
+			n.Tag = "asks"
+		}
 		to, in := path.Base(first.To), path.Dir(first.To)
 		if in == path.Dir(first.Path) {
 			n.Title = names[0] + " is called " + to + " now"
@@ -188,6 +201,10 @@ func theirs(n notice.Notice, all []drive.Trouble) notice.Notice {
 			n.Text = "On SharePoint it was moved to " + first.To + "."
 		}
 		switch closed := any(func(t drive.Trouble) bool { return t.Closed }); {
+		case !one && first.Stuck:
+			n.Button, n.Command = saveThere, "spoondrive write"
+			n.Title = fmt.Sprintf("%d folders are in other places now", len(names))
+			n.Text = listed(names) + ". Others may see them there. What you save stays on this computer until you let it go there."
 		case !one && closed:
 			n.Title = fmt.Sprintf("%d files and folders have moved", len(names))
 			n.Text = listed(names) + ". Not all of them are where you can save now. The log says more: spoondrive log"

@@ -217,6 +217,53 @@ func TestDeletingGoesAlong(t *testing.T) {
 	}
 }
 
+// TestTwoAreMovedAtOnce has a colleague tidy up. One press on the notification is for both, and the commands say the same.
+func TestTwoAreMovedAtOnce(t *testing.T) {
+	const its, work = "Finance/Documents/Plans", "Finance/Documents/Work"
+	p := newWriter(t)
+	p.fake.Folder(docs + "/Work")
+	p.want(0, "", "down")
+	folder := p.desk()
+	p.want(0, "", "up")
+	p.within(time.Minute, "the other one can be opened", func() bool { _, code := p.run("write", "on", "--delete", work); return code == 0 })
+	if err := errors.Join(p.types("Plans/a.txt", "one\n"), p.types("Work/a.txt", "one\n")); err != nil {
+		t.Fatal(err)
+	}
+	p.want(0, "", "send")
+	p.fake.Move(plans, docs+"/Quarter 3/Plans")
+	p.fake.Move(docs+"/Work", docs+"/Quarter 3/Work")
+	if err := errors.Join(p.types("Plans/b.txt", "two\n"), p.types("Work/b.txt", "two\n")); err != nil {
+		t.Fatal(err)
+	}
+	p.soon("a notification", func() bool { return strings.Contains(told(folder, "notices"), "2 folders are in other places now") })
+	if said := told(folder, "notices"); !strings.Contains(said, "--action=yes=Save there") {
+		t.Errorf("%s", said)
+	}
+	const next = `Next: spoondrive write on "Finance/Documents/Quarter 3/Plans"`
+	for _, one := range []string{"status", "write"} {
+		if out := p.want(0, next, one); strings.Count(out, "somebody has moved it to Finance/Documents/Quarter 3/") != 2 {
+			t.Errorf("%s: %s", one, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(folder, "press"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.soon("both are open there", func() bool {
+		return p.can() == "Finance/Documents/Quarter 3/Plans save|Finance/Documents/Quarter 3/Work delete"
+	})
+	p.want(0, "", "send")
+	for _, name := range []string{"Plans", "Work"} {
+		if got, _ := p.fake.Has(docs + "/Quarter 3/" + name + "/b.txt"); string(got) != "two\n" {
+			t.Errorf("in %s the server has %q", name, got)
+		}
+	}
+	// Whoever has pressed knows it.
+	time.Sleep(5 * time.Second)
+	if said := told(folder, "notices"); strings.Count(said, "--app-name") != 1 {
+		t.Errorf("there was more than one: %s", said)
+	}
+}
+
 // TestWhatIsOnIsSomewhereElse has a single folder on by its address, and somebody gives that one another name. Nobody can look for it above that.
 func TestWhatIsOnIsSomewhereElse(t *testing.T) {
 	const why = "nothing is at the address of Finance/Plans any more. Somebody has renamed, moved or deleted it"

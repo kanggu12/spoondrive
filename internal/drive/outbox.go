@@ -713,7 +713,13 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 	defer o.mu.Unlock()
 	if begins || !slices.Equal(o.open, folders) {
 		// Otherwise nothing has changed for what waits, and somebody would hear of the same refusal once more.
-		o.open, o.toldAway, o.movedOff = slices.Clone(folders), nil, nil
+		o.open, o.movedOff = slices.Clone(folders), nil
+		// Whoever has opened the place where it is now does not have to hear of that again, and neither does somebody who has closed or opened something
+		// else. It begins anew for a folder that was closed.
+		maps.DeleteFunc(o.toldAway, func(from, to string) bool {
+			return !slices.ContainsFunc(folders, func(f string) bool { return below(from, f) || below(f, to) })
+		})
+		o.calledOff()
 		if !begins {
 			o.forgets()
 		}

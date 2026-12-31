@@ -37,13 +37,15 @@ const (
 	// taken about what they have deleted meanwhile, and sentNow about files that do not wait any more.
 	newer
 	elsewhere
+	// asksFirst is about folders that were moved, and in which nothing goes on before a person has said so.
+	asksFirst
 	taken
 	sentNow
 	kinds
 )
 
 // soonOnly are the kinds that are of use at once or not at all. The engine tells of each only now and then.
-var soonOnly = []int{inUse, newer, elsewhere, taken, sentNow}
+var soonOnly = []int{inUse, newer, elsewhere, asksFirst, taken, sentNow}
 
 // kind says which one something is.
 func kind(t drive.Trouble) int {
@@ -54,6 +56,8 @@ func kind(t drive.Trouble) int {
 		return newer
 	case t.By != "":
 		return inUse
+	case t.To != "" && t.Stuck:
+		return asksFirst
 	case t.To != "":
 		return elsewhere
 	case t.Gone:

@@ -1413,7 +1413,11 @@ func (d *Drive) along(ctx context.Context, from, to, id string, folder bool, mov
 		how = "renamed"
 	}
 	o.tell("%s is now %s, because it was %s on SharePoint", from, to, how)
-	if busy {
+	o.mu.Lock()
+	asked := o.toldAway[from] == to
+	o.mu.Unlock()
+	if busy && !asked {
+		// Otherwise a person has heard where it is, and has opened that place.
 		o.trouble(Trouble{Path: from, To: to})
 	}
 	for _, one := range drafts {
