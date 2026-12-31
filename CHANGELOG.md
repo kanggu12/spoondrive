@@ -41,6 +41,8 @@ fixes raises the patch number. Each release's section here is its release notes.
   of the file.
 - If you turned on a single folder by its address and somebody renames that one, `spoondrive status` says so. Before,
   the reason for files that wait was that the folder had been deleted, or that something had their name.
+- If somebody changes only small and capital letters in the name of the folder that you opened, it stays open. Before,
+  nothing could be saved there until you opened it again.
 
 ## [0.14.1] - 2026-12-30
 

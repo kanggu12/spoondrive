@@ -802,7 +802,16 @@ func TestRotationForAnother(t *testing.T) {
 }
 
 // caseless is a cabinet that finds everything in any case, as SharePoint does.
-type caseless struct{ *cabinet }
+type caseless struct {
+	*cabinet
+	// opened are the folders that a person has opened, as they wrote them.
+	opened []string
+}
+
+func (c *caseless) Allow(folders []string) {
+	c.with(func() { c.opened = folders })
+	c.cabinet.Allow(folders)
+}
 
 func (c *caseless) at(p string) (is string) {
 	c.with(func() {
@@ -827,7 +836,8 @@ func (c *caseless) Read(ctx context.Context, p string, off, n int64) ([]byte, Ve
 }
 
 func (c *caseless) Put(ctx context.Context, p string, content io.ReaderAt, size int64, base string, part *Part, keep func()) (string, error) {
-	if !Inside([]string{"open"}, p) {
+	closed := false
+	if c.with(func() { closed = !Inside(c.opened, p) }); closed {
 		// The one for SharePoint compares every letter with what a person has opened.
 		return "", ErrClosed
 	}
@@ -845,7 +855,7 @@ func TestOnlyTheCase(t *testing.T) {
 		t.Run(move[1], func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				const p = "open/team/may/Plan of May.docx"
-				c := &caseless{newCabinet()}
+				c := &caseless{cabinet: newCabinet()}
 				c.folders["open/team"], c.folders["open/team/may"] = true, true
 				c.save(p, wordy("one"))
 				c.save("open/team/may/Notes.txt", "notes")

@@ -19,6 +19,8 @@ func TestTheOpenFolderIsCalledSomethingElse(t *testing.T) {
 	for _, one := range []struct{ name, from, to, now string }{
 		{"the folder", "plans/work", "plans/Work 2027", "plans/Work 2027"},
 		{"the one above", "plans", "all plans", "all plans/work"},
+		{"only in case", "plans/work", "plans/Work", "plans/Work"},
+		{"the one above only in case", "plans", "Plans", "Plans/work"},
 	} {
 		for _, down := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, down %v", one.name, down), func(t *testing.T) {
@@ -170,6 +172,74 @@ func TestWorkGoesOnUnderTheNewName(t *testing.T) {
 					})
 				}
 			}
+		}
+	}
+}
+
+// TestTheOpenFolderInCapitalLetters: SharePoint has the folder under both names, and only the new one is in a listing. What programs have in hand and what
+// waits goes there, and somebody can save under either.
+func TestTheOpenFolderInCapitalLetters(t *testing.T) {
+	const doc = "plans/work/may/Plan of May.docx"
+	for _, one := range []struct{ from, to, now string }{{"plans/work", "plans/Work", "plans/Work"}, {"plans", "Plans", "Plans/work"}} {
+		for _, down := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, down %v", one.now, down), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c, s, dir := &caseless{cabinet: aLibrary()}, &settings{open: []string{"plans/work"}, disk: t.TempDir()}, t.TempDir()
+					d := s.opens(t, c, dir)
+					defer func() { finish(t, d) }()
+					for _, p := range []string{"", "plans", "plans/work", "plans/work/may"} {
+						d.names(t, p)
+					}
+					time.Sleep(time.Minute)
+					readBy(t, d, "plans/work/Notes.txt", 8)
+					closes := func() error { return nil }
+					if !down {
+						closes = opensInWord(t, d, doc, 7)
+					}
+					c.with(func() { c.fail = func(string, string) error { return ErrOffline } })
+					if err := saves(t, d, "plans/work/New.txt", "new", 0, 9); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(time.Minute)
+					if down {
+						d.Keep()
+						stops(t, d)
+						d.Close()
+					}
+					c.carry(one.from, one.to)
+					c.with(func() { c.fail = nil })
+					if down {
+						d = s.opens(t, c, dir)
+					}
+					for range 2 {
+						for _, p := range []string{"", parent(one.now), one.now} {
+							_, _ = d.List(By(t.Context(), 9), p)
+						}
+						time.Sleep(time.Minute)
+					}
+					if !down {
+						if err := errors.Join(savesInWord(t, d, doc, "two", 7), closes()); err != nil {
+							t.Error(err)
+						}
+					}
+					// The program that has read it still knows it by the old name.
+					if err := saves(t, d, "plans/work/Notes.txt", "two", 1, 8); err != nil {
+						t.Error(err)
+					}
+					time.Sleep(10 * time.Minute)
+					if err := saves(t, d, one.now+"/Notes.txt", "three", 1, 8); err != nil {
+						t.Error(err)
+					}
+					time.Sleep(time.Hour)
+					want := map[string]string{one.now + "/Notes.txt": "three", one.now + "/New.txt": "new", one.now + "/may/Plan of May.docx": "two"}
+					if down {
+						want[one.now+"/may/Plan of May.docx"] = "one"
+					}
+					if all := c.texts(); !maps.Equal(all, want) || len(d.Changes()) > 0 {
+						t.Errorf("the server has %q, want %q, these wait: %+v, and open are %s", all, want, d.Changes(), s.are())
+					}
+				})
+			})
 		}
 	}
 }

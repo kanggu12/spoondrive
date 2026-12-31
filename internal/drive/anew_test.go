@@ -1042,7 +1042,7 @@ func TestThereAndBackAgain(t *testing.T) {
 		for round := range 3 {
 			t.Run(fmt.Sprintf("%d, %d", how, round), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
-					c := &anyFolder{caseless{newCabinet()}}
+					c := &anyFolder{caseless{cabinet: newCabinet()}}
 					c.folders["open/team"] = true
 					c.save(doc, "one")
 					c.save(other, "one")

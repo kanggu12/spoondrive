@@ -249,7 +249,8 @@ func (o *outbox) traces(ctx context.Context, f string, g *ground) error {
 	if !can {
 		return nil
 	}
-	now, err := o.drive.whereabouts(ctx, finder, g.number(), true)
+	// As it is written there: with other capital letters it is another name for programs.
+	now, err := finder.Whereabouts(ctx, g.number(), true)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
@@ -538,6 +539,9 @@ func (d *Drive) astray(ctx context.Context, p string, entries []Entry, gone bool
 				// It was not there when somebody asked for its number.
 				o.surveys()
 			}
+		case there && e.Name != name && !known && (id == "" || strings.EqualFold(id, g.IDs[depth])):
+			// Only small letters have become capital ones, or the other way round. SharePoint takes them as the same, and programs do not.
+			some = append(some, f)
 		case there && (id == "" || strings.EqualFold(id, g.IDs[depth])):
 			// An index has no numbers of folders.
 			if id != "" && path.Join(p, name) == f {
