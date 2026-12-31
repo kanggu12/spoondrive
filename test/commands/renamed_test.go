@@ -123,6 +123,12 @@ func TestTheOpenFolderIsMoved(t *testing.T) {
 	if got := p.open(); got != its {
 		t.Errorf("open are %q before anybody has said so", got)
 	}
+	// Whoever goes by the terminal types what stands there, and that keeps what programs can do.
+	for _, command := range []string{"status", "write"} {
+		if out := p.want(0, "somebody has moved it to "+now, command); !strings.Contains(out, "Next: spoondrive write on \""+now+"\"\n") {
+			t.Errorf("%s", out)
+		}
+	}
 	if err := os.WriteFile(filepath.Join(folder, "press"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -305,32 +311,62 @@ func TestTwoAreMovedAtOnce(t *testing.T) {
 }
 
 // TestTheCommandGetsTheNewPlace starts a drive with --write again, after somebody has moved the folder and with a file that waits. The command line has
-// the place where it is now, and that is an answer too.
+// the place where it is now, and that is an answer too. Another folder can have the old name by then, and nothing goes into that one.
 func TestTheCommandGetsTheNewPlace(t *testing.T) {
-	const its, now = "Finance/Documents/Plans", "Finance/Documents/Archive/Plans"
-	p := newPerson(t)
-	p.fake.Folder(plans)
-	p.fake.Folder(docs + "/Archive")
-	file := p.secret()
-	r, said, ends := p.begin(file, "--write", its, "finance/doc")
-	p.soon("a file is saved there", func() bool { return p.types("Plans/a.txt", "one\n") == nil })
-	p.want(0, "", "send")
-	p.fake.Move(plans, docs+"/Archive/Plans")
-	if err := p.types("Plans/b.txt", "two\n"); err != nil {
-		t.Fatal(err)
+	const its, now, other = "Finance/Documents/Plans", "Finance/Documents/Archive/Plans", "Finance/Documents/Other"
+	for _, one := range []struct {
+		name, write string
+		taken       bool
+		// goes is whether the file gets to where the folder is, and aside whether it is put aside.
+		goes, aside bool
+	}{
+		{"the new place", now, false, true, false},
+		{"the new place, and the old name is taken", now, true, true, false},
+		{"another folder, and the old name is taken", other, true, false, true},
+		{"the same line, and the old name is taken", its, true, false, false},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			p := newPerson(t)
+			p.fake.Folder(plans)
+			p.fake.Folder(docs + "/Archive")
+			p.fake.Folder(docs + "/Other")
+			file := p.secret()
+			r, said, ends := p.begin(file, "--write", its, "finance/doc")
+			p.soon("a file is saved there", func() bool { return p.types("Plans/a.txt", "one\n") == nil })
+			p.want(0, "", "send")
+			p.fake.Move(plans, docs+"/Archive/Plans")
+			if err := p.types("Plans/b.txt", "two\n"); err != nil {
+				t.Fatal(err)
+			}
+			p.want(1, "the folder is "+now+" now, and saving is not on there", "send")
+			p.stop(r, said, ends)
+			if one.taken {
+				p.fake.Folder(plans)
+			}
+			r, said, ends = p.begin(file, "--write", one.write, "finance/doc")
+			// A computer that is busy can take a while for that.
+			p.within(time.Minute, "only the folder of the command line is open", func() bool { return p.can() == one.write+" save" })
+			if one.goes || one.aside {
+				p.want(0, "", "send")
+			} else {
+				p.within(time.Minute, "it says where the folder is", func() bool {
+					out, _ := p.run("write")
+					return strings.Contains(out, "somebody has moved it to "+now)
+				})
+				p.want(1, "the folder is "+now+" now, and saving is not on there", "send")
+			}
+			if got, _ := p.fake.Has(docs + "/Archive/Plans/b.txt"); one.goes != (string(got) == "two\n") {
+				t.Errorf("the folder has %q, and the drive says: %s", got, said)
+			}
+			if got, is := p.fake.Has(plans + "/b.txt"); is {
+				t.Errorf("the other folder with that name has %q", got)
+			}
+			if at := p.rescued("b.txt"); one.aside != (at != "") {
+				t.Errorf("it was put aside as %q", at)
+			}
+			p.stop(r, said, ends)
+		})
 	}
-	p.want(1, "the folder is "+now+" now, and saving is not on there", "send")
-	p.stop(r, said, ends)
-	r, said, ends = p.begin(file, "--write", now, "finance/doc")
-	p.soon("the new place is open", func() bool { return p.can() == now+" save" })
-	p.want(0, "", "send")
-	if got, _ := p.fake.Has(docs + "/Archive/Plans/b.txt"); string(got) != "two\n" {
-		t.Errorf("the server has %q, and the drive says: %s", got, said)
-	}
-	if at := p.rescued("b.txt"); at != "" {
-		t.Errorf("it was put aside too: %s", at)
-	}
-	p.stop(r, said, ends)
 }
 
 // TestWhatIsOnIsSomewhereElse has a single folder on by its address, and somebody gives that one another name. Nobody can look for it above that.

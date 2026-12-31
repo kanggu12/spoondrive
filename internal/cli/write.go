@@ -35,7 +35,10 @@ type writable struct {
 // goesOn is the command that has the first of some folders open for changes where it is now, or "" if all are where they were.
 func goesOn(all []writable) string {
 	for _, one := range all {
-		if one.Now != "" {
+		if one.Now != "" && one.Delete {
+			// What programs can do there stays as it is.
+			return "spoondrive write on --delete " + quoted(one.Now)
+		} else if one.Now != "" {
 			return "spoondrive write on " + quoted(one.Now)
 		}
 	}
@@ -148,7 +151,7 @@ func (a *app) writeOn(folder string) error {
 	at, err := a.oneFolder(folder)
 	if now := a.calledNow(folder); err != nil && now != "" {
 		try := "spoondrive write on "
-		if a.has("delete") {
+		if a.has("delete") || deletesAt(st, now) {
 			try += "--delete "
 		}
 		return wrong(try+quoted(now), "%s is called %s now, and is open for changes under that name", folder, now)
@@ -168,11 +171,24 @@ func (a *app) writeOn(folder string) error {
 		}
 		its, p, was = l, in, *c
 		saves, deletes := c.Open(l), c.Deletes(l)
+		// If this is where somebody has moved a folder that is open, the two are one from now on, as with the button on the notification.
+		var moved []string
+		for _, one := range writables(st) {
+			if f, in := strings.CutPrefix(one.Path, l.Name+"/"); in && one.Now == at {
+				moved = append(moved, f)
+			}
+		}
+		if a.has(asIs) {
+			// This turns no deleting on, and so it has to be open already when the other one is noted.
+			c.Allow(l, p)
+		}
+		for _, f := range moved {
+			c.Follow(l, f, p)
+		}
 		switch {
 		case a.has("delete"):
 			c.AllowDeleting(l, p)
 		case a.has(asIs):
-			c.Allow(l, p)
 		default:
 			var err error
 			lowered, err = c.OnlySave(l, p)
@@ -206,7 +222,7 @@ func (a *app) writeOn(folder string) error {
 	}
 	a.say("Programs can now save in %s", here)
 	for _, f := range lowered {
-		if f != p && was.Hidden(its, f) {
+		if f != p && (was.Hidden(its, f) || c.Hidden(its, f)) {
 			// Nothing is called that any more.
 			continue
 		}
@@ -216,7 +232,14 @@ func (a *app) writeOn(folder string) error {
 	return nil
 }
 
-// calledNow returns the path that an open folder has now of which somebody still knows only an old name, or "".
+// deletesAt says whether programs can delete in a folder.
+func deletesAt(st service.Status, at string) bool {
+	return slices.ContainsFunc(st.Libraries, func(l service.Library) bool {
+		return slices.ContainsFunc(l.Delete, func(f string) bool { return f == at || strings.HasPrefix(at, f+"/") })
+	})
+}
+
+// calledNow returns the path that an open folder has now of which somebody still knows only an old name, or that of something in it, or "".
 func (a *app) calledNow(folder string) string {
 	c, err := config.Load(a.places)
 	if err != nil {

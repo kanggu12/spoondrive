@@ -513,8 +513,12 @@ func (s *service) follow(l config.Library, was []string, now string, open bool) 
 		return news
 	}); err != nil {
 		s.log.Again("%s: %s is %s now, and that could not be noted in the settings: %v", l.Name, was[0], now, err)
-	} else if said {
-		s.pairs.follow(l.ID(), was[0], now)
+		return
+	}
+	for _, one := range was {
+		s.pairs.follow(l.ID(), one, now)
+	}
+	if said {
 		s.log.Say("%s: %s has another name on SharePoint, and is open for changes as %s now", l.Name, was[0], now)
 	}
 }
