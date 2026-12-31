@@ -1554,8 +1554,14 @@ func (o *outbox) listedAgain(p string, all map[string]Entry, asked time.Time) {
 	defer o.mu.Unlock()
 	maps.DeleteFunc(o.tombs, func(at string, t tomb) bool {
 		e, there := all[path.Base(at)]
-		// Whatever becomes of this one was not done here.
-		return parent(at) == p && there && e.Folder && t.folder && (asked.Sub(t.at) > buried || t.another(guid(e.ETag)))
+		if parent(at) != p || !there || e.Folder != t.folder {
+			return false
+		}
+		// Whatever becomes of this one was not done here. Another file says nothing: an older listing can still have the one that is gone.
+		if t.another(guid(e.ETag)) {
+			return t.folder
+		}
+		return asked.Sub(t.at) > buried
 	})
 	in := strings.ToLower(p)
 	o.endWays(func(w *way) bool {

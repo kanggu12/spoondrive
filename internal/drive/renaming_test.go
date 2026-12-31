@@ -162,6 +162,54 @@ func TestAFolderGetsItsOldNameBack(t *testing.T) {
 	}
 }
 
+// TestAFileComesBackAndGoesOnceMore: a file that was saved here has followed its folder to another name, and is back with that. Another program saves
+// it then, right when the folder is renamed once more. There is one version of it after that, and no copy beside it.
+func TestAFileComesBackAndGoesOnceMore(t *testing.T) {
+	const txt = "plans/work/may/Notes.txt"
+	for how := range ways {
+		t.Run(strconv.Itoa(how), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, s, dir := aLibrary(), &settings{open: []string{""}}, t.TempDir()
+				c.save(txt, "one")
+				d := s.opens(t, c, dir)
+				defer func() { finish(t, d) }()
+				looks := func() {
+					for _, p := range []string{"", "plans", "plans/work", "plans/work/may"} {
+						_, _ = d.List(By(t.Context(), 9), p)
+						time.Sleep(time.Second)
+					}
+				}
+				looks()
+				readBy(t, d, txt, 8)
+				if err := saves(t, d, txt, "two", how, 8); err != nil {
+					t.Error(err)
+				}
+				c.carry("plans/work", "plans/new")
+				// The drive starts again before that is out, and follows the file only.
+				stops(t, d)
+				d = s.opens(t, c, dir)
+				time.Sleep(time.Hour)
+				c.carry("plans/new", "plans/work")
+				time.Sleep(time.Hour)
+				looks()
+				readBy(t, d, txt, 10)
+				if err := saves(t, d, txt, "three", how, 10); err != nil {
+					t.Error(err)
+				}
+				c.carry("plans/work", "plans/new")
+				time.Sleep(time.Hour)
+				if err := saves(t, d, txt, "four", how, 10); err != nil {
+					t.Error(err)
+				}
+				time.Sleep(time.Hour)
+				if all := c.texts(); len(all) != 3 || all["plans/new/may/Notes.txt"] != "four" || len(d.Changes()) > 0 {
+					t.Errorf("the server has %q, and these wait: %+v", all, d.Changes())
+				}
+			})
+		})
+	}
+}
+
 // TestNamesThatChangeInAnOpenLibrary has three programs save, each a file of its own, while somebody else gives a folder one name after the other. The
 // network goes and comes, and the drive starts again. What each has saved last is there in the end, and nothing else.
 func TestNamesThatChangeInAnOpenLibrary(t *testing.T) {
