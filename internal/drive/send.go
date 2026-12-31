@@ -263,7 +263,9 @@ func (o *outbox) send(j job) {
 	switch {
 	case err == nil:
 		d.fails, d.again, d.why, d.refused, d.next = 0, 0, nil, false, time.Time{}
-		d.answered()
+		if d.answered(); !d.folder {
+			o.passes()
+		}
 		o.arrived(j.path)
 		// The next version has its turn after what waits already. Otherwise a few files that a program saves all the time, faster than they go
 		// out, would always be in front of all others.
@@ -312,7 +314,7 @@ func (o *outbox) send(j job) {
 		case refused(err):
 			wait, d.refused, d.turned = stubborn, true, time.Now()
 		case d.alone >= lonely:
-			wait = stubborn
+			wait = d.patience()
 		}
 		d.next = time.Now().Add(wait)
 	}

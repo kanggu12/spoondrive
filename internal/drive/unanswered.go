@@ -17,6 +17,9 @@ const (
 	lonely = 3
 	// rebound is how long after a try the server can seem to be back only because the next small question did get an answer.
 	rebound = 2 * time.Minute
+	// little is what a file may have at most to be tried more often than every ten minutes, while something stops it on the way. Nobody minds if that
+	// was for nothing.
+	little = 1 << 20
 )
 
 // unheard notes that there was no answer to a draft, and returns what to say of it. Mostly the network is away. If only this one gets no
@@ -26,6 +29,7 @@ func (o *outbox) unheard(d *draft, err error) error {
 		d.silent = time.Now()
 	}
 	if d.alone >= lonely {
+		d.stopped = time.Now()
 		return errStopped
 	}
 	if d.missed = true; time.Since(d.silent) >= unanswered && !o.probing {
@@ -59,7 +63,7 @@ func (o *outbox) probe(folder string) {
 			d.missed = false
 			if d.alone++; d.alone == lonely {
 				// Each try can send all of a large file for nothing.
-				d.why, d.next = errStopped, time.Now().Add(stubborn)
+				d.why, d.stopped, d.next = errStopped, time.Now(), time.Now().Add(d.patience())
 				o.tell("%s was not sent: %v", d.path, errStopped)
 				o.trouble(Trouble{Path: d.path, Why: errStopped.Error()})
 			}
@@ -68,5 +72,29 @@ func (o *outbox) probe(folder string) {
 	o.stir()
 }
 
+// patience is how long a draft waits that something on the way stops. What has only just begun can be over soon. mu is held.
+func (d *draft) patience() time.Duration {
+	d.mu.Lock()
+	size := d.size
+	d.mu.Unlock()
+	if size > little {
+		return stubborn
+	}
+	return min(max(latest, time.Since(d.silent)/10), stubborn)
+}
+
+// passes notes that a file has gone out. If that is the first one since there was no answer to some others, the way is free for all of them, and they
+// do not wait for their next turn. If files went out all the time, only something in those others is in the way. mu is held.
+func (o *outbox) passes() {
+	for _, some := range o.in {
+		for _, d := range some {
+			if !d.silent.IsZero() && o.wentOut.Before(d.silent) {
+				d.next = time.Time{}
+			}
+		}
+	}
+	o.wentOut = time.Now()
+}
+
 // echoes says whether a draft goes on waiting although the server is there again: it was only away for this one. mu is held.
-func (d *draft) echoes() bool { return d.alone >= lonely && time.Until(d.next) > stubborn-rebound }
+func (d *draft) echoes() bool { return d.alone >= lonely && time.Since(d.stopped) < rebound }

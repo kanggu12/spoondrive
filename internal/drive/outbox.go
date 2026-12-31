@@ -394,10 +394,11 @@ type draft struct {
 	refused bool
 	turned  time.Time
 	// silent is since when there was no answer to it, alone how often in a row everything else got one at that time, and missed whether
-	// that has not been looked at since the last try.
-	silent time.Time
-	alone  int
-	missed bool
+	// that has not been looked at since the last try. stopped is when that was, once only this one gets none.
+	silent  time.Time
+	alone   int
+	missed  bool
+	stopped time.Time
 	// urgent is set for a folder once something is in it, and rush while somebody waits for a draft to be on the server.
 	urgent, rush atomic.Bool
 	// calm is how many programs wait for the end of what is on its way. Each of them counts for itself, and takes nothing away from rush.
@@ -569,8 +570,9 @@ type outbox struct {
 	lost map[string]bool
 	// tidied is when all of them were gone through last.
 	tidied time.Time
-	// probing is whether somebody finds out if the server has an answer to anything.
+	// probing is whether somebody finds out if the server has an answer to anything. wentOut is when the last file did.
 	probing bool
+	wentOut time.Time
 	aways   map[string]*absent
 	// starting are the files that are being fetched to be changed.
 	starting map[uint64]*starting

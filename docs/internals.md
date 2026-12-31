@@ -225,8 +225,11 @@ one of them comes at most every 30 minutes.
 The drive locks nothing on SharePoint: a document that is merely open here would then be closed to everybody in the browser.
 
 **What fails** is tried again after 5 seconds, then less and less often, up to once a minute, and every 10 minutes if
-SharePoint refused it. A file that somebody has open there is tried every 30 seconds. If the answers of SharePoint about
-a file contradict each other ten times in a row, that counts as refused, so the drive never asks without a pause.
+SharePoint refused it. If something on the way stops only uploads, as a proxy can, a notification says so, and a file of
+up to 1 MB is tried again after a tenth of the time that this has lasted, larger ones every 10 minutes. Once one of them
+gets through, the others follow at once. A file that somebody has open there is tried every 30 seconds. If the answers
+of SharePoint about a file contradict each other ten times in a row, that counts as refused, so the drive never asks
+without a pause.
 
 **Programs save in many ways.** Many write a new file and rename it over the old one. The drive turns this into a new
 version of the old file, so that its history, its links and its permissions stay. If a program moves the old file out of

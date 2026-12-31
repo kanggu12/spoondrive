@@ -15,6 +15,11 @@ fixes raises the patch number. Each release's section here is its release notes.
 - If somebody else moves that folder into another one, where other people may see it, what you save waits for you as
   before. Now the notification has a button for it: **Save there**. It is one notification, however many files wait.
 
+### Changed
+
+- If something on the way stops only uploads for a while, as a proxy can, files go out sooner once the way is free. After
+  20 minutes it took up to 10 more until the last one was there, and now it takes 2 or 3.
+
 ### Fixed
 
 - After somebody had renamed a folder and given it its old name back, or had renamed it and then another one in it, a program
