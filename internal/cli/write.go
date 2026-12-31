@@ -28,6 +28,18 @@ type writable struct {
 	Delete bool `json:"delete"`
 	// Unsent is how much in it is not on SharePoint yet.
 	Unsent int `json:"unsent"`
+	// Now is where somebody else has moved it, if nothing can be saved there from here.
+	Now string `json:"now,omitempty"`
+}
+
+// goesOn is the command that has the first of some folders open for changes where it is now, or "" if all are where they were.
+func goesOn(all []writable) string {
+	for _, one := range all {
+		if one.Now != "" {
+			return "spoondrive write on " + quoted(one.Now)
+		}
+	}
+	return ""
 }
 
 // writables are the folders that are open for changes. A part of one that is open for deleting too is there by itself.
@@ -37,7 +49,7 @@ func writables(st service.Status) []writable {
 		folders := slices.Concat(l.Write, l.Delete)
 		slices.Sort(folders)
 		for _, p := range slices.Compact(folders) {
-			one := writable{Path: p, Folder: filepath.Join(st.Folder, filepath.FromSlash(p)), Delete: slices.Contains(l.Delete, p)}
+			one := writable{Path: p, Folder: filepath.Join(st.Folder, filepath.FromSlash(p)), Delete: slices.Contains(l.Delete, p), Now: l.Moved[p]}
 			for _, c := range l.Changes {
 				if strings.HasPrefix(path.Join(l.Name, c.Path), p+"/") {
 					one.Unsent++
@@ -78,9 +90,17 @@ func (a *app) write(words []string) error {
 			if one.Delete {
 				can = "save, rename, move, delete"
 			}
-			rows = append(rows, []cell{{one.Path, plain}, {can, plain}, left})
+			row := []cell{{one.Path, plain}, {can, plain}, left}
+			if one.Now != "" {
+				row = append(row, cell{"somebody has moved it to " + one.Now, yellow})
+			}
+			rows = append(rows, row)
 		}
 		a.table([]column{{title: "FOLDER", shrink: true}, {title: "PROGRAMS CAN"}, {title: "TO SEND", right: true}}, rows)
+		if next := goesOn(all); next != "" {
+			a.say("  %s", a.paint(dim, a.fit("What is saved in a folder that somebody has moved stays on this computer until you let it go there.", 2, 0)))
+			a.next(next)
+		}
 		return nil
 	}
 	// Without quotes, a name with spaces comes as several words.

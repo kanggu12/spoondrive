@@ -559,6 +559,24 @@ func (d *Drive) astray(ctx context.Context, p string, entries []Entry, gone bool
 	}
 }
 
+// MovedAway returns the folders that a person has opened, and that somebody else has moved to where nothing can be saved from here. With each comes the
+// path that it has now. What waits in it stays here until that place is open too.
+func (d *Drive) MovedAway() map[string]string {
+	o, all := d.out.Load(), map[string]string{}
+	if o == nil {
+		return all
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, f := range o.granted() {
+		// apart is set once the numbers of the folders above have been compared. Before that it can have only another name.
+		if g := o.grounds[f]; g != nil && g.now != "" && g.now != f && g.now == g.apart && !o.opensAt(f, g.now) {
+			all[f] = g.now
+		}
+	}
+	return all
+}
+
 // outgrown returns the open folders that have another name now, and to whose old one nothing from here belongs any more. mu is held.
 func (o *outbox) outgrown() (all []string) {
 	for f, g := range o.grounds {

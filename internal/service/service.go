@@ -906,7 +906,35 @@ func (s *service) status() Status {
 			for i := range one.Files {
 				one.Files[i].Last = seconds(one.Files[i].Last)
 			}
-
+			for p, now := range d.MovedAway() {
+				if p = path.Join(l.Name, p); slices.Contains(one.Write, p) || slices.Contains(one.Delete, p) {
+					if one.Moved == nil {
+						one.Moved = map[string]string{}
+					}
+					one.Moved[p] = path.Join(l.Name, now)
+				}
+			}
+		} else if waits, err := drive.Unsent(s.places.Outbox(l.ID()), s.config.Open(l)); err == nil {
+			// Nobody is signed in there.
+			one.Changes = append(one.Changes, waits...)
+		}
+		if one.State == Good || one.State == "" {
+			one.State = On
+			if one.Pace.Speed > 0 {
+				one.State = Reading
+			}
+			if d := s.drives[l.ID()]; d != nil && d.Barred() {
+				one.State = NoAccess
+				// Whoever asks once more hears whether that has changed.
+				go d.Knock(s.ctx)
+			}
+		}
+		st.Libraries = append(st.Libraries, one)
+	}
+	st.Conflicts = s.conflicts()
+	for id, l := range s.gone {
+		if d := s.drives[id]; d != nil {
+			st.Stuck = append(st.Stuck, stuck(l.Name, d.Changes())...)
 		}
 	}
 	st.Stuck = append(st.Stuck, Stuck(s.places, s.config, s.outboxes())...)

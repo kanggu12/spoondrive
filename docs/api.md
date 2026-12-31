@@ -35,7 +35,7 @@ The answer goes to standard output, in one piece and with nothing else. All comm
 | `reset` | `hosts` and `bytes`, the same. It needs `--yes` |
 | `ls` | a list of libraries: `name`, `host`, `web`, `root`, when somebody `changed` something there last, when you `edited` something there, and whether it is `on`. If a change was long ago, its field is not there |
 | `on`, `off` | the libraries that were turned on or off, with the `folder` of each |
-| `write`, `write on`, `write off` | the folders that are open for changes: `path`, the `folder` on this computer, and whether programs can also rename, move and `delete` there, and how many files in it are `unsent` |
+| `write`, `write on`, `write off` | the folders that are open for changes: `path`, the `folder` on this computer, and whether programs can also rename, move and `delete` there, and how many files in it are `unsent`. `now` is there only if somebody else has moved the folder, and is the path that it has now |
 | `send` | what is `unsent`: [the same list](#the-status) as in the status, and empty if SharePoint has everything. It exits with 1 if not. `moved` is there if files waited in a folder that is closed: their new places in `files`, and in `failed` why some could not be moved |
 | `status`, `up` | [the status](#the-status) |
 | `down` | `running`, which is `false`, and how many files are `unsent`, if there are any |
@@ -128,6 +128,7 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 | `parts` | a 1 or a 0 for each 2 MB of the file, in order: was it read? |
 | `have`, `received` | how many bytes of the file were read, and how many of them came from the server |
 | `write` | the folders of the library that are [open for changes](commands.md#spoondrive-write), under the names that they have now. If somebody else renames one, its path here is another one from then on |
+| `moved` | the folders in `write` that somebody else has moved, each with the path that it has now. What is saved in them waits until that path is open for changes. If there are none, it is not there |
 | `delete` | those folders, or parts of them, in which programs can also rename, move and delete |
 | `changes` | what is not on SharePoint yet. `state` is `waiting`, `sending`, or `refused` if SharePoint does not take it. `why` says what went wrong the last time, and `open` is `true` while a program still writes to the file |
 | `stuck` | files of libraries that are off, or were, and that could not be moved to `~/spoondrive-unsent`, in the same form as `changes`. A `path` begins with the name of the library here |

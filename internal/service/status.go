@@ -98,6 +98,8 @@ type Library struct {
 	// Delete are those in which programs can also delete, move and rename, in the same way. One can be a part of a folder that is
 	// open for saving only.
 	Delete []string `json:"delete"`
+	// Moved are those of them that somebody else has moved to where nothing can be saved from here, with the paths that they have now.
+	Moved map[string]string `json:"moved,omitempty"`
 	// Changes is what SharePoint does not have yet.
 	Changes []drive.Change `json:"changes"`
 }

@@ -193,6 +193,12 @@ func (a *app) tell(st service.Status) (next string) {
 			can = a.paint(dim, "  also rename, move and delete")
 		}
 		a.line(name, plain, one.Path+can)
+		if one.Now != "" {
+			a.line("", yellow, "somebody has moved it to "+one.Now)
+		}
+	}
+	if next == "" {
+		next = goesOn(open)
 	}
 	if len(open) == 0 && len(st.Libraries) > 0 {
 		// Whoever wonders why a program cannot save looks here first.
