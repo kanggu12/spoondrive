@@ -223,7 +223,7 @@ func (f *File) begin(ctx context.Context, keep bool, from int64) (*draft, error)
 	done := make(chan struct{})
 	o.starting[number] = &starting{f.here().path, done}
 	d := o.newDraft(f.here().path)
-	d.number, d.ofServer = number, true
+	d.number, d.ofServer, d.whose = number, true, guid(f.here().entry.ETag)
 	_, unseen := f.drive.unseen(f.here().path, f.here().entry, since)
 	switch {
 	case view != nil:

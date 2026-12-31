@@ -28,10 +28,11 @@ type spot struct {
 }
 
 // relocation is a move that was made. was and now are the version of a file before and after it, if they are the same but for the
-// tag, and otherwise nothing.
+// tag, and otherwise nothing. theirs is whether somebody else has made it, and programs here know only the old path.
 type relocation struct {
 	from, to string
 	was, now Entry
+	theirs   bool
 }
 
 // trail are all moves since the start, in their order. Whoever has a file open finds by them where it is now.
@@ -75,6 +76,25 @@ func (f *File) here() *spot {
 	// If this fails, another one has done the same.
 	f.at.CompareAndSwap(s, &next)
 	return f.at.Load()
+}
+
+// before returns the path at which the file was when it was opened, if somebody else has moved it since then.
+func (f *File) before() string {
+	s, t := f.first, &f.drive.trail
+	if s == nil || s.moves == t.length() {
+		return ""
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	for _, r := range t.all[s.moves:] {
+		if below(r.from, s.path) {
+			if !r.theirs {
+				return ""
+			}
+			return s.path
+		}
+	}
+	return ""
 }
 
 // elsewhere says whether a part of the file could not be read only because the file is somewhere else than at was, and waits for it
@@ -466,7 +486,7 @@ func (o *outbox) relocates(v *voyage, now Entry, sure bool) (drafts []*draft) {
 	for _, w := range ways {
 		o.addWay(w)
 	}
-	r := relocation{from: v.From, to: v.To}
+	r := relocation{from: v.From, to: v.To, theirs: v.theirs}
 	if sure && !v.Folder {
 		r.was, r.now = Entry{Size: v.Size, ETag: v.Tag}, now
 	}
@@ -534,6 +554,12 @@ func (o *outbox) relocates(v *voyage, now Entry, sure bool) (drafts []*draft) {
 			// A listing that was asked for before this has nothing under the new name, and says nothing about it.
 			one.mu.Lock()
 			one.settledAt = time.Now()
+			one.mu.Unlock()
+		}
+		if to := one.to; one.ofServer && one.whose != "" && to != nil && guid(to.base()) != "" && !strings.EqualFold(one.whose, guid(to.base())) {
+			// It was begun at a path where another file is now, and has the number of that one. Whoever opens that would get this.
+			one.mu.Lock()
+			one.number, one.ofServer = o.unused(one.path), false
 			one.mu.Unlock()
 		}
 		o.put(one)

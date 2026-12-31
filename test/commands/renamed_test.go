@@ -3,6 +3,7 @@
 package commands
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,27 @@ import (
 	"testing"
 	"time"
 )
+
+// docs is the library of the tests, as the server calls it.
+const docs = "/sites/finance/Shared Documents"
+
+// shows waits until ls has a name. A listing is good for half a minute.
+func (p *person) shows(name string) {
+	p.Helper()
+	p.within(time.Minute, name+" is there", func() bool {
+		time.Sleep(time.Second)
+		return p.sees("Finance/Documents", name)
+	})
+}
+
+// types writes a file in a library with a program that ends at once, so that nobody has anything in hand after that.
+func (p *person) types(name, text string) error {
+	out, err := exec.Command("sh", "-c", `printf %s "$2" > "$1"`, "sh", p.file("Finance/Documents/"+name), text).CombinedOutput()
+	if err != nil {
+		return errors.New(string(out))
+	}
+	return nil
+}
 
 // sees looks into a folder, as a person does, and says whether something is there.
 func (p *person) sees(folder, name string) bool {
@@ -144,4 +166,53 @@ func TestAContainerKeepsItsFolder(t *testing.T) {
 	})
 	p.soon("both are open", func() bool { return p.can() == its+" delete|"+now+" delete" })
 	p.stop(r, said, ends)
+}
+
+// TestLastYearsFolder has a colleague put the year behind the name of the open folder, and make a new one with the name that it had. Both are open and in
+// the list, also after a start, and each of them is closed by itself.
+func TestLastYearsFolder(t *testing.T) {
+	const old, new = "Finance/Documents/Plans 2026", "Finance/Documents/Plans"
+	p := newWriter(t)
+	p.want(0, "", "write", "on", "--delete", new)
+	p.save("a.txt", "one\n")
+	p.want(0, "", "send")
+	p.fake.Move(plans, plans+" 2026")
+	p.fake.Folder(plans)
+	p.shows("Plans 2026")
+	p.soon("both are in the list", func() bool { return p.can() == new+" delete|"+old+" delete" })
+	p.want(0, "", "down")
+	p.want(0, "", "up")
+	p.soon("both are in the list after a start", func() bool { return p.can() == new+" delete|"+old+" delete" })
+	if out := p.want(0, old+" is for reading only again.", "write", "off", old); strings.Count(out, "again.") != 1 {
+		t.Errorf("%s", out)
+	}
+	p.is("only that one is closed", new+" delete")
+	if err := p.types("Plans/b.txt", "two\n"); err != nil {
+		t.Error(err)
+	}
+	if err := p.types("Plans 2026/b.txt", "two\n"); err == nil {
+		t.Error("something can be saved in the one that was closed")
+	}
+	p.want(0, "", "send")
+	if got, _ := p.fake.Has(plans + "/b.txt"); string(got) != "two\n" {
+		t.Errorf("the server has %q", got)
+	}
+}
+
+// TestDeletingGoesAlong gives a part of the open folder another name, in which files can be deleted too.
+func TestDeletingGoesAlong(t *testing.T) {
+	p := newWriter(t, "Drafts/old.txt")
+	p.want(0, "", "write", "on", "--delete", "Finance/Documents/Plans/Drafts")
+	p.sees("Finance/Documents/Plans/Drafts", "")
+	p.fake.Move(plans+"/Drafts", plans+"/Drafts 2")
+	p.within(time.Minute, "its new name", func() bool {
+		time.Sleep(time.Second)
+		return p.sees("Finance/Documents/Plans", "Drafts 2") && p.can() == "Finance/Documents/Plans save|Finance/Documents/Plans/Drafts 2 delete"
+	})
+	// ls has read there a moment ago, and what programs read is not deleted before they have ended.
+	p.soon("something is deleted there", func() bool { return os.Remove(p.file("Finance/Documents/Plans/Drafts 2/old.txt")) == nil })
+	p.want(0, "", "send")
+	if _, there := p.fake.Has(plans + "/Drafts 2/old.txt"); there {
+		t.Error("it is still on SharePoint")
+	}
 }

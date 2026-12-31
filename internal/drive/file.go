@@ -343,6 +343,8 @@ type File struct {
 	heard *draft
 	// asked is the path that the program knows, when it is an old one. Nobody changes that once others know of the file.
 	asked string
+	// first is where it was when it was opened.
+	first *spot
 	// opened is when somebody opened it, view is the version as one that is known here, and read is whether something of it was read
 	// through this one. failed is why something that a program wrote is not in the draft. mu guards these too.
 	opened time.Time
@@ -417,7 +419,8 @@ func (d *Drive) Open(ctx context.Context, p string) (*File, error) {
 // file makes an open file.
 func (d *Drive) file(p string, e Entry, seen *Seen) *File {
 	f := &File{drive: d, seen: seen, last: -1}
-	f.at.Store(&spot{path: p, entry: e, moves: d.trail.length()})
+	f.first = &spot{path: p, entry: e, moves: d.trail.length()}
+	f.at.Store(f.first)
 	return f
 }
 

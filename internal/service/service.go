@@ -446,7 +446,9 @@ func (s *service) apply(c config.Config) (moved Moved) {
 			d.Elsewhere = func(p string) string { return s.elsewhere(l, p) }
 			d.Browses, d.Vague, d.Went = mount.Browses, mount.Vague, func(from, to string) { s.folder.Went(d, from, to) }
 			d.Stands = func(p string) []string { return s.folder.Stands(d, p) }
-			d.Renames, d.Unused = func(was []string, now string) { s.follow(l, was, now) }, func(p string) { s.outgrow(l, p) }
+			d.Renames = func(was []string, now string, open bool) { s.follow(l, was, now, open) }
+			d.Another, d.Unused = func(p string, ours bool) { s.another(l, p, ours) }, func(p string) { s.outgrow(l, p) }
+			d.Traded = func(one, other string) { s.trade(l, one, other) }
 			s.drives[id] = d
 		}
 		after = append(after, s.open(l, s.drives[id], c.Open(l), c.Deletes(l)))
@@ -457,7 +459,9 @@ func (s *service) apply(c config.Config) (moved Moved) {
 			s.log.Say("%s: on", l.Name)
 		}
 		if s.up && !(slices.Equal(before.Open(l), c.Open(l)) && slices.Equal(before.Deletes(l), c.Deletes(l))) {
-			s.log.Say("%s: %s", l.Name, openFor(c.Open(l), c.Deletes(l)))
+			// With the names that the commands show. One that nothing has any more would only make people wonder.
+			gone := func(p string) bool { return c.Hidden(l, p) }
+			s.log.Say("%s: %s", l.Name, openFor(slices.DeleteFunc(slices.Clone(c.Open(l)), gone), slices.DeleteFunc(slices.Clone(c.Deletes(l)), gone)))
 		}
 	}
 	for _, l := range was {
@@ -494,48 +498,71 @@ func (s *service) apply(c config.Config) (moved Moved) {
 var errAsItIs = errors.New("it is as it was")
 
 // follow keeps a folder open that somebody else has given another name, or one above it. A person has opened it, and it is the same one in the
-// same place.
-func (s *service) follow(l config.Library, was []string, now string) {
-	_, err := config.Change(s.places, func(c *config.Config) error {
-		if !c.Follow(l, was[0], now) {
-			// Somebody has closed it a moment ago.
-			return errAsItIs
+// same place. If it is where something is open already, only its names are noted.
+func (s *service) follow(l config.Library, was []string, now string, open bool) {
+	said := false
+	if err := s.names(func(c *config.Config) (news bool) {
+		if !open {
+			// Somebody can have closed it a moment ago.
+			news = c.Follow(l, was[0], now)
+			said = news
 		}
-		for _, one := range was[1:] {
-			c.Outlive(l, one)
+		for _, one := range was {
+			news = c.Meet(l, one, now) || news
 		}
-		return nil
-	})
-	if err == nil {
+		return news
+	}); err != nil {
+		s.log.Again("%s: %s is %s now, and that could not be noted in the settings: %v", l.Name, was[0], now, err)
+	} else if said {
 		s.log.Say("%s: %s has another name on SharePoint, and is open for changes as %s now", l.Name, was[0], now)
-		_, err = s.reload()
-	}
-	if err != nil && !errors.Is(err, errAsItIs) {
-		s.log.Again("%s: %s is %s now, and could not be opened for changes under that name: %v", l.Name, was[0], now, err)
 	}
 }
 
-// outgrow closes a folder that is open only because one that a person has opened was called like that for some time.
+// trade notes that two folders which are open have got the names of each other.
+func (s *service) trade(l config.Library, one, other string) {
+	if err := s.names(func(c *config.Config) bool { c.Trade(l, one, other); return true }); err != nil {
+		s.log.Again("%s: %s and %s have got the names of each other, and that could not be noted in the settings: %v", l.Name, one, other, err)
+	}
+}
+
+// another notes that another folder has the name of one that is open. If a person has given that name, both are open from now on. With ours, the other
+// one is open too, and nothing is closed because of that.
+func (s *service) another(l config.Library, p string, ours bool) {
+	if err := s.names(func(c *config.Config) bool { return !ours && c.Outgrow(l, p) || c.Part(l, p) }); err != nil {
+		s.log.Again("%s: another folder is called %s now, and that could not be noted in the settings: %v", l.Name, p, err)
+	}
+}
+
+// outgrow closes a folder that is open only because one that a person has opened was called like that for some time. The name that they gave stays
+// open, for a folder that is called so some day.
 func (s *service) outgrow(l config.Library, p string) {
+	if err := s.names(func(c *config.Config) bool { return c.Outgrow(l, p) }); err != nil {
+		s.log.Again("%s: %s is not called that any more, and could not be closed: %v", l.Name, p, err)
+	}
+}
+
+// names changes under which names the folders are open that a person has opened. change says whether there is anything to change.
+func (s *service) names(change func(*config.Config) bool) error {
 	s.mu.Lock()
-	past := slices.Contains(s.config.Past[l.ID()], p)
+	was := s.config
 	s.mu.Unlock()
-	if !past {
-		// The name that they gave stays open, for a folder that is called so some day.
-		return
+	if !change(&was) {
+		// The drive asks often, and nobody has to read or write the settings for that.
+		return nil
 	}
 	_, err := config.Change(s.places, func(c *config.Config) error {
-		if !c.Outgrow(l, p) {
+		if !change(c) {
 			return errAsItIs
 		}
 		return nil
 	})
+	if errors.Is(err, errAsItIs) {
+		return nil
+	}
 	if err == nil {
 		_, err = s.reload()
 	}
-	if err != nil && !errors.Is(err, errAsItIs) {
-		s.log.Again("%s: %s is not called that any more, and could not be closed: %v", l.Name, p, err)
-	}
+	return err
 }
 
 // openFor says for the log what can be changed in a library.
@@ -870,7 +897,6 @@ func (s *service) status() Status {
 		// Programs that read this want a list of files, also an empty one.
 		one := NewLibrary(s.config, l, folder, states[l.Host])
 		if d := s.drives[l.ID()]; d != nil {
-			one.show(s.config, l, d.There)
 			one.Changes = append(one.Changes, d.Changes()...)
 			for i := range one.Changes {
 				one.Changes[i].Since = seconds(one.Changes[i].Since)
@@ -880,27 +906,7 @@ func (s *service) status() Status {
 			for i := range one.Files {
 				one.Files[i].Last = seconds(one.Files[i].Last)
 			}
-		} else if waits, err := drive.Unsent(s.places.Outbox(l.ID()), s.config.Open(l)); err == nil {
-			// Nobody is signed in there.
-			one.Changes = append(one.Changes, waits...)
-		}
-		if one.State == Good || one.State == "" {
-			one.State = On
-			if one.Pace.Speed > 0 {
-				one.State = Reading
-			}
-			if d := s.drives[l.ID()]; d != nil && d.Barred() {
-				one.State = NoAccess
-				// Whoever asks once more hears whether that has changed.
-				go d.Knock(s.ctx)
-			}
-		}
-		st.Libraries = append(st.Libraries, one)
-	}
-	st.Conflicts = s.conflicts()
-	for id, l := range s.gone {
-		if d := s.drives[id]; d != nil {
-			st.Stuck = append(st.Stuck, stuck(l.Name, d.Changes())...)
+
 		}
 	}
 	st.Stuck = append(st.Stuck, Stuck(s.places, s.config, s.outboxes())...)

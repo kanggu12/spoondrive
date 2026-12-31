@@ -301,7 +301,7 @@ func (s *story) fail(format string, args ...any) {
 
 func (s *story) hearsLog(format string, args ...any) {
 	s.note("  log: "+format, args...)
-	if strings.HasSuffix(format, "because it was moved on SharePoint") {
+	if strings.HasSuffix(format, "because it was %s on SharePoint") {
 		s.said.Lock()
 		defer s.said.Unlock()
 		s.went = append(s.went, [2]string{args[0].(string), args[1].(string)})
@@ -326,12 +326,12 @@ func (s *story) start() {
 	}
 	s.d.Trouble = s.hears
 	s.d.Brake = s.brake
+	// None of them ends before the drive does.
+	runsHere(s.d, func(int) bool { return true })
 	if err := s.d.Allow([]string{"open"}, s.dir, s.hearsLog); err != nil {
 		s.Fatal(err)
 	}
 	s.d.AllowDeleting([]string{"open"})
-	// None of them ends before the drive does.
-	runsHere(s.d, func(int) bool { return true })
 }
 
 // any picks one of some files or folders, in an order that is the same each time.

@@ -266,10 +266,16 @@ folder any more, or has another number under its name, is the reason to ask Shar
 If the path is as long as before and all folders above still have their numbers, only names have changed: the folder is
 where it was, and the same people see it. The drive opens the new name too, writes that into the settings, and only then
 takes along what waits here and what programs have in hand. It can stop at any moment of this and goes on after a restart.
-If a folder above is another one, somebody has moved it, and nothing is opened without you.
+If a folder above is another one, somebody has moved it, and nothing is opened without you. A folder in it that is open for
+deleting by itself goes along in the same way.
 
-The name that you gave stays open. A name that it had in between is closed when no program here knows a file by it and
-nothing waits under it.
+After a start nothing goes out into such a folder before the drive has asked where it is. What waits has the number of
+the folder in which it was saved, and does not go into another one that has the name by now.
+
+The name that you gave stays open. As long as nothing has it, no list shows it. Once another folder has it, the two have
+nothing to do with each other any more: both are open, and each is closed by itself. If two open folders get the names
+of each other, both stay open. A name that a folder had in between is closed when no program here knows a file by it and
+nothing waits under it, or when another folder gets it.
 
 ## Deleting and moving
 

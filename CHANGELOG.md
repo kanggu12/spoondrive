@@ -8,20 +8,23 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 ### Added
 
-- If somebody else renames the very folder that you opened with `write on`, or a folder above it, it stays open under its new
-  name, and so does deleting. What you save goes there without anything that you have to do, also when the drive was down
-  while the name changed. Before, all of it waited until you typed `write on` with the new name. In a container with
-  `--write`, the old name in the command goes on meaning that folder.
+- If somebody else renames the very folder that you opened with `write on`, or a folder above it, it stays open under
+  its new name, and so does deleting. What you save goes there without anything that you have to do, also when the drive
+  was down while the name changed. Before, all of it waited until you typed `write on` with the new name. In a container
+  with `--write`, the old name in the command goes on meaning that folder. If somebody makes a new folder with the old
+  name, both are open, and `write off` closes the one that you name.
 - If somebody else moves that folder into another one, where other people may see it, what you save waits for you as
-  before. Now the notification has a button for it: **Save there**. It is one notification, however many files wait.
-- An editor that stays open while the drive starts again, as during an update, is known afterwards. If somebody else saved the
-  file meanwhile, what the editor saves goes beside it and not over it. If somebody renamed the file or its folder
-  meanwhile, it goes to the new name. Before, the drive forgot at each start what programs had read.
+  before. Now the notification has a button for it: **Save there**. It is one notification, however many files or
+  folders it is about. `spoondrive status` and `spoondrive write` say where the folder is now, and end with the command
+  for it.
+- An editor that stays open while the drive starts again, as during an update, is known afterwards. If somebody else
+  saved the file meanwhile, what the editor saves goes beside it and not over it. If somebody renamed the file or its
+  folder meanwhile, it goes to the new name. Before, the drive forgot at each start what programs had read.
 
 ### Changed
 
-- If something on the way stops only uploads for a while, as a proxy can, files go out sooner once the way is free. After
-  20 minutes it took up to 10 more until the last one was there, and now it takes 2 or 3.
+- If something on the way stops only uploads for a while, as a proxy can, files go out sooner once the way is free.
+  After 20 minutes it took up to 10 more until the last one was there, and now it takes 2 or 3.
 - In a narrow terminal, `spoondrive status` shows the names of the files that wait, with the reason on a line below.
   Before, a long reason left no room for the names.
 - `spoondrive cache clear` while the drive is down keeps the notes on what programs have read. An editor that is still
@@ -29,12 +32,13 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 ### Fixed
 
-- After somebody had renamed a folder and given it its old name back, or had renamed it and then another one in it, a program
-  that still had a file from there open could be told "not found" when it saved, or got a "(conflict …)" copy of its own
-  version.
-- A program made a new file in a folder that somebody else had renamed, and within two seconds another folder with a file of
-  that name was given the old name. The next save of the program went over the file in there, which it had never seen. Now
-  that file stays, and what was saved goes beside it. SharePoint has the older version in the version history of the file.
+- After somebody had renamed a folder and given it its old name back, or had renamed it and then another one in it, a
+  program that still had a file from there open could be told "not found" when it saved, or got a "(conflict …)" copy of
+  its own version.
+- A program made a new file in a folder that somebody else had renamed, and within two seconds another folder with a
+  file of that name was given the old name. The next save of the program went over the file in there, which it had never
+  seen. Now that file stays, and what was saved goes beside it. SharePoint has the older version in the version history
+  of the file.
 
 ## [0.14.1] - 2026-12-30
 

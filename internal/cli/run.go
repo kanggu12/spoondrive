@@ -113,8 +113,7 @@ func (a *app) foreground(words []string) error {
 			for _, l := range c.On {
 				c.Refuse(l, slices.DeleteFunc(slices.Clone(c.Open(l)), func(p string) bool {
 					// Somebody else can have given it another name since the last start, and it is the same folder.
-					named := c.Called[l.ID()][p]
-					return same || mayOpen(write, l, p) || named != "" && mayOpen(write, l, named)
+					return same || mayOpen(write, l, p) || mayOpen(write, l, c.Given(l, p))
 				})...)
 			}
 			// What stays open until its folder has been found is for saving only.
@@ -514,12 +513,13 @@ func (k *keeper) open() {
 		return
 	}
 	at, err := k.oneFolder(k.write)
+	gone := false
 	if err != nil {
 		// Nothing is called that any more, and the folder is open under the name that it has now.
 		for _, l := range c.On {
 			for _, p := range c.Open(l) {
-				if mayOpen(k.inside(c, k.write), l, p) && len(c.Followed(l, p)) > 0 {
-					at, err = path.Join(l.Name, p), nil
+				if mayOpen(k.inside(c, k.write), l, p) && c.Hidden(l, p) {
+					at, gone, err = path.Join(l.Name, p), true, nil
 				}
 			}
 		}
@@ -540,7 +540,7 @@ func (k *keeper) open() {
 				// Somebody chose others a moment ago.
 				return nil
 			}
-			also := c.Followed(l, p)
+			was := *c
 			c.CloseAll()
 			switch {
 			case !k.deletes:
@@ -554,12 +554,7 @@ func (k *keeper) open() {
 			default:
 				c.AllowDeleting(l, p)
 			}
-			for _, now := range also {
-				c.Follow(l, p, now)
-			}
-			if sharepoint.SharedLink(sharepoint.Full(k.write)) != nil {
-				c.Link = k.write
-			}
+			c.Renamed(was, l, p, !gone)
 			return nil
 		})
 	}

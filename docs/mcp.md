@@ -65,7 +65,7 @@ something away. Clients use this to decide when to ask you first.
 | `read_file` | reads | the text of the document at `path`. With `about`, only the passages that say the most about something. `limit` and `offset` take a long one in parts |
 | `turn_on` | changes | shows libraries in the folder, and starts the drive if it is down. `names` takes [names, parts of names and addresses](commands.md#names-and-addresses) |
 | `turn_off` | changes | takes the libraries in `names` out of the folder. If files are [not on SharePoint yet](commands.md#files-that-are-not-on-sharepoint-yet), it names them and changes nothing, unless `now` is true |
-| `open_for_changes` | changes | lets programs save in the `folder`, a whole path or an address, as [`write on`](commands.md#spoondrive-write) does. It never lets them delete |
+| `open_for_changes` | changes | lets programs save in the `folder`, a whole path or an address, as [`write on`](commands.md#spoondrive-write) does. It never lets them delete. If somebody else renames the folder, it stays open, and `get_status` has its new path |
 | `close_for_changes` | changes | makes the `folder` read-only again, or without it all of them. `now` as for `turn_off` |
 | `send_changes` | changes | sends what was saved to SharePoint now, waits up to `wait_seconds`, and names what is not there |
 | `open_folder` | changes | opens the file manager on your screen, in the folder or in the library `name` |

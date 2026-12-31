@@ -21,16 +21,28 @@ type settings struct {
 	mu sync.Mutex
 	// open are all of them, and followed those that nobody has named.
 	open, followed []string
-	news           []Trouble
-	asked          int
+	// deletes are those in which something can be deleted too, and nil means all of them. traded is how often two of them got the names of each other.
+	deletes []string
+	traded  int
+	news    []Trouble
+	asked   int
 	// tell hears what the log would say, or it is nil.
 	tell func(format string, args ...any)
+	// disk has the copies and what programs have read, or it is "" and the next start knows nothing of that.
+	disk string
 }
 
 // opens starts a drive on a folder of this computer, with what the service does when a folder has another name.
-func (s *settings) opens(t *testing.T, c *cabinet, dir string) *Drive {
+func (s *settings) opens(t *testing.T, c Remote, dir string) *Drive {
 	t.Helper()
-	d := New(c, NewMemory(1<<20), nil, "x")
+	var copies *Copies
+	if s.disk != "" {
+		var err error
+		if copies, err = OpenCopies(s.disk, 1<<24); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := New(c, NewMemory(1<<20), copies, "x")
 	d.Brake = &counter{}
 	tell := s.tell
 	if tell == nil {
@@ -38,12 +50,15 @@ func (s *settings) opens(t *testing.T, c *cabinet, dir string) *Drive {
 	}
 	apply := func() {
 		s.mu.Lock()
-		open := slices.Clone(s.open)
+		open, deletes := slices.Clone(s.open), slices.Clone(s.deletes)
 		s.mu.Unlock()
+		if deletes == nil {
+			deletes = open
+		}
 		if err := d.Allow(open, dir, tell); err != nil {
 			t.Error(err)
 		}
-		d.AllowDeleting(open)
+		d.AllowDeleting(deletes)
 		if saved, err := d.Rescue(t.TempDir()); len(saved) > 0 || err != nil {
 			t.Errorf("not in an open folder any more: %q %v", saved, err)
 		}
@@ -53,18 +68,38 @@ func (s *settings) opens(t *testing.T, c *cabinet, dir string) *Drive {
 		defer s.mu.Unlock()
 		s.news = append(s.news, n)
 	}
-	d.Renames = func(_ []string, to string) {
+	d.Traded = func(string, string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.traded++
+	}
+	d.Renames = func(was []string, to string, open bool) {
+		if open {
+			return
+		}
 		s.mu.Lock()
 		s.asked++
-		s.open, s.followed = append(s.open, to), append(s.followed, to)
+		s.followed = append(s.followed, to)
+		if slices.Contains(s.open, was[0]) {
+			s.open = append(s.open, to)
+		}
+		if slices.Contains(s.deletes, was[0]) {
+			s.deletes = append(s.deletes, to)
+		}
 		s.mu.Unlock()
 		apply()
+	}
+	d.Another = func(p string, ours bool) {
+		if !ours {
+			d.Unused(p)
+		}
 	}
 	d.Unused = func(p string) {
 		s.mu.Lock()
 		named := !slices.Contains(s.followed, p)
 		if !named {
 			s.open = slices.DeleteFunc(slices.Clone(s.open), func(f string) bool { return f == p })
+			s.deletes = slices.DeleteFunc(slices.Clone(s.deletes), func(f string) bool { return f == p })
 			s.followed = slices.DeleteFunc(slices.Clone(s.followed), func(f string) bool { return f == p })
 		}
 		s.mu.Unlock()
@@ -72,8 +107,8 @@ func (s *settings) opens(t *testing.T, c *cabinet, dir string) *Drive {
 			apply()
 		}
 	}
-	apply()
 	runsHere(d, func(int) bool { return true })
+	apply()
 	return d
 }
 

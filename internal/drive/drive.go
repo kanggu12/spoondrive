@@ -117,9 +117,14 @@ type Drive struct {
 	// take its time.
 	Went func(from, to string)
 	// Renames is told where a folder is now that is open for changes and that somebody else has only given another name, or a folder above it. was has
-	// the paths under which it is open, also those of names that it had in between. It opens the new one too and then returns. Unused is told of one that is open, is called something else now, and has nothing from here under
-	// its old name any more. Both may be nil, and without Renames nobody looks for such folders.
-	Renames func(was []string, now string)
+	// the paths under which it is open, also those of names that it had in between. It opens the new one too and then returns. With open, that one is
+	// open already. Without Renames nobody looks for such folders.
+	Renames func(was []string, now string, open bool)
+	// Another is told of a folder that is open and has another name now, when another folder has got the old one. It closes that, unless a person has
+	// opened it by this name, or the other one is open too, which is ours. Traded is told of two that have got the names of each other. Unused is told
+	// of one that has nothing from here under its old name any more. These may be nil.
+	Another func(p string, ours bool)
+	Traded  func(one, other string)
 	Unused  func(p string)
 
 	// mu guards what is known of the folders.
@@ -158,6 +163,8 @@ type Drive struct {
 	readersTook  time.Duration
 	readersDue   bool
 	began        func(program int) string
+	// runs says whether a program has not ended yet.
+	runs func(program int) bool
 	// rests is whether that is under way.
 	rests atomic.Bool
 	// walk follows programs that go through many files. Its lock is taken before mu.
@@ -235,7 +242,7 @@ var began = system.Began
 func New(r Remote, memory *Memory, copies *Copies, id string) *Drive {
 	a, news := newActivity(), unreadBefore(copies, id)
 	b := newBlocks(r, memory, copies, id, a)
-	return &Drive{began: began, unread: news, noted: maps.Clone(news), absent: map[string]bool{}, remote: r, blocks: b, Activity: a, folders: map[string]*folder{}, coming: map[string]*folder{}, forgotten: map[string]*folder{}, index: newIndexer(r, copies, id, b.closed.Load)}
+	return &Drive{began: began, runs: system.Runs, unread: news, noted: maps.Clone(news), absent: map[string]bool{}, remote: r, blocks: b, Activity: a, folders: map[string]*folder{}, coming: map[string]*folder{}, forgotten: map[string]*folder{}, index: newIndexer(r, copies, id, b.closed.Load)}
 }
 
 // Rest lets go of what was fetched ahead for a program that is gone. It is called now and then.

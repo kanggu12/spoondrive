@@ -103,6 +103,8 @@ func (d *Drive) AllowDeleting(folders []string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.deleting = slices.Clone(folders)
+	o.forgets()
+	o.surveys()
 	o.calledOff()
 	// Whoever waits looks at this again.
 	o.stir()

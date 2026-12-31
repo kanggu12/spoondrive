@@ -127,7 +127,7 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 | `pace` | the `speed` in bytes per second, and how many bytes came from the server and from this disk since the start |
 | `parts` | a 1 or a 0 for each 2 MB of the file, in order: was it read? |
 | `have`, `received` | how many bytes of the file were read, and how many of them came from the server |
-| `write` | the folders of the library that are [open for changes](commands.md#spoondrive-write) |
+| `write` | the folders of the library that are [open for changes](commands.md#spoondrive-write), under the names that they have now. If somebody else renames one, its path here is another one from then on |
 | `delete` | those folders, or parts of them, in which programs can also rename, move and delete |
 | `changes` | what is not on SharePoint yet. `state` is `waiting`, `sending`, or `refused` if SharePoint does not take it. `why` says what went wrong the last time, and `open` is `true` while a program still writes to the file |
 | `stuck` | files of libraries that are off, or were, and that could not be moved to `~/spoondrive-unsent`, in the same form as `changes`. A `path` begins with the name of the library here |
@@ -234,8 +234,8 @@ curl.exe --unix-socket $socket http://localhost/api/status
 | `GET /api/address` | `path` | where a browser shows a file, a folder, a library or a site: its `path` and `address`, as with [`web`](commands.md#spoondrive-web). It opens nothing. A file that is not on SharePoint yet is an error |
 | `POST /api/on` | `names` | show libraries in the folder |
 | `POST /api/off` | `names`, `now` | take libraries out |
-| `POST /api/write` | `folder`, `delete` | open a folder [for changes](commands.md#spoondrive-write). With `delete=true`, programs can also rename, move and delete there. `false` takes that away. Without it, that stays as it is |
-| `DELETE /api/write` | `folder`, `now` | close a folder again, or without `folder` all of them |
+| `POST /api/write` | `folder`, `delete` | open a folder [for changes](commands.md#spoondrive-write). With `delete=true`, programs can also rename, move and delete there. `false` takes that away. Without it, that stays as it is. |
+| `DELETE /api/write` | `folder`, `now` | close a folder again, or without `folder` all of them. The name with which it was opened works too, as long as no other folder has that |
 | `POST /api/send` | `wait_seconds` | send what was saved now, and answer when it is there. A program that still has a file open gets up to 15 seconds to close it. `unsent` lists what is not, and `moved` is there as with [`send`](#json-from-the-commands) |
 | `PUT /api/copies` | `size` | limit the copies, such as `10G` |
 | `DELETE /api/copies` | | delete the copies |

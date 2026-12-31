@@ -388,7 +388,10 @@ In a folder that you opened with `write on`, your programs go on with what they 
 | deletes that folder | what you save stays on this computer. `write on` with the folder above it brings the folder back, with what you have saved |
 
 The name with which you opened a folder stays open too. If your team renames `Plans` to `Plans 2026` each winter and makes a
-new `Plans`, you can save in both, and `spoondrive write` lists both. `write off` with the old one closes both.
+new `Plans`, you can save in both. `spoondrive write` lists both, and `write off` closes the one that you name.
+
+**Save there** keeps what you allowed in the folder, deleting too. `write on` with the new place is for saving, and with
+`--delete` for deleting too, as always.
 
 "Open" is what Word, Excel, PowerPoint and LibreOffice say by putting a file such as `~$Plan.docx` beside the document.
 Notifications about what others save and delete are for those. The rest is for all programs. A notification about something

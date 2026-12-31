@@ -24,8 +24,15 @@ type ground struct {
 	// now is where it was when the server was asked last, at asked. It is "" when it was nowhere.
 	now   string
 	asked time.Time
+	// follows is how many are at taking along what waits in it, and seeks whether somebody is finding out where it is.
+	follows int
+	seeks   bool
 	// times is how often that was. Two can come at the same moment, and the clock does not say then which of them was first.
 	times int
+	// since is when somebody began to find out whether it is still where it was, and unsure is whether that is not over. What waits in it goes nowhere
+	// before that.
+	since  time.Time
+	unsure bool
 	// apart is a path where it was found and that is another place: nobody has to look at the folders above that once more.
 	apart string
 	// other is the number of another folder that a listing had in its place, or in that of one above it.
@@ -60,6 +67,61 @@ func (o *outbox) readGrounds() {
 	maps.DeleteFunc(o.grounds, func(f string, g *ground) bool { return g == nil || len(g.IDs) != len(strings.Split(f, "/")) })
 	for f, g := range o.grounds {
 		g.numbered(o.drive, f)
+		g.doubt()
+	}
+}
+
+// doubt has what waits in a folder wait until somebody knows whether it is still where it was.
+func (g *ground) doubt() { g.asked, g.since, g.unsure = time.Time{}, time.Now(), true }
+
+// doubts does that with all of them, after a time in which nobody could ask. mu is held.
+func (o *outbox) doubts() {
+	o.movedOff = nil
+	for _, g := range o.grounds {
+		g.doubt()
+	}
+	o.surveys()
+}
+
+// unasked says whether something is in a folder of which nobody knows yet whether it has another name. Another one can have the old one by now, and
+// what was saved here does not belong there. mu is held.
+func (o *outbox) unasked(p string) bool {
+	return slices.ContainsFunc(o.granted(), func(f string) bool {
+		g := o.grounds[f]
+		return g != nil && (g.follows > 0 || g.unsure) && below(f, p)
+	})
+}
+
+// granted are the folders that a person has opened, for changes or for deleting too. mu is held.
+func (o *outbox) granted() []string {
+	all := slices.Clone(o.open)
+	for _, f := range o.deleting {
+		if !slices.Contains(all, f) {
+			all = append(all, f)
+		}
+	}
+	return all
+}
+
+// opensAt says whether one of them is at a path. A part of an open folder that is open for deleting too is about that. mu is held.
+func (o *outbox) opensAt(f, now string) bool {
+	list := o.open
+	if !slices.Contains(o.open, f) {
+		list = o.deleting
+	}
+	return now != "" && (slices.Contains(list, now) || Inside(list, now))
+}
+
+// forgets drops the numbers of folders that a person has closed. mu is held.
+func (o *outbox) forgets() {
+	all, before := o.granted(), len(o.grounds)
+	maps.DeleteFunc(o.grounds, func(f string, _ *ground) bool { return !slices.Contains(all, f) })
+	if len(o.grounds) < before && len(all) > 0 {
+		go func() {
+			o.tracing.Lock()
+			defer o.tracing.Unlock()
+			o.writeDown()
+		}()
 	}
 }
 
@@ -107,10 +169,13 @@ func (o *outbox) closed() {
 // surveys finds out the numbers of all folders that are open for changes. After a start it also looks whether they are where they were. mu is held.
 func (o *outbox) surveys() {
 	if _, can := o.remote.(facts); !can || o.drive.Renames == nil {
+		for _, g := range o.grounds {
+			// Then all goes by the names.
+			g.unsure = false
+		}
 		return
 	}
-	maps.DeleteFunc(o.grounds, func(f string, _ *ground) bool { return !slices.Contains(o.open, f) })
-	for _, f := range o.open {
+	for _, f := range o.granted() {
 		if f == "" {
 			// A library has no name that somebody could change there.
 			continue
@@ -118,7 +183,16 @@ func (o *outbox) surveys() {
 		o.until(groundOf(f), func() error {
 			ctx, stop := context.WithTimeout(Unattended(context.Background()), awaited)
 			defer stop()
-			return o.survey(ctx, f)
+			err := o.survey(ctx, f)
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			// If nobody can find out for so long, what waits goes by the name.
+			if g := o.grounds[f]; g != nil && g.unsure && (err == nil || refused(err) || time.Since(g.since) >= latest) {
+				g.unsure = false
+			}
+			// Also when there is another ground now, which nobody has ever doubted.
+			o.stir()
+			return err
 		})
 	}
 }
@@ -128,7 +202,7 @@ func (o *outbox) survey(ctx context.Context, f string) error {
 	o.tracing.Lock()
 	defer o.tracing.Unlock()
 	o.mu.Lock()
-	g, open := o.grounds[f], slices.Contains(o.open, f)
+	g, open := o.grounds[f], slices.Contains(o.granted(), f)
 	o.mu.Unlock()
 	switch {
 	case !open:
@@ -156,7 +230,7 @@ func (o *outbox) learns(ctx context.Context, f string) error {
 		g.IDs = append(g.IDs, strings.ToLower(is.ID))
 	}
 	o.mu.Lock()
-	open := slices.Contains(o.open, f)
+	open := slices.Contains(o.granted(), f)
 	if open {
 		o.grounds[f] = g
 	}
@@ -175,12 +249,41 @@ func (o *outbox) traces(ctx context.Context, f string, g *ground) error {
 	if !can {
 		return nil
 	}
-	now, err := o.drive.whereabouts(ctx, finder, g.IDs[len(g.IDs)-1], true)
+	now, err := o.drive.whereabouts(ctx, finder, g.number(), true)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
+	another, ours := false, false
+	if now != f {
+		is, err := o.remote.(facts).Facts(ctx, f, true)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		another = err == nil && !strings.EqualFold(is.ID, g.number())
+		o.mu.Lock()
+		for _, one := range o.grounds {
+			ours = ours || another && strings.EqualFold(one.number(), is.ID)
+		}
+		had := o.grounds[now]
+		o.mu.Unlock()
+		if had != nil && !strings.EqualFold(had.number(), g.number()) {
+			// It has got the name of another one that is open, and that one comes first.
+			if had.seeks {
+				return o.trades(f, now)
+			}
+			g.seeks = true
+			err := o.traces(ctx, now, had)
+			g.seeks = false
+			o.mu.Lock()
+			over := o.grounds[f] != g
+			o.mu.Unlock()
+			if err != nil || over {
+				return err
+			}
+		}
+	}
 	o.mu.Lock()
-	open := now != "" && (slices.Contains(o.open, now) || Inside(o.open, now))
+	open := o.opensAt(f, now)
 	o.mu.Unlock()
 	only := false
 	if now != "" && now != f && !open && now != g.apart {
@@ -191,16 +294,21 @@ func (o *outbox) traces(ctx context.Context, f string, g *ground) error {
 	was := []string{f}
 	o.mu.Lock()
 	g.times++
+	news := g.now != now || g.asked.IsZero() || open && g.apart == now
+	if open {
+		// A person has opened that place too. Up to then it was another one.
+		g.apart = ""
+	}
 	if g.now, g.asked = now, time.Now(); now != f && !open && !only {
 		g.apart = now
 	}
-	if has := o.grounds[now]; has != nil && has.IDs[len(has.IDs)-1] == g.IDs[len(g.IDs)-1] {
+	if has := o.grounds[now]; has != nil && strings.EqualFold(has.number(), g.number()) {
 		// It has a name again that it had before, and that one is still open.
 		has.now = now
 	}
 	if only {
 		for at, other := range o.grounds {
-			if at != f && other.IDs[len(other.IDs)-1] == g.IDs[len(g.IDs)-1] {
+			if at != f && strings.EqualFold(other.number(), g.number()) {
 				was = append(was, at)
 			}
 		}
@@ -210,21 +318,79 @@ func (o *outbox) traces(ctx context.Context, f string, g *ground) error {
 	switch {
 	case only:
 		g.numbered(o.drive, now)
-		o.outside(func() { o.drive.Renames(was, now) })
+		o.outside(func() { o.drive.Renames(was, now, false) })
 		o.writeDown()
+		o.takesAlong(f, g, another, ours)
 		// Whoever looks there next sees the new name and not the old one.
 		old, new, same := strings.Split(f, "/"), strings.Split(now, "/"), 0
 		for same < len(old)-1 && old[same] == new[same] {
 			same++
 		}
 		go o.drive.afresh(Unattended(context.Background()), strings.Join(old[:same+1], "/"))
-	case now != f:
-		// Somebody can have made another folder with its name, which is open by that name. From now on it is about that one.
-		if is, err := o.remote.(facts).Facts(ctx, f, true); err == nil && !strings.EqualFold(is.ID, g.IDs[len(g.IDs)-1]) {
-			return o.learns(ctx, f)
+	case open && now != f:
+		if news && !another {
+			o.outside(func() { o.drive.Renames([]string{f}, now, true) })
 		}
+		if news || another {
+			o.takesAlong(f, g, another, ours)
+		}
+	case another:
+		return o.givesName(ctx, f, ours)
 	}
 	return nil
+}
+
+// number is that of the folder itself.
+func (g *ground) number() string { return g.IDs[len(g.IDs)-1] }
+
+// trades is about two folders that are open and have got the names of each other. Both stay open, and only what is known of them changes places.
+// tracing is held.
+func (o *outbox) trades(one, other string) error {
+	o.mu.Lock()
+	a, b := o.grounds[one], o.grounds[other]
+	o.grounds[one], o.grounds[other] = &ground{IDs: b.IDs, now: one, asked: time.Now(), times: a.times + 1}, &ground{IDs: a.IDs, now: other, asked: time.Now(), times: b.times + 1}
+	numbers := map[string]*ground{one: o.grounds[one], other: o.grounds[other]}
+	o.mu.Unlock()
+	for f, g := range numbers {
+		g.numbered(o.drive, f)
+	}
+	if o.drive.Traded != nil {
+		o.outside(func() { o.drive.Traded(one, other) })
+	}
+	o.writeDown()
+	return nil
+}
+
+// takesAlong takes what waits in a folder to where that is now, before any of it goes out. another is whether another folder has its name
+// already. Whoever does that asks for listings, and those can need tracing. So it goes on when that is free.
+func (o *outbox) takesAlong(f string, g *ground, another, ours bool) {
+	o.mu.Lock()
+	g.follows++
+	o.mu.Unlock()
+	go func() {
+		ctx, stop := context.WithTimeout(Unattended(context.Background()), awaited)
+		defer stop()
+		o.drive.replaced(ctx, f, g.number())
+		if another {
+			o.tracing.Lock()
+			// If that does not go well, the next listing is a reason to look again.
+			_ = o.givesName(ctx, f, ours)
+			o.tracing.Unlock()
+		}
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		g.follows--
+		o.stir()
+	}()
+}
+
+// givesName is about another folder that has the name now of one that is open. If a person has given that name, it is open too, and from now on the name
+// is about that one. tracing is held.
+func (o *outbox) givesName(ctx context.Context, f string, ours bool) error {
+	if o.drive.Another != nil {
+		o.outside(func() { o.drive.Another(f, ours) })
+	}
+	return o.learns(ctx, f)
 }
 
 // outside does something outside of the drive that opens or closes a folder. Whoever does that wants to look at things here too, and nobody waits for
@@ -282,7 +448,7 @@ func (d *Drive) fits(ctx context.Context, from, to string) bool {
 	}
 	o.mu.Lock()
 	var inside []string
-	for _, f := range o.open {
+	for _, f := range o.granted() {
 		if g := o.grounds[f]; g != nil && below(from, f) {
 			inside = append(inside, f)
 		}
@@ -303,6 +469,12 @@ func (d *Drive) trace(ctx context.Context, some []string) error {
 	o.mu.Unlock()
 	o.tracing.Lock()
 	defer o.tracing.Unlock()
+	defer func() {
+		// What waits in one of them can go now.
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		o.stir()
+	}()
 	for _, f := range some {
 		o.mu.Lock()
 		g := o.grounds[f]
@@ -338,7 +510,7 @@ func (d *Drive) astray(ctx context.Context, p string, entries []Entry, gone bool
 	}
 	var some []string
 	o.mu.Lock()
-	for _, f := range o.open {
+	for _, f := range o.granted() {
 		if f == "" || !below(p, f) {
 			continue
 		}
@@ -387,18 +559,10 @@ func (d *Drive) astray(ctx context.Context, p string, entries []Entry, gone bool
 	}
 }
 
-// There says whether a folder is at a path, as far as that is known here.
-func (d *Drive) There(p string) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	f := d.last(parent(p))
-	return f != nil && f.byName[path.Base(p)].Folder
-}
-
 // outgrown returns the open folders that have another name now, and to whose old one nothing from here belongs any more. mu is held.
 func (o *outbox) outgrown() (all []string) {
 	for f, g := range o.grounds {
-		if g.now != "" && g.now != f && (slices.Contains(o.open, g.now) || Inside(o.open, g.now)) && o.idle(f) {
+		if g.now != f && g.follows == 0 && o.opensAt(f, g.now) && o.idle(f) {
 			all = append(all, f)
 		}
 	}

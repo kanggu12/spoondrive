@@ -235,6 +235,15 @@ func (f *File) goesBy(o *outbox) {
 	if f.who != 0 {
 		o.goes(f.here().path, f.who, f.view, time.Now())
 		f.view.by[f.who]++
+		if was, v := f.before(), f.view; was != "" && f.asked == "" && v.ETag != "" && o.leadsTo(f.who, was) != f.here().path && o.at(was) == nil {
+			// Somebody else has moved it in the moment in which the program opened it, and nobody knew of the program then. It goes on with the old path.
+			i := slices.IndexFunc(o.views[was], func(one *view) bool { return one.is(v.Entry) })
+			if i < 0 {
+				i = len(o.views[was])
+				o.views[was] = append(o.views[was], &view{Entry: v.Entry, of: v.of, at: time.Now(), left: time.Now(), read: true, past: true})
+			}
+			o.goes(was, f.who, o.views[was][i], time.Now())
+		}
 	} else {
 		f.view.unknown = true
 	}
@@ -502,11 +511,12 @@ func (o *outbox) strangers(drafts []*draft, before func(string) string) {
 }
 
 // instead notes that what some programs have on the screen is this version. It is not what they have saved before in a draft, and not one of these
-// older versions either. The lock of the outbox is held.
+// older versions either. What they have read under an old name of a file stays known there, since another file can get that name. The lock of the outbox
+// is held.
 func (v *view) instead(programs map[int]bool, d *draft, older []*view) {
 	maps.DeleteFunc(d.programs, func(program int, _ bool) bool { return programs[program] })
 	for _, old := range older {
-		if old != v {
+		if old != v && !old.past {
 			maps.DeleteFunc(old.by, func(program, open int) bool { return open == 0 && programs[program] })
 		}
 	}

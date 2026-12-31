@@ -3,6 +3,8 @@ package drive
 import (
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -33,12 +35,23 @@ func (r *restarts) starts() {
 	}
 	r.d = New(r.c, NewMemory(1<<20), copies, "x")
 	r.d.Brake, r.d.began = &counter{}, r.began
+	runsHere(r.d, func(int) bool { return true })
 	r.d.Trouble = func(n Trouble) { r.heard = append(r.heard, n) }
+	r.d.Renames = func(_ []string, to string, open bool) {
+		if open {
+			return
+		}
+		// As the service does it.
+		r.open = append(slices.Clone(r.open), to)
+		if err := r.d.Allow(r.open, r.dir, r.Logf); err != nil {
+			r.Error(err)
+		}
+		r.d.AllowDeleting(r.open)
+	}
 	if err := r.d.Allow(r.open, r.dir, r.Logf); err != nil {
 		r.Fatal(err)
 	}
 	r.d.AllowDeleting(r.open)
-	runsHere(r.d, func(int) bool { return true })
 }
 
 // ends does it as the service does: what can go out goes, and the disk gets the rest.
@@ -359,4 +372,205 @@ func TestWhatWaitsIsKnownAfterARestart(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestANewFileAndTheOldName: a program makes a file while there is no network, and it goes out after somebody else has given the folder another name.
+// The program knows only the old one, also after a restart.
+func TestANewFileAndTheOldName(t *testing.T) {
+	const p, now = "plans/work/New.txt", "plans/2026/New.txt"
+	for _, taken := range []string{"no", "before", "while it is down"} {
+		for _, again := range []bool{false, true} {
+			t.Run(fmt.Sprintf("taken %s, saved again %v", taken, again), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					r := restarting(t)
+					defer func() { finish(t, r.d) }()
+					r.looks()
+					time.Sleep(time.Minute)
+					r.c.with(func() { r.c.fail = func(string, string) error { return ErrOffline } })
+					if err := saves(t, r.d, p, "mine 1", 0, 8); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(time.Minute)
+					r.c.carry("plans/work", "plans/2026")
+					r.c.with(func() { r.c.fail = nil })
+					r.d.Awake()
+					r.looks()
+					time.Sleep(time.Hour)
+					if again {
+						if err := saves(t, r.d, p, "mine 2", 0, 8); err != nil {
+							t.Errorf("before the restart: %v", err)
+						}
+						time.Sleep(time.Hour)
+					}
+					takes := func(when string) {
+						if when == taken {
+							r.c.with(func() { r.c.folders["plans/work"] = true })
+							r.c.save(p, "theirs")
+							time.Sleep(time.Hour)
+							if when == "before" {
+								r.looks()
+							}
+						}
+					}
+					takes("before")
+					r.ends()
+					takes("while it is down")
+					r.starts()
+					time.Sleep(time.Minute)
+					r.looks()
+					if err := saves(t, r.d, p, "mine 3", 0, 8); err != nil {
+						t.Errorf("after the restart: %v", err)
+					}
+					time.Sleep(time.Hour)
+					all := r.c.texts()
+					if taken != "no" && all[p] != "theirs" {
+						t.Errorf("the file of somebody else was written over: %q", all)
+					}
+					if taken == "no" && all[now] != "mine 3" {
+						t.Errorf("the last one is not there: %q", all)
+					}
+					if !slices.Contains(slices.Collect(maps.Values(all)), "mine 3") {
+						t.Errorf("the last one is nowhere: %q", all)
+					}
+				})
+			})
+		}
+	}
+}
+
+// TestTwoKnowAFileByItsOldName: two folders have got the names of each other, and two programs know a file only by the old name. One of them saves it
+// while there is nothing at that path. That says nothing about what the other one has read.
+func TestTwoKnowAFileByItsOldName(t *testing.T) {
+	const p = "plans/work/b.txt"
+	for how := range ways {
+		t.Run(fmt.Sprint(how), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := &restarts{T: t, c: newCabinet(), dir: t.TempDir(), disk: t.TempDir(), open: []string{"plans/work"}, began: func(int) string { return "this morning" }}
+				for _, f := range []string{"plans", "plans/work", "plans/other", "archive"} {
+					r.c.folders[f] = true
+				}
+				r.c.save(p, "the file")
+				r.c.save("plans/other/b.txt", "theirs")
+				r.starts()
+				defer func() { finish(t, r.d) }()
+				looks := func() {
+					for _, f := range []string{"", "plans", "plans/work", "plans/other", "archive"} {
+						_, _ = r.d.List(By(t.Context(), 9), f)
+					}
+				}
+				looks()
+				for _, program := range []int{12, 14} {
+					if _, err := readsAs(t, r.d, p, program); err != nil {
+						t.Fatal(err)
+					}
+				}
+				time.Sleep(time.Minute)
+				r.c.carry("plans/work", "archive/t")
+				r.c.carry("plans/other", "plans/work")
+				r.c.carry("archive/t", "plans/other")
+				time.Sleep(20 * time.Minute)
+				looks()
+				time.Sleep(time.Minute)
+				r.c.carry("plans/work", "plans/y")
+				time.Sleep(time.Minute)
+				_ = saves(t, r.d, p, "mine 12", 0, 12)
+				time.Sleep(20 * time.Minute)
+				looks()
+				r.c.carry("plans/y", "plans/work")
+				time.Sleep(20 * time.Minute)
+				r.ends()
+				r.starts()
+				time.Sleep(time.Minute)
+				looks()
+				_ = saves(t, r.d, p, "mine 14", how, 14)
+				time.Sleep(time.Hour)
+				if all := r.c.texts(); all[p] != "theirs" {
+					t.Errorf("the file of somebody else was written over: %q", all)
+				}
+			})
+		})
+	}
+}
+
+// TestWhatOneHasOnItsScreenIsGone: two programs have read a file by the first name of its folder, which has another one now. The folder goes to where
+// nothing can be saved, one of them saves, and when the folder is back, that goes out. The other one still has the version before it, and knows only the
+// first name. That is so after a restart too, and by then the folder can be gone again, and the first name belong to others.
+func TestWhatOneHasOnItsScreenIsGone(t *testing.T) {
+	const p, now = "plans/work/b.txt", "plans/2026/b.txt"
+	for how := range ways {
+		t.Run(fmt.Sprint(how), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := &restarts{T: t, c: newCabinet(), dir: t.TempDir(), disk: t.TempDir(), open: []string{"plans/work"}, began: func(int) string { return "this morning" }}
+				for _, f := range []string{"plans", "plans/work", "archive"} {
+					r.c.folders[f] = true
+				}
+				r.c.save(p, "of May")
+				r.starts()
+				defer func() { finish(t, r.d) }()
+				looks := func(minutes int) {
+					for range minutes {
+						for _, f := range []string{"", "plans", "archive"} {
+							_, _ = r.d.List(By(t.Context(), 9), f)
+						}
+						r.d.Rest()
+						time.Sleep(time.Minute)
+					}
+				}
+				looks(1)
+				for _, program := range []int{7, 8} {
+					if _, err := readsAs(t, r.d, p, program); err != nil {
+						t.Fatal(err)
+					}
+				}
+				r.c.carry("plans/work", "plans/2026")
+				looks(20)
+				r.ends()
+				r.c.carry("plans/2026", "archive/work")
+				r.starts()
+				looks(1)
+				if err := saves(t, r.d, p, "of 7", 0, 7); err != nil {
+					t.Fatal(err)
+				}
+				looks(20)
+				r.c.carry("archive/work", "plans/2026")
+				time.Sleep(time.Second)
+				// This one finds it before the drive knows that it is the folder of the others.
+				if _, err := readsAs(t, r.d, now, 10); err != nil {
+					t.Fatal(err)
+				}
+				looks(60)
+				r.ends()
+				r.c.carry("plans/2026", "archive/work")
+				r.c.with(func() { r.c.folders["plans/work"] = true })
+				r.c.save(p, "of others")
+				r.starts()
+				looks(1)
+				if err := saves(t, r.d, p, "of 8", how, 8); err != nil {
+					t.Errorf("after the restart: %v", err)
+				}
+				looks(60)
+				all := r.c.texts()
+				texts := slices.Collect(maps.Values(all))
+				if all[p] != "of others" || !slices.Contains(texts, "of 7") || !slices.Contains(texts, "of 8") {
+					t.Errorf("the server has %q", all)
+				}
+			})
+		})
+	}
+}
+
+// readsAs is readBy for a system that says from the beginning who asks.
+func readsAs(t *testing.T, d *Drive, p string, program int) (string, error) {
+	ctx := By(t.Context(), program)
+	f, err := d.Open(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Done()
+	buf := make([]byte, 4096)
+	n, err := f.By(program).Shared().ReadAt(ctx, buf, 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	return string(buf[:n]), nil
 }

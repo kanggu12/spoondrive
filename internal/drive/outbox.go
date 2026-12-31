@@ -345,6 +345,8 @@ type draft struct {
 	// at the same one, and ofServer says so.
 	number   uint64
 	ofServer bool
+	// whose is the file on the server that has this number.
+	whose string
 	// dead is whether nobody can get at it any more. It leaves nothing on the disk then.
 	dead bool
 	// closed is whether its folder was closed, and what was in it went elsewhere.
@@ -608,8 +610,10 @@ type outbox struct {
 	// tracing, and takes it before mu.
 	grounds map[string]*ground
 	tracing sync.Mutex
-	// toldAway has where such a folder is now of which a person has heard that nothing can be saved there.
+	// toldAway has where such a folder is now of which a person has heard that nothing can be saved there. movedOff has what the server has said of one,
+	// and when.
 	toldAway map[string]string
+	movedOff map[string]movedTo
 	// full is whether something that somebody waits for has no place to go out, because others are on their way.
 	full atomic.Bool
 	// hurry counts those who want what is whole to go out at once.
@@ -689,7 +693,7 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 	begins := o == nil
 	if begins {
 		// Also when nothing is open. An editor can have a file on the screen before somebody opens its folder, and saves it after that.
-		o = &outbox{drive: d, remote: remote, dir: dir, tell: tell, sync: (*os.File).Sync, runs: system.Runs, in: map[string]map[string]*draft{}, numbers: map[uint64]*draft{}, loose: map[*draft]bool{},
+		o = &outbox{drive: d, remote: remote, dir: dir, tell: tell, sync: (*os.File).Sync, runs: d.runs, in: map[string]map[string]*draft{}, numbers: map[uint64]*draft{}, loose: map[*draft]bool{},
 			files: map[uint64]map[*File]bool{}, views: map[string][]*view{}, aways: map[string]*absent{}, starting: map[uint64]*starting{}, tombs: map[string]tomb{}, shut: map[string]map[int]bool{}, fromUs: map[string]ours{}, thrown: map[string]thrown{}, voyages: map[*voyage]bool{}, ghosts: map[string]*ghost{}, offs: map[string]time.Time{}, wake: make(chan struct{}, 1), moved: make(chan struct{}), lately: make(chan struct{}), regaining: map[any]bool{}}
 		o.remover, _ = remote.(Remover)
 		if err := o.load(); err != nil {
@@ -709,11 +713,13 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 	defer o.mu.Unlock()
 	if begins || !slices.Equal(o.open, folders) {
 		// Otherwise nothing has changed for what waits, and somebody would hear of the same refusal once more.
-		o.open, o.toldAway = slices.Clone(folders), nil
-		o.calledOff()
+		o.open, o.toldAway, o.movedOff = slices.Clone(folders), nil, nil
+		if !begins {
+			o.forgets()
+		}
+		o.surveys()
 		o.again()
 		o.regains()
-		o.surveys()
 		if len(folders) > 0 {
 			for v := range o.voyages {
 				o.watch(v)
@@ -746,6 +752,8 @@ func (d *Drive) Retry() {
 	if o := d.out.Load(); o != nil {
 		o.mu.Lock()
 		defer o.mu.Unlock()
+		// Somebody can have given the folders other names while nobody here could ask.
+		o.doubts()
 		o.again()
 		o.regains()
 	}

@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -489,12 +490,12 @@ func TestAFolderUnderItsNextName(t *testing.T) {
 	if c.Link == "" || c.ByHand {
 		t.Error("it looks as if a person had done that")
 	}
-	change(func(c *Config) { c.Outgrow(finance, "Plans/Work"); c.Outgrow(finance, "Plans/2027") })
-	is("neither of them is past", "Plans/2027 delete, (Plans/Work delete), Reports")
+	change(func(c *Config) { c.Outgrow(finance, "Plans/Work"); c.Outgrow(finance, "Reports") })
+	is("neither of them", "Plans/2027 delete, (Plans/Work delete), Reports")
 	// The one above.
 	change(func(c *Config) { c.Follow(finance, "Plans", "All plans") })
-	is("the one above", "All plans/2027 delete, All plans/Work delete, (Plans/2027 delete), (Plans/Work delete), Reports")
-	change(func(c *Config) { c.Refuse(finance, "All plans/Work"); c.Outgrow(finance, "Plans/2027") })
+	is("the one above", "All plans/2027 delete, (Plans/2027 delete), (Plans/Work delete), Reports")
+	change(func(c *Config) { c.Outgrow(finance, "Plans/2027") })
 	is("one is past", "All plans/2027 delete, (Plans/Work delete), Reports")
 	// Whoever takes deleting away takes it away for both.
 	change(func(c *Config) { _, _ = c.OnlySave(finance, "All plans/2027") })
@@ -527,5 +528,109 @@ func TestAFolderUnderItsNextName(t *testing.T) {
 	change(func(c *Config) { c.Follow(finance, "Work", "Works"); c.CloseAll() })
 	if len(c.Called)+len(c.Past)+len(c.Write) > 0 {
 		t.Errorf("%q %q %q", c.Write, c.Called, c.Past)
+	}
+
+	// Another folder gets the name that a person gave. Each of the two is closed by itself then.
+	begin := func() {
+		change(func(c *Config) {
+			c.CloseAll()
+			c.AllowDeleting(finance, "Plans")
+			c.Follow(finance, "Plans", "Plans 2026")
+			c.Part(finance, "Plans")
+		})
+		is("two folders", "Plans delete, Plans 2026 delete")
+	}
+	begin()
+	change(func(c *Config) { c.Close(finance, "Plans 2026") })
+	is("the renamed one is closed", "Plans delete")
+	begin()
+	change(func(c *Config) { c.Close(finance, "Plans") })
+	is("the new one is closed", "Plans 2026 delete")
+	begin()
+	change(func(c *Config) { _, _ = c.OnlySave(finance, "Plans") })
+	is("only saving in the new one", "Plans, Plans 2026 delete")
+	begin()
+	// Both get another name, and each stays what it is.
+	change(func(c *Config) { c.Follow(finance, "Plans 2026", "Old"); c.Follow(finance, "Plans", "New") })
+	is("both renamed", "New delete, Old delete, (Plans delete), (Plans 2026 delete)")
+	if got := c.Given(finance, "Old") + " " + c.Given(finance, "New") + " " + c.Given(finance, "Reports"); got != "Plans Plans Reports" {
+		t.Errorf("they were opened as %s", got)
+	}
+	change(func(c *Config) { c.Outgrow(finance, "Plans 2026"); c.Outgrow(finance, "Plans") })
+	is("one was never named so", "New delete, Old delete, (Plans delete)")
+	change(func(c *Config) { c.Close(finance, "Old") })
+	is("the old one is closed", "New delete, (Plans delete)")
+	change(func(c *Config) { c.Close(finance, "New") })
+	is("the new one too", "")
+
+	// A person opens it where it is now, and says less than before.
+	change(func(c *Config) { c.AllowDeleting(finance, "Plans"); _, _ = c.OnlySave(finance, "Reports/Plans") })
+	change(func(c *Config) {
+		if !c.Meet(finance, "Plans", "Reports/Plans") || c.Meet(finance, "Plans", "Reports/Plans") || c.Meet(finance, "Work", "Reports/Plans") {
+			t.Error("that is news once")
+		}
+	})
+	is("opened there", "(Plans delete), Reports/Plans")
+	change(func(c *Config) { c.Close(finance, "Reports/Plans") })
+	is("closed there", "")
+
+	// It goes on from the name that a person gave, although that is past already.
+	change(func(c *Config) {
+		c.Allow(finance, "Plans")
+		c.Follow(finance, "Plans", "A")
+		c.Follow(finance, "Plans", "B")
+	})
+	change(func(c *Config) { c.Close(finance, "B") })
+	is("all of its names", "")
+
+	// Two that are open get the names of each other. With names that a person gave, each is from then on what it is called.
+	change(func(c *Config) {
+		c.Allow(finance, "Plans")
+		c.AllowDeleting(finance, "Work")
+		c.Trade(finance, "Plans", "Work")
+	})
+	is("exchanged", "Plans, Work delete")
+	change(func(c *Config) { c.Close(finance, "Plans") })
+	is("one of them is closed", "Work delete")
+	change(func(c *Config) { c.Close(finance, "Work") })
+	// With other names, each takes the one along that it was opened with.
+	change(func(c *Config) {
+		c.Allow(finance, "Plans")
+		c.Allow(finance, "Work")
+		c.Follow(finance, "Plans", "A")
+		c.Follow(finance, "Work", "B")
+		c.Trade(finance, "A", "B")
+	})
+	is("exchanged under other names", "A, B, (Plans), (Work)")
+	change(func(c *Config) { c.Close(finance, "B") })
+	is("closed with the name that it was opened with", "A, (Work)")
+	change(func(c *Config) { c.Close(finance, "A") })
+	is("the other one too", "")
+
+	// Only a part of an open folder is open for deleting too.
+	change(func(c *Config) {
+		c.Allow(finance, "Plans")
+		c.AllowDeleting(finance, "Plans/Drafts")
+		c.BrakedIn = "Finance/Documents/Plans/Drafts/may"
+	})
+	change(func(c *Config) {
+		if !c.Follow(finance, "Plans/Drafts", "Plans/Drafts 2") {
+			t.Error("that one is open for deleting")
+		}
+	})
+	if got := fmt.Sprint(c.Open(finance), c.Deletes(finance), c.Past[finance.ID()], " "+c.BrakedIn); got != "[Plans] [Plans/Drafts Plans/Drafts 2] [Plans/Drafts] Finance/Documents/Plans/Drafts 2/may" {
+		t.Errorf("the part: %s", got)
+	}
+	change(func(c *Config) { c.Follow(finance, "Plans", "All") })
+	if got := fmt.Sprint(c.Open(finance), c.Deletes(finance), c.Past[finance.ID()]); got != "[All Plans] [All/Drafts 2 Plans/Drafts Plans/Drafts 2] [Plans/Drafts Plans Plans/Drafts 2]" {
+		t.Errorf("the one above: %s", got)
+	}
+	change(func(c *Config) { c.Outgrow(finance, "Plans/Drafts 2") })
+	if got := fmt.Sprint(c.Open(finance), c.Deletes(finance)); got != "[All Plans] [All/Drafts 2 Plans/Drafts]" {
+		t.Errorf("the name in between: %s", got)
+	}
+	change(func(c *Config) { _, _ = c.OnlySave(finance, "All/Drafts 2") })
+	if got := c.Deletes(finance); len(got) > 0 {
+		t.Errorf("something can be deleted in %q", got)
 	}
 }

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
@@ -131,14 +130,16 @@ func (a *app) writeOn(folder string) error {
 		return err
 	}
 	var its config.Library
+	var p string
 	var lowered []string
+	var was config.Config
 	c, err := config.Change(a.places, func(c *config.Config) error {
-		l, p, found := inLibrary(c.On, at)
+		l, in, found := inLibrary(c.On, at)
 		if !found {
 			// Somebody turned it off a moment ago.
 			return wrong("spoondrive on "+quoted(folder), "that library is not on")
 		}
-		its = l
+		its, p, was = l, in, *c
 		saves, deletes := c.Open(l), c.Deletes(l)
 		switch {
 		case a.has("delete"):
@@ -178,6 +179,10 @@ func (a *app) writeOn(folder string) error {
 	}
 	a.say("Programs can now save in %s", here)
 	for _, f := range lowered {
+		if f != p && was.Hidden(its, f) {
+			// Nothing is called that any more.
+			continue
+		}
 		a.say("Deleting is off now in %s", a.paint(bold, path.Join(its.Name, f)))
 	}
 	a.say("%s", a.paint(dim, a.fit("Everybody who can open this folder on SharePoint sees what is saved there. What is there already can be changed, and not renamed or deleted.", 0, 0)))
@@ -400,24 +405,25 @@ func (a *app) writeOff(folder string) error {
 		a.say("Nothing is open for changes.")
 		return nil
 	}
-	// One that somebody else has given another name is closed under both, and what waits can be under either of them.
-	names := slices.Clone(open)
+	// One that somebody else has given another name is closed under both, and what waits can be under either of them. A person hears the name that
+	// it has now.
+	var all, seen []string
 	for _, k := range open {
-		l, p := of[k.Name], in[k.Name]
-		named := cmp.Or(c.Called[l.ID()][p], p)
-		for _, one := range append(c.Followed(l, named), named) {
-			if one := path.Join(l.Name, one); !slices.ContainsFunc(open, func(k config.Known) bool { return k.Name == one }) {
-				open = append(open, config.Known{Library: config.Library{Name: one}})
+		l := of[k.Name]
+		for _, one := range c.Same(l, in[k.Name]) {
+			name := path.Join(l.Name, one)
+			if all = append(all, name); !c.Hidden(l, one) && !slices.Contains(seen, name) {
+				seen = append(seen, name)
 			}
 		}
 	}
 	if err := a.settled(func(p string) bool {
-		return slices.ContainsFunc(open, func(k config.Known) bool { return strings.HasPrefix(p, k.Name+"/") })
+		return slices.ContainsFunc(all, func(name string) bool { return strings.HasPrefix(p, name+"/") })
 	}); err != nil {
 		return err
 	}
 	if err := a.close(c, func(c *config.Config) error {
-		for _, k := range names {
+		for _, k := range open {
 			c.Close(of[k.Name], in[k.Name])
 		}
 		c.ByHand = true
@@ -430,12 +436,8 @@ func (a *app) writeOff(folder string) error {
 		return err
 	}
 	a.answer = writables(st)
-	for _, k := range names {
-		if len(names) > 1 && c.Hidden(of[k.Name], in[k.Name]) {
-			// Nobody has seen this name in the list since the folder has another one.
-			continue
-		}
-		a.say("%s is for reading only again.", a.paint(bold, k.Name))
+	for _, name := range seen {
+		a.say("%s is for reading only again.", a.paint(bold, name))
 	}
 	a.kept()
 	return nil

@@ -88,8 +88,8 @@ func (o *outbox) browses(program int) bool {
 // else gets that far.
 func (w *way) passes(program int) bool { return program == 0 || w.programs[program] }
 
-// leadsOn says whether it leads a program from a path to somewhere else. mu is held.
-func (w *way) leadsOn(program int, p string) bool {
+// leadsOn says whether one leads a program from a path to somewhere else. mu is held.
+func (o *outbox) leadsOn(w *way, program int, p string) bool {
 	if w.to == "" || !w.passes(program) || !under(w.from, p) {
 		return false
 	}
@@ -103,7 +103,24 @@ func (w *way) leadsOn(program int, p string) bool {
 		}
 	}
 	// next is the first on the way that nothing else has. It is not in the new folder, and so it is the one that the program means.
-	return next != "" && w.holds(next)
+	if next != "" && w.holds(next) {
+		return true
+	}
+	// A program that saves makes other files beside the one that it has in hand. Where nothing can be changed here, those are not meant for the new
+	// folder.
+	return program != 0 && len(w.held) > 0 && o.may(p) != nil && !o.drive.lists(p)
+}
+
+// lists says whether the last listing of a folder has something with this name.
+func (d *Drive) lists(p string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	f := d.last(parent(p))
+	if f == nil {
+		return false
+	}
+	_, is := f.byName[path.Base(p)]
+	return is
 }
 
 // holds says whether programs had something in hand at a path or below it, which is in small letters.
@@ -230,7 +247,7 @@ func (d *Drive) joins(program int, asked string) {
 	}
 	at := o.leadsTo(0, asked)
 	for _, w := range o.ways {
-		if w.programs != nil && w.leadsOn(0, asked) && w.to+asked[len(w.from):] == at {
+		if w.programs != nil && o.leadsOn(w, 0, asked) && w.to+asked[len(w.from):] == at {
 			w.programs[program] = true
 		}
 	}
@@ -287,7 +304,7 @@ func (d *Drive) leadsFor(program int, p string) string {
 func (o *outbox) leadsTo(program int, p string) string {
 	var next *way
 	for _, w := range o.ways {
-		if !w.leadsOn(program, p) {
+		if !o.leadsOn(w, program, p) {
 			continue
 		}
 		// The nearest one counts: a file can have gone out of a folder that went elsewhere after that. Of two folders that had the same name one
@@ -346,7 +363,7 @@ func (d *Drive) goesBeside(ctx context.Context, file, from, to string) {
 	defer o.mu.Unlock()
 	w := &way{from: from, to: to, beside: true, programs: map[int]bool{}, unknown: program == 0}
 	for _, one := range o.ways {
-		if one.leadsOn(program, file) {
+		if o.leadsOn(one, program, file) {
 			maps.Copy(w.programs, one.programs)
 		}
 	}
@@ -1391,7 +1408,11 @@ func (d *Drive) along(ctx context.Context, from, to, id string, folder bool, mov
 	o.meet(to)
 	d.moved(from, to, now, sure)
 	o.looksInto()
-	o.tell("%s is now %s, because it was moved on SharePoint", from, to)
+	how := "moved"
+	if parent(from) == parent(to) {
+		how = "renamed"
+	}
+	o.tell("%s is now %s, because it was %s on SharePoint", from, to, how)
 	if busy {
 		o.trouble(Trouble{Path: from, To: to})
 	}

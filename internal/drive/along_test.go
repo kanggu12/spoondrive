@@ -29,7 +29,12 @@ func withAFolder(t *testing.T, files ...string) (*cabinet, *Drive) {
 
 // runsHere says which programs have not ended.
 func runsHere(d *Drive, runs func(int) bool) {
+	d.runs = runs
 	o := d.out.Load()
+	if o == nil {
+		// It gets that when the first folder is opened, and looks around at once.
+		return
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.runs = runs
@@ -466,7 +471,7 @@ func TestTheNameOfOneThatWentElsewhere(t *testing.T) {
 					sees(t, d, "open/in", "open/out", "open", "open/on")
 					waitsFor(d, 10*time.Minute)
 					said.Range(func(line, _ any) bool {
-						if one := line.(string); strings.HasSuffix(one, "moved on SharePoint") && one != "open/in is now open/out, because it was moved on SharePoint" {
+						if one := line.(string); strings.HasSuffix(one, "ed on SharePoint") && one != "open/in is now open/out, because it was renamed on SharePoint" {
 							t.Errorf("it says that %s", one)
 						}
 						return true

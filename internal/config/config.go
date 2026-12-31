@@ -62,9 +62,11 @@ type Config struct {
 	// not here can only be read.
 	Write map[string][]string `json:"write,omitempty"`
 	// Called are those of them that nobody has named: a person opened them under another name, and somebody else has changed that since. By the ID of
-	// the library, it has the path of each with the one that the person gave. That one stays in Write, for a folder that gets this name some day.
+	// the library, it has the path of each with the one that the person gave. That one stays in Write, for a folder that gets this name some day. Once
+	// there is one, the two have nothing to do with each other any more, and what the person gave begins with a slash here.
 	Called map[string]map[string]string `json:"called,omitempty"`
-	// Past are those of them that somebody has given another name again. They are closed as soon as nothing from here belongs there any more.
+	// Past are the folders that are open under a name that nothing has now, because somebody has given what had it another one. A name that a person
+	// gave stays open like that. The others are closed as soon as nothing from here belongs there any more.
 	Past map[string][]string `json:"past,omitempty"`
 	// Delete are those of them in which programs may also delete, move and rename what is on SharePoint, in the same way. Deletes
 	// says which of them count.
@@ -128,60 +130,159 @@ func set(list *map[string][]string, l Library, open []string) {
 // Allow opens a folder of a library for changes. It takes the place of those below it, and says nothing about deleting: where that is
 // on it stays on.
 func (c *Config) Allow(l Library, folder string) {
+	if c.Hidden(l, folder) {
+		// Somebody has seen that there is one with this name again, and now it is a person who has opened that.
+		c.call(l, folder, "")
+		c.Part(l, folder)
+	}
 	set(&c.Write, l, with(c.Open(l), folder))
 	c.Link = ""
+}
+
+// opened are the folders of a library that a person has opened, for changes or for deleting too, by all of their names.
+func (c Config) opened(l Library) []string {
+	all := slices.Concat(c.Open(l), c.Delete[l.ID()])
+	slices.Sort(all)
+	return slices.Compact(all)
 }
 
 // Follow lets a folder that is open for changes stay so under the path that it has now, and with it all that can be deleted there. from can also be
 // a folder above it. It says whether there was one.
 func (c *Config) Follow(l Library, from, to string) (found bool) {
-	now := func(f string) string { return to + strings.TrimPrefix(f, from) }
-	in := func(f string) bool { return f == from || drive.Inside([]string{from}, f) }
-	for _, f := range c.Open(l) {
-		if from == "" || !in(f) {
+	for _, f := range c.opened(l) {
+		if from == "" || f != from && !drive.Inside([]string{from}, f) {
 			continue
 		}
-		found = true
-		named := cmp.Or(c.Called[l.ID()][f], f)
-		if set(&c.Write, l, with(c.Open(l), now(f))); named != now(f) {
-			c.call(l, now(f), named)
+		if found = true; f != from && c.Hidden(l, f) {
+			// Nothing in there is called that any more, and it does not begin again under the new name.
+			continue
 		}
-		set(&c.Past, l, slices.DeleteFunc(slices.Clone(c.Past[l.ID()]), func(p string) bool { return p == now(f) }))
-		if now(f) != f {
-			c.Outlive(l, f)
+		now, deletes := to+strings.TrimPrefix(f, from), slices.Contains(c.Delete[l.ID()], f)
+		if slices.Contains(c.Open(l), f) {
+			// A person can have opened that one themselves meanwhile, and says then what programs can do there.
+			deletes = deletes && !slices.Contains(c.Open(l), now)
+			set(&c.Write, l, with(c.Open(l), now))
 		}
-	}
-	for _, f := range c.Delete[l.ID()] {
-		if found && in(f) {
+		if deletes {
 			// Also after the brake: these do not count then, whatever they are called.
-			set(&c.Delete, l, with(c.Delete[l.ID()], now(f)))
+			set(&c.Delete, l, with(c.Delete[l.ID()], now))
 		}
+		c.Meet(l, f, now)
+	}
+	if rest, in := strings.CutPrefix(c.BrakedIn+"/", l.Name+"/"+from+"/"); found && in {
+		// This is where a person is told to turn it on again.
+		c.BrakedIn = strings.TrimSuffix(l.Name+"/"+to+"/"+rest, "/")
 	}
 	return found
 }
 
-// Outlive notes that a folder is not called like that any more, if nobody has named it so.
-func (c *Config) Outlive(l Library, folder string) {
-	if past := c.Past[l.ID()]; c.Called[l.ID()][folder] != "" && !slices.Contains(past, folder) {
-		set(&c.Past, l, append(slices.Clone(past), folder))
+// Meet notes that a folder which is open is called something else now, and is open under that name too. It says whether that is news.
+func (c *Config) Meet(l Library, was, now string) (news bool) {
+	past, all := c.Past[l.ID()], c.opened(l)
+	if was == now || !slices.Contains(all, was) || !slices.Contains(all, now) {
+		// In another folder that is open it has no name of its own.
+		return false
+	}
+	// It can have the name again that a person gave it, and there is nothing to note about that one.
+	if c.Given(l, was) != now && c.Called[l.ID()][now] == "" {
+		c.call(l, now, cmp.Or(c.Called[l.ID()][was], was))
+		news = true
+	}
+	if !slices.Contains(past, was) || slices.Contains(past, now) {
+		set(&c.Past, l, append(slices.DeleteFunc(slices.Clone(past), func(f string) bool { return f == was || f == now }), was))
+		news = true
+	}
+	return news
+}
+
+// Part notes that another folder has the name now under which one is open. A person has opened that name, and so both are open, but they have
+// nothing to do with each other any more: each is closed by itself. It says whether that is news.
+func (c *Config) Part(l Library, folder string) bool {
+	past, all := c.Past[l.ID()], c.Followed(l, folder)
+	if !slices.Contains(past, folder) && len(all) == 0 {
+		return false
+	}
+	set(&c.Past, l, slices.DeleteFunc(slices.Clone(past), func(f string) bool { return f == folder }))
+	was := c.alone(l, folder)
+	for _, now := range all {
+		c.call(l, now, was)
+	}
+	return true
+}
+
+// alone is a name for a folder that a person has opened under one that belongs to another folder now. Two of them can have had it one after the other.
+func (c Config) alone(l Library, folder string) string {
+	was := "/" + strings.TrimLeft(folder, "/")
+	for len(c.Followed(l, was)) > 0 {
+		was = "/" + was
+	}
+	return was
+}
+
+// Trade notes that two folders which are both open have got the names of each other.
+func (c *Config) Trade(l Library, one, other string) {
+	a, b := c.Called[l.ID()][one], c.Called[l.ID()][other]
+	if a == "" || b == "" {
+		// A person has given one of the names, and it is that of the other folder now. From now on each is what it is called.
+		for _, f := range []string{one, other} {
+			c.Part(l, f)
+			if named := c.Called[l.ID()][f]; named != "" {
+				c.call(l, f, c.alone(l, named))
+			}
+		}
+		return
+	}
+	c.call(l, one, b)
+	c.call(l, other, a)
+}
+
+// Renamed opens a folder under the names that it had in other settings too, after somebody has opened it once more under the name that a person has
+// given it. there is whether a folder has that name now.
+func (c *Config) Renamed(was Config, l Library, named string, there bool) {
+	if !slices.Contains(c.opened(l), named) {
+		// All above it is open.
+		return
+	}
+	var now, past []string
+	for _, f := range was.opened(l) {
+		switch {
+		case f == named || was.Given(l, f) != named:
+		case was.Hidden(l, f):
+			past = append(past, f)
+		default:
+			now = append(now, f)
+		}
+	}
+	for _, f := range slices.Concat(past, now) {
+		c.Follow(l, named, f)
+	}
+	if len(now) > 0 {
+		for _, f := range past {
+			c.Meet(l, f, now[0])
+		}
+	}
+	if there {
+		c.Part(l, named)
 	}
 }
 
-// Outgrow closes such a folder. It says whether it was one.
+// Outgrow closes a folder that is open only because one that a person has opened was called like that for some time. It says whether it was one.
 func (c *Config) Outgrow(l Library, folder string) bool {
-	if !slices.Contains(c.Past[l.ID()], folder) {
+	if c.Called[l.ID()][folder] == "" {
 		return false
 	}
 	c.Refuse(l, folder)
+	// It can be a part of one that stays open for saving.
+	set(&c.Delete, l, slices.DeleteFunc(slices.Clone(c.Delete[l.ID()]), func(f string) bool { return f == folder }))
 	return true
 }
 
 // Hidden says whether a folder that is open is only a name that one of them had: nobody has to see it as long as nothing is called that.
 func (c Config) Hidden(l Library, folder string) bool {
-	return slices.Contains(c.Past[l.ID()], folder) || len(c.Followed(l, folder)) > 0
+	return slices.Contains(c.Past[l.ID()], folder)
 }
 
-// Followed are the paths under which a folder is open now that a person has opened under this one.
+// Followed are the paths under which a folder is open too that a person has opened under this one.
 func (c Config) Followed(l Library, named string) (all []string) {
 	for now, before := range c.Called[l.ID()] {
 		if before == named {
@@ -190,6 +291,22 @@ func (c Config) Followed(l Library, named string) (all []string) {
 	}
 	slices.Sort(all)
 	return all
+}
+
+// Given is the name that a person gave a folder that is open. Another one can have it by now.
+func (c Config) Given(l Library, folder string) string {
+	return cmp.Or(strings.TrimLeft(c.Called[l.ID()][folder], "/"), folder)
+}
+
+// Same are all paths under which a folder is open, with this one.
+func (c Config) Same(l Library, folder string) []string {
+	named := cmp.Or(c.Called[l.ID()][folder], folder)
+	all := append(c.Followed(l, named), folder)
+	if slices.Contains(c.opened(l), named) {
+		all = append(all, named)
+	}
+	slices.Sort(all)
+	return slices.Compact(all)
 }
 
 // call notes how a person has called a folder that is open under another path, or forgets that. Whoever has a copy of the settings keeps what is
@@ -256,10 +373,8 @@ func (c *Config) OnlySave(l Library, folder string) (lowered []string, err error
 	}
 	c.Allow(l, folder)
 	// What a folder that has another name now was called may be one some day, and it is not open for more than this one.
-	named := cmp.Or(c.Called[l.ID()][folder], folder)
-	below := func(f string) bool {
-		return f == folder || f == named || drive.Inside([]string{folder}, f) || drive.Inside([]string{named}, f)
-	}
+	names := c.Same(l, folder)
+	below := func(f string) bool { return slices.Contains(names, f) || drive.Inside(names, f) }
 	// After the brake these are in the settings too, and none of them counts.
 	set(&c.Delete, l, slices.DeleteFunc(slices.Clone(c.Delete[l.ID()]), below))
 	lowered = slices.DeleteFunc(deletes, func(f string) bool { return !below(f) })
@@ -287,13 +402,11 @@ func (c *Config) Refuse(l Library, folders ...string) {
 // in them again by itself. A folder that is open under two names is one, and whoever closes it by one of them is done with it.
 func (c *Config) Close(l Library, folders ...string) {
 	could := len(c.Deletes(l))
-	all := slices.Clone(folders)
+	var all []string
 	for _, f := range folders {
-		named := cmp.Or(c.Called[l.ID()][f], f)
-		all = append(append(all, named), c.Followed(l, named)...)
+		all = append(all, c.Same(l, f)...)
 	}
-	folders = all
-	c.Refuse(l, folders...)
+	c.Refuse(l, all...)
 	c.SaveOnly = c.SaveOnly || len(c.Deletes(l)) < could
 }
 
@@ -374,13 +487,17 @@ func (c *Config) trim() {
 		return len(c.Delete[id]) == 0
 	})
 	maps.DeleteFunc(c.Called, func(id string, of map[string]string) bool {
-		maps.DeleteFunc(of, func(now, named string) bool { return named == "" || named == now || !slices.Contains(c.Write[id], now) })
+		maps.DeleteFunc(of, func(now, named string) bool {
+			return named == "" || named == now || !slices.Contains(c.Write[id], now) && !slices.Contains(c.Delete[id], now)
+		})
 		return len(of) == 0
 	})
-	maps.DeleteFunc(c.Past, func(id string, past []string) bool {
-		c.Past[id] = slices.DeleteFunc(past, func(p string) bool { return c.Called[id][p] == "" })
-		return len(c.Past[id]) == 0
-	})
+	for _, l := range c.On {
+		// A person closes what they see, and so there is always one that they see for each that they do not.
+		set(&c.Past, l, slices.DeleteFunc(slices.Clone(c.Past[l.ID()]), func(p string) bool {
+			return !slices.Contains(c.opened(l), p) || !slices.ContainsFunc(c.Same(l, p), func(f string) bool { return !c.Hidden(l, f) })
+		}))
+	}
 }
 
 // ErrDamaged means that the settings cannot be read.

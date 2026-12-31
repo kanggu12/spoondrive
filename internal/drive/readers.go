@@ -105,6 +105,7 @@ func (o *outbox) readersNow() (all readers) {
 			if !v.read {
 				continue
 			}
+			all.Read = append(all.Read, o.byOldNames(who, p, v)...)
 			// Under an old name of the file is what a program had when that got another one. It can have saved it since then, and has that on the screen.
 			some := map[*view]map[int]program{}
 			for number := range v.by {
@@ -145,6 +146,36 @@ func (o *outbox) readersNow() (all readers) {
 		}
 	}
 	all.Folders = o.foldersOf(all.Read)
+	return all
+}
+
+// byOldNames returns what the disk gets of a version for programs that know its folder only by an older name. A file that was made here and has gone
+// out since the folder has another name has nothing under the old one that they could go by later. mu is held.
+func (o *outbox) byOldNames(who *whoGoes, p string, v *view) (all []hasRead) {
+	if v.past || guid(v.ETag) == "" && v.ETag != outdated {
+		return nil
+	}
+	for _, w := range o.ways {
+		if !w.folder || w.to == "" || !below(w.to, p) {
+			continue
+		}
+		was, by := w.from+p[len(w.to):], map[int]program{}
+		for number := range v.by {
+			if !w.programs[number] || o.leadsTo(number, was) != p || o.shut[p][number] {
+				continue
+			}
+			if slices.ContainsFunc(o.views[was], func(one *view) bool { _, is := one.by[number]; return is && one.past }) {
+				// That one says it already.
+				continue
+			}
+			if began := who.is(number); began != "" {
+				by[number] = program{Began: began, When: v.when[number].Round(0)}
+			}
+		}
+		if len(by) > 0 {
+			all = append(all, o.hasRead(who, was, v, by))
+		}
+	}
 	return all
 }
 
