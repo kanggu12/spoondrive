@@ -126,6 +126,12 @@ func (t *troubles) take(of int) []trouble {
 	return all
 }
 
+// PressedError is why nothing came of a notification that somebody has seen, and whose button they have pressed.
+type PressedError struct{ Err error }
+
+func (e *PressedError) Error() string { return e.Err.Error() }
+func (e *PressedError) Unwrap() error { return e.Err }
+
 // unshown writes into the log why nobody was told, and that once. The trouble itself is there already.
 func (s *service) unshown(err error) {
 	s.troubles.mu.Lock()
@@ -134,6 +140,10 @@ func (s *service) unshown(err error) {
 		return
 	}
 	s.troubles.said = err.Error()
+	if pressed := (*PressedError)(nil); errors.As(err, &pressed) {
+		s.log.Say("The button on a notification did not do that: %v", err)
+		return
+	}
 	s.log.Say("No notification about files: %v", err)
 }
 

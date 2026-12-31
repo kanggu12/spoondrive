@@ -37,7 +37,10 @@ func (a *app) warn(ctx context.Context, all []drive.Trouble) error {
 		return q.browse(sharepoint.Page(l.Host, l.Root, rest, false))
 	} else if in && said.Button == saveThere {
 		// One press is for all that it names.
-		return q.goAlong(all)
+		if err := q.goAlong(all); err != nil {
+			return &service.PressedError{Err: err}
+		}
+		return nil
 	}
 	at := cmp.Or(first.To, first.Path)
 	return q.reveal(filepath.Join(c.Folder, filepath.FromSlash(path.Dir(at))))
