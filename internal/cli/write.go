@@ -242,17 +242,20 @@ func deletesAt(st service.Status, at string) bool {
 // calledNow returns the path that an open folder has now of which somebody still knows only an old name, or that of something in it, or "".
 func (a *app) calledNow(folder string) string {
 	c, err := config.Load(a.places)
-	if err != nil {
+	if err != nil || sharepoint.IsAddress(folder) {
 		return ""
 	}
-	for _, l := range c.On {
-		for _, p := range c.Open(l) {
-			if !c.Hidden(l, p) || !mayOpen(a.inside(c, folder), l, p) {
-				continue
-			}
-			for _, now := range c.Same(l, p) {
-				if !c.Hidden(l, now) {
-					return path.Join(l.Name, now)
+	typed := a.inside(c, folder)
+	for up := typed; up != "." && up != "/"; up = path.Dir(up) {
+		for _, l := range c.On {
+			for _, p := range c.Open(l) {
+				if !c.Hidden(l, p) || !mayOpen(up, l, p) {
+					continue
+				}
+				for _, now := range c.Same(l, p) {
+					if !c.Hidden(l, now) {
+						return path.Join(l.Name, now) + typed[len(up):]
+					}
 				}
 			}
 		}
@@ -440,10 +443,18 @@ func (a *app) writeOff(folder string) error {
 		if len(found) == 0 {
 			return wrong("spoondrive write", "no folder that is open for changes is called %q", folder)
 		}
+		for i, k := range found {
+			// A person reads the name that it has now.
+			for _, one := range c.Same(of[k.Name], in[k.Name]) {
+				if name := path.Join(of[k.Name].Name, one); c.Hidden(of[k.Name], in[k.Name]) && !c.Hidden(of[k.Name], one) && in[name] != "" {
+					found[i].Name = name
+				}
+			}
+		}
 		// Where a name means a folder and a part of it, it means the folder.
 		inside := func(k config.Known) (above string) {
 			for _, other := range open {
-				if strings.HasPrefix(k.Name, other.Name+"/") {
+				if strings.HasPrefix(k.Name, other.Name+"/") && (above == "" || !c.Hidden(of[other.Name], in[other.Name])) {
 					above = other.Name
 				}
 			}

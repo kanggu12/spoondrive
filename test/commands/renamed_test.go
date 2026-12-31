@@ -142,6 +142,74 @@ func TestTheOpenFolderIsMoved(t *testing.T) {
 	}
 }
 
+// TestTheNextCommandGoesOn types what the status says after a colleague has moved a folder that is open for deleting too. Later there is another one with
+// the old name, and a file waits that was saved in the first one.
+func TestTheNextCommandGoesOn(t *testing.T) {
+	const its, now, last = "Finance/Documents/Plans", "Finance/Documents/Archive/Plans", "Finance/Documents/Archive/2027/Plans"
+	p := newWriter(t)
+	p.fake.Folder(docs + "/Archive")
+	p.fake.Folder(docs + "/Archive/2027")
+	p.want(0, "", "write", "on", "--delete", its)
+	p.save("a.txt", "one\n")
+	p.want(0, "", "send")
+	p.fake.Move(plans, docs+"/Archive/Plans")
+	p.save("b.txt", "two\n")
+	p.save("c.txt", "three\n")
+	// The reason is there once for both.
+	if out := p.want(1, "2 files are not on SharePoint yet: the folder is "+now+" now, and saving is not on there", "send"); strings.Count(out, "saving is not on") != 1 {
+		t.Errorf("%s", out)
+	}
+	p.want(0, "Next: spoondrive write on --delete "+now+"\n", "status")
+	p.want(0, "", "write", "on", "--delete", now)
+	p.want(0, "", "send")
+	if got := p.can(); got != now+" delete" {
+		t.Errorf("open are %q", got)
+	}
+	if err := os.Remove(p.file(now + "/b.txt")); err != nil {
+		t.Error(err)
+	}
+
+	// Another folder gets the name while a file waits. What waits does not go in there, and the way on is still in the status.
+	p.fake.Move(docs+"/Archive/Plans", docs+"/Archive/2027/Plans")
+	if err := os.WriteFile(p.file(now+"/a.txt"), []byte("four\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.want(1, "the folder is "+last+" now, and saving is not on there", "send")
+	p.fake.Folder(docs + "/Archive/Plans")
+	p.want(0, "Next: spoondrive write on --delete "+last+"\n", "write")
+	if out := p.want(0, "Deleting is off now in "+last, "write", "on", last); strings.Count(out, "Deleting is off") != 1 {
+		t.Errorf("%s", out)
+	}
+	p.want(0, "", "send")
+	if got, _ := p.fake.Has(docs + "/Archive/2027/Plans/a.txt"); string(got) != "four\n" {
+		t.Errorf("the folder has %q", got)
+	}
+	if got, is := p.fake.Has(docs + "/Archive/Plans/a.txt"); is {
+		t.Errorf("the other one has %q", got)
+	}
+	// That was a name in between, and what has it now is not open.
+	p.soon("only the first one is open", func() bool { return p.open() == last && p.settings(nil)["past"] != nil })
+	p.want(0, last+" is for reading only again.", "write", "off", "Plans")
+	p.is("it is closed", "")
+}
+
+// TestSomebodyKnowsTheOldName asks for a folder by the name that it had when it was opened, and for what is in it.
+func TestSomebodyKnowsTheOldName(t *testing.T) {
+	const its, now = "Finance/Documents/Plans", "Finance/Documents/Plans 2027"
+	p := newWriter(t)
+	p.fake.Folder(plans + "/Drafts")
+	p.want(0, "", "write", "on", "--delete", its)
+	p.save("a.txt", "one\n")
+	p.want(0, "", "send")
+	p.fake.Move(plans, plans+" 2027")
+	p.shows("Plans 2027")
+	p.soon("it is open under its new name", func() bool { return p.can() == now+" delete" })
+	p.want(1, its+" is called "+now+" now\nTry: spoondrive open \""+now+"\"\n", "open", its)
+	// Nobody loses deleting by typing what stands there.
+	p.want(1, "Try: spoondrive write on --delete \""+now+"\"\n", "write", "on", its)
+	p.want(1, "Try: spoondrive write on --delete \""+now+"/Drafts\"\n", "write", "on", its+"/Drafts")
+}
+
 // TestAContainerKeepsItsFolder starts a drive with --write again after a colleague has given the folder another name. The command line has the old one.
 func TestAContainerKeepsItsFolder(t *testing.T) {
 	const its, now = "Finance/Documents/Plans", "Finance/Documents/Plans 2027"

@@ -701,6 +701,9 @@ func (a *app) open(words []string) error {
 			case err == nil && in:
 				return wrong("spoondrive open "+quoted(path.Dir(at)), "%s is a file", at)
 			case errors.Is(err, os.ErrNotExist) && in:
+				if now := a.calledNow(at); now != "" {
+					return wrong("spoondrive open "+quoted(now), "%s is called %s now", at, now)
+				}
 				return wrong("spoondrive find "+quoted(path.Base(at)), "there is no folder %s", at)
 			}
 		}
