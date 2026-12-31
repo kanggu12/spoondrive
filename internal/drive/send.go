@@ -596,7 +596,12 @@ func (o *outbox) upload(j job, id string, size int64, part *Part, of *string, ol
 		d.io.Unlock()
 		o.mu.Lock()
 		o.sent(d, j.path, base, tag, *of)
+		copied := j.to.copied
 		o.mu.Unlock()
+		if base != "" || copied {
+			// After a crash, those who had the version before would take this one for that of somebody else.
+			o.drive.keepReaders(shortly)
+		}
 		return tag, nil
 	case base == "" && part.Tag != "" && j.to.now() == "":
 		// The name is taken, by the empty file that goes before a large one.
@@ -660,6 +665,7 @@ func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *P
 		o.mu.Lock()
 		o.called(j.path, base, now, "")
 		o.mu.Unlock()
+		o.drive.keepReaders(shortly)
 		return "", errAgain
 	}
 	if !now.Folder {
@@ -691,6 +697,7 @@ func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *P
 			o.mu.Lock()
 			o.called(j.path, base, now, was)
 			o.mu.Unlock()
+			o.drive.keepReaders(shortly)
 			return "", errAgain
 		}
 	}

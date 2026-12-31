@@ -361,8 +361,8 @@ SharePoint has it: over a restart, without a network, and while you are signed o
 **Nobody's work is written over.** If somebody else changed the file since you opened it, their version stays, and yours
 is saved beside it as `Plan (conflict minji-pc 2026-12-28 14.02.31).docx`. If you go on in the same window, that goes into
 your copy too. Compare the two and keep what you need. The drive has to know which version a program has read, and there
-are cases in which it cannot, such as after a restart of the drive: [Conflicts](internals.md#saving) names them. What
-was there before is then in the version history of SharePoint.
+are cases in which it cannot, such as a program of Windows that opens files of WSL: [Conflicts](internals.md#saving) names
+them. What was there before is then in the version history of SharePoint.
 
 A notification tells you when that happens and who it was, and another one when SharePoint does not take a file. The
 button opens the folder. `spoondrive status` lists both kinds of files. [Working in one folder with

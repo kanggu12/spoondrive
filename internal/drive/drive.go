@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // What can go wrong in a way that a program on the drive should be told apart.
@@ -148,6 +150,14 @@ type Drive struct {
 	keeping sync.Mutex
 	noted   map[string]unread
 	unkept  map[string]*folder
+	// readersNoted is what the disk has of the programs that have read something here. readersAt is when somebody looked last whether it still is
+	// so, readersTook how long that took, and readersDue whether something has gone out since then. began says when a program began, or "" when there
+	// is none with that number.
+	readersNoted []byte
+	readersAt    time.Time
+	readersTook  time.Duration
+	readersDue   bool
+	began        func(program int) string
 	// rests is whether that is under way.
 	rests atomic.Bool
 	// walk follows programs that go through many files. Its lock is taken before mu.
@@ -217,12 +227,15 @@ func (f *folder) age() time.Duration {
 	return recent
 }
 
+// began says when a program began. The tests have made-up programs, and say that themselves.
+var began = system.Began
+
 // New makes a drive that keeps what was read last in memory. The copies keep the rest on the disk; nil
 // keeps none. id tells this library from the others in the same memory and copies.
 func New(r Remote, memory *Memory, copies *Copies, id string) *Drive {
 	a, news := newActivity(), unreadBefore(copies, id)
 	b := newBlocks(r, memory, copies, id, a)
-	return &Drive{unread: news, noted: maps.Clone(news), absent: map[string]bool{}, remote: r, blocks: b, Activity: a, folders: map[string]*folder{}, coming: map[string]*folder{}, forgotten: map[string]*folder{}, index: newIndexer(r, copies, id, b.closed.Load)}
+	return &Drive{began: began, unread: news, noted: maps.Clone(news), absent: map[string]bool{}, remote: r, blocks: b, Activity: a, folders: map[string]*folder{}, coming: map[string]*folder{}, forgotten: map[string]*folder{}, index: newIndexer(r, copies, id, b.closed.Load)}
 }
 
 // Rest lets go of what was fetched ahead for a program that is gone. It is called now and then.

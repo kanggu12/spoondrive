@@ -140,6 +140,37 @@ func TestEnded(t *testing.T) {
 	_ = c.Wait()
 }
 
+// TestBegan tells processes apart, and has nothing to say about one that has ended, also while its parent has not asked how.
+func TestBegan(t *testing.T) {
+	me := Began(os.Getpid())
+	if me == "" || Began(os.Getpid()) != me {
+		t.Fatalf("this one began at %q, and then at %q", me, Began(os.Getpid()))
+	}
+	// Linux counts that in hundredths of a second.
+	time.Sleep(20 * time.Millisecond)
+	c := exec.Command(os.Args[0], "-test.run", "^TestProcesses$")
+	c.Env = append(os.Environ(), "SPOONDRIVE_WAIT=1")
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := c.Process.Pid
+	if other := Began(pid); other == "" || other == me {
+		t.Errorf("another one began at %q, and this one at %q", other, me)
+	}
+	if err := c.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(5 * time.Second); Began(pid) != "" && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+	}
+	if after := Began(pid); after != "" {
+		t.Errorf("it has ended, and began at %q", after)
+	}
+	_ = c.Wait()
+	if after := Began(pid); after != "" {
+		t.Errorf("it is gone, and began at %q", after)
+	}
+}
+
 func TestRemove(t *testing.T) {
 	if os.Getenv("SPOONDRIVE_THROWAWAY") == "" {
 		t.Skip("deletes files: scripts/throwaway.sh runs it")

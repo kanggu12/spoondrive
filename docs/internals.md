@@ -173,8 +173,14 @@ Among the programs of this computer, the last one that saves wins, as on any dis
 from the one that takes its place here. If two of them have read different versions of somebody elsewhere, they are kept
 apart, and the one with the older version saves to a file of its own.
 
-This has limits. Which program has read what is not on the disk, and a restart of the drive ends that. Some programs
-cannot be told apart: those of the host when the drive is in a container, and those of Windows that open files of WSL.
+A program goes on while the drive starts again, as after an update, and so does what it has on the screen. So the drive
+writes down which program has read which version: when it stops, right after a new version has gone out from here, and
+otherwise every 10 seconds if there is something new. After the start it goes by that for each program that still runs.
+One that has only got the same number from the system does not count.
+
+This has limits. If the drive crashes, it does not know what was read in the last 10 seconds before that, and what such a
+program saves can go beside a file that nobody else has changed. Some programs cannot be told apart: those of the host
+when the drive is in a container, and those of Windows that open files of WSL.
 For them the version counts that any of them has read last. And of the files in one library that nobody has open, the
 drive remembers the last 50,000. SharePoint has the versions before in its version history in any case.
 
@@ -195,13 +201,13 @@ Two things look like the change of somebody else and are none, so the drive look
   saved it when. Text, links, queries and the title all count. Custom properties do not, because SharePoint keeps the
   columns of the library there. If those are all that somebody else changed, no second file is made.
 
-**Files and folders that somebody else moves.** SharePoint gives each a number that it keeps wherever it goes, and listings
-have it. When something is missing from a folder, and a program here has it open, has read it or listens to it, the drive
-asks for that number. If the answer is another path, everything that is known here goes there: files that wait to go out,
-copies, and which program has read which version. The old path goes on working for those programs, and for them only, for as
-long as they run and use it. That is so also when another folder has the old name by then. Once there is a file with the same
-name in that, the old path could mean either, and what the program saves goes beside the new file. Another program that makes
-a file at the old path gets a new file.
+**Files and folders that somebody else moves.** SharePoint gives each a number that it keeps wherever it goes, and
+listings have it. When something is missing from a folder, and a program here has it open, has read it or listens to it,
+the drive asks for that number. If the answer is another path, everything that is known here goes there: files that wait
+to go out, copies, and which program has read which version. The old path goes on working for those programs, and for
+them only, for as long as they run and use it, and also after the drive has started again. That is so also when another
+folder has the old name by then. Once there is a file with the same name in that, the old path could mean either, and
+what the program saves goes beside the new file. Another program that makes a file at the old path gets a new file.
 
 Nothing follows to a folder that is not open for changes. What was saved for it waits here, also over a restart, and goes out
 once somebody opens the folder under its new name. For that, the drive notes the numbers of all folders above a file that

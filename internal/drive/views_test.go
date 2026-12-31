@@ -820,7 +820,7 @@ func TestProgramsThatEnded(t *testing.T) {
 }
 
 // TestNobodyElseIsThere has several programs here read and save the same files in all ways, while the server gives them other tags,
-// answers get lost, and the computer goes off. Nobody else changes anything, so there is never a reason for a copy.
+// answers get lost, and the drive crashes or the computer goes off. Nobody else changes anything, so there is never a reason for a copy.
 func TestNobodyElseIsThere(t *testing.T) {
 	for seed := range roundsOr(80) {
 		t.Run(strconv.Itoa(seed), func(t *testing.T) {
@@ -859,6 +859,10 @@ func alone(t *testing.T, seed int) {
 			t.Fatal(err)
 		}
 		d := New(c, NewMemory(1<<24), copies, "x")
+		if seed%2 > 0 {
+			// Only the drive has crashed, and the programs go on.
+			d.began = func(int) string { return "long ago" }
+		}
 		if err := d.Allow([]string{"open"}, dir, t.Logf); err != nil {
 			t.Fatal(err)
 		}
@@ -877,7 +881,11 @@ func alone(t *testing.T, seed int) {
 		}
 	}
 	for n := range 60 {
-		time.Sleep([]time.Duration{100 * time.Millisecond, 2500 * time.Millisecond, 40 * time.Second, 15 * time.Minute}[r.IntN(4)])
+		pause := []time.Duration{100 * time.Millisecond, 2500 * time.Millisecond, 40 * time.Second, 15 * time.Minute}[r.IntN(4)]
+		if time.Sleep(pause); pause > between && seed%2 > 0 {
+			// The service does that every two seconds.
+			d.Rest()
+		}
 		number := r.IntN(len(names))
 		p, who := names[number], number*3+r.IntN(3)+1
 		switch what := r.IntN(12); {
@@ -920,7 +928,7 @@ func alone(t *testing.T, seed int) {
 			c.with(func() { c.fail = was })
 			dir = after
 			d = start()
-			note("the computer went off, and what was under way arrives: %v", arrives)
+			note("the end came without a warning, and what was under way arrives: %v", arrives)
 		}
 	}
 	for _, who := range slices.Sorted(maps.Keys(open)) {

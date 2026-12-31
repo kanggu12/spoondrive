@@ -765,12 +765,18 @@ func (o *outbox) alike(p string, to *target) {
 	if of == "" {
 		return
 	}
+	found := false
 	for _, v := range others {
 		if cmp.Or(v.of, o.drive.blocks.held(p, v.Entry)) == of {
 			o.mu.Lock()
 			o.called(p, v.ETag, Entry{ETag: tag}, of)
 			o.mu.Unlock()
+			found = true
 		}
+	}
+	if found {
+		// That goes for the time after a crash too.
+		o.drive.keepReaders(shortly)
 	}
 }
 

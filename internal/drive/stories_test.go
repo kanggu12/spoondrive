@@ -54,6 +54,28 @@ func TestStoriesInView(t *testing.T) {
 	}
 }
 
+// TestStoriesThatGoOn tells the same stories with programs that go on while the drive starts again. What they have on the screen is from before that,
+// and they save it.
+func TestStoriesThatGoOn(t *testing.T) {
+	from, _ := strconv.Atoi(os.Getenv("SPOONDRIVE_FROM"))
+	for seed := from; seed < from+roundsOr(120); seed++ {
+		t.Run(strconv.Itoa(seed), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				s := newStory(t, seed)
+				if s.disk == "" {
+					// Without copies, nothing is known after a restart.
+					s.disk = t.TempDir()
+					s.d.Close()
+					s.start()
+				}
+				s.goOn = true
+				s.run()
+			})
+		})
+	}
+}
+
 // window shows a folder, as Explorer does.
 type window struct {
 	mu      sync.Mutex
@@ -163,6 +185,8 @@ type story struct {
 	n    int
 	// windows are those that somebody has open here, by their folder, or nil.
 	windows map[string]*window
+	// goOn is whether the programs go on when the drive starts again.
+	goOn bool
 	// busier does more between the others, or is nil.
 	busier func()
 	// orders are the deletions that it knows of then.
@@ -294,6 +318,12 @@ func (s *story) start() {
 		}
 	}
 	s.d, s.brake = New(stiller{still{s.c}}, NewMemory(1<<20), copies, "x"), &counter{most: 100_000}
+	s.d.began = func(int) string {
+		if s.goOn {
+			return "long ago"
+		}
+		return ""
+	}
 	s.d.Trouble = s.hears
 	s.d.Brake = s.brake
 	if err := s.d.Allow([]string{"open"}, s.dir, s.hearsLog); err != nil {
@@ -864,13 +894,23 @@ func (s *story) closes() {
 // again ends the drive in the middle of what it does, and starts another one with what is on the disk at that moment.
 func (s *story) again() {
 	for _, who := range slices.Sorted(maps.Keys(s.writers)) {
+		if w := s.writers[who]; s.goOn {
+			// Its file is closed, and what it has on the screen stays there.
+			if w.open != nil {
+				w.open.Done()
+				w.open = nil
+			}
+			continue
+		}
 		s.leaves(who)
 	}
 	if s.orders != nil {
 		s.orders.ends()
 	}
-	// Those that come later are other programs, and have read nothing.
-	clear(s.read)
+	if !s.goOn {
+		// Those that come later are other programs, and have read nothing.
+		clear(s.read)
+	}
 	synctest.Wait()
 	s.c.with(func() { s.note("the end, and another begin") })
 	// What the disk says that waits goes out at the next start, and so it has to be what waits now.
@@ -883,6 +923,9 @@ func (s *story) again() {
 		s.fail("the disk says that %+v waits, and of that only %+v does", on, now)
 	}
 	s.looksAway()
+	if s.goOn {
+		s.d.Keep()
+	}
 	was := map[string][]byte{}
 	for _, at := range left(s.T, s.dir) {
 		was[at], _ = os.ReadFile(at)

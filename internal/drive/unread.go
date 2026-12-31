@@ -80,6 +80,11 @@ func (d *Drive) keep(now bool) {
 	if d.blocks.copies == nil || d.blocks.closed.Load() {
 		return
 	}
+	if now {
+		d.keepReaders(0)
+	} else {
+		d.keepReaders(between)
+	}
 	if !d.keepUnread() {
 		// The listings on the disk are older, and with them all that is new since then looks new.
 		return

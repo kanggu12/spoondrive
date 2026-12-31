@@ -100,6 +100,22 @@ func Ended(p *os.Process, within time.Duration) bool {
 // Runs says whether there is a process with this number, whoever it belongs to.
 func Runs(pid int) bool { return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }
 
+// Began tells a process from all others that ever had its number, on this computer. It is "" when there is none, or when nobody may know.
+func Began(pid int) string {
+	about, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return ""
+	}
+	// The name can have anything in it. After it come the state and 18 other fields, and then the time since the computer started.
+	fields := strings.Fields(string(about[strings.LastIndexByte(string(about), ')')+1:]))
+	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil || len(fields) < 20 || fields[0] == "Z" {
+		// One that has ended is there until its parent asks how.
+		return ""
+	}
+	return strings.TrimSpace(string(boot)) + "/" + fields[19]
+}
+
 // dead says whether a process has ended and only waits until its parent asks how. Some never do, such as the first one
 // of a container.
 func dead(pid int) bool {

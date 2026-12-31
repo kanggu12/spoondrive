@@ -205,6 +205,24 @@ func Runs(pid int) bool {
 	return err != nil || what != windows.WAIT_OBJECT_0
 }
 
+// Began tells a process from all others that ever had its number, on this computer. It is "" when there is none, or when nobody may know.
+func Began(pid int) string {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(h)
+	// One that has ended is there as long as somebody has a handle of it.
+	if what, err := windows.WaitForSingleObject(h, 0); err != nil || what == windows.WAIT_OBJECT_0 {
+		return ""
+	}
+	var began, ended, kernel, user windows.Filetime
+	if windows.GetProcessTimes(h, &began, &ended, &kernel, &user) != nil {
+		return ""
+	}
+	return strconv.FormatInt(began.Nanoseconds(), 10)
+}
+
 // Ended waits until a process is gone, which need not be a child of this one, and says whether it is.
 func Ended(p *os.Process, within time.Duration) bool {
 	over := make(chan struct{})

@@ -696,6 +696,7 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 			return err
 		}
 		o.readGrounds()
+		o.readersBefore()
 		o.mu.Lock()
 		err := o.resume()
 		o.mu.Unlock()

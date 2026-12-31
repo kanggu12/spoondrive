@@ -14,6 +14,9 @@ fixes raises the patch number. Each release's section here is its release notes.
   `--write`, the old name in the command goes on meaning that folder.
 - If somebody else moves that folder into another one, where other people may see it, what you save waits for you as
   before. Now the notification has a button for it: **Save there**. It is one notification, however many files wait.
+- An editor that stays open while the drive starts again, as during an update, is known afterwards. If somebody else saved the
+  file meanwhile, what the editor saves goes beside it and not over it. If somebody renamed the file or its folder
+  meanwhile, it goes to the new name. Before, the drive forgot at each start what programs had read.
 
 ### Changed
 
