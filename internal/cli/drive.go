@@ -328,7 +328,13 @@ func (a *app) showChanges(st service.Status) {
 		case c.Open:
 			state.text = "a program has it open"
 		}
-		rows = append(rows, []cell{{c.Path, plain}, {size, plain}, state})
+		row := []cell{{c.Path, plain}, {size, plain}, state}
+		if c.Why != "" && a.width > 0 && width(c.Path)+width(size)+width(c.Why)+6 > a.width {
+			// A long reason takes the place of the names, and then nobody sees which files these are.
+			row[2].text = "waits"
+			row = append(row, cell{c.Why, state.colour})
+		}
+		rows = append(rows, row)
 	}
 	a.say("")
 	a.table([]column{{title: "NOT ON SHAREPOINT YET", shrink: true}, {title: "SIZE", right: true, drop: 1}, {title: "STATE"}}, rows)

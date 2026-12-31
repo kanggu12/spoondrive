@@ -316,7 +316,7 @@ func clean(s string) string {
 // program looks like a document: "budget exe.xlsx".
 func turns(r rune) bool { return unicode.Is(unicode.Bidi_Control, r) }
 
-// table writes rows under titles. Columns with nothing in them are left out.
+// table writes rows under titles. Columns with nothing in them are left out. A cell more than there are columns goes on lines of its own below its row.
 func (u *ui) table(columns []column, rows [][]cell) {
 	u.finish()
 	for _, r := range rows {
@@ -390,7 +390,9 @@ func (u *ui) table(columns []column, rows [][]cell) {
 	}
 	write(head)
 	for _, r := range rows {
-		write(r)
+		if write(r); len(r) > len(columns) {
+			fmt.Fprintln(u.out, "    "+u.paint(r[len(columns)].colour, u.fit(r[len(columns)].text, 4, 0)))
+		}
 	}
 }
 
