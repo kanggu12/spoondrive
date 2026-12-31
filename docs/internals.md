@@ -269,8 +269,9 @@ takes along what waits here and what programs have in hand. It can stop at any m
 If a folder above is another one, somebody has moved it, and nothing is opened without you. A folder in it that is open for
 deleting by itself goes along in the same way.
 
-After a start nothing goes out into such a folder before the drive has asked where it is. What waits has the number of
-the folder in which it was saved, and does not go into another one that has the name by now.
+After a start, and after a time without a network, nothing goes out into such a folder before the drive has asked where it
+is. What waits has the number of the folder in which it was saved, and does not go into another one that has the name by
+now.
 
 The name that you gave stays open. As long as nothing has it, no list shows it. Once another folder has it, the two have
 nothing to do with each other any more: both are open, and each is closed by itself. If two open folders get the names

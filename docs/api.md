@@ -123,12 +123,13 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 |:---|:---|
 | `state` of an account | `ok`, `signed out`, `offline`, `waiting` or `checking`. While it is `waiting`, `wait` has the seconds that are left |
 | `requests` | how many requests went to this server in the last 5 minutes, and `requests_allowed` how many spoondrive lets through in that time: 2,400, and fewer for a while after SharePoint has asked for a pause. Microsoft takes 3,000 |
-| `state` of a library | `on`, `reading`, `no access` or `down`, or the state of its account if that is not `ok`: [what they mean](commands.md#spoondrive-status) |
+| `state` of a library | `on`, `reading`, `no access`, `not there` or `down`, or the state of its account if that is not `ok`: [what they mean](commands.md#spoondrive-status) |
 | `pace` | the `speed` in bytes per second, and how many bytes came from the server and from this disk since the start |
 | `parts` | a 1 or a 0 for each 2 MB of the file, in order: was it read? |
 | `have`, `received` | how many bytes of the file were read, and how many of them came from the server |
 | `write` | the folders of the library that are [open for changes](commands.md#spoondrive-write), under the names that they have now. If somebody else renames one, its path here is another one from then on |
 | `moved` | the folders in `write` that somebody else has moved, each with the path that it has now. What is saved in them waits until that path is open for changes. If there are none, it is not there |
+| `looking` | the folders in `write` of which the drive is still asking SharePoint whether they are where they were, as for a moment after a start. If there are none, it is not there |
 | `delete` | those folders, or parts of them, in which programs can also rename, move and delete |
 | `changes` | what is not on SharePoint yet. `state` is `waiting`, `sending`, or `refused` if SharePoint does not take it. `why` says what went wrong the last time, and `open` is `true` while a program still writes to the file |
 | `stuck` | files of libraries that are off, or were, and that could not be moved to `~/spoondrive-unsent`, in the same form as `changes`. A `path` begins with the name of the library here |

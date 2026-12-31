@@ -154,7 +154,8 @@ Programs show an error of the system when they cannot read a file. The line in `
   Then the folder is there again, with what you have saved in it.
 - **"nothing is at the address of Finance/Plans any more"**: you turned on a single folder by its address, and somebody has
   renamed, moved or deleted that one. `spoondrive off Finance/Plans --now` puts what you saved into `spoondrive-unsent` in
-  your home folder, and `spoondrive on` with the new address turns the folder on again.
+  your home folder, and `spoondrive on` with the new address turns the folder on again. To save there, open it with
+  `spoondrive write on`.
 - **"you have it open somewhere else"**: the same, and it is you, in a browser or on another computer. Close it there.
   SharePoint can take some minutes to notice that.
 - **"there is no room left for it on SharePoint"**: the site has reached its limit. Delete something there, and run

@@ -384,17 +384,19 @@ In a folder that you opened with `write on`, your programs go on with what they 
 | deletes a document that you have open | what you save puts it back under its name |
 | deletes a folder that you work in | it stays for the programs that work in it, and for nobody else. When you save a file or make a folder there, it is on SharePoint again, with that in it |
 | renames the very folder that you opened with `write on`, or a folder above it | it stays open under its new name, for deleting too if you allowed that. What you save goes there, and `spoondrive write` shows the new name |
-| moves that folder into another one | other people may see it there, so what you save stays on this computer until you say that it may go there: with **Save there** on the notification, or with `write on` and its new place, which `spoondrive status` says. Your programs go on there then. If somebody has made another folder with the old name by then, that one is open: what you saved goes there, beside a file of the same name |
+| moves that folder into another one | other people may see it there, so what you save stays on this computer until you say that it may go there: with **Save there** on the notification, or with the command that `spoondrive status` ends with. Your programs go on there then. If somebody makes another folder with the old name, that one is open too, and what you save from then on goes there. What you saved before waits for the folder that you saved it in |
 | deletes that folder | what you save stays on this computer. `write on` with the folder above it brings the folder back, with what you have saved |
 
 The name with which you opened a folder stays open too. If your team renames `Plans` to `Plans 2026` each winter and makes a
 new `Plans`, you can save in both. `spoondrive write` lists both, and `write off` closes the one that you name.
 
 **Save there** keeps what you allowed in the folder, deleting too. `write on` with the new place is for saving, and with
-`--delete` for deleting too, as always.
+`--delete` for deleting too, as always. The command in `spoondrive status` has `--delete` if you had allowed that. After
+either of them the old place is not in the list any more.
 
 All this is about folders in a library that is on. If you turned on a single folder by its address and somebody renames
-that one, turn it on again with its new address: `spoondrive status` says that nothing is at the old one any more.
+that one, it is `not there` in `spoondrive status`. Turn it on again with its new address, and open it with `write on` if
+you want to save there.
 
 "Open" is what Word, Excel, PowerPoint and LibreOffice say by putting a file such as `~$Plan.docx` beside the document.
 Notifications about what others save and delete are for those. The rest is for all programs. A notification about something
@@ -606,6 +608,7 @@ $ spoondrive status
 | `offline` | SharePoint does not answer. Files that you read before still open, and the rest continues when it is back |
 | `waiting` | SharePoint asked for a pause, and all requests wait until it is over |
 | `no access` | the library was deleted, or you have no right to it any more |
+| `not there` | nothing is at the address of a single folder any more: somebody has renamed, moved or deleted it, or you have no right to it. Its new address [turns it on again](#working-in-one-folder-with-others) |
 | `down` | the drive is down. `spoondrive up` brings the library back |
 
 `Write` names the folders that are [open for changes](#spoondrive-write), and says so if there are none. If something
