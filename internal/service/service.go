@@ -447,7 +447,7 @@ func (s *service) apply(c config.Config) (moved Moved) {
 			d.Browses, d.Vague, d.Went = mount.Browses, mount.Vague, func(from, to string) { s.folder.Went(d, from, to) }
 			d.Stands = func(p string) []string { return s.folder.Stands(d, p) }
 			d.Renames = func(was []string, now string, open bool) { s.follow(l, was, now, open) }
-			d.Another, d.Unused = func(p string, ours bool) { s.another(l, p, ours) }, func(p string) { s.outgrow(l, p) }
+			d.Another, d.Unused = func(p string, ours []string) { s.another(l, p, ours) }, func(p string) { s.outgrow(l, p) }
 			d.Traded = func(one, other string) { s.trade(l, one, other) }
 			s.drives[id] = d
 		}
@@ -527,9 +527,14 @@ func (s *service) trade(l config.Library, one, other string) {
 }
 
 // another notes that another folder has the name of one that is open. If a person has given that name, both are open from now on. With ours, the other
-// one is open too, and nothing is closed because of that.
-func (s *service) another(l config.Library, p string, ours bool) {
-	if err := s.names(func(c *config.Config) bool { return !ours && c.Outgrow(l, p) || c.Part(l, p) }); err != nil {
+// one is open too, under these paths, and nothing is closed because of that.
+func (s *service) another(l config.Library, p string, ours []string) {
+	if err := s.names(func(c *config.Config) bool {
+		if len(ours) > 0 {
+			return c.Hand(l, p, ours)
+		}
+		return c.Outgrow(l, p) || c.Part(l, p)
+	}); err != nil {
 		s.log.Again("%s: another folder is called %s now, and that could not be noted in the settings: %v", l.Name, p, err)
 	}
 }

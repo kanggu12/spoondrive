@@ -210,6 +210,45 @@ func (c *Config) Part(l Library, folder string) bool {
 	return true
 }
 
+// Hand notes that a name under which one folder is open is that of another one now, which is open too, under these paths. If nobody has given that name, it
+// has nothing to do with the first one any more, and programs can do there what they can do in the other one. It says whether that is news.
+func (c *Config) Hand(l Library, folder string, others []string) bool {
+	news := c.Part(l, folder)
+	if c.Called[l.ID()][folder] == "" {
+		return news
+	}
+	named, deletes := "", false
+	for _, other := range others {
+		if slices.Contains(c.opened(l), other) {
+			named = cmp.Or(named, c.Called[l.ID()][other], other)
+			deletes = deletes || c.deletesIn(l, other)
+		}
+	}
+	if named == "" || c.Called[l.ID()][folder] == named && c.deletesIn(l, folder) == deletes {
+		return news
+	}
+	c.call(l, folder, named)
+	c.lets(l, folder, deletes)
+	return true
+}
+
+// Single says whether this is a folder that was turned on by its own address, and no whole library.
+func (l Library) Single() bool { return strings.Contains(strings.TrimPrefix(l.Root, l.Web+"/"), "/") }
+
+// deletesIn says whether something can be deleted in a folder, once the brake is off.
+func (c Config) deletesIn(l Library, folder string) bool {
+	return slices.Contains(c.Delete[l.ID()], folder) || drive.Inside(c.Delete[l.ID()], folder)
+}
+
+// lets says for one folder that is open whether something can be deleted there too.
+func (c *Config) lets(l Library, folder string, deletes bool) {
+	if deletes {
+		set(&c.Delete, l, with(c.Delete[l.ID()], folder))
+		return
+	}
+	set(&c.Delete, l, slices.DeleteFunc(slices.Clone(c.Delete[l.ID()]), func(f string) bool { return f == folder }))
+}
+
 // alone is a name for a folder that a person has opened under one that belongs to another folder now. Two of them can have had it one after the other.
 func (c Config) alone(l Library, folder string) string {
 	was := "/" + strings.TrimLeft(folder, "/")
@@ -222,6 +261,15 @@ func (c Config) alone(l Library, folder string) string {
 // Trade notes that two folders which are both open have got the names of each other.
 func (c *Config) Trade(l Library, one, other string) {
 	a, b := c.Called[l.ID()][one], c.Called[l.ID()][other]
+	// A name that a person gave says itself what programs can do there. Under one that nobody gave they can do what they could in the folder that has
+	// it now.
+	first, second := c.deletesIn(l, one), c.deletesIn(l, other)
+	if a != "" {
+		c.lets(l, one, second)
+	}
+	if b != "" {
+		c.lets(l, other, first)
+	}
 	if a == "" || b == "" {
 		// A person has given one of the names, and it is that of the other folder now. From now on each is what it is called.
 		for _, f := range []string{one, other} {
@@ -273,7 +321,7 @@ func (c *Config) Outgrow(l Library, folder string) bool {
 	}
 	c.Refuse(l, folder)
 	// It can be a part of one that stays open for saving.
-	set(&c.Delete, l, slices.DeleteFunc(slices.Clone(c.Delete[l.ID()]), func(f string) bool { return f == folder }))
+	c.lets(l, folder, false)
 	return true
 }
 

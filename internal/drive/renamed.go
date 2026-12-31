@@ -254,7 +254,8 @@ func (o *outbox) traces(ctx context.Context, f string, g *ground) error {
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
-	another, ours := false, false
+	// ours are the paths under which the other folder is open that has the name now, if there is one and it is open.
+	another, ours := false, []string(nil)
 	if now != f {
 		is, err := o.remote.(facts).Facts(ctx, f, true)
 		if err != nil && !errors.Is(err, ErrNotFound) {
@@ -262,8 +263,10 @@ func (o *outbox) traces(ctx context.Context, f string, g *ground) error {
 		}
 		another = err == nil && !strings.EqualFold(is.ID, g.number())
 		o.mu.Lock()
-		for _, one := range o.grounds {
-			ours = ours || another && strings.EqualFold(one.number(), is.ID)
+		for at, one := range o.grounds {
+			if another && at != f && strings.EqualFold(one.number(), is.ID) {
+				ours = append(ours, at)
+			}
 		}
 		had := o.grounds[now]
 		o.mu.Unlock()
@@ -316,6 +319,10 @@ func (o *outbox) traces(ctx context.Context, f string, g *ground) error {
 		o.grounds[now] = &ground{IDs: slices.Clone(g.IDs), now: now, asked: g.asked}
 	}
 	o.mu.Unlock()
+	if another && len(ours) > 0 && now != "" && (only || open) && o.drive.Another != nil {
+		// Nothing is closed because of that, and until then the name would still say what programs can do in the folder that had it.
+		defer o.outside(func() { o.drive.Another(f, ours) })
+	}
 	switch {
 	case only:
 		g.numbered(o.drive, now)
@@ -364,7 +371,7 @@ func (o *outbox) trades(one, other string) error {
 
 // takesAlong takes what waits in a folder to where that is now, before any of it goes out. another is whether another folder has its name
 // already. Whoever does that asks for listings, and those can need tracing. So it goes on when that is free.
-func (o *outbox) takesAlong(f string, g *ground, another, ours bool) {
+func (o *outbox) takesAlong(f string, g *ground, another bool, ours []string) {
 	o.mu.Lock()
 	g.follows++
 	o.mu.Unlock()
@@ -387,7 +394,7 @@ func (o *outbox) takesAlong(f string, g *ground, another, ours bool) {
 
 // givesName is about another folder that has the name now of one that is open. If a person has given that name, it is open too, and from now on the name
 // is about that one. tracing is held.
-func (o *outbox) givesName(ctx context.Context, f string, ours bool) error {
+func (o *outbox) givesName(ctx context.Context, f string, ours []string) error {
 	if o.drive.Another != nil {
 		o.outside(func() { o.drive.Another(f, ours) })
 	}

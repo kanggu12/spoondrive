@@ -121,9 +121,9 @@ type Drive struct {
 	// open already. Without Renames nobody looks for such folders.
 	Renames func(was []string, now string, open bool)
 	// Another is told of a folder that is open and has another name now, when another folder has got the old one. It closes that, unless a person has
-	// opened it by this name, or the other one is open too, which is ours. Traded is told of two that have got the names of each other. Unused is told
-	// of one that has nothing from here under its old name any more. These may be nil.
-	Another func(p string, ours bool)
+	// opened it by this name, or the other one is open too: ours are the paths of that one. Traded is told of two that have got the names of each
+	// other. Unused is told of one that has nothing from here under its old name any more. These may be nil.
+	Another func(p string, ours []string)
 	Traded  func(one, other string)
 	Unused  func(p string)
 

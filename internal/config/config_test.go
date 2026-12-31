@@ -606,6 +606,54 @@ func TestAFolderUnderItsNextName(t *testing.T) {
 	is("closed with the name that it was opened with", "A, (Work)")
 	change(func(c *Config) { c.Close(finance, "A") })
 	is("the other one too", "")
+	// What programs can do goes with the folder, unless a person has given the name that it gets.
+	for _, one := range []struct{ first, second, want string }{
+		{"Plans", "Work", "A, B delete, (Plans delete), (Work)"},
+		{"Work", "Plans", "A delete, B, (Plans), (Work delete)"},
+	} {
+		change(func(c *Config) {
+			c.CloseAll()
+			c.AllowDeleting(finance, one.first)
+			c.Allow(finance, one.second)
+			c.Follow(finance, "Plans", "A")
+			c.Follow(finance, "Work", "B")
+			c.Trade(finance, "A", "B")
+		})
+		is("exchanged, with deleting in "+one.first, one.want)
+	}
+	change(func(c *Config) {
+		c.CloseAll()
+		c.AllowDeleting(finance, "Plans")
+		c.Allow(finance, "Work")
+		c.Follow(finance, "Plans", "A")
+		c.Trade(finance, "A", "Work")
+	})
+	is("one of the names is from a person", "A, Plans delete, Work")
+
+	// A name in between goes to another folder that is open. It was only a name of the first one, and is closed with the other one from then on.
+	for _, one := range []struct {
+		deletes bool
+		want    string
+	}{{false, "A, B delete, (Plans delete), (Work)"}, {true, "A delete, B delete, (Plans delete), (Work delete)"}} {
+		change(func(c *Config) {
+			c.CloseAll()
+			c.AllowDeleting(finance, "Plans")
+			if c.Allow(finance, "Work"); one.deletes {
+				c.AllowDeleting(finance, "Work")
+			}
+			c.Follow(finance, "Plans", "A")
+			c.Follow(finance, "A", "B")
+			c.Meet(finance, "Work", "A")
+			if !c.Hand(finance, "A", []string{"Work"}) || c.Hand(finance, "A", []string{"Work"}) {
+				t.Error("that is news once")
+			}
+		})
+		is(fmt.Sprintf("a name in between, deleting %v", one.deletes), one.want)
+	}
+	change(func(c *Config) { c.Close(finance, "B") })
+	is("the first one is closed", "A delete, (Work delete)")
+	change(func(c *Config) { c.Close(finance, "A") })
+	is("and the other one", "")
 
 	// Only a part of an open folder is open for deleting too.
 	change(func(c *Config) {

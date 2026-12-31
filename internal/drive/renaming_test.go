@@ -24,8 +24,10 @@ type settings struct {
 	// deletes are those in which something can be deleted too, and nil means all of them. traded is how often two of them got the names of each other.
 	deletes []string
 	traded  int
-	news    []Trouble
-	asked   int
+	// given are the names of open folders that another folder has got.
+	given []string
+	news  []Trouble
+	asked int
 	// tell hears what the log would say, or it is nil.
 	tell func(format string, args ...any)
 	// disk has the copies and what programs have read, or it is "" and the next start knows nothing of that.
@@ -89,8 +91,11 @@ func (s *settings) opens(t *testing.T, c Remote, dir string) *Drive {
 		s.mu.Unlock()
 		apply()
 	}
-	d.Another = func(p string, ours bool) {
-		if !ours {
+	d.Another = func(p string, ours []string) {
+		s.mu.Lock()
+		s.given = append(s.given, p)
+		s.mu.Unlock()
+		if len(ours) == 0 {
 			d.Unused(p)
 		}
 	}
