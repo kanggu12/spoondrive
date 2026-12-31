@@ -20,6 +20,9 @@ fixes raises the patch number. Each release's section here is its release notes.
 - After somebody had renamed a folder and given it its old name back, or had renamed it and then another one in it, a program
   that still had a file from there open could be told "not found" when it saved, or got a "(conflict …)" copy of its own
   version.
+- A program made a new file in a folder that somebody else had renamed, and within two seconds another folder with a file of
+  that name was given the old name. The next save of the program went over the file in there, which it had never seen. Now
+  that file stays, and what was saved goes beside it. SharePoint has the older version in the version history of the file.
 
 ## [0.14.1] - 2026-12-30
 

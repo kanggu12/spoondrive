@@ -229,6 +229,65 @@ func TestAFileComesBackAndGoesOnceMore(t *testing.T) {
 	}
 }
 
+// TestANewFileWaitsWhileAnotherFolderComes: a program makes a file in a folder that it knows under its old name. Before the file is out, there is
+// another folder with that name, and in it a file of somebody else with the name of the new one. The program has never seen that, and does not write
+// over it.
+func TestANewFileWaitsWhileAnotherFolderComes(t *testing.T) {
+	const txt = "plans/work/may/Fresh.txt"
+	// The others put an old version out of the way, and there is none.
+	for _, how := range []int{0, 1, 3} {
+		for _, here := range []bool{false, true} {
+			for _, wait := range []time.Duration{0, time.Second, 3 * time.Second, time.Minute} {
+				t.Run(fmt.Sprintf("%d, moved here %v, after %v", how, here, wait), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						c, s := aLibrary(), &settings{open: []string{""}}
+						c.folders["archive/may"] = true
+						c.save("archive/may/Fresh.txt", "theirs")
+						d := s.opens(t, c, t.TempDir())
+						defer func() { finish(t, d) }()
+						looks := func() {
+							for _, p := range []string{"", "plans", "plans/work", "plans/work/may", "archive", "archive/may"} {
+								_, _ = d.List(By(t.Context(), 9), p)
+							}
+						}
+						looks()
+						readBy(t, d, "plans/work/may/Plan of May.docx", 8)
+						time.Sleep(time.Minute)
+						c.carry("plans/work", "plans/new")
+						time.Sleep(time.Minute)
+						if err := saves(t, d, txt, "mine", how, 8); err != nil {
+							t.Fatal(err)
+						}
+						time.Sleep(wait)
+						if here {
+							if err := d.Rename(By(t.Context(), 9), "archive", "plans/work", false); err != nil {
+								t.Fatal(err)
+							}
+						} else {
+							c.carry("archive", "plans/work")
+							time.Sleep(time.Minute)
+						}
+						looks()
+						if err := saves(t, d, txt, "mine too", how, 8); err != nil {
+							t.Error(err)
+						}
+						time.Sleep(time.Hour)
+						all, mine := c.texts(), 0
+						for _, text := range all {
+							if text == "mine too" {
+								mine++
+							}
+						}
+						if all[txt] != "theirs" || mine != 1 || len(d.Changes()) > 0 {
+							t.Errorf("the server has %q, and these wait: %+v", all, d.Changes())
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
 // TestNamesThatChangeAllTheTime has three programs save, each a file of its own, while somebody else gives the folder one name after the other. The
 // network goes and comes, and the drive starts again. What each has saved last is there in the end, and nothing else.
 func TestNamesThatChangeAllTheTime(t *testing.T) {

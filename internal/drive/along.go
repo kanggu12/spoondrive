@@ -175,6 +175,26 @@ func (o *outbox) misses(w *way, p string) {
 // a file that they have never seen, as if they had meant that one. mu is held.
 func (o *outbox) behind(w *way, p string) {
 	now := w.to + p[len(w.from):]
+	for _, some := range o.in {
+		for _, d := range some {
+			// What they have made and what waits here has no version yet that they could go by. It is not what comes to this path all the same.
+			if d.folder || d.dead || d.to == nil || !under(now, d.path) {
+				continue
+			}
+			var made *view
+			was := p + d.path[len(now):]
+			for program := range d.programs {
+				if slices.ContainsFunc(present(o.views[d.path]), func(v *view) bool { _, is := v.by[program]; return is && v.read }) {
+					continue
+				}
+				if made == nil {
+					made = &view{Entry: Entry{ETag: outdated}, at: time.Now(), left: time.Now(), read: true, past: true}
+					o.views[was] = append(o.views[was], made)
+				}
+				o.goes(was, program, made, d.when[program])
+			}
+		}
+	}
 	for at, all := range maps.Clone(o.views) {
 		if !under(now, at) {
 			continue
