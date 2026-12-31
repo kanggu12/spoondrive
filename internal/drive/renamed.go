@@ -24,6 +24,8 @@ type ground struct {
 	// now is where it was when the server was asked last, at asked. It is "" when it was nowhere.
 	now   string
 	asked time.Time
+	// times is how often that was. Two can come at the same moment, and the clock does not say then which of them was first.
+	times int
 	// apart is a path where it was found and that is another place: nobody has to look at the folders above that once more.
 	apart string
 	// other is the number of another folder that a listing had in its place, or in that of one above it.
@@ -188,6 +190,7 @@ func (o *outbox) traces(ctx context.Context, f string, g *ground) error {
 	}
 	was := []string{f}
 	o.mu.Lock()
+	g.times++
 	if g.now, g.asked = now, time.Now(); now != f && !open && !only {
 		g.apart = now
 	}
@@ -290,14 +293,23 @@ func (d *Drive) fits(ctx context.Context, from, to string) bool {
 
 // trace finds out where some of the folders are now that are open for changes.
 func (d *Drive) trace(ctx context.Context, some []string) error {
-	o, came := d.out.Load(), time.Now()
+	o, before := d.out.Load(), map[*ground]int{}
+	o.mu.Lock()
+	for _, f := range some {
+		if g := o.grounds[f]; g != nil {
+			before[g] = g.times
+		}
+	}
+	o.mu.Unlock()
 	o.tracing.Lock()
 	defer o.tracing.Unlock()
 	for _, f := range some {
 		o.mu.Lock()
 		g := o.grounds[f]
+		times, same := before[g]
+		done := g == nil || !same || g.times != times
 		o.mu.Unlock()
-		if g == nil || g.asked.After(came) {
+		if done {
 			// Somebody else has just done that.
 			continue
 		}
@@ -362,7 +374,10 @@ func (d *Drive) astray(ctx context.Context, p string, entries []Entry, gone bool
 			}
 		case known && (!there || g.other == id):
 		default:
-			g.other, some = id, append(some, f)
+			if some = append(some, f); there {
+				// A listing below that one does not have it at all, and says nothing about which one has its place above.
+				g.other = id
+			}
 		}
 	}
 	o.mu.Unlock()
