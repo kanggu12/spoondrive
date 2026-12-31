@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -711,11 +712,8 @@ func (d *Drive) lostFolder(ctx context.Context, p string) error {
 	} else if _, e := o.remote.Stat(ctx, p); !errors.Is(e, ErrNotFound) {
 		// Once can be a mistake of the server.
 		return errStill
-	} else if up := parent(p); d.numberOf(up) != "" {
-		// Nobody has listed the folder above since that went elsewhere. It can have done so once more, with this one in it.
-		if _, e := o.remote.Stat(ctx, up); errors.Is(e, ErrNotFound) {
-			return d.lostFolder(ctx, up)
-		}
+	} else if up := d.goneWith(ctx, p); up != "" {
+		return d.lostFolder(ctx, up)
 	}
 	switch {
 	case err == nil && now == p, err != nil && !errors.Is(err, ErrNotFound):
@@ -739,6 +737,21 @@ func (d *Drive) lostFolder(ctx context.Context, p string) error {
 	}
 	d.keepFolder(ctx, p, Trouble{Gone: true})
 	return ErrNotFound
+}
+
+// goneWith returns the next folder above one whose number is known, if the server does not have that one either. Nobody has listed it since it went
+// elsewhere, and it can have done so once more, with all that is in it.
+func (d *Drive) goneWith(ctx context.Context, p string) string {
+	for up := parent(p); up != ""; up = parent(up) {
+		if d.numberBefore(up) == "" {
+			continue
+		}
+		if _, err := d.out.Load().remote.Stat(ctx, up); errors.Is(err, ErrNotFound) {
+			return up
+		}
+		break
+	}
+	return ""
 }
 
 // replaced takes along what programs here have in hand in a folder that somebody else has moved, when another one has its name already. id is the
@@ -1149,11 +1162,12 @@ func (o *outbox) marked(p string, but ...string) (at, id string) {
 	return at, id
 }
 
-// traced asks where a folder is whose number nobody knows, by one that is marked. It returns "" when that says nothing about this one.
+// traced asks where a folder is whose number nobody knows, by one that is marked, or by what programs have in hand below it. It returns "" when that
+// says nothing about this one.
 func (o *outbox) traced(ctx context.Context, finder Finder, p string) (string, error) {
 	at, id := o.marked(p)
 	if id == "" {
-		return "", nil
+		return o.tracedByHands(ctx, finder, p)
 	}
 	is, err := o.drive.whereabouts(ctx, finder, id, true)
 	switch {
@@ -1173,6 +1187,67 @@ func (o *outbox) traced(ctx context.Context, finder Finder, p string) (string, e
 	// It went out of this one.
 	return "", nil
 }
+
+// tracedByHands asks for a few of the things that programs here work with in a folder. What has the same path below it as before went with it. If they
+// are in different places, each of them went by itself, and that says nothing about the folder.
+func (o *outbox) tracedByHands(ctx context.Context, finder Finder, p string) (string, error) {
+	type one struct {
+		at, id string
+		folder bool
+	}
+	var some []one
+	o.mu.Lock()
+	for at := range o.inHands(p).folders {
+		if id := o.drive.numberBefore(at); id != "" && at != p {
+			some = append(some, one{at, id, true})
+		}
+	}
+	files := map[string]bool{}
+	o.uses(func(at string) bool { return at != p && below(p, at) }, func(at string, _ int, _ bool) { files[at] = true })
+	for at := range files {
+		if v := lastSeen(present(o.views[at])); v != nil && guid(v.ETag) != "" {
+			some = append(some, one{at, guid(v.ETag), false})
+		}
+	}
+	o.mu.Unlock()
+	// A folder tells more than a file, and the nearest one the most.
+	slices.SortFunc(some, func(a, b one) int {
+		if a.folder != b.folder {
+			if a.folder {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(len(a.at)-len(b.at), strings.Compare(a.at, b.at))
+	})
+	if len(some) == 0 {
+		return "", nil
+	}
+	if _, err := o.remote.Stat(ctx, p); err == nil {
+		// It is there after all.
+		return p, nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return "", err
+	}
+	at := ""
+	for _, one := range some[:min(len(some), mostTraced)] {
+		is, err := o.drive.whereabouts(ctx, finder, one.id, one.folder)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		} else if err != nil {
+			return "", err
+		}
+		now, same := strings.CutSuffix(is, one.at[len(p):])
+		if !same || now == "" || at != "" && now != at {
+			return "", nil
+		}
+		at = now
+	}
+	return at, nil
+}
+
+// mostTraced is how many of them somebody asks for. Each is a request.
+const mostTraced = 3
 
 // regain takes what is kept of a folder that was nowhere to where that is now, if something can be saved there. An error means that nobody knows yet.
 func (o *outbox) regain(finder Finder, w *way) error {
@@ -1439,7 +1514,9 @@ func (o *outbox) goesOn(v *voyage) (all []*way) {
 				programs[program] = true
 			}
 		}
-		goes(from, programs, h.unknown && w.unknown)
+		if !strings.EqualFold(from, v.To) {
+			goes(from, programs, h.unknown && w.unknown)
+		}
 	}
 	return all
 }
@@ -1502,11 +1579,8 @@ func (o *outbox) listedAgain(p string, all map[string]Entry, asked time.Time) {
 				go o.drive.tell(at, false)
 			}
 			return true
-		case id != "" && strings.EqualFold(id, w.id):
-			// It is back. What programs have read is known where it was in between.
-			o.behind(w, w.from)
-			return true
 		}
+		// It is back, or another one has its name. What programs have in hand is known where it was in between, and it can be elsewhere still.
 		return o.givesUp(w, w.from)
 	})
 }

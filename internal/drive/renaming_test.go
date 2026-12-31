@@ -1,0 +1,314 @@
+package drive
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"math/rand/v2"
+	"os"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+// settings are the folders that are open for changes, as the service keeps them for a drive.
+type settings struct {
+	mu sync.Mutex
+	// open are all of them, and followed those that nobody has named.
+	open, followed []string
+	news           []Trouble
+	asked          int
+	// tell hears what the log would say, or it is nil.
+	tell func(format string, args ...any)
+}
+
+// opens starts a drive on a folder of this computer, with what the service does when a folder has another name.
+func (s *settings) opens(t *testing.T, c *cabinet, dir string) *Drive {
+	t.Helper()
+	d := New(c, NewMemory(1<<20), nil, "x")
+	d.Brake = &counter{}
+	tell := s.tell
+	if tell == nil {
+		tell = t.Logf
+	}
+	apply := func() {
+		s.mu.Lock()
+		open := slices.Clone(s.open)
+		s.mu.Unlock()
+		if err := d.Allow(open, dir, tell); err != nil {
+			t.Error(err)
+		}
+		d.AllowDeleting(open)
+		if saved, err := d.Rescue(t.TempDir()); len(saved) > 0 || err != nil {
+			t.Errorf("not in an open folder any more: %q %v", saved, err)
+		}
+	}
+	d.Trouble = func(n Trouble) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.news = append(s.news, n)
+	}
+	apply()
+	runsHere(d, func(int) bool { return true })
+	return d
+}
+
+func (s *settings) are() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Join(slices.Sorted(slices.Values(s.open)), ", ")
+}
+
+// texts are what is in all files of the cabinet, by their paths, without those that each one has.
+func (c *cabinet) texts() map[string]string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	all := map[string]string{}
+	for p, f := range c.files {
+		if p == "open/Plan.txt" || p == "shut/Theirs.txt" {
+			continue
+		}
+		if all[p] = string(f.data); strings.HasSuffix(p, ".docx") {
+			all[p] = part(all[p], "word/document.xml")
+		}
+	}
+	return all
+}
+
+// aLibrary has a folder that is open for changes, and one beside the folder that this is in.
+func aLibrary() *cabinet {
+	c := newCabinet()
+	for _, p := range []string{"plans", "plans/work", "plans/work/may", "archive"} {
+		c.folders[p] = true
+	}
+	c.save("plans/work/may/Plan of May.docx", wordy("one"))
+	c.save("plans/work/Notes.txt", "one")
+	return c
+}
+
+// TestAFolderGetsItsOldNameBack: somebody gives a folder another name and then the old one again, or one above it, while programs here work with
+// what is in it. Each of them goes on saving to the file that it has read, and nothing is there twice.
+func TestAFolderGetsItsOldNameBack(t *testing.T) {
+	for _, one := range []struct{ from, to string }{{"plans/work", "plans/new"}, {"plans/work/may", "plans/work/june"}, {"plans", "all"}} {
+		for _, looks := range []bool{false, true} {
+			for between := range 3 {
+				t.Run(fmt.Sprintf("%s, looks %v, %d saved in between", one.from, looks, between), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						const doc, txt = "plans/work/may/Plan of May.docx", "plans/work/Notes.txt"
+						c := newCabinet()
+						for _, p := range []string{"plans", "plans/work", "plans/work/may"} {
+							c.folders[p] = true
+						}
+						c.save(doc, wordy("one"))
+						c.save(txt, "one")
+						d := New(c, NewMemory(1<<20), nil, "x")
+						d.Brake = &counter{}
+						if err := d.Allow([]string{""}, t.TempDir(), t.Logf); err != nil {
+							t.Fatal(err)
+						}
+						runsHere(d, func(int) bool { return true })
+						defer finish(t, d)
+						look := func() {
+							for _, p := range []string{"", "plans", "plans/work", "plans/work/may"} {
+								_, _ = d.List(By(t.Context(), 9), p)
+								time.Sleep(time.Second)
+							}
+						}
+						look()
+						closes := opensInWord(t, d, doc, 7)
+						readBy(t, d, txt, 8)
+						time.Sleep(time.Minute)
+						text := ""
+						for round := range 3 {
+							c.carry(one.from, one.to)
+							time.Sleep(time.Minute)
+							if looks {
+								look()
+							}
+							for i := range between {
+								text = fmt.Sprintf("away %d %d", round, i)
+								if err := errors.Join(savesInWord(t, d, doc, text, 7), saves(t, d, txt, text, 1, 8)); err != nil {
+									t.Errorf("round %d, away: %v", round, err)
+								}
+								time.Sleep(time.Minute)
+							}
+							c.carry(one.to, one.from)
+							time.Sleep(time.Minute)
+							if looks {
+								look()
+							}
+							text = fmt.Sprintf("back %d", round)
+							if err := errors.Join(savesInWord(t, d, doc, text, 7), saves(t, d, txt, text, 1, 8)); err != nil {
+								t.Errorf("round %d, back: %v", round, err)
+							}
+							time.Sleep(time.Minute)
+						}
+						if err := closes(); err != nil {
+							t.Error(err)
+						}
+						time.Sleep(time.Hour)
+						if all := c.texts(); len(all) != 2 || all[doc] != text || all[txt] != text || len(d.Changes()) > 0 {
+							t.Errorf("the server has %q, and these wait: %+v", all, d.Changes())
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// TestNamesThatChangeInAnOpenLibrary has three programs save, each a file of its own, while somebody else gives a folder one name after the other. The
+// network goes and comes, and the drive starts again. What each has saved last is there in the end, and nothing else.
+func TestNamesThatChangeInAnOpenLibrary(t *testing.T) {
+	from, _ := strconv.Atoi(os.Getenv("SPOONDRIVE_FROM"))
+	for seed := from; seed < from+roundsOr(120); seed++ {
+		t.Run(strconv.Itoa(seed), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) { namesChange(t, seed, "") })
+		})
+	}
+}
+
+// namesChange is one of these stories.
+func namesChange(t *testing.T, seed int, opened string) {
+	r := rand.New(rand.NewPCG(uint64(seed), 7))
+	c, s, dir := aLibrary(), &settings{open: []string{opened}}, t.TempDir()
+	var log []string
+	var writes sync.Mutex
+	note := func(format string, args ...any) {
+		writes.Lock()
+		defer writes.Unlock()
+		log = append(log, time.Now().Format("15:04:05.0 ")+fmt.Sprintf(format, args...))
+	}
+	now, names := "plans/work", []string{"plans/work", "plans/a", "plans/b", "all/work", "all/a"}
+	s.tell = note
+	d := s.opens(t, c, dir)
+	defer func() { finish(t, d) }()
+	// knows is under which name each program has its file open, and last what it has saved.
+	knows, last := map[int]string{}, map[int]string{}
+	file := func(who int) string { return fmt.Sprintf("/may/%d.txt", who) }
+	for who := range 3 {
+		last[who] = "one"
+		c.save(now+file(who), "one")
+	}
+	program, offline, n := 10, false, 0
+	who := map[int]int{}
+	looks := func() {
+		for _, p := range []string{"", parent(now), now, now + "/may"} {
+			_, _ = d.List(By(t.Context(), 9), p)
+		}
+	}
+	looks()
+	for range 40 {
+		time.Sleep([]time.Duration{100 * time.Millisecond, 3 * time.Second, time.Minute, 15 * time.Minute}[r.IntN(4)])
+		d.Rest()
+		one := r.IntN(3)
+		switch what := r.IntN(12); {
+		case what < 6:
+			if knows[one] == "" {
+				if offline {
+					continue
+				}
+				// It is there under its new name as soon as somebody looks.
+				for range 3 {
+					looks()
+					time.Sleep(40 * time.Second)
+				}
+				program++
+				knows[one], who[one] = now, program
+				if got := readBy(t, d, now+file(one), program); got != last[one] {
+					t.Errorf("%d reads %q, and has saved %q", one, got, last[one])
+				}
+				note("%d opens %s as %d", one, now+file(one), program)
+			}
+			n++
+			text, how := fmt.Sprint(one, " ", n), r.IntN(ways)
+			if offline {
+				// Nothing can be deleted, moved or read then, and programs that do so hear that.
+				how = 0
+			}
+			err := saves(t, d, knows[one]+file(one), text, how, who[one])
+			note("%d saves %q in %s, %d: %v", one, text, knows[one]+file(one), how, err)
+			if err != nil && !offline {
+				// Very rarely the drive finds out only then where the folder is, while something else goes out there. The program says that it could not
+				// save, and does it once more.
+				time.Sleep(10 * time.Second)
+				err = saves(t, d, knows[one]+file(one), text, how, who[one])
+				note("%d saves that again: %v", one, err)
+			}
+			if err != nil {
+				if !offline || !errors.Is(err, ErrOffline) {
+					t.Errorf("%d could not save: %v", one, err)
+				}
+				continue
+			}
+			last[one] = text
+		case what < 8:
+			next := names[r.IntN(len(names))]
+			if next == now {
+				continue
+			}
+			if up := parent(next); up != parent(now) {
+				// The one above gets another name, and this one stays.
+				next = up + "/" + path.Base(now)
+				c.carry(parent(now), up)
+			} else {
+				c.carry(now, next)
+			}
+			note("%s is %s", now, next)
+			now = next
+		case what == 8:
+			looks()
+		case what == 9:
+			delete(knows, one)
+			note("%d ends", one)
+		case what == 10:
+			offline = !offline
+			note("offline: %v", offline)
+			c.with(func() {
+				if c.fail = nil; offline {
+					c.fail = func(string, string) error { return ErrOffline }
+				}
+			})
+		case r.IntN(2) == 0:
+			clear(knows)
+			note("the drive starts again")
+			stops(t, d)
+			d = s.opens(t, c, dir)
+		}
+	}
+	c.with(func() { c.fail = nil })
+	d.Awake()
+	for i := range 8 {
+		if i == 4 {
+			// Nobody has anything open any more, and then nobody needs the names in between.
+			runsHere(d, func(int) bool { return false })
+		}
+		looks()
+		time.Sleep(20 * time.Minute)
+		d.Rest()
+	}
+	all, want := c.texts(), map[string]string{now + "/may/Plan of May.docx": "one", now + "/Notes.txt": "one"}
+	for one, text := range last {
+		want[now+file(one)] = text
+	}
+	if !maps.Equal(all, want) || len(d.Changes()) > 0 {
+		t.Errorf("the server has %q\nwant %q\nthese wait: %+v", all, want, d.Changes())
+	}
+	open := []string{opened}
+	if opened != "" && now != opened {
+		open = append(open, now)
+	}
+	slices.Sort(open)
+	if got := s.are(); got != strings.Join(open, ", ") {
+		t.Errorf("open are %s, want %s", got, open)
+	}
+	if t.Failed() {
+		t.Fatalf("seed %d:\n%s", seed, strings.Join(log, "\n"))
+	}
+}

@@ -423,6 +423,16 @@ func (o *outbox) relocate(v *voyage, now Entry, sure bool) (drafts []*draft) {
 func (o *outbox) relocates(v *voyage, now Entry, sure bool) (drafts []*draft) {
 	at := func(p string) string { return v.To + p[len(v.From):] }
 	d := o.drive
+	if v.Folder {
+		// Somebody can give a folder in it another name before anybody has listed it at the new place. Without its number it would look deleted then.
+		numbers := map[string]string{}
+		for p := range o.inHands(v.From).folders {
+			if id := d.numberBefore(p); id != "" {
+				numbers[at(p)] = id
+			}
+		}
+		d.wasAt(numbers)
+	}
 	var ways []*way
 	if v.theirs {
 		ways = o.goesOn(v)
@@ -574,13 +584,19 @@ func (o *outbox) relocates(v *voyage, now Entry, sure bool) (drafts []*draft) {
 			o.turns(v.To, i, now, o.views[v.To][i].of)
 		}
 	}
-	maps.DeleteFunc(o.tombs, func(p string, _ tomb) bool { return below(v.To, p) })
+	// All that it is in now is there too, whatever became of a folder with such a name before.
+	maps.DeleteFunc(o.tombs, func(p string, _ tomb) bool { return below(v.To, p) || below(p, v.To) })
 	maps.DeleteFunc(o.thrown, func(p string, _ thrown) bool { return below(v.To, p) })
 	maps.DeleteFunc(o.shut, func(p string, _ map[int]bool) bool { return below(v.To, p) })
 	rekey(o.shut, v.From, at)
 	rekey(o.tombs, v.From, at)
 	rekey(o.thrown, v.From, at)
 	o.tombs[v.From] = tomb{guid: cmp.Or(guid(v.Tag), strings.ToLower(v.ID)), folder: v.Folder, at: time.Now()}
+	// What it is in now can have an old name of something too. By that name programs mean it from now on, and only what they have in hand elsewhere is
+	// still where the name led.
+	o.endWays(func(w *way) bool {
+		return w.folder && w.to != "" && len(w.others) == 0 && !strings.EqualFold(w.from, v.To) && under(w.from, v.To) && o.givesUp(w, w.from)
+	})
 	return drafts
 }
 

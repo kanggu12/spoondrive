@@ -4,6 +4,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [0.15.0] - unreleased
+
+### Fixed
+
+- After somebody had renamed a folder and given it its old name back, or had renamed it and then another one in it, a program
+  that still had a file from there open could be told "not found" when it saved, or got a "(conflict …)" copy of its own
+  version.
+
 ## [0.14.1] - 2026-12-30
 
 A correction for taking the drive down on Linux, which every update does.
