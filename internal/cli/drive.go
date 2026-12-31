@@ -317,6 +317,8 @@ func (a *app) showChanges(st service.Status) {
 		return
 	}
 	var rows [][]cell
+	// below are the files with a reason that has a line of its own. Those with the same one stand together, and it is there once, below them.
+	below := map[string][]int{}
 	for _, c := range all[:min(most, len(all))] {
 		size, state := bytes(c.Size), cell{"waits", plain}
 		if c.Folder {
@@ -339,6 +341,21 @@ func (a *app) showChanges(st service.Status) {
 			// A long reason takes the place of the names, and then nobody sees which files these are.
 			row[2].text = "waits"
 			row = append(row, cell{c.Why, state.colour})
+			if before := below[c.Why]; len(before) > 0 {
+				last := before[len(before)-1]
+				rows[last] = rows[last][:3]
+				rows = slices.Insert(rows, last+1, row)
+				for why, at := range below {
+					for i := range at {
+						if at[i] > last {
+							below[why][i]++
+						}
+					}
+				}
+				below[c.Why] = append(before, last+1)
+				continue
+			}
+			below[c.Why] = []int{len(rows)}
 		}
 		rows = append(rows, row)
 	}

@@ -591,6 +591,11 @@ func reasons(left []drive.Change) bool {
 func (a *app) notSent(left []drive.Change) *problem {
 	const most = 8
 	p := &problem{code: failed, text: plural(len(left), "file is", "files are") + " not on SharePoint yet"}
+	same := len(left) > 1 && left[0].Why != "" && !slices.ContainsFunc(left, func(c drive.Change) bool { return c.Why != left[0].Why })
+	if same {
+		// Then it is there once, and below it are only the names.
+		p.text += ": " + left[0].Why
+	}
 	for i, c := range left {
 		if i == most {
 			p.more = append(p.more, fmt.Sprintf("and %d more", len(left)-i))
@@ -598,6 +603,7 @@ func (a *app) notSent(left []drive.Change) *problem {
 		}
 		line := c.Path
 		switch {
+		case same:
 		case c.Why != "":
 			line += ": " + c.Why
 		case c.Open:

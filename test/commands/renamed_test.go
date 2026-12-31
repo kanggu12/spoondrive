@@ -353,7 +353,7 @@ func TestWhatIsOnIsSomewhereElse(t *testing.T) {
 	p.fake.Move(plans, plans+" 2027")
 	saves("b.txt")
 	saves("Drafts/c.txt")
-	if out := p.want(1, "Finance/Plans/b.txt: "+why, "send"); !strings.Contains(out, "Finance/Plans/Drafts/c.txt: "+why) {
+	if out := p.want(1, "2 files are not on SharePoint yet: "+why, "send"); !strings.Contains(out, "Finance/Plans/b.txt\n") || !strings.Contains(out, "Finance/Plans/Drafts/c.txt\n") {
 		t.Errorf("%s", out)
 	}
 }

@@ -32,7 +32,7 @@ func TestWhatANotificationSays(t *testing.T) {
 		{[]drive.Trouble{full("a/x.txt"), hole("a/y.txt")}, "2 files are not on SharePoint",
 			"x.txt and y.txt. Some have to be saved once more: spoondrive status says which."},
 		{[]drive.Trouble{both("a/x.txt"), both("a/y.txt"), both("a/z.txt")}, "3 of your files were changed on SharePoint too",
-			"Both versions of each are there: x.txt, y.txt and 1 more."},
+			"Both versions of each are there: x.txt, y.txt and z.txt."},
 		{[]drive.Trouble{both("a/x.txt"), full("a/y.txt"), full("a/z.txt"), full("a/ä.txt")}, "4 files need a look",
 			"SharePoint did not take 3, and has another version of 1: x.txt, y.txt and 2 more."},
 		// Two folders have one of that name each.
@@ -47,7 +47,7 @@ func TestWhatANotificationSays(t *testing.T) {
 			"x.txt and y.txt. The folder shows them again if they are still there."},
 		{[]drive.Trouble{{Path: "a/x.txt", Stays: "it is there already", Move: true}}, "x.txt was not moved", "It is there already. It has its old name again."},
 		{[]drive.Trouble{{Path: "a/x.txt", Stays: "x", Move: true}, {Path: "a/y.txt", Stays: "y", Move: true}, {Path: "a/z.txt", Stays: "y", Move: true}}, "3 files were not moved",
-			"x.txt, y.txt and 1 more. They have their old names again. The log says why: spoondrive log"},
+			"x.txt, y.txt and z.txt. They have their old names again. The log says why: spoondrive log"},
 		{[]drive.Trouble{{Path: "a/May", Stays: "SharePoint has not said yet whether it was moved to b/May", Move: true, Open: true}}, "Nobody knows yet where May is",
 			"SharePoint has not said yet whether it was moved to b/May."},
 		{[]drive.Trouble{{Path: "Finance/Documents/My plans", Off: true}}, "Deleting is not on in My plans",

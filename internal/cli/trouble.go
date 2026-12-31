@@ -254,6 +254,9 @@ func listed(names []string) string {
 	switch more := len(names) - 2; {
 	case more == 0:
 		return names[0] + " and " + names[1]
+	case more == 1:
+		// Its name says more, and is not much longer.
+		return fmt.Sprintf("%s, %s and %s", names[0], names[1], names[2])
 	case more > 0:
 		return fmt.Sprintf("%s, %s and %d more", names[0], names[1], more)
 	}
