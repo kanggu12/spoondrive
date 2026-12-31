@@ -383,7 +383,12 @@ In a folder that you opened with `write on`, your programs go on with what they 
 | moves it to where you did not allow saving | nothing from here follows. What you save goes to SharePoint under the old path, as a new file |
 | deletes a document that you have open | what you save puts it back under its name |
 | deletes a folder that you work in | it stays for the programs that work in it, and for nobody else. When you save a file or make a folder there, it is on SharePoint again, with that in it |
-| renames or deletes the very folder that you opened with `write on` | what you save stays on this computer, because you allowed nothing outside of it. The notification and `spoondrive status` say where the folder is now. After `write on` with its new name everything goes there, and your programs go on there too. If somebody has made another folder with the old name by then, that one is open now: what you saved goes there, beside a file of the same name. If it was deleted, `write on` with the folder above it brings it back, with what you have saved |
+| renames the very folder that you opened with `write on`, or a folder above it | it stays open under its new name, for deleting too if you allowed that. What you save goes there, and `spoondrive write` shows the new name |
+| moves that folder into another one | other people may see it there, so what you save stays on this computer until you say that it may go there: with **Save there** on the notification, or with `write on` and its new place, which `spoondrive status` says. Your programs go on there then. If somebody has made another folder with the old name by then, that one is open: what you saved goes there, beside a file of the same name |
+| deletes that folder | what you save stays on this computer. `write on` with the folder above it brings the folder back, with what you have saved |
+
+The name with which you opened a folder stays open too. If your team renames `Plans` to `Plans 2026` each winter and makes a
+new `Plans`, you can save in both, and `spoondrive write` lists both. `write off` with the old one closes both.
 
 "Open" is what Word, Excel, PowerPoint and LibreOffice say by putting a file such as `~$Plan.docx` beside the document.
 Notifications about what others save and delete are for those. The rest is for all programs. A notification about something

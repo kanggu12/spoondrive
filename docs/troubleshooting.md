@@ -140,10 +140,12 @@ Programs show an error of the system when they cannot read a file. The line in `
 - **"Sora Lee has it open", or "somebody else has it open"**: SharePoint lets nobody change, delete or move a file that
   somebody has open in Word or Excel on the desktop. What you saved goes out when they close it. To write in it at the same
   time, both of you can open it with [`spoondrive web`](commands.md#spoondrive-web).
-- **"the folder is Finance/Documents/Work/June now, and saving is not on there"**: somebody else has renamed or moved the very folder that you
-  opened with `write on`. Run [`spoondrive write on`](commands.md#spoondrive-write) with the new name, and what you saved
-  goes there. After that it can say "this goes there soon" for some time, for example while somebody has a document open that
+- **"the folder is Finance/Documents/Work/June now, and saving is not on there"**: somebody else has moved the very folder that
+  you opened with `write on` into another one, where other people may see it. Press **Save there** on the notification, or
+  run [`spoondrive write on`](commands.md#spoondrive-write) with the new place, and what you saved goes there. After that it can say "this goes there soon" for some time, for example while somebody has a document open that
   you have just saved there too.
+- **`spoondrive write` shows a folder that you did not open**: it is the one that you opened, and somebody else has given it
+  another name, or a folder above it. `spoondrive log` says when.
 - **"the folder is not there any more"**: somebody else has moved or deleted it, and SharePoint does not say where it is. If
   you know the folder that it is in now, run `spoondrive write on` with that one. If there is none,
   `spoondrive write off --now` puts what you saved into `spoondrive-unsent` in your home folder.

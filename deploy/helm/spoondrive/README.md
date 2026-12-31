@@ -61,4 +61,5 @@ helm uninstall spoondrive --namespace spoondrive
 This removes the libraries from the nodes, and each claim once no pod uses it. The Secret that you created stays, and so
 does `/var/lib/spoondrive` on every node, with the renewed sign-in and the copies. Delete both if you no longer need them.
 With `write`, look for files that are not on SharePoint first. `state/spoondrive/outbox` in that folder has what still
-waited, and `state/spoondrive/unsent` what waited in a folder that was closed.
+waited, and `state/spoondrive/unsent` what waited in a folder that was closed. A `folders.numbers` alone in the first is no
+file of anybody: it has the numbers of the folders that are open.

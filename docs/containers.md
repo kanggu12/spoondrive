@@ -155,6 +155,9 @@ Add `--delete` if programs should also [rename, move and delete](commands.md#spo
 cleans up on the host then deletes the files on SharePoint too, so leave its folder out there. With `--never-delete`
 nobody can turn deleting on, not with `docker exec` either.
 
+If somebody gives the folder another name on SharePoint, it stays open under that one, also after a restart with the old name
+in the command. If somebody moves it into another folder, what is saved waits until the command has the new place.
+
 What was saved waits in the volume `/data` until SharePoint has it, also while the container is replaced by a newer one.
 
 ### Files that are not on SharePoint

@@ -248,6 +248,20 @@ status. The drive tries again when it starts, and with `spoondrive send`.
 other files still go out. The next start puts the contents without a name into `~/spoondrive-unsent`, as `recovered` and
 a number, and the log says so.
 
+### When the folder that is open has another name
+
+A folder on SharePoint has a number, which stays when somebody renames or moves it. When you open a folder for changes, the
+drive writes down its number and those of all folders above it, one request for each. A listing that does not have the
+folder any more, or has another number under its name, is the reason to ask SharePoint where it is. So is a restart.
+
+If the path is as long as before and all folders above still have their numbers, only names have changed: the folder is
+where it was, and the same people see it. The drive opens the new name too, writes that into the settings, and only then
+takes along what waits here and what programs have in hand. It can stop at any moment of this and goes on after a restart.
+If a folder above is another one, somebody has moved it, and nothing is opened without you.
+
+The name that you gave stays open. A name that it had in between is closed when no program here knows a file by it and
+nothing waits under it.
+
 ## Deleting and moving
 
 **Where.** Only in folders that were opened with `write on --delete`. The same three places check that. For each request
@@ -529,7 +543,7 @@ fail if the broken mount were the volume itself.
 | `%LOCALAPPDATA%\spoondrive\icon.png` | on WSL: the picture of the notifications |
 | `$XDG_RUNTIME_DIR/spoondrive/` | the socket of the service. If there is no such folder, the socket is next to the log |
 | `~/.cache/spoondrive/copies` | the copies |
-| `~/.local/state/spoondrive/outbox` | what was saved and is not on SharePoint yet, for each library |
+| `~/.local/state/spoondrive/outbox` | what was saved and is not on SharePoint yet, for each library, and the numbers of its folders that are open for changes |
 | `~/spoondrive-unsent` | files that could not be sent before their folder was closed. In the image, `/data/spoondrive/unsent` |
 
 On Windows, all of it is in `%LOCALAPPDATA%\spoondrive`, which only you and the administrators can read. The browser profile
