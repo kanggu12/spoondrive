@@ -568,10 +568,20 @@ func TestTwoOpenFoldersAndTheirNames(t *testing.T) {
 		{"they trade names", [][2]string{{"plans/work", "plans/x"}, {"plans/other", "plans/work"}, {"plans/x", "plans/other"}}, "plans/other, plans/work", 1},
 		{"one after the other", [][2]string{{"plans/other", "plans/2026"}, {"plans/work", "plans/other"}}, "plans/2026, plans/other, plans/work", 0},
 		{"the other way round", [][2]string{{"plans/work", "plans/2026"}, {"plans/other", "plans/work"}}, "plans/2026, plans/other, plans/work", 0},
+		{"three in a ring", [][2]string{{"plans/work", "plans/x"}, {"plans/other", "plans/work"}, {"plans/third", "plans/other"}, {"plans/x", "plans/third"}},
+			"plans/other, plans/third, plans/work", 2},
+		{"four in a ring", [][2]string{{"plans/work", "plans/x"}, {"plans/other", "plans/work"}, {"plans/third", "plans/other"}, {"plans/fourth", "plans/third"},
+			{"plans/x", "plans/fourth"}}, "plans/fourth, plans/other, plans/third, plans/work", 3},
 	} {
 		t.Run(one.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				c, s := aLibrary(), &settings{open: []string{"plans/work", "plans/other"}}
+				for f, name := range map[string]string{"plans/third": "three in a ring", "plans/fourth": "four in a ring"} {
+					if name == one.name || one.name == "four in a ring" {
+						c.with(func() { c.folders[f] = true })
+						s.open = append(s.open, f)
+					}
+				}
 				c.with(func() { c.folders["plans/other"] = true })
 				c.save("plans/other/Other.txt", "other")
 				d := s.opens(t, c, t.TempDir())
@@ -580,6 +590,10 @@ func TestTwoOpenFoldersAndTheirNames(t *testing.T) {
 					d.names(t, p)
 				}
 				time.Sleep(time.Minute)
+				number := func(f string) (id string) {
+					c.with(func() { id = c.number(f) })
+					return id
+				}
 				for _, m := range one.moves {
 					c.carry(m[0], m[1])
 				}
@@ -589,6 +603,21 @@ func TestTwoOpenFoldersAndTheirNames(t *testing.T) {
 				}
 				if got := s.are(); got != one.are || s.traded != one.traded {
 					t.Errorf("open are %s, traded %d times, want %s, %d times", got, s.traded, one.are, one.traded)
+				}
+				// It knows which folder has which name.
+				o := d.out.Load()
+				o.mu.Lock()
+				known := map[string]string{}
+				for f, g := range o.grounds {
+					if g.now == f {
+						known[f] = g.number()
+					}
+				}
+				o.mu.Unlock()
+				for f, id := range known {
+					if id != number(f) {
+						t.Errorf("it takes %s for %s, and that is %s", f, id, number(f))
+					}
 				}
 				// Whoever saves in one of them now means the folder that has this name.
 				for _, f := range strings.Split(one.are, ", ") {

@@ -50,6 +50,8 @@ const (
 	opens = 5 * time.Second
 	// elsewhereFor is how long nobody asks again where a folder is that is known to be elsewhere, only because a listing does not have it.
 	elsewhereFor = 10 * time.Minute
+	// mostInARing is how many folders can have got the names of each other at the same time. More than that are put right by the next look.
+	mostInARing = 16
 )
 
 // facts is a remote that says which folder is at a path.
@@ -270,7 +272,8 @@ func (o *outbox) traces(ctx context.Context, f string, g *ground) error {
 		}
 		had := o.grounds[now]
 		o.mu.Unlock()
-		if had != nil && !strings.EqualFold(had.number(), g.number()) {
+		// Several can have got their names in a ring. Each trade puts one of them right, and the next one has the name then.
+		for n := 0; n < mostInARing && had != nil && !strings.EqualFold(had.number(), g.number()); n++ {
 			// It has got the name of another one that is open, and that one comes first.
 			if had.seeks {
 				return o.trades(f, now)
@@ -279,11 +282,16 @@ func (o *outbox) traces(ctx context.Context, f string, g *ground) error {
 			err := o.traces(ctx, now, had)
 			g.seeks = false
 			o.mu.Lock()
-			over := o.grounds[f] != g
+			over, next := o.grounds[f] != g, o.grounds[now]
 			o.mu.Unlock()
 			if err != nil || over {
 				return err
 			}
+			if next == had {
+				// That one is elsewhere, and this one has its name.
+				break
+			}
+			had = next
 		}
 	}
 	o.mu.Lock()
