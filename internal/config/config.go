@@ -3,6 +3,7 @@
 package config
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,6 +61,11 @@ type Config struct {
 	// Write are the folders that are open for changes: paths in a library, by its ID. "" is all of it, and a library that is
 	// not here can only be read.
 	Write map[string][]string `json:"write,omitempty"`
+	// Called are those of them that nobody has named: a person opened them under another name, and somebody else has changed that since. By the ID of
+	// the library, it has the path of each with the one that the person gave. That one stays in Write, for a folder that gets this name some day.
+	Called map[string]map[string]string `json:"called,omitempty"`
+	// Past are those of them that somebody has given another name again. They are closed as soon as nothing from here belongs there any more.
+	Past map[string][]string `json:"past,omitempty"`
 	// Delete are those of them in which programs may also delete, move and rename what is on SharePoint, in the same way. Deletes
 	// says which of them count.
 	Delete map[string][]string `json:"delete,omitempty"`
@@ -126,6 +132,88 @@ func (c *Config) Allow(l Library, folder string) {
 	c.Link = ""
 }
 
+// Follow lets a folder that is open for changes stay so under the path that it has now, and with it all that can be deleted there. from can also be
+// a folder above it. It says whether there was one.
+func (c *Config) Follow(l Library, from, to string) (found bool) {
+	now := func(f string) string { return to + strings.TrimPrefix(f, from) }
+	in := func(f string) bool { return f == from || drive.Inside([]string{from}, f) }
+	for _, f := range c.Open(l) {
+		if from == "" || !in(f) {
+			continue
+		}
+		found = true
+		named := cmp.Or(c.Called[l.ID()][f], f)
+		if set(&c.Write, l, with(c.Open(l), now(f))); named != now(f) {
+			c.call(l, now(f), named)
+		}
+		set(&c.Past, l, slices.DeleteFunc(slices.Clone(c.Past[l.ID()]), func(p string) bool { return p == now(f) }))
+		if now(f) != f {
+			c.Outlive(l, f)
+		}
+	}
+	for _, f := range c.Delete[l.ID()] {
+		if found && in(f) {
+			// Also after the brake: these do not count then, whatever they are called.
+			set(&c.Delete, l, with(c.Delete[l.ID()], now(f)))
+		}
+	}
+	return found
+}
+
+// Outlive notes that a folder is not called like that any more, if nobody has named it so.
+func (c *Config) Outlive(l Library, folder string) {
+	if past := c.Past[l.ID()]; c.Called[l.ID()][folder] != "" && !slices.Contains(past, folder) {
+		set(&c.Past, l, append(slices.Clone(past), folder))
+	}
+}
+
+// Outgrow closes such a folder. It says whether it was one.
+func (c *Config) Outgrow(l Library, folder string) bool {
+	if !slices.Contains(c.Past[l.ID()], folder) {
+		return false
+	}
+	c.Refuse(l, folder)
+	return true
+}
+
+// Hidden says whether a folder that is open is only a name that one of them had: nobody has to see it as long as nothing is called that.
+func (c Config) Hidden(l Library, folder string) bool {
+	return slices.Contains(c.Past[l.ID()], folder) || len(c.Followed(l, folder)) > 0
+}
+
+// Followed are the paths under which a folder is open now that a person has opened under this one.
+func (c Config) Followed(l Library, named string) (all []string) {
+	for now, before := range c.Called[l.ID()] {
+		if before == named {
+			all = append(all, now)
+		}
+	}
+	slices.Sort(all)
+	return all
+}
+
+// call notes how a person has called a folder that is open under another path, or forgets that. Whoever has a copy of the settings keeps what is
+// in there.
+func (c *Config) call(l Library, now, named string) {
+	if named == "" && c.Called[l.ID()][now] == "" {
+		return
+	}
+	all, of := maps.Clone(c.Called), maps.Clone(c.Called[l.ID()])
+	if all == nil {
+		all = map[string]map[string]string{}
+	}
+	if of == nil {
+		of = map[string]string{}
+	}
+	if of[now] = named; named == "" {
+		delete(of, now)
+	}
+	if all[l.ID()] = of; len(of) == 0 {
+		delete(all, l.ID())
+	}
+	c.Called = all
+}
+
 // AllowDeleting opens a folder of a library for changes, and for deleting, moving and renaming. After the brake it is open there and
 // nowhere else: a person names each folder again.
 func (c *Config) AllowDeleting(l Library, folder string) {
@@ -167,7 +255,11 @@ func (c *Config) OnlySave(l Library, folder string) (lowered []string, err error
 		}
 	}
 	c.Allow(l, folder)
-	below := func(f string) bool { return f == folder || drive.Inside([]string{folder}, f) }
+	// What a folder that has another name now was called may be one some day, and it is not open for more than this one.
+	named := cmp.Or(c.Called[l.ID()][folder], folder)
+	below := func(f string) bool {
+		return f == folder || f == named || drive.Inside([]string{folder}, f) || drive.Inside([]string{named}, f)
+	}
 	// After the brake these are in the settings too, and none of them counts.
 	set(&c.Delete, l, slices.DeleteFunc(slices.Clone(c.Delete[l.ID()]), below))
 	lowered = slices.DeleteFunc(deletes, func(f string) bool { return !below(f) })
@@ -176,7 +268,7 @@ func (c *Config) OnlySave(l Library, folder string) (lowered []string, err error
 }
 
 // CloseAll closes all folders of all libraries, for changes and for deleting. Nothing else may empty Write, which would leave Delete behind.
-func (c *Config) CloseAll() { c.Write, c.Delete = nil, nil }
+func (c *Config) CloseAll() { c.Write, c.Delete, c.Called, c.Past = nil, nil, nil, nil }
 
 // Refuse closes folders of a library again. Where nothing can be saved any more nothing can be deleted either.
 func (c *Config) Refuse(l Library, folders ...string) {
@@ -185,12 +277,22 @@ func (c *Config) Refuse(l Library, folders ...string) {
 	}
 	set(&c.Write, l, slices.DeleteFunc(slices.Clone(c.Open(l)), func(f string) bool { return slices.Contains(folders, f) }))
 	set(&c.Delete, l, within(c.Delete[l.ID()], c.Open(l)))
+	for _, f := range folders {
+		c.call(l, f, "")
+	}
+	set(&c.Past, l, slices.DeleteFunc(slices.Clone(c.Past[l.ID()]), func(f string) bool { return slices.Contains(folders, f) }))
 }
 
 // Close closes folders of a library because a person says so. A drive that was started with --delete then does not let programs delete
-// in them again by itself.
+// in them again by itself. A folder that is open under two names is one, and whoever closes it by one of them is done with it.
 func (c *Config) Close(l Library, folders ...string) {
 	could := len(c.Deletes(l))
+	all := slices.Clone(folders)
+	for _, f := range folders {
+		named := cmp.Or(c.Called[l.ID()][f], f)
+		all = append(append(all, named), c.Followed(l, named)...)
+	}
+	folders = all
 	c.Refuse(l, folders...)
 	c.SaveOnly = c.SaveOnly || len(c.Deletes(l)) < could
 }
@@ -270,6 +372,14 @@ func (c *Config) trim() {
 	maps.DeleteFunc(c.Delete, func(id string, open []string) bool {
 		c.Delete[id] = within(open, c.Write[id])
 		return len(c.Delete[id]) == 0
+	})
+	maps.DeleteFunc(c.Called, func(id string, of map[string]string) bool {
+		maps.DeleteFunc(of, func(now, named string) bool { return named == "" || named == now || !slices.Contains(c.Write[id], now) })
+		return len(of) == 0
+	})
+	maps.DeleteFunc(c.Past, func(id string, past []string) bool {
+		c.Past[id] = slices.DeleteFunc(past, func(p string) bool { return c.Called[id][p] == "" })
+		return len(c.Past[id]) == 0
 	})
 }
 

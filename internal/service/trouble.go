@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path"
@@ -183,7 +184,7 @@ func (s *service) still(ctx context.Context, all []trouble) (now []drive.Trouble
 			// Somebody hears why all of it is off.
 			continue
 		}
-		if holds, can := t.in.(interface{ Holds(p string) bool }); can && t.Stuck && t.To != "" && holds.Holds(t.To) {
+		if holds, can := t.in.(interface{ Holds(p string) bool }); can && t.Stuck && t.To != "" && holds.Holds(cmp.Or(t.Opened, t.To)) {
 			// They have turned saving on there meanwhile, so they know the new name, and what they save does not stay here.
 			continue
 		}
@@ -197,6 +198,9 @@ func (s *service) still(ctx context.Context, all []trouble) (now []drive.Trouble
 			}
 			if t.Path = path.Join(t.library, t.Path); t.To != "" {
 				t.To = path.Join(t.library, t.To)
+			}
+			if t.Opened != "" {
+				t.Opened = path.Join(t.library, t.Opened)
 			}
 			now = append(now, t.Trouble)
 		}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
@@ -354,6 +355,12 @@ func (a *app) writeOff(folder string) error {
 		default:
 			found = config.Match(open, a.inside(c, folder))
 		}
+		if len(found) > 1 {
+			// A folder that somebody else has given another name is open under both, and it is one.
+			if seen := slices.DeleteFunc(slices.Clone(found), func(k config.Known) bool { return c.Hidden(of[k.Name], in[k.Name]) }); len(seen) > 0 {
+				found = seen
+			}
+		}
 		if len(found) == 0 {
 			return wrong("spoondrive write", "no folder that is open for changes is called %q", folder)
 		}
@@ -393,13 +400,24 @@ func (a *app) writeOff(folder string) error {
 		a.say("Nothing is open for changes.")
 		return nil
 	}
+	// One that somebody else has given another name is closed under both, and what waits can be under either of them.
+	names := slices.Clone(open)
+	for _, k := range open {
+		l, p := of[k.Name], in[k.Name]
+		named := cmp.Or(c.Called[l.ID()][p], p)
+		for _, one := range append(c.Followed(l, named), named) {
+			if one := path.Join(l.Name, one); !slices.ContainsFunc(open, func(k config.Known) bool { return k.Name == one }) {
+				open = append(open, config.Known{Library: config.Library{Name: one}})
+			}
+		}
+	}
 	if err := a.settled(func(p string) bool {
 		return slices.ContainsFunc(open, func(k config.Known) bool { return strings.HasPrefix(p, k.Name+"/") })
 	}); err != nil {
 		return err
 	}
 	if err := a.close(c, func(c *config.Config) error {
-		for _, k := range open {
+		for _, k := range names {
 			c.Close(of[k.Name], in[k.Name])
 		}
 		c.ByHand = true
@@ -412,7 +430,11 @@ func (a *app) writeOff(folder string) error {
 		return err
 	}
 	a.answer = writables(st)
-	for _, k := range open {
+	for _, k := range names {
+		if len(names) > 1 && c.Hidden(of[k.Name], in[k.Name]) {
+			// Nobody has seen this name in the list since the folder has another one.
+			continue
+		}
 		a.say("%s is for reading only again.", a.paint(bold, k.Name))
 	}
 	a.kept()

@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -34,6 +35,8 @@ func (a *app) warn(ctx context.Context, all []drive.Trouble) error {
 	first := all[0]
 	if l, rest, in := inLibrary(c.On, first.Path); in && said.Button == inBrowser {
 		return q.browse(sharepoint.Page(l.Host, l.Root, rest, false))
+	} else if in && said.Button == saveThere {
+		return q.goesAlong(l, rest, strings.TrimPrefix(first.To, l.Name+"/"))
 	}
 	at := cmp.Or(first.To, first.Path)
 	return q.reveal(filepath.Join(c.Folder, filepath.FromSlash(path.Dir(at))))
@@ -41,6 +44,23 @@ func (a *app) warn(ctx context.Context, all []drive.Trouble) error {
 
 // inBrowser is the button for what can be done best in the browser.
 const inBrowser = "Open in browser"
+
+// saveThere is the button for a folder that a person has opened for changes, and that somebody else has moved to where other people may see it.
+const saveThere = "Save there"
+
+// goesAlong has a folder open for changes where it is now, for saving and for deleting as before.
+func (a *app) goesAlong(l config.Library, from, to string) error {
+	if _, err := config.Change(a.places, func(c *config.Config) error {
+		if !c.Follow(l, from, to) {
+			return errors.New(path.Join(l.Name, from) + " is not open for changes any more")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	_, err := a.client.Reload()
+	return err
+}
 
 // worry puts trouble with saving into the words of a notification.
 func worry(all []drive.Trouble) notice.Notice {
@@ -175,7 +195,11 @@ func theirs(n notice.Notice, all []drive.Trouble) notice.Notice {
 			n.Title = fmt.Sprintf("%d files and folders have moved", len(names))
 			n.Text = listed(names) + ". What you have open goes on there."
 		case first.Stuck:
-			n.Text += " What you save stays on this computer. To save there: spoondrive write on " + quoted(first.To)
+			n.Button, n.Command = saveThere, "spoondrive write on "+quoted(cmp.Or(first.Opened, first.To))
+			if in != path.Dir(first.Path) {
+				n.Text += " Others may see it there."
+			}
+			n.Text += " What you save stays on this computer until you let it go there."
 		case first.Closed:
 			n.Text += " Saving is not on there, so what you save is a new one under the old name."
 		default:

@@ -105,13 +105,31 @@ type Library struct {
 // NewLibrary is one of the settings, before anything is known of what goes on in it.
 func NewLibrary(c config.Config, l config.Library, folder, state string) Library {
 	one := Library{Name: l.Name, Folder: filepath.Join(folder, l.Name), Host: l.Host, State: state, Files: []drive.Reading{}, Write: []string{}, Delete: []string{}, Changes: []drive.Change{}}
-	for _, p := range c.Open(l) {
-		one.Write = append(one.Write, path.Join(l.Name, p))
-	}
-	for _, p := range c.Deletes(l) {
-		one.Delete = append(one.Delete, path.Join(l.Name, p))
-	}
+	one.show(c, l, func(string) bool { return false })
 	return one
+}
+
+// show fills in what is open for changes. The name that a person gave for a folder is only among it if there is a folder with that name: somebody
+// else can have given theirs another one since, and then it is that one which is open.
+func (one *Library) show(c config.Config, l config.Library, there func(p string) bool) {
+	paths := func(folders []string) []string {
+		all := []string{}
+		for _, p := range folders {
+			// What can be deleted in it can be a part of it.
+			named := p
+			for named != "" && !c.Hidden(l, named) {
+				if named = path.Dir(named); named == "." {
+					named = ""
+				}
+			}
+			if named != "" && !there(named) {
+				continue
+			}
+			all = append(all, path.Join(l.Name, p))
+		}
+		return all
+	}
+	one.Write, one.Delete = paths(c.Open(l)), paths(c.Deletes(l))
 }
 
 // Unsent is what SharePoint does not have yet of all libraries, with paths that begin with the name of the library.

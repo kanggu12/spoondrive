@@ -446,6 +446,7 @@ func (s *service) apply(c config.Config) (moved Moved) {
 			d.Elsewhere = func(p string) string { return s.elsewhere(l, p) }
 			d.Browses, d.Vague, d.Went = mount.Browses, mount.Vague, func(from, to string) { s.folder.Went(d, from, to) }
 			d.Stands = func(p string) []string { return s.folder.Stands(d, p) }
+			d.Renames, d.Unused = func(was []string, now string) { s.follow(l, was, now) }, func(p string) { s.outgrow(l, p) }
 			s.drives[id] = d
 		}
 		after = append(after, s.open(l, s.drives[id], c.Open(l), c.Deletes(l)))
@@ -487,6 +488,54 @@ func (s *service) apply(c config.Config) (moved Moved) {
 	s.signedOut()
 	s.up = true
 	return moved
+}
+
+// errAsItIs means that there is nothing to change in the settings.
+var errAsItIs = errors.New("it is as it was")
+
+// follow keeps a folder open that somebody else has given another name, or one above it. A person has opened it, and it is the same one in the
+// same place.
+func (s *service) follow(l config.Library, was []string, now string) {
+	_, err := config.Change(s.places, func(c *config.Config) error {
+		if !c.Follow(l, was[0], now) {
+			// Somebody has closed it a moment ago.
+			return errAsItIs
+		}
+		for _, one := range was[1:] {
+			c.Outlive(l, one)
+		}
+		return nil
+	})
+	if err == nil {
+		s.log.Say("%s: %s has another name on SharePoint, and is open for changes as %s now", l.Name, was[0], now)
+		_, err = s.reload()
+	}
+	if err != nil && !errors.Is(err, errAsItIs) {
+		s.log.Again("%s: %s is %s now, and could not be opened for changes under that name: %v", l.Name, was[0], now, err)
+	}
+}
+
+// outgrow closes a folder that is open only because one that a person has opened was called like that for some time.
+func (s *service) outgrow(l config.Library, p string) {
+	s.mu.Lock()
+	past := slices.Contains(s.config.Past[l.ID()], p)
+	s.mu.Unlock()
+	if !past {
+		// The name that they gave stays open, for a folder that is called so some day.
+		return
+	}
+	_, err := config.Change(s.places, func(c *config.Config) error {
+		if !c.Outgrow(l, p) {
+			return errAsItIs
+		}
+		return nil
+	})
+	if err == nil {
+		_, err = s.reload()
+	}
+	if err != nil && !errors.Is(err, errAsItIs) {
+		s.log.Again("%s: %s is not called that any more, and could not be closed: %v", l.Name, p, err)
+	}
 }
 
 // openFor says for the log what can be changed in a library.
@@ -821,6 +870,7 @@ func (s *service) status() Status {
 		// Programs that read this want a list of files, also an empty one.
 		one := NewLibrary(s.config, l, folder, states[l.Host])
 		if d := s.drives[l.ID()]; d != nil {
+			one.show(s.config, l, d.There)
 			one.Changes = append(one.Changes, d.Changes()...)
 			for i := range one.Changes {
 				one.Changes[i].Since = seconds(one.Changes[i].Since)

@@ -111,7 +111,11 @@ func (a *app) foreground(words []string) error {
 		if k.write != "" {
 			write, same := a.inside(*c, k.write), k.write == c.Link
 			for _, l := range c.On {
-				c.Refuse(l, slices.DeleteFunc(slices.Clone(c.Open(l)), func(p string) bool { return same || mayOpen(write, l, p) })...)
+				c.Refuse(l, slices.DeleteFunc(slices.Clone(c.Open(l)), func(p string) bool {
+					// Somebody else can have given it another name since the last start, and it is the same folder.
+					named := c.Called[l.ID()][p]
+					return same || mayOpen(write, l, p) || named != "" && mayOpen(write, l, named)
+				})...)
 			}
 			// What stays open until its folder has been found is for saving only.
 			c.ByHand, c.Own, c.Delete = false, nil, nil
@@ -510,6 +514,16 @@ func (k *keeper) open() {
 		return
 	}
 	at, err := k.oneFolder(k.write)
+	if err != nil {
+		// Nothing is called that any more, and the folder is open under the name that it has now.
+		for _, l := range c.On {
+			for _, p := range c.Open(l) {
+				if mayOpen(k.inside(c, k.write), l, p) && len(c.Followed(l, p)) > 0 {
+					at, err = path.Join(l.Name, p), nil
+				}
+			}
+		}
+	}
 	// not is why it is not open for deleting, although the command line says so. Only a person gives that back.
 	not := ""
 	var l config.Library
@@ -526,6 +540,7 @@ func (k *keeper) open() {
 				// Somebody chose others a moment ago.
 				return nil
 			}
+			also := c.Followed(l, p)
 			c.CloseAll()
 			switch {
 			case !k.deletes:
@@ -538,6 +553,9 @@ func (k *keeper) open() {
 				not = "somebody took that away"
 			default:
 				c.AllowDeleting(l, p)
+			}
+			for _, now := range also {
+				c.Follow(l, p, now)
 			}
 			if sharepoint.SharedLink(sharepoint.Full(k.write)) != nil {
 				c.Link = k.write

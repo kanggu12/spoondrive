@@ -441,3 +441,91 @@ func TestSettingsOfOlderVersions(t *testing.T) {
 		t.Errorf("after 0.7.0 had it: %q, %v", stands(c, finance), err)
 	}
 }
+
+// TestAFolderUnderItsNextName has somebody else give a folder another name that a person has opened.
+func TestAFolderUnderItsNextName(t *testing.T) {
+	p := places(t)
+	var c Config
+	change := func(f func(*Config)) {
+		t.Helper()
+		if _, err := Change(p, func(c *Config) error { f(c); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if c, err = Load(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// seen is what a person sees of it, with the names that are hidden in brackets.
+	is := func(what, want string) {
+		t.Helper()
+		var all []string
+		for _, f := range c.Open(finance) {
+			if slices.Contains(c.Deletes(finance), f) {
+				f += " delete"
+			}
+			if c.Hidden(finance, strings.TrimSuffix(f, " delete")) {
+				f = "(" + f + ")"
+			}
+			all = append(all, f)
+		}
+		if got := strings.Join(all, ", "); got != want {
+			t.Errorf("%s: %s\nwant %s", what, got, want)
+		}
+	}
+	change(func(c *Config) {
+		c.On = []Library{finance}
+		c.AllowDeleting(finance, "Plans/Work")
+		c.Allow(finance, "Reports")
+		c.Link = "https://contoso.sharepoint.com/:f:/s/finance/abc"
+	})
+	change(func(c *Config) {
+		if c.Follow(finance, "Work", "Works") || c.Follow(finance, "", "Works") || c.Follow(design, "Plans/Work", "Works") {
+			t.Error("that is not open")
+		}
+	})
+	change(func(c *Config) { c.Follow(finance, "Plans/Work", "Plans/2027") })
+	is("another name", "Plans/2027 delete, (Plans/Work delete), Reports")
+	if c.Link == "" || c.ByHand {
+		t.Error("it looks as if a person had done that")
+	}
+	change(func(c *Config) { c.Outgrow(finance, "Plans/Work"); c.Outgrow(finance, "Plans/2027") })
+	is("neither of them is past", "Plans/2027 delete, (Plans/Work delete), Reports")
+	// The one above.
+	change(func(c *Config) { c.Follow(finance, "Plans", "All plans") })
+	is("the one above", "All plans/2027 delete, All plans/Work delete, (Plans/2027 delete), (Plans/Work delete), Reports")
+	change(func(c *Config) { c.Refuse(finance, "All plans/Work"); c.Outgrow(finance, "Plans/2027") })
+	is("one is past", "All plans/2027 delete, (Plans/Work delete), Reports")
+	// Whoever takes deleting away takes it away for both.
+	change(func(c *Config) { _, _ = c.OnlySave(finance, "All plans/2027") })
+	is("only saving", "All plans/2027, (Plans/Work), Reports")
+	// Back to the first name.
+	change(func(c *Config) {
+		c.Follow(finance, "All plans/2027", "Plans/Work")
+		c.Outgrow(finance, "All plans/2027")
+	})
+	is("back", "Plans/Work, Reports")
+	if len(c.Called)+len(c.Past) > 0 {
+		t.Errorf("%q %q", c.Called, c.Past)
+	}
+	for _, by := range []string{"Plans/Work", "Plans/2028", "Plans/2029"} {
+		change(func(c *Config) {
+			c.Allow(finance, "Plans/Work")
+			c.Follow(finance, "Plans/Work", "Plans/2028")
+			c.Follow(finance, "Plans/2028", "Plans/2029")
+		})
+		is("twice", "(Plans/2028), Plans/2029, (Plans/Work), Reports")
+		change(func(c *Config) { c.Close(finance, by) })
+		is("closed by "+by, "Reports")
+		if len(c.Called)+len(c.Past) > 0 {
+			t.Errorf("%q %q", c.Called, c.Past)
+		}
+	}
+	// It goes into one that is open already.
+	change(func(c *Config) { c.Allow(finance, "Work"); c.Follow(finance, "Work", "Reports/Work") })
+	is("inside", "Reports, Work")
+	change(func(c *Config) { c.Follow(finance, "Work", "Works"); c.CloseAll() })
+	if len(c.Called)+len(c.Past)+len(c.Write) > 0 {
+		t.Errorf("%q %q %q", c.Write, c.Called, c.Past)
+	}
+}
