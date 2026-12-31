@@ -226,7 +226,10 @@ func (o *outbox) send(j job) {
 	d := j.d
 	var e Entry
 	var err error
-	if err = o.isAway(d, j.path); err != nil {
+	if err = o.isAway(d, j.path); err == nil {
+		err = o.fromAnother(d, j.path)
+	}
+	if err != nil {
 		// It waits, and nothing goes out.
 	} else if d.folder {
 		e, err = o.make(j)
@@ -290,6 +293,7 @@ func (o *outbox) send(j job) {
 	default:
 		if errors.Is(err, ErrOffline) {
 			err = o.unheard(d, err)
+			o.suspects(j.path)
 		} else {
 			d.answered()
 		}
@@ -832,18 +836,49 @@ func (o *outbox) isAway(d *draft, p string) error {
 	return nil
 }
 
-// strays finds out whether the folder that a person has opened is another one by now than the one in which something was saved. Then that does not belong
-// there: it goes along, or waits until a person opens the right one.
-func (o *outbox) strays(ctx context.Context, d *draft, p string) error {
-	finder, can := o.remote.(Finder)
-	asks, also := o.remote.(facts)
-	f := ""
+// fromAnother is strays for something that was saved in another folder than the one that has the name now, as far as that is known here. A new file meets
+// nothing in there that would say so.
+func (o *outbox) fromAnother(d *draft, p string) error {
 	o.mu.Lock()
+	f := o.openAbove(p)
+	// It can be known too that this folder itself is somewhere else now, and that place can be open.
+	id, number, there := d.insideOf(f), "", false
+	if g := o.grounds[f]; g != nil {
+		number, there = g.number(), g.now == f
+	}
+	o.mu.Unlock()
+	if id == "" || number == "" || there && strings.EqualFold(id, number) {
+		return nil
+	}
+	return o.strays(o.sends(d), d, p)
+}
+
+// openAbove returns the nearest folder above a path that a person has opened, or "". mu is held.
+func (o *outbox) openAbove(p string) (f string) {
 	for _, one := range o.open {
 		if below(one, p) && len(one) > len(f) {
 			f = one
 		}
 	}
+	return f
+}
+
+// suspects has somebody look where the folder is before anything in it is tried again, once there was no answer. Nobody knows how long that lasts, and
+// by the end of it another folder can have the name. mu is held.
+func (o *outbox) suspects(p string) {
+	if g := o.grounds[o.openAbove(p)]; g != nil && !g.unsure && time.Since(g.asked) > latest {
+		g.doubt()
+		o.surveys()
+	}
+}
+
+// strays finds out whether the folder that a person has opened is another one by now than the one in which something was saved. Then that does not belong
+// there: it goes along, or waits until a person opens the right one.
+func (o *outbox) strays(ctx context.Context, d *draft, p string) error {
+	finder, can := o.remote.(Finder)
+	asks, also := o.remote.(facts)
+	o.mu.Lock()
+	f := o.openAbove(p)
 	o.mu.Unlock()
 	id := d.insideOf(f)
 	if !can || !also || f == "" || id == "" {
@@ -861,6 +896,9 @@ func (o *outbox) strays(ctx context.Context, d *draft, p string) error {
 		o.mu.Unlock()
 		return nil
 	}
+	o.mu.Lock()
+	o.isTaken(f)
+	o.mu.Unlock()
 	if err := o.sought(ctx, f, id, true); err != nil {
 		return err
 	}
@@ -872,6 +910,14 @@ func (o *outbox) strays(ctx context.Context, d *draft, p string) error {
 		return err
 	}
 	return o.drive.cannotFollow(parent(p), f, o.isAt(f, id, now, now))
+}
+
+// isTaken notes that another folder has the name of an open one. mu is held.
+func (o *outbox) isTaken(f string) {
+	if o.namesakes == nil {
+		o.namesakes = map[string]bool{}
+	}
+	o.namesakes[f] = true
 }
 
 // isAt remembers where a folder is now, for everything that waits in it.

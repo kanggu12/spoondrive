@@ -1142,7 +1142,7 @@ func (o *outbox) until(of any, do func() error) {
 				err = do()
 			}
 			o.mu.Lock()
-			if n >= mostRegains {
+			if n >= mostRegains && !errors.Is(err, ErrOffline) {
 				// What waits is not forgotten. It is looked for as seldom as anything else is tried that was refused.
 				wait = stubborn
 			}

@@ -445,9 +445,14 @@ func (o *outbox) relocates(v *voyage, now Entry, sure bool) (drafts []*draft) {
 	d := o.drive
 	if v.Folder {
 		// Somebody can give a folder in it another name before anybody has listed it at the new place. Without its number it would look deleted then.
-		numbers := map[string]string{}
+		numbers, has := map[string]string{}, d.numberBefore(v.From)
+		// Another one can have the old name already, and then what is known there is about that one.
+		other := has != "" && v.ID != "" && !strings.EqualFold(has, v.ID)
 		for p := range o.inHands(v.From).folders {
-			if id := d.numberBefore(p); id != "" {
+			switch id := d.numberBefore(p); {
+			case p == v.From && v.ID != "":
+				numbers[v.To] = v.ID
+			case id != "" && !other:
 				numbers[at(p)] = id
 			}
 		}

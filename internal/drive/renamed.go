@@ -117,6 +117,7 @@ func (o *outbox) opensAt(f, now string) bool {
 // forgets drops the numbers of folders that a person has closed. mu is held.
 func (o *outbox) forgets() {
 	all, before := o.granted(), len(o.grounds)
+	maps.DeleteFunc(o.namesakes, func(f string, _ bool) bool { return !slices.Contains(all, f) })
 	maps.DeleteFunc(o.grounds, func(f string, _ *ground) bool { return !slices.Contains(all, f) })
 	if len(o.grounds) < before && len(all) > 0 {
 		go func() {
@@ -188,8 +189,9 @@ func (o *outbox) surveys() {
 			err := o.survey(ctx, f)
 			o.mu.Lock()
 			defer o.mu.Unlock()
-			// If nobody can find out for so long, what waits goes by the name.
-			if g := o.grounds[f]; g != nil && g.unsure && (err == nil || refused(err) || time.Since(g.since) >= latest) {
+			// If the server says nothing about that for so long, what waits goes by the name. Without a network nothing goes anywhere, and the first
+			// question after that is this one.
+			if g := o.grounds[f]; g != nil && g.unsure && (err == nil || refused(err) || time.Since(g.since) >= latest && !errors.Is(err, ErrOffline)) {
 				g.unsure = false
 			}
 			// Also when there is another ground now, which nobody has ever doubted.
@@ -351,6 +353,10 @@ func (o *outbox) traces(ctx context.Context, f string, g *ground) error {
 			o.takesAlong(f, g, another, ours)
 		}
 	case another:
+		if now != "" {
+			// From here on the numbers are about the other one, and what waits belongs to where this one is.
+			o.isAt(f, g.number(), now, now)
+		}
 		return o.givesName(ctx, f, ours)
 	}
 	return nil
@@ -430,9 +436,16 @@ func (o *outbox) closesOld(f string) {
 	o.tracing.Lock()
 	defer o.tracing.Unlock()
 	o.mu.Lock()
-	still := slices.Contains(o.outgrown(), f)
-	o.mu.Unlock()
+	still, taken := slices.Contains(o.outgrown(), f), o.namesakes[f]
 	if still {
+		delete(o.namesakes, f)
+	}
+	o.mu.Unlock()
+	switch {
+	case still && taken && o.drive.Another != nil:
+		// If a person has given this name, it stays open for the folder that has it now.
+		o.outside(func() { o.drive.Another(f, nil) })
+	case still:
 		o.outside(func() { o.drive.Unused(f) })
 	}
 }
@@ -591,6 +604,31 @@ func (d *Drive) MovedAway() map[string]string {
 		// apart is set once the numbers of the folders above have been compared. Before that it can have only another name.
 		if g := o.grounds[f]; g != nil && g.now != "" && g.now != f && g.now == g.apart && !o.opensAt(f, g.now) {
 			all[f] = g.now
+		} else if a, is := o.movedOff[f]; is && o.left(f) && !o.opensAt(f, a.to) {
+			// Another one has the name already, and something waits that is from the one before.
+			all[f] = a.to
+		}
+	}
+	return all
+}
+
+// Looking returns the folders that a person has opened, and of which nobody knows yet whether they are where they were. After a start that takes a moment.
+func (d *Drive) Looking() (all []string) {
+	o := d.out.Load()
+	if o == nil {
+		return nil
+	}
+	if _, can := o.remote.(facts); !can || d.Renames == nil {
+		return nil
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, f := range o.granted() {
+		if _, known := o.movedOff[f]; known || f == "" {
+			continue
+		}
+		if g := o.grounds[f]; g == nil || g.unsure || g.asked.IsZero() {
+			all = append(all, f)
 		}
 	}
 	return all
@@ -599,11 +637,31 @@ func (d *Drive) MovedAway() map[string]string {
 // outgrown returns the open folders that have another name now, and to whose old one nothing from here belongs any more. mu is held.
 func (o *outbox) outgrown() (all []string) {
 	for f, g := range o.grounds {
-		if g.now != f && g.follows == 0 && o.opensAt(f, g.now) && o.idle(f) {
+		if g.now != f && g.follows == 0 && o.opensAt(f, g.now) && o.idle(f) || o.namesakes[f] && !o.left(f) {
 			all = append(all, f)
 		}
 	}
 	return all
+}
+
+// left says whether something waits in an open folder that was saved in the one that had this name before. mu is held.
+func (o *outbox) left(f string) bool {
+	// Nobody knows a number when there was nothing with that name yet.
+	number := ""
+	if g := o.grounds[f]; g != nil {
+		number = g.number()
+	}
+	for in, some := range o.in {
+		if !below(f, in) {
+			continue
+		}
+		for _, d := range some {
+			if id := d.insideOf(f); id != "" && !strings.EqualFold(id, number) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // idle says whether nothing from here is at a path or below it, on its way or in the hands of a program. mu is held.

@@ -733,6 +733,149 @@ func TestSavedTwiceUnderTheOldName(t *testing.T) {
 	}
 }
 
+// TestAStrangerGetsTheName: files wait while the folder in which somebody saved them is moved or renamed, and another folder gets its name. They do not go into
+// that one, whatever happens to the drive meanwhile. A new file meets nothing in there that would say so.
+func TestAStrangerGetsTheName(t *testing.T) {
+	for _, to := range []string{"plans/2026", "archive/work"} {
+		for _, back := range []string{"after a start", "awake", "nobody says so", "a start without an answer for 10 minutes"} {
+			for _, same := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, %s, the same names %v", to, back, same), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						c, s, dir := aLibrary(), &settings{open: []string{"plans/work"}}, t.TempDir()
+						d := s.opens(t, c, dir)
+						defer func() { finish(t, d) }()
+						time.Sleep(time.Minute)
+						for _, p := range []string{"", "plans", "plans/work", "archive"} {
+							_, _ = d.List(By(t.Context(), 9), p)
+						}
+						readBy(t, d, "plans/work/Notes.txt", 8)
+						// Long after somebody has looked where the folder is, the network goes.
+						time.Sleep(10 * time.Minute)
+						c.with(func() { c.fail = func(string, string) error { return ErrOffline } })
+						for _, name := range []string{"New.txt", "Notes.txt"} {
+							if err := saves(t, d, "plans/work/"+name, "mine", 0, 8); err != nil {
+								t.Error(err)
+							}
+						}
+						time.Sleep(time.Minute)
+						starts := strings.Contains(back, "start")
+						if starts {
+							stops(t, d)
+						}
+						c.with(func() { c.folders["archive"] = true })
+						c.carry("plans/work", to)
+						c.with(func() { c.folders["plans/work"] = true })
+						if same {
+							c.save("plans/work/Notes.txt", "theirs")
+							c.save("plans/work/New.txt", "theirs")
+						}
+						time.Sleep(5 * time.Minute)
+						if back == "a start without an answer for 10 minutes" {
+							d = s.opens(t, c, dir)
+							starts = false
+							time.Sleep(10 * time.Minute)
+						}
+						c.with(func() { c.fail = nil })
+						if starts {
+							d = s.opens(t, c, dir)
+						} else if back == "awake" {
+							d.Awake()
+						}
+						time.Sleep(time.Hour)
+						all := c.texts()
+						for p, text := range all {
+							if text == "mine" && !below(to, p) {
+								t.Errorf("%s has what was saved in the other one", p)
+							}
+						}
+						for _, name := range []string{"/New.txt", "/Notes.txt"} {
+							switch at := to + name; {
+							case to == "plans/2026" && all[at] != "mine":
+								t.Errorf("%s has %q", at, all[at])
+							case to != "plans/2026" && !slices.ContainsFunc(d.Changes(), func(w Change) bool { return w.Path == "plans/work"+name }):
+								t.Errorf("%s does not wait: %+v", name, d.Changes())
+							}
+						}
+						if to == "plans/2026" {
+							return
+						}
+						// A person hears where it is, and opens that place.
+						if got := d.MovedAway()["plans/work"]; got != to || len(d.Looking()) > 0 {
+							t.Errorf("it is said to be at %q, and somebody is looking for %q", got, d.Looking())
+						}
+						s.mu.Lock()
+						s.given, s.open = nil, append(s.open, to)
+						open := slices.Clone(s.open)
+						s.mu.Unlock()
+						if err := d.Allow(open, dir, t.Logf); err != nil {
+							t.Fatal(err)
+						}
+						d.AllowDeleting(open)
+						for range 30 {
+							d.Rest()
+							time.Sleep(2 * time.Second)
+						}
+						if all := c.texts(); all[to+"/New.txt"] != "mine" || all[to+"/Notes.txt"] != "mine" || len(d.Changes()) > 0 {
+							t.Errorf("after that the server has %q, and these wait: %+v", all, d.Changes())
+						}
+						if got := d.MovedAway(); len(got) > 0 {
+							t.Errorf("it is still said to be elsewhere: %q", got)
+						}
+						s.mu.Lock()
+						defer s.mu.Unlock()
+						if !slices.Contains(s.given, "plans/work") {
+							t.Error("nobody hears that another folder has the old name")
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// TestLooking has the server give no answer after a start. Until there is one, nobody knows whether an open folder is where it was, and after that they do,
+// also if a file waits there for another reason.
+func TestLooking(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, s, dir := aLibrary(), &settings{open: []string{"plans/work"}}, t.TempDir()
+		d := s.opens(t, c, dir)
+		defer func() { finish(t, d) }()
+		time.Sleep(time.Minute)
+		if got := d.Looking(); len(got) > 0 {
+			t.Errorf("after a minute somebody is looking for %q", got)
+		}
+		for _, p := range []string{"", "plans", "plans/work"} {
+			d.names(t, p)
+		}
+		c.with(func() { c.fail = func(string, string) error { return ErrOffline } })
+		if err := saves(t, d, "plans/work/New.txt", "mine", 0, 8); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(time.Minute)
+		stops(t, d)
+		d = s.opens(t, c, dir)
+		time.Sleep(time.Minute)
+		if got := d.Looking(); !slices.Equal(got, []string{"plans/work"}) {
+			t.Errorf("without an answer somebody is looking for %q", got)
+		}
+		c.with(func() {
+			c.fail = func(what, _ string) error {
+				if what == "put" {
+					return ErrFull
+				}
+				return nil
+			}
+		})
+		d.Awake()
+		time.Sleep(time.Minute)
+		if got := d.Looking(); len(got) > 0 {
+			t.Errorf("with an answer somebody is looking for %q", got)
+		}
+		c.with(func() { c.fail = nil })
+		time.Sleep(time.Hour)
+	})
+}
+
 // TestManyWaitForOneFolder: it is in a folder now that is not open for changes, and what was saved in it waits until a person opens it there. The
 // number of files makes no difference for the server.
 func TestManyWaitForOneFolder(t *testing.T) {

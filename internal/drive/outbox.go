@@ -614,6 +614,8 @@ type outbox struct {
 	// and when.
 	toldAway map[string]string
 	movedOff map[string]movedTo
+	// namesakes are open folders whose name another one has got, while something waited that was saved in the one before.
+	namesakes map[string]bool
 	// full is whether something that somebody waits for has no place to go out, because others are on their way.
 	full atomic.Bool
 	// hurry counts those who want what is whole to go out at once.
@@ -713,6 +715,7 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 	defer o.mu.Unlock()
 	if begins || !slices.Equal(o.open, folders) {
 		// Otherwise nothing has changed for what waits, and somebody would hear of the same refusal once more.
+		was := o.movedOff
 		o.open, o.movedOff = slices.Clone(folders), nil
 		// Whoever has opened the place where it is now does not have to hear of that again, and neither does somebody who has closed or opened something
 		// else. It begins anew for a folder that was closed.
@@ -722,6 +725,16 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 		o.calledOff()
 		if !begins {
 			o.forgets()
+			for f, g := range o.grounds {
+				switch a, away := was[f]; {
+				case g.apart != "" && o.opensAt(f, g.apart), away && o.opensAt(f, a.to) && strings.EqualFold(a.id, g.number()):
+					// A person has opened the place where that one is. From now on the two are one, and somebody has to look once more to say so.
+					g.doubt()
+				case away && o.opensAt(f, a.to) && a.id != "" && g.now == f:
+					// The name is that of another folder already, and once nothing waits in it that is from this one, somebody has to say so.
+					o.isTaken(f)
+				}
+			}
 		}
 		o.surveys()
 		o.again()
@@ -1580,6 +1593,13 @@ func (o *outbox) rest() {
 		o.tidyAll()
 		if o.drive.Unused != nil {
 			for _, f := range o.outgrown() {
+				go o.closesOld(f)
+			}
+		}
+	} else if len(o.namesakes) > 0 && o.drive.Another != nil {
+		// That one is somebody else's, and nobody waits a minute with it.
+		for f := range o.namesakes {
+			if !o.left(f) {
 				go o.closesOld(f)
 			}
 		}
