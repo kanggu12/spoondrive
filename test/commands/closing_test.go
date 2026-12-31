@@ -265,7 +265,6 @@ func TestAnotherFolderThanTheLastTime(t *testing.T) {
 		p.soon("the folder is open", func() bool { return p.open() == "Finance/Documents/Plans" })
 		p.waits("one.txt", "one\n")
 		p.stop(r, said, ends)
-		p.fake.Break(fakepoint.Faults{})
 
 		p.fake.Share("")
 		r, said, ends = p.begin(file, "--write", link+"2", "finance/doc")
@@ -278,10 +277,57 @@ func TestAnotherFolderThanTheLastTime(t *testing.T) {
 			t.Errorf("after %s, %q is where people look for it: %s", folder, got, said)
 		}
 		p.stop(r, said, ends)
+		p.fake.Break(fakepoint.Faults{})
 		if err := os.RemoveAll(filepath.Join(p.home, "spoondrive-unsent")); err != nil {
 			t.Fatal(err)
 		}
 	}
+
+	// A name that nobody finds is a reason to close the old folder too, once nobody can have moved it there a moment ago.
+	r, said, ends := p.begin(file, "--write", "Finance/Documents/Plans", "finance/doc")
+	p.soon("the folder is open", func() bool { return p.open() == "Finance/Documents/Plans" })
+	p.waits("two.txt", "two\n")
+	p.stop(r, said, ends)
+	r, said, ends = p.begin(file, "--write", "Finance/Documents/Planz", "finance/doc")
+	p.soon("the library is on", func() bool { return p.on() != "" })
+	p.within(time.Minute, "nothing is open", func() bool { return p.open() == "" })
+	p.soon("what waited is put aside", func() bool { return p.rescued("two.txt") == "two\n" })
+	if p.ready() {
+		t.Error("it says that it is ready")
+	}
+	p.stop(r, said, ends)
+}
+
+// TestTheFolderOfAContainerIsDeleted starts a drive again after somebody has deleted its folder while a file waited there. It waits on, and goes out when
+// the folder is back.
+func TestTheFolderOfAContainerIsDeleted(t *testing.T) {
+	const its = "Finance/Documents/Plans"
+	p := newPerson(t)
+	p.fake.Folder(plans)
+	file := p.secret()
+	r, said, ends := p.begin(file, "--write", its, "finance/doc")
+	p.soon("the folder is open", func() bool { return p.open() == its })
+	p.waits("one.txt", "one\n")
+	p.stop(r, said, ends)
+	p.fake.Break(fakepoint.Faults{})
+	if !p.fake.Recycle(plans) {
+		t.Fatal("nobody can delete the folder")
+	}
+	r, said, ends = p.begin(file, "--write", its, "finance/doc")
+	p.soon("the library is on", func() bool { return p.on() != "" })
+	// That is longer than it takes until the folder of another command is closed.
+	time.Sleep(40 * time.Second)
+	if open, got := p.open(), p.rescued("one.txt"); open != its || got != "" {
+		t.Errorf("%q is open, and %q was put aside: %s", open, got, said)
+	}
+	p.fake.Folder(plans)
+	// By itself this is tried again within 10 minutes.
+	p.want(0, "", "send")
+	if got, _ := p.fake.Has(plans + "/one.txt"); string(got) != "one\n" {
+		t.Errorf("the server has %q", got)
+	}
+	p.within(time.Minute, "it is ready", p.ready)
+	p.stop(r, said, ends)
 }
 
 // TestAFolderThatIsOnByItself has a folder on in the place of its library, and opens it by the same address.

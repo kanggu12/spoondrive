@@ -46,6 +46,8 @@ type problem struct {
 	// are what was said beside it.
 	answer any
 	notes  []string
+	// final is whether the same words will never work, whatever happens on SharePoint.
+	final bool
 }
 
 func (p *problem) Error() string { return p.text }

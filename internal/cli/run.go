@@ -109,13 +109,11 @@ func (a *app) foreground(words []string) error {
 			}
 		}
 		if k.write != "" {
-			write, same := a.inside(*c, k.write), k.write == c.Link
 			for _, l := range c.On {
 				// If that cannot be read, nobody can say either what waits there.
 				waits, _ := drive.Unsent(a.places.Outbox(l.ID()), c.Open(l))
 				c.Refuse(l, slices.DeleteFunc(slices.Clone(c.Open(l)), func(p string) bool {
-					// Somebody else can have given it another name since the last start, and it is the same folder.
-					return same || mayOpen(write, l, p) || mayOpen(write, l, c.Given(l, p)) ||
+					return a.canMean(*c, k.write, l, p) ||
 						// The command can have the place that this one has now. Nobody knows that before the server has said so, and what waits in it goes
 						// there then.
 						slices.ContainsFunc(waits, func(w drive.Change) bool { return drive.Inside([]string{p}, w.Path) })
@@ -170,6 +168,13 @@ func (a *app) foreground(words []string) error {
 		return &problem{code: service.RunningCode, text: err.Error(), try: "spoondrive down"}
 	}
 	return err
+}
+
+// canMean says whether --write can mean a folder that is open. Somebody else can have given that another name since the last start, and it is the same
+// folder. A link that is the same as the last time leads to the same one.
+func (a *app) canMean(c config.Config, write string, l config.Library, p string) bool {
+	in := a.inside(c, write)
+	return write == c.Link || mayOpen(in, l, p) || mayOpen(in, l, c.Given(l, p))
 }
 
 // mayOpen says whether --write can mean a folder that was open before. What waits in it is sent as soon as the drive is up.
@@ -315,6 +320,8 @@ type attempt struct {
 	of   string
 	wait time.Duration
 	next time.Time
+	// since is when it failed first.
+	since time.Time
 	// said is the last failure that the log has.
 	said string
 }
@@ -330,6 +337,9 @@ func (t *attempt) due(of string, now time.Time) bool {
 // failed notes a failure, and returns whether it is another one than before. It is tried again after
 // most at the latest.
 func (t *attempt) failed(why string, now time.Time, most time.Duration) bool {
+	if t.since.IsZero() {
+		t.since = now
+	}
 	t.wait = min(max(2*t.wait, soonest), most)
 	t.next = now.Add(t.wait)
 	news := why != t.said
@@ -589,6 +599,7 @@ func (k *keeper) open() {
 		if k.opening.failed(oneLine(err), k.now(), latest) {
 			k.log.Say("%s is not open for changes yet: %s", k.write, oneLine(err))
 		}
+		k.closeOthers(err)
 		return
 	}
 	k.opening = attempt{}
@@ -598,6 +609,47 @@ func (k *keeper) open() {
 	k.mu.Lock()
 	k.in, k.at, k.closed = l, p, false
 	k.mu.Unlock()
+}
+
+// patient is how long a folder that the command line names may be missing before all others are closed. A listing can be from before somebody has
+// moved it there.
+const patient = 10 * time.Second
+
+// closeOthers closes the folders from the last start in which something waits, once it is clear that the command line does not mean one of those. What
+// waits goes to where people find it.
+func (k *keeper) closeOthers(why error) {
+	p := (*problem)(nil)
+	switch {
+	case !errors.As(why, &p):
+		// The server did not say anything about the folder.
+		return
+	case p.final:
+	case !strings.HasPrefix(p.text, "there is no \"") || k.now().Sub(k.opening.since) < patient:
+		return
+	}
+	// others are those of a library that the command line cannot mean. The one that it names stays as it is: if somebody has deleted that, it can come back.
+	others := func(c config.Config, l config.Library) []string {
+		return slices.DeleteFunc(slices.Clone(c.Open(l)), func(f string) bool { return k.canMean(c, k.write, l, f) })
+	}
+	c, err := config.Load(k.places)
+	if err != nil || c.ByHand || !slices.ContainsFunc(c.On, func(l config.Library) bool { return len(others(c, l)) > 0 }) {
+		return
+	}
+	_, err = config.Change(k.places, func(c *config.Config) error {
+		// Somebody can have chosen others a moment ago.
+		for _, l := range c.On {
+			if !c.ByHand {
+				c.Refuse(l, others(*c, l)...)
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		_, err = k.client.Closed()
+	}
+	if err != nil {
+		k.log.Say("What was open for changes before could not be closed: %s", oneLine(err))
+	}
 }
 
 // movedTo returns the folders that were open at the last start and that somebody has moved to this path. They are open only as long as something waits in

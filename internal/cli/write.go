@@ -310,8 +310,8 @@ func (a *app) oneFolder(folder string) (string, error) {
 			return "", err
 		}
 		// What is on can be a folder itself, and then the address did name one.
-		if l, p, found := inLibrary(c.On, got.In); found && p == "" && !strings.Contains(strings.TrimPrefix(l.Root, l.Web+"/"), "/") {
-			return "", wrong("spoondrive write on "+quoted(got.In), "this address names no folder, only the whole library %s", got.In)
+		if l, p, found := inLibrary(c.On, got.In); found && p == "" && !l.Single() {
+			return "", &problem{code: failed, text: "this address names no folder, only the whole library " + got.In, try: "spoondrive write on " + quoted(got.In), final: true}
 		}
 	}
 	return got.In, nil
