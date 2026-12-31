@@ -156,7 +156,12 @@ cleans up on the host then deletes the files on SharePoint too, so leave its fol
 nobody can turn deleting on, not with `docker exec` either.
 
 If somebody gives the folder another name on SharePoint, it stays open under that one, also after a restart with the old name
-in the command. If somebody moves it into another folder, what is saved waits until the command has the new place.
+in the command. If somebody moves it into another folder, what is saved waits until the command has the new place, and goes
+there then. `docker exec spoondrive spoondrive status` says which place that is.
+
+`write on` and `write off` with `docker exec` count until the next restart. If you used one of them after the folder had got
+another name or place, put that into the command too. Otherwise the drive is not ready then, and `status` says what is
+missing.
 
 What was saved waits in the volume `/data` until SharePoint has it, also while the container is replaced by a newer one.
 

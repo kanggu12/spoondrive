@@ -264,6 +264,35 @@ func TestTwoAreMovedAtOnce(t *testing.T) {
 	}
 }
 
+// TestTheCommandGetsTheNewPlace starts a drive with --write again, after somebody has moved the folder and with a file that waits. The command line has
+// the place where it is now, and that is an answer too.
+func TestTheCommandGetsTheNewPlace(t *testing.T) {
+	const its, now = "Finance/Documents/Plans", "Finance/Documents/Archive/Plans"
+	p := newPerson(t)
+	p.fake.Folder(plans)
+	p.fake.Folder(docs + "/Archive")
+	file := p.secret()
+	r, said, ends := p.begin(file, "--write", its, "finance/doc")
+	p.soon("a file is saved there", func() bool { return p.types("Plans/a.txt", "one\n") == nil })
+	p.want(0, "", "send")
+	p.fake.Move(plans, docs+"/Archive/Plans")
+	if err := p.types("Plans/b.txt", "two\n"); err != nil {
+		t.Fatal(err)
+	}
+	p.want(1, "the folder is "+now+" now, and saving is not on there", "send")
+	p.stop(r, said, ends)
+	r, said, ends = p.begin(file, "--write", now, "finance/doc")
+	p.soon("the new place is open", func() bool { return p.can() == now+" save" })
+	p.want(0, "", "send")
+	if got, _ := p.fake.Has(docs + "/Archive/Plans/b.txt"); string(got) != "two\n" {
+		t.Errorf("the server has %q, and the drive says: %s", got, said)
+	}
+	if at := p.rescued("b.txt"); at != "" {
+		t.Errorf("it was put aside too: %s", at)
+	}
+	p.stop(r, said, ends)
+}
+
 // TestWhatIsOnIsSomewhereElse has a single folder on by its address, and somebody gives that one another name. Nobody can look for it above that.
 func TestWhatIsOnIsSomewhereElse(t *testing.T) {
 	const why = "nothing is at the address of Finance/Plans any more. Somebody has renamed, moved or deleted it"

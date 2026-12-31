@@ -111,9 +111,14 @@ func (a *app) foreground(words []string) error {
 		if k.write != "" {
 			write, same := a.inside(*c, k.write), k.write == c.Link
 			for _, l := range c.On {
+				// If that cannot be read, nobody can say either what waits there.
+				waits, _ := drive.Unsent(a.places.Outbox(l.ID()), c.Open(l))
 				c.Refuse(l, slices.DeleteFunc(slices.Clone(c.Open(l)), func(p string) bool {
 					// Somebody else can have given it another name since the last start, and it is the same folder.
-					return same || mayOpen(write, l, p) || mayOpen(write, l, c.Given(l, p))
+					return same || mayOpen(write, l, p) || mayOpen(write, l, c.Given(l, p)) ||
+						// The command can have the place that this one has now. Nobody knows that before the server has said so, and what waits in it goes
+						// there then.
+						slices.ContainsFunc(waits, func(w drive.Change) bool { return drive.Inside([]string{p}, w.Path) })
 				})...)
 			}
 			// What stays open until its folder has been found is for saving only.
@@ -524,6 +529,10 @@ func (k *keeper) open() {
 			}
 		}
 	}
+	var moved []string
+	if err == nil && !gone {
+		moved = k.movedTo(at)
+	}
 	// not is why it is not open for deleting, although the command line says so. Only a person gives that back.
 	not := ""
 	var l config.Library
@@ -555,6 +564,18 @@ func (k *keeper) open() {
 				c.AllowDeleting(l, p)
 			}
 			c.Renamed(was, l, p, !gone)
+			if !gone {
+				// What waits in it is still there under the path that it had, and goes out from there.
+				for _, f := range slices.Concat(moved, was.Same(l, p)) {
+					if f = strings.TrimPrefix(f, l.Name+"/"); f != p {
+						c.Follow(l, p, f)
+						c.Meet(l, f, p)
+					}
+				}
+			}
+			if sharepoint.SharedLink(sharepoint.Full(k.write)) != nil {
+				c.Link = k.write
+			}
 			return nil
 		})
 	}
@@ -577,6 +598,42 @@ func (k *keeper) open() {
 	k.mu.Lock()
 	k.in, k.at, k.closed = l, p, false
 	k.mu.Unlock()
+}
+
+// movedTo returns the folders that were open at the last start and that somebody has moved to this path. They are open only as long as something waits in
+// them, and the drive can still be asking where they are.
+func (k *keeper) movedTo(at string) []string {
+	late := time.NewTimer(20 * time.Second)
+	defer late.Stop()
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		st, err := k.client.Status()
+		if err != nil {
+			return nil
+		}
+		var all []string
+		asks := false
+		for _, one := range writables(st) {
+			switch {
+			case one.Path == at:
+			case one.Now == at:
+				all = append(all, one.Path)
+			default:
+				asks = asks || one.Now == "" && one.Unsent > 0
+			}
+		}
+		if !asks {
+			return all
+		}
+		select {
+		case <-tick.C:
+		case <-late.C:
+			return all
+		case <-k.ctx.Done():
+			return nil
+		}
+	}
 }
 
 // show switches the libraries on that the drive was started with.
