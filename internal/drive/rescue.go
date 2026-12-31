@@ -118,6 +118,10 @@ func Rescue(dir string, open []string, to string) (saved []string, err error) {
 		// The next start has to try once more what did not work.
 		return saved, errors.Join(errs...)
 	}
+	if len(open) == 0 {
+		// Nobody needs the numbers of folders that are not open any more, and without them nothing is left here.
+		_ = system.Remove(filepath.Join(dir, grounds))
+	}
 	for _, key := range bad {
 		errs = append(errs, system.Replace(filepath.Join(dir, key), filepath.Join(dir, key+damaged)))
 	}
@@ -130,6 +134,7 @@ func (d *Drive) Rescue(to string) (saved []string, err error) {
 	if o == nil {
 		return nil, nil
 	}
+	o.closed()
 	o.mu.Lock()
 	var out []*draft
 	// written are files that have the name of a backup, and that somebody has written to after they got it.

@@ -602,6 +602,12 @@ type outbox struct {
 	// since then.
 	lately    chan struct{}
 	regaining map[any]bool
+	// grounds are the folders that are open for changes, by the numbers that they keep under any name. Whoever finds out something about them has
+	// tracing, and takes it before mu.
+	grounds map[string]*ground
+	tracing sync.Mutex
+	// toldAway has where such a folder is now of which a person has heard that nothing can be saved there.
+	toldAway map[string]string
 	// full is whether something that somebody waits for has no place to go out, because others are on their way.
 	full atomic.Bool
 	// hurry counts those who want what is whole to go out at once.
@@ -656,6 +662,8 @@ type Trouble struct {
 	// Closed is whether that is where nothing can be saved from here. What is saved goes to the old path then, as something new. With Stuck it
 	// does not go out at all: it is the folder itself that is not there any more in which a person has allowed saving.
 	Closed, Stuck bool
+	// Opened is that folder where it is now, with Stuck and To. It can be a part of To.
+	Opened string
 	// Sent is set when a file has gone out of which a person has heard that it waits.
 	Sent bool
 }
@@ -685,6 +693,7 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 		if err := o.load(); err != nil {
 			return err
 		}
+		o.readGrounds()
 		o.mu.Lock()
 		err := o.resume()
 		o.mu.Unlock()
@@ -697,10 +706,11 @@ func (d *Drive) Allow(folders []string, dir string, tell func(format string, arg
 	defer o.mu.Unlock()
 	if begins || !slices.Equal(o.open, folders) {
 		// Otherwise nothing has changed for what waits, and somebody would hear of the same refusal once more.
-		o.open = slices.Clone(folders)
+		o.open, o.toldAway = slices.Clone(folders), nil
 		o.calledOff()
 		o.again()
 		o.regains()
+		o.surveys()
 		if len(folders) > 0 {
 			for v := range o.voyages {
 				o.watch(v)
@@ -1551,6 +1561,11 @@ func (o *outbox) rest() {
 	if now := time.Now(); now.Sub(o.tidied) > time.Minute {
 		o.tidied = now
 		o.tidyAll()
+		if o.drive.Unused != nil {
+			for _, f := range o.outgrown() {
+				go o.closesOld(f)
+			}
+		}
 	}
 	if now := time.Now(); now.Sub(o.swept) > time.Hour {
 		o.swept = now

@@ -292,7 +292,10 @@ func (o *outbox) send(j job) {
 		if d.why == nil || d.why.Error() != err.Error() {
 			o.tell("%s was not sent: %v", j.path, err)
 			// One that was on its way while somebody closed its folder is taken care of by them.
-			if refused(err) && !errors.Is(err, ErrClosed) {
+			if gone := (*unreachable)(nil); errors.As(err, &gone) {
+				// All in the folder waits for one thing, and that is for a person to do.
+				o.isElsewhere(gone.news)
+			} else if refused(err) && !errors.Is(err, ErrClosed) {
 				for _, p := range o.about(d) {
 					o.trouble(Trouble{Path: p, Why: err.Error(), Hole: errors.Is(err, errHole)})
 				}
@@ -728,7 +731,7 @@ func (o *outbox) above(p string) error {
 	o.mu.Unlock()
 	if closed {
 		// This is the one that a person has opened for changes. Only that person can open the next one.
-		return unplaced(o.whatOf(up))
+		return o.whatOf(up)
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -757,14 +760,32 @@ func (u unplaced) Error() string { return string(u) }
 
 func (u unplaced) Is(target error) bool { return target == ErrRefused }
 
+// unreachable is why something has no place, when the folder that a person has opened for changes is somewhere else now.
+type unreachable struct {
+	unplaced
+	news Trouble
+}
+
+// isElsewhere has a person hear that such a folder is somewhere else, once for each place. mu is held.
+func (o *outbox) isElsewhere(news Trouble) {
+	if o.toldAway[news.Path] == news.To {
+		return
+	}
+	if o.toldAway == nil {
+		o.toldAway = map[string]string{}
+	}
+	o.toldAway[news.Path] = news.To
+	o.trouble(news)
+}
+
 // noFolder is what there is to say when nobody knows more.
 const noFolder = "the folder is not there any more"
 
 // whatOf says in words what has become of a folder that is not there any more.
-func (o *outbox) whatOf(p string) string {
+func (o *outbox) whatOf(p string) error {
 	finder, can := o.remote.(Finder)
 	if !can {
-		return noFolder
+		return unplaced(noFolder)
 	}
 	ctx, stop := context.WithTimeout(context.Background(), awaited)
 	defer stop()
@@ -776,17 +797,34 @@ func (o *outbox) whatOf(p string) string {
 	}
 	switch {
 	case errors.Is(err, ErrNotFound):
-		return "the folder was deleted, and saving is not on in the one above it"
+		return unplaced("the folder was deleted, and saving is not on in the one above it")
 	case err != nil || now == "" || now == p:
-		return noFolder
+		return unplaced(noFolder)
 	}
 	// A person can type this name after write on.
 	at := "the folder is " + path.Join(o.drive.Name, now) + " now, and "
 	if o.drive.May(path.Join(now, "x")) {
 		// They have done that, and something there is under way that has to be over first.
-		return at + "this goes there soon"
+		return unplaced(at + "this goes there soon")
 	}
-	return at + "saving is not on there"
+	why := unplaced(at + "saving is not on there")
+	from, to := o.drive.highest(ctx, p, now)
+	if opened := o.openedAt(from, to); opened != "" {
+		return &unreachable{why, Trouble{Path: from, To: to, Opened: opened, Closed: true, Stuck: true}}
+	}
+	return why
+}
+
+// openedAt returns where a folder is now that a person has opened for changes, when it went from one path to another, or a folder above it did.
+func (o *outbox) openedAt(from, to string) string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, f := range o.open {
+		if below(from, f) {
+			return to + f[len(from):]
+		}
+	}
+	return ""
 }
 
 // needless takes out the folders that are to be made again, and into which nothing belongs any more. mu is held.

@@ -720,7 +720,7 @@ func (d *Drive) lostFolder(ctx context.Context, p string) error {
 		return errStill
 	case err == nil:
 		from, to := d.highest(ctx, p, now)
-		if o.fits(from, to) {
+		if d.fits(ctx, from, to) {
 			if from != p {
 				id = d.numberBefore(from)
 			}
@@ -768,7 +768,7 @@ func (d *Drive) replaced(ctx context.Context, p, id string) {
 	if known || !h.some {
 		return
 	}
-	if now, err := d.whereabouts(ctx, finder, id, true); err == nil && now != p && o.fits(p, now) {
+	if now, err := d.whereabouts(ctx, finder, id, true); err == nil && now != p && d.fits(ctx, p, now) {
 		if d.along(ctx, p, now, id, true, moves) != nil {
 			// What is saved goes beside what the new folder has.
 			return
@@ -850,8 +850,8 @@ func (d *Drive) lostFile(ctx context.Context, p, id string, moves int) error {
 	if from != p {
 		id, folder = d.numberOf(from), true
 	}
-	switch o := d.out.Load(); {
-	case !o.fits(from, to):
+	switch {
+	case !d.fits(ctx, from, to):
 		return ErrNotFound
 	case d.along(ctx, from, to, id, folder, moves) != nil:
 		return errStill
@@ -1006,7 +1006,7 @@ func (d *Drive) highest(ctx context.Context, p, now string) (from, to string) {
 		if id == "" || below(up, there) || below(there, up) {
 			continue
 		}
-		fits := o == nil || o.fits(up, there)
+		fits := o == nil || d.fits(ctx, up, there)
 		if found && !fits {
 			continue
 		}
@@ -1019,7 +1019,7 @@ func (d *Drive) highest(ctx context.Context, p, now string) (from, to string) {
 		}
 		from, to, found = up, there, true
 	}
-	if found && !o.fits(p, now) {
+	if found && !d.fits(ctx, p, now) {
 		return from, to
 	}
 	return p, now
@@ -1267,7 +1267,7 @@ func (o *outbox) regain(finder Finder, w *way) error {
 	} else if err != nil {
 		return err
 	}
-	if now == "" || now == from || !o.fits(from, now) {
+	if now == "" || now == from || !o.drive.fits(ctx, from, now) {
 		return nil
 	}
 	o.mu.Lock()
@@ -1696,13 +1696,22 @@ func (d *Drive) keepFolder(ctx context.Context, p string, why Trouble) {
 	// Nothing from here makes the folder again that a person has opened for changes, because that would be outside of it.
 	why.Stuck = slices.ContainsFunc(o.open, func(f string) bool { return below(top, f) })
 	o.mu.Unlock()
+	if why.Stuck && why.To != "" {
+		why.Opened = o.openedAt(why.Path, why.To)
+	}
 	if why.Gone {
 		why.Path = top
 		o.tell("%s was deleted on SharePoint. It is here until the programs that work in it are done", top)
 	} else {
 		o.tell("%s is now %s, where nothing can be saved from here. The old one is here until the programs that work in it are done", why.Path, why.To)
 	}
-	if h.busy {
+	switch {
+	case !h.busy:
+	case why.Opened != "":
+		o.mu.Lock()
+		o.isElsewhere(why)
+		o.mu.Unlock()
+	default:
 		o.trouble(why)
 	}
 	d.remembers(folders)
@@ -1735,7 +1744,7 @@ func (o *outbox) sought(ctx context.Context, p, id string, folder bool) error {
 		return errAgain
 	}
 	from, to := p, now
-	if from, to = o.drive.highest(ctx, p, now); !o.fits(from, to) {
+	if from, to = o.drive.highest(ctx, p, now); !o.drive.fits(ctx, from, to) {
 		return nil
 	}
 	if from != p {
@@ -1792,7 +1801,7 @@ func (o *outbox) goesAfter(ctx context.Context, j job) error {
 	case err != nil:
 		again()
 		return err
-	case now != j.path && !o.fits(j.path, now):
+	case now != j.path && !o.drive.fits(ctx, j.path, now):
 		// It goes out as a new file. If there is no folder for it any more it cannot, before a person opens the one where that is now, and it is
 		// the next version then.
 		again()

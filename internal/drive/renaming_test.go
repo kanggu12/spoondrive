@@ -53,6 +53,25 @@ func (s *settings) opens(t *testing.T, c *cabinet, dir string) *Drive {
 		defer s.mu.Unlock()
 		s.news = append(s.news, n)
 	}
+	d.Renames = func(_ []string, to string) {
+		s.mu.Lock()
+		s.asked++
+		s.open, s.followed = append(s.open, to), append(s.followed, to)
+		s.mu.Unlock()
+		apply()
+	}
+	d.Unused = func(p string) {
+		s.mu.Lock()
+		named := !slices.Contains(s.followed, p)
+		if !named {
+			s.open = slices.DeleteFunc(slices.Clone(s.open), func(f string) bool { return f == p })
+			s.followed = slices.DeleteFunc(slices.Clone(s.followed), func(f string) bool { return f == p })
+		}
+		s.mu.Unlock()
+		if !named {
+			apply()
+		}
+	}
 	apply()
 	runsHere(d, func(int) bool { return true })
 	return d
@@ -210,8 +229,19 @@ func TestAFileComesBackAndGoesOnceMore(t *testing.T) {
 	}
 }
 
-// TestNamesThatChangeInAnOpenLibrary has three programs save, each a file of its own, while somebody else gives a folder one name after the other. The
+// TestNamesThatChangeAllTheTime has three programs save, each a file of its own, while somebody else gives the folder one name after the other. The
 // network goes and comes, and the drive starts again. What each has saved last is there in the end, and nothing else.
+func TestNamesThatChangeAllTheTime(t *testing.T) {
+	from, _ := strconv.Atoi(os.Getenv("SPOONDRIVE_FROM"))
+	for seed := from; seed < from+roundsOr(120); seed++ {
+		t.Run(strconv.Itoa(seed), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) { namesChange(t, seed, "plans/work") })
+		})
+	}
+}
+
+// TestNamesThatChangeInAnOpenLibrary is the same where all of the library is open for changes.
 func TestNamesThatChangeInAnOpenLibrary(t *testing.T) {
 	from, _ := strconv.Atoi(os.Getenv("SPOONDRIVE_FROM"))
 	for seed := from; seed < from+roundsOr(120); seed++ {

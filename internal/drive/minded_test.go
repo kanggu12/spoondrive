@@ -151,7 +151,7 @@ func TestTheOpenDocumentGoes(t *testing.T) {
 		{"the one above has another name", func(k *bureau) { k.carry("open/team", "open/crew") }, Trouble{Path: "open/team", To: "open/crew"}},
 		{"the file is moved to where nothing can be saved", func(k *bureau) { k.carry(plan, "closed/Plan.docx") }, Trouble{Path: plan, To: "closed/Plan.docx", Closed: true}},
 		{"its folder is moved there", func(k *bureau) { k.carry("open/team/may", "closed/may") }, Trouble{Path: "open/team/may", To: "closed/may", Closed: true}},
-		{"the open folder has another name", func(k *bureau) { k.carry("open", "opened") }, Trouble{Path: "open", To: "opened", Closed: true, Stuck: true}},
+		{"the open folder has another name", func(k *bureau) { k.carry("open", "opened") }, Trouble{Path: "open", To: "opened", Opened: "opened", Closed: true, Stuck: true}},
 		{"the open folder is deleted", func(k *bureau) { k.discard("open") }, Trouble{Path: "open", Gone: true, Stuck: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

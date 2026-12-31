@@ -114,6 +114,11 @@ type Drive struct {
 	// Went is told both paths of a folder that somebody else has moved, when somebody here works in it or has it in view. It may be nil, and may
 	// take its time.
 	Went func(from, to string)
+	// Renames is told where a folder is now that is open for changes and that somebody else has only given another name, or a folder above it. was has
+	// the paths under which it is open, also those of names that it had in between. It opens the new one too and then returns. Unused is told of one that is open, is called something else now, and has nothing from here under
+	// its old name any more. Both may be nil, and without Renames nobody looks for such folders.
+	Renames func(was []string, now string)
+	Unused  func(p string)
 
 	// mu guards what is known of the folders.
 	mu      sync.Mutex
@@ -752,8 +757,11 @@ func (d *Drive) fetch(p string, f *folder) {
 	}
 	switch {
 	case err == nil:
+		// What is open for changes comes first, because it says where the rest can go.
+		d.astray(ctx, p, entries, false)
 		entries = d.missed(ctx, p, entries, asked)
 	case errors.Is(err, ErrNotFound):
+		d.astray(ctx, p, nil, true)
 		err = d.lostFolder(ctx, p)
 	}
 	// What was there when the server was asked last is there still, as far as anybody knows.

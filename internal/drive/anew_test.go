@@ -846,8 +846,8 @@ func TestTheNewNameIsNeverEmpty(t *testing.T) {
 	}
 }
 
-// TestSomebodyHearsOfANewFolder: a person makes a folder in one that has another name now. That waits, and they hear of it, and of what is in it once
-// there is something. That the folder above is made again for it is nothing that they have to know.
+// TestSomebodyHearsOfANewFolder: a person makes a folder in one that has another name now. That waits, and so does what is in it. They hear once of
+// the one that has the name, and nothing of all that waits for it.
 func TestSomebodyHearsOfANewFolder(t *testing.T) {
 	for _, file := range []bool{false, true} {
 		t.Run(fmt.Sprintf("with a file %v", file), func(t *testing.T) {
@@ -857,9 +857,7 @@ func TestSomebodyHearsOfANewFolder(t *testing.T) {
 				defer time.Sleep(time.Hour)
 				var about []string
 				d.Trouble = func(what Trouble) {
-					if what.Why != "" {
-						about = append(about, what.Path)
-					}
+					about = append(about, what.Path+" is "+what.Opened)
 				}
 				readBy(t, d, "open/team/may/Notes.txt", 7)
 				time.Sleep(time.Minute)
@@ -869,15 +867,13 @@ func TestSomebodyHearsOfANewFolder(t *testing.T) {
 				if _, err := d.Mkdir(By(t.Context(), 7), "open/team/may/June"); err != nil {
 					t.Fatal(err)
 				}
-				hears := "open/team/may/June"
 				if file {
-					hears += "/Notes.txt"
-					if err := saves(t, d, hears, "mine", 0, 7); err != nil {
+					if err := saves(t, d, "open/team/may/June/Notes.txt", "mine", 0, 7); err != nil {
 						t.Fatal(err)
 					}
 				}
 				waitsFor(d, 5*time.Minute)
-				expect(t, "what somebody hears of", fmt.Sprint(about), fmt.Sprint([]string{hears}))
+				expect(t, "what somebody hears of", fmt.Sprint(about), "[open is new]")
 			})
 		})
 	}
@@ -892,12 +888,8 @@ func TestTheNewNameHasToWait(t *testing.T) {
 		defer finish(t, d)
 		defer time.Sleep(time.Hour)
 		d.Name = "Finance/Documents"
-		about := map[string]string{}
-		d.Trouble = func(what Trouble) {
-			if what.Why != "" {
-				about[what.Path] = what.Why
-			}
-		}
+		var about []string
+		d.Trouble = func(what Trouble) { about = append(about, what.Path+" is "+what.Opened+what.Why) }
 		why := func() string {
 			for _, one := range d.Changes() {
 				if path.Base(one.Path) == "Notes.txt" {
@@ -917,8 +909,8 @@ func TestTheNewNameHasToWait(t *testing.T) {
 		waitsFor(d, 5*time.Minute)
 		const closed = "the folder is Finance/Documents/new now, and saving is not on there"
 		expect(t, "before anybody has opened it", why(), "refused: "+closed)
-		// That the folder is to be made again is nothing that a person has to know of.
-		expect(t, "what somebody hears", fmt.Sprint(about), fmt.Sprint(map[string]string{notes: closed}))
+		// One thing is to do, however much waits for it.
+		expect(t, "what somebody hears", fmt.Sprint(about), "[open is new]")
 		expect(t, "how much waits", len(d.Changes()), 1)
 		readBy(t, d, budget, 8)
 		c.with(func() {
