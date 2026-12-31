@@ -146,6 +146,13 @@ func (a *app) writeOn(folder string) error {
 		return &problem{code: failed, text: "deleting is off for good here: the drive was started with --never-delete"}
 	}
 	at, err := a.oneFolder(folder)
+	if now := a.calledNow(folder); err != nil && now != "" {
+		try := "spoondrive write on "
+		if a.has("delete") {
+			try += "--delete "
+		}
+		return wrong(try+quoted(now), "%s is called %s now, and is open for changes under that name", folder, now)
+	}
 	if err != nil {
 		return err
 	}
@@ -207,6 +214,27 @@ func (a *app) writeOn(folder string) error {
 	}
 	a.say("%s", a.paint(dim, a.fit("Everybody who can open this folder on SharePoint sees what is saved there. What is there already can be changed, and not renamed or deleted.", 0, 0)))
 	return nil
+}
+
+// calledNow returns the path that an open folder has now of which somebody still knows only an old name, or "".
+func (a *app) calledNow(folder string) string {
+	c, err := config.Load(a.places)
+	if err != nil {
+		return ""
+	}
+	for _, l := range c.On {
+		for _, p := range c.Open(l) {
+			if !c.Hidden(l, p) || !mayOpen(a.inside(c, folder), l, p) {
+				continue
+			}
+			for _, now := range c.Same(l, p) {
+				if !c.Hidden(l, now) {
+					return path.Join(l.Name, now)
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // recycleBin is the address of the page with what was deleted in the site of a library.

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kanggu12/spoondrive/internal/fakepoint"
 )
 
 // docs is the library of the tests, as the server calls it.
@@ -214,6 +216,43 @@ func TestDeletingGoesAlong(t *testing.T) {
 	p.want(0, "", "send")
 	if _, there := p.fake.Has(plans + "/Drafts 2/old.txt"); there {
 		t.Error("it is still on SharePoint")
+	}
+}
+
+// TestWhatIsSaidUnderTheNewName asks and answers with names that nothing has any more.
+func TestWhatIsSaidUnderTheNewName(t *testing.T) {
+	const its, now = "Finance/Documents/Plans", "Finance/Documents/Plans 2027"
+	p := newWriter(t)
+	p.want(0, "", "write", "on", "--delete", its)
+	// Two versions of a file, which the status names until somebody has looked after them.
+	p.save("a.txt", "one\n")
+	p.want(0, "", "send")
+	p.has("a.txt", "one\n")
+	p.save("a.txt", "mine\n")
+	p.fake.Put(plans+"/a.txt", fakepoint.File{Data: []byte("theirs\n")})
+	p.soon("there are two versions", func() bool { return len(p.status().Conflicts) == 1 })
+	p.want(0, "", "down")
+	p.settings(func(all map[string]any) {
+		// As it is after too much was deleted at once.
+		all["braked"], all["braked_in"] = time.Now().Format(time.RFC3339), its
+	})
+	p.want(0, "", "up")
+	p.fake.Move(plans, plans+" 2027")
+	p.shows("Plans 2027")
+	p.soon("it is open under that name", func() bool { return p.can() == now+" save" })
+	if out := p.want(0, `Next: spoondrive write on --delete "`+now+`"`, "status"); !strings.Contains(out, now+"/a.txt") || strings.Contains(out, its+"/a.txt") {
+		t.Errorf("the two versions are not where the status has them: %s", out)
+	}
+	const called = its + " is called " + now + " now, and is open for changes under that name\nTry: spoondrive write on "
+	p.want(1, called+`"`+now+`"`, "write", "on", its)
+	p.want(1, called+`--delete "`+now+`"`, "write", "on", "--delete", its)
+	p.want(0, "", "write", "on", "--delete", now)
+	p.is("both again", now+" delete")
+	if out := p.want(0, "Deleting is off now in "+now, "write", "on", now); strings.Count(out, "Deleting is off now in") != 1 {
+		t.Errorf("%s", out)
+	}
+	if out, _ := p.run("log"); strings.Contains(out, "in Plans, Plans 2027") {
+		t.Errorf("the log has a name that no list shows: %s", out)
 	}
 }
 

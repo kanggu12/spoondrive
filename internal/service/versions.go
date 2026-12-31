@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -62,6 +63,21 @@ func (p *pairs) add(one pair) {
 	p.all = p.all[max(0, len(p.all)-mostConflicts):]
 	p.mu.Unlock()
 	p.behind.Go(p.write)
+}
+
+// follow has those in a folder be where that is now, after somebody else has given it another name.
+func (p *pairs) follow(library, was, now string) {
+	p.mu.Lock()
+	news := false
+	for i, one := range p.all {
+		if rest, in := strings.CutPrefix(one.Path, was+"/"); in && one.Library == library {
+			p.all[i].Path, news = now+"/"+rest, true
+		}
+	}
+	p.mu.Unlock()
+	if news {
+		p.behind.Go(p.write)
+	}
 }
 
 func (p *pairs) write() {

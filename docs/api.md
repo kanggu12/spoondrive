@@ -235,7 +235,7 @@ curl.exe --unix-socket $socket http://localhost/api/status
 | `GET /api/address` | `path` | where a browser shows a file, a folder, a library or a site: its `path` and `address`, as with [`web`](commands.md#spoondrive-web). It opens nothing. A file that is not on SharePoint yet is an error |
 | `POST /api/on` | `names` | show libraries in the folder |
 | `POST /api/off` | `names`, `now` | take libraries out |
-| `POST /api/write` | `folder`, `delete` | open a folder [for changes](commands.md#spoondrive-write). With `delete=true`, programs can also rename, move and delete there. `false` takes that away. Without it, that stays as it is. |
+| `POST /api/write` | `folder`, `delete` | open a folder [for changes](commands.md#spoondrive-write). With `delete=true`, programs can also rename, move and delete there. `false` takes that away. Without it, that stays as it is. For a folder that is open and has another name by now, the error says which |
 | `DELETE /api/write` | `folder`, `now` | close a folder again, or without `folder` all of them. The name with which it was opened works too, as long as no other folder has that |
 | `POST /api/send` | `wait_seconds` | send what was saved now, and answer when it is there. A program that still has a file open gets up to 15 seconds to close it. `unsent` lists what is not, and `moved` is there as with [`send`](#json-from-the-commands) |
 | `PUT /api/copies` | `size` | limit the copies, such as `10G` |
