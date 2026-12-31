@@ -920,6 +920,11 @@ func (s *service) status() Status {
 					one.Moved[p] = path.Join(l.Name, now)
 				}
 			}
+			for _, p := range d.Looking() {
+				if p = path.Join(l.Name, p); slices.Contains(one.Write, p) || slices.Contains(one.Delete, p) {
+					one.Looking = append(one.Looking, p)
+				}
+			}
 		} else if waits, err := drive.Unsent(s.places.Outbox(l.ID()), s.config.Open(l)); err == nil {
 			// Nobody is signed in there.
 			one.Changes = append(one.Changes, waits...)

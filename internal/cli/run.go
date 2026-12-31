@@ -620,7 +620,7 @@ func (k *keeper) movedTo(at string) []string {
 			case one.Now == at:
 				all = append(all, one.Path)
 			default:
-				asks = asks || one.Now == "" && one.Unsent > 0
+				asks = asks || one.Unsent > 0 && slices.ContainsFunc(st.Libraries, func(l service.Library) bool { return slices.Contains(l.Looking, one.Path) })
 			}
 		}
 		if !asks {

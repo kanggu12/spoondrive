@@ -101,6 +101,8 @@ type Library struct {
 	Delete []string `json:"delete"`
 	// Moved are those of them that somebody else has moved to where nothing can be saved from here, with the paths that they have now.
 	Moved map[string]string `json:"moved,omitempty"`
+	// Looking are those of them of which the drive is still finding out whether they are where they were.
+	Looking []string `json:"looking,omitempty"`
 	// Changes is what SharePoint does not have yet.
 	Changes []drive.Change `json:"changes"`
 }
