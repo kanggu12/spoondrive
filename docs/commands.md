@@ -683,7 +683,7 @@ were read only once first. A program that goes through a whole library then leav
 | Command | What it does |
 |:---|:---|
 | `spoondrive cache size 10G` | set the limit, in `G` or `M` |
-| `spoondrive cache clear` | delete all copies. Nothing on SharePoint changes |
+| `spoondrive cache clear` | delete all copies. Nothing on SharePoint changes, and the drive still knows what programs that are open have read |
 
 ## spoondrive log
 

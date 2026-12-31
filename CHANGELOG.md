@@ -24,6 +24,8 @@ fixes raises the patch number. Each release's section here is its release notes.
   20 minutes it took up to 10 more until the last one was there, and now it takes 2 or 3.
 - In a narrow terminal, `spoondrive status` shows the names of the files that wait, with the reason on a line below.
   Before, a long reason left no room for the names.
+- `spoondrive cache clear` while the drive is down keeps the notes on what programs have read. An editor that is still
+  open then cannot save over the newer version of somebody else.
 
 ### Fixed
 

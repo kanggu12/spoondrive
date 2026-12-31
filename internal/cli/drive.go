@@ -629,7 +629,15 @@ func (a *app) clearCopies() (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return copies.Clear(), nil
+	c, err := config.Load(a.places)
+	if err != nil {
+		return 0, err
+	}
+	var on []string
+	for _, l := range c.On {
+		on = append(on, l.ID())
+	}
+	return drive.ClearCopies(copies, on), nil
 }
 
 // event is a line of the log, for a program.

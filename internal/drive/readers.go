@@ -231,6 +231,23 @@ func (d *Drive) keepReaders(wait time.Duration) {
 // readersName is the name of that among the copies.
 func readersName(id string) string { return id + "\x00readers" }
 
+// ClearCopies deletes all copies while no drive runs, and returns how many bytes they had. What programs have read in these libraries is no copy of a file
+// and stays: they can still have that on the screen, and would write over what somebody else saves meanwhile.
+func ClearCopies(c *Copies, libraries []string) int64 {
+	stays := map[string][]byte{}
+	for _, id := range libraries {
+		if data, _, found := c.Get(readersName(id)); found {
+			stays[readersName(id)] = data
+		}
+	}
+	had := c.Clear()
+	for name, data := range stays {
+		c.Replace(name, "", data, func() bool { return true })
+	}
+	has, _ := c.Size()
+	return max(0, had-has)
+}
+
 // readersBefore takes up what the last start has left there of programs that are still the same.
 func (o *outbox) readersBefore() {
 	data, _, found := o.drive.blocks.copies.Get(readersName(o.drive.blocks.id))

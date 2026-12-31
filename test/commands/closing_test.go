@@ -567,6 +567,21 @@ func TestWhatSomebodyChoseGoesWithTheSignIn(t *testing.T) {
 // TestAnEditorBeforeWriteOn has a file on the screen before somebody opens its folder for changes. Somebody elsewhere saves it, and then
 // the editor does too.
 func TestAnEditorBeforeWriteOn(t *testing.T) {
+	anEditorSaves(t, func(p *person) {})
+}
+
+// TestAnEditorAndAnEmptyCache is the same, and in between somebody stops the drive and deletes the copies on this disk. What the editor has on the screen
+// is no copy of a file.
+func TestAnEditorAndAnEmptyCache(t *testing.T) {
+	anEditorSaves(t, func(p *person) {
+		p.want(0, "", "down")
+		p.want(0, "of copies from this disk", "cache", "clear")
+		p.want(0, "", "up")
+	})
+}
+
+// anEditorSaves has both versions be there in the end. between comes after the editor has read, and before the other one saves.
+func anEditorSaves(t *testing.T, between func(*person)) {
 	p := newPerson(t)
 	p.fake.Put(plans+"/Plan.txt", fakepoint.File{Data: []byte("the old plan"), Modified: time.Now().Add(-time.Hour)})
 	p.signIn()
@@ -584,6 +599,7 @@ func TestAnEditorBeforeWriteOn(t *testing.T) {
 		t.Fatalf("the editor says %q", answers.Text())
 	}
 	p.want(0, "can now save", "write", "on", "Finance/Documents/Plans")
+	between(p)
 	p.fake.Put(plans+"/Plan.txt", fakepoint.File{Data: []byte("theirs"), Modified: time.Now()})
 	// For half a minute after it was asked, nobody asks the server again.
 	p.within(45*time.Second, "the new version is here", func() bool {
