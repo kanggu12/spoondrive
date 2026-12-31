@@ -636,6 +636,11 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 		ctx = drive.Outside(ctx)
 		p, e, err := t.drive.Named(ctx, t.path)
 		if errors.Is(err, drive.ErrNotFound) && t.path != "" {
+			// Somebody can have made it or moved it there since that folder was listed, and whoever asks for it by its name knows of that.
+			t.drive.MakeSure(ctx, t.path)
+			p, e, err = t.drive.Named(ctx, t.path)
+		}
+		if errors.Is(err, drive.ErrNotFound) && t.path != "" {
 			return Files{}, notThere(t)
 		}
 		if err != nil {
