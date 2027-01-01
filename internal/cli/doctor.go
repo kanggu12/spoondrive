@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -111,6 +112,12 @@ func (a *app) doctor([]string) error {
 		add("Drive", false, "another version still runs ("+st.Version+")", "spoondrive up")
 	default:
 		add("Drive", true, "up since "+a.day(st.Since), "")
+	}
+	for _, l := range st.Libraries {
+		// All folders of a library are in one place, and one line says it.
+		if i := slices.IndexFunc(l.Offline, func(k drive.Stock) bool { return strings.HasPrefix(k.Why, service.Unusable) }); i >= 0 {
+			add("Offline", false, l.Name+": "+oneLine(errors.New(l.Offline[i].Why)), "")
+		}
 	}
 	if len(c.Accounts) == 0 {
 		add("Account", false, "nobody is signed in", again)

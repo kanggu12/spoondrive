@@ -75,8 +75,9 @@ type service struct {
 	stocking sync.Mutex
 	// stocked is closed when what is kept is as the settings say. Deleting a large folder takes a while. mu guards it.
 	stocked chan struct{}
-	// unkept says of a library why nothing can be kept of it. mu guards it.
+	// unkept says of a library why nothing can be kept of it, and tried is when somebody tried that again last. mu guards both.
 	unkept map[string]error
+	tried  time.Time
 	// offered are the folders that Explorer offers to keep no more, as they were written last. Before the first time it is nil.
 	offered []string
 	// applying lets one change of the settings in at a time, so that the last one read is also the
@@ -470,6 +471,11 @@ func (s *service) apply(c config.Config) (moved Moved) {
 			d.Another, d.Unused = func(p string, ours []string) { s.another(l, p, ours) }, func(p string) { s.outgrow(l, p) }
 			d.Traded = func(one, other string) { s.trade(l, one, other) }
 			s.drives[id] = d
+			if kept := c.Kept(l); !s.up && len(kept) > 0 {
+				// Before anybody sees the folder. A program that starts with the computer opens its files at once, and without a connection what is kept
+				// here is all that there is. If that goes wrong, stock finds the same after this, and says it.
+				_ = s.keeps(l, d, kept)
+			}
 		}
 		after = append(after, s.open(l, s.drives[id], c.Open(l), c.Deletes(l)))
 		on = append(on, shelf{l, s.drives[id]})
@@ -572,13 +578,19 @@ func (s *service) stock(first bool) {
 			s.log.Again("%s: nothing is kept on this computer: %v", name, err)
 		}
 	}
-	unkept := map[string]error{}
+	s.mu.Lock()
+	before, unkept := s.unkept, map[string]error{}
+	s.mu.Unlock()
 	for _, l := range c.On {
 		// Whoever signs out deletes what was kept, and says how much it was.
 		if d := drives[l.ID()]; d != nil && here[l.ID()] {
 			err := s.keeps(l, d, c.Kept(l))
-			if failed(l.Name, err); err != nil {
-				unkept[l.ID()] = err
+			if err == nil {
+				continue
+			}
+			if unkept[l.ID()] = err; before[l.ID()] == nil || before[l.ID()].Error() != err.Error() {
+				// The log has it once, and not each time that somebody tries again.
+				failed(l.Name, err)
 			}
 		}
 	}
@@ -1023,6 +1035,11 @@ func (s *service) watch(ctx context.Context) {
 	}
 	s.memory.Rest()
 	s.note(false)
+	if len(s.unkept) > 0 && time.Since(s.tried) > retry {
+		// The disk can be right again by now, and nobody changes the settings for that.
+		s.tried = time.Now()
+		go s.stock(false)
+	}
 	for host, c := range s.servers {
 		if s.waking[host] > 0 {
 			continue
@@ -1096,6 +1113,8 @@ func (s *service) status() Status {
 				switch j := slices.IndexFunc(have, func(one drive.Stock) bool { return one.Path == f.Path }); {
 				case j >= 0:
 					*k = have[j]
+					// Two can have the same name for a while, when one of them has taken it over. Each is told once.
+					have = slices.Delete(have, j, j+1)
 					k.Path, k.Checked = path.Join(l.Name, k.Path), seconds(k.Checked)
 				case !s.signedInto(l.Host):
 					k.Why = "nobody is signed in"
@@ -1419,6 +1438,9 @@ type Client struct {
 // answers is how long the service has for an answer. All of them come out of memory, apart from
 // deleting the copies, for which a slow disk with 100,000 of them takes a while, and moving what was not sent.
 const answers, deletes, moves = 10 * time.Second, 5 * time.Minute, 30 * time.Minute
+
+// retry is how long after the last time the service tries again to keep something on a disk that did not take it.
+const retry = time.Minute
 
 // moment is how long the service itself waits for what nobody needs for an answer. It is less than answers, by enough for the rest.
 const moment = 3 * time.Second
