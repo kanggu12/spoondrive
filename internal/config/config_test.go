@@ -443,6 +443,47 @@ func TestSettingsOfOlderVersions(t *testing.T) {
 	}
 }
 
+// TestNobodyHasAllowedDeleting has the name of a folder in which programs can delete go to one that is open only for saving, and the other way round. Under a name
+// that nobody has given, deleting never begins because of that, and it ends.
+func TestNobodyHasAllowedDeleting(t *testing.T) {
+	begin := func() (c Config) {
+		c.On = []Library{finance}
+		c.AllowDeleting(finance, "Plans")
+		c.Allow(finance, "Work")
+		return c
+	}
+	for what, change := range map[string]func(*Config){
+		// Work is called Next for a while, and then Plans is.
+		"it gets the name of one for saving": func(c *Config) { c.Follow(finance, "Work", "Next"); c.Hand(finance, "Next", []string{"Plans"}) },
+		// Plans is called Next for a while, and then Work is.
+		"the one for saving gets its name":           func(c *Config) { c.Follow(finance, "Plans", "Next"); c.Hand(finance, "Next", []string{"Work"}) },
+		"the one for saving is found under its name": func(c *Config) { c.Follow(finance, "Plans", "Next"); c.Meet(finance, "Work", "Next") },
+		"the same, and it had another name in between": func(c *Config) {
+			c.Follow(finance, "Plans", "Next")
+			c.Follow(finance, "Work", "Other")
+			c.Meet(finance, "Other", "Next")
+		},
+	} {
+		c := begin()
+		change(&c)
+		if got := c.Deletes(finance); !slices.Equal(got, []string{"Plans"}) {
+			t.Errorf("%s: deleting is on in %q", what, got)
+		}
+		if !slices.Contains(c.Open(finance), "Next") {
+			t.Errorf("%s: open are %q", what, c.Open(finance))
+		}
+	}
+	// A person has allowed it in the new place of the same folder. That stays, however often somebody finds it there.
+	c := begin()
+	c.AllowDeleting(finance, "Archive/Work")
+	for range 2 {
+		c.Meet(finance, "Work", "Archive/Work")
+	}
+	if got := c.Deletes(finance); !slices.Equal(got, []string{"Archive/Work", "Plans"}) {
+		t.Errorf("deleting is on in %q", got)
+	}
+}
+
 // TestTheOneBefore opens the new place of a folder whose name another one has by now. Both are open then, and each is closed by itself. What programs can do
 // under a name that a person gave goes along. Under one that nobody gave that is about the folder that has it now.
 func TestTheOneBefore(t *testing.T) {
@@ -451,10 +492,10 @@ func TestTheOneBefore(t *testing.T) {
 		c.On = []Library{finance}
 		c.AllowDeleting(finance, "Plans")
 		if !given {
-			// Plans has another name, and the first one that had it was for saving only.
+			// The two trade their names, and the first one that had this one was for saving only.
 			c.Allow(finance, "Work")
 			c.Follow(finance, "Work", "Next")
-			c.Hand(finance, "Next", []string{"Plans"})
+			c.Trade(finance, "Next", "Plans")
 		}
 		name := map[bool]string{true: "Plans", false: "Next"}[given]
 		if !slices.Contains(c.Deletes(finance), name) {

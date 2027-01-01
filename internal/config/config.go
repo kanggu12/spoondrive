@@ -197,6 +197,11 @@ func (c *Config) Meet(l Library, was, now string) (news bool) {
 		c.call(l, now, cmp.Or(c.Called[l.ID()][was], was))
 		news = true
 	}
+	if named := c.Called[l.ID()][now]; named != "" && named != cmp.Or(c.Called[l.ID()][was], was) && c.Given(l, was) != now && c.deletesIn(l, now) && !c.deletesIn(l, was) {
+		// It was a name of another folder, in which something could be deleted. Nobody has allowed that in this one.
+		c.lets(l, now, false)
+		news = true
+	}
 	if !slices.Contains(past, was) || slices.Contains(past, now) {
 		set(&c.Past, l, append(slices.DeleteFunc(slices.Clone(past), func(f string) bool { return f == was || f == now }), was))
 		news = true
@@ -220,7 +225,9 @@ func (c *Config) Part(l Library, folder string) bool {
 }
 
 // Hand notes that a name under which one folder is open is that of another one now, which is open too, under these paths. If nobody has given that name, it
-// has nothing to do with the first one any more, and programs can do there what they can do in the other one. It says whether that is news.
+// has nothing to do with the first one any more, and programs can do there what they can do in the other one. Only deleting does not begin because of that:
+// names can change again before somebody looks, and then the one that has this name is not the one for which a person has allowed it. It says whether that
+// is news.
 func (c *Config) Hand(l Library, folder string, others []string) bool {
 	news := c.Part(l, folder)
 	if c.Called[l.ID()][folder] == "" {
@@ -233,6 +240,7 @@ func (c *Config) Hand(l Library, folder string, others []string) bool {
 			deletes = deletes || c.deletesIn(l, other)
 		}
 	}
+	deletes = deletes && c.deletesIn(l, folder)
 	if named == "" || c.Called[l.ID()][folder] == named && c.deletesIn(l, folder) == deletes {
 		return news
 	}
