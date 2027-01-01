@@ -436,7 +436,7 @@ func (a *app) up([]string) error {
 	// What a program started long ago can itself be the old one, and would take the new one down.
 	if was && st.Older() && !a.alone {
 		// Another version was installed, and the one before it still runs.
-		if err := a.takeDown(false); err != nil {
+		if err := a.takeDown(false, "up"); err != nil {
 			return err
 		}
 		was = false
@@ -524,7 +524,7 @@ func (a *app) goDown(err error) error {
 		}
 		return nil
 	}
-	if err := a.takeDown(a.has("now")); err != nil {
+	if err := a.takeDown(a.has("now"), "down"); err != nil {
 		return err
 	}
 	a.say("The drive is down.")
@@ -576,8 +576,8 @@ func (a *app) inUse(programs []string, command string) *problem {
 	return p
 }
 
-// takeDown stops the service and waits until it is gone.
-func (a *app) takeDown(now bool) error {
+// takeDown stops the service and waits until it is gone. command is the one that needs this, as somebody types it.
+func (a *app) takeDown(now bool, command string) error {
 	// This program would itself be in the way when it was typed in the folder.
 	_ = os.Chdir("/")
 	_, err := a.client.Stop(now)
@@ -589,7 +589,12 @@ func (a *app) takeDown(now bool) error {
 	}
 	var busy *service.BusyError
 	if errors.As(err, &busy) {
-		return a.inUse(busy.Programs, "down")
+		p := a.inUse(busy.Programs, "down")
+		if strings.HasPrefix(p.try, "cd ") {
+			// Once the shell has left the folder nothing is in the way, and down would leave somebody without a drive who wants the new one.
+			p.try = "cd && spoondrive " + command
+		}
+		return p
 	}
 	if err != nil && !errors.Is(err, service.ErrDown) {
 		return err

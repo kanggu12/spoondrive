@@ -975,7 +975,7 @@ func (a *app) folder(words []string) error {
 		if err := seen(); err != nil {
 			return err
 		}
-		if err := a.takeDown(false); err != nil {
+		if err := a.takeDown(false, "folder "+quoted(to)); err != nil {
 			return err
 		}
 	}

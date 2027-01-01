@@ -920,6 +920,20 @@ func TestDownInItsOwnFolder(t *testing.T) {
 	p.want(0, "is down", "down")
 }
 
+// TestFolderInItsOwnFolder is typed in such a shell too. What it is told is the same command once more, and not one after which the drive is down.
+func TestFolderInItsOwnFolder(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	c := exec.Command("sh", "-c", program+" folder ~/Work; echo ended")
+	c.Dir, c.Env = p.file("Finance/Documents"), p.command().Env
+	out, _ := c.CombinedOutput()
+	if !strings.Contains(string(out), ", this terminal") || !strings.Contains(string(out), "Try: cd && spoondrive folder "+p.home+"/Work\n") {
+		t.Errorf("%s", out)
+	}
+	p.want(0, "is now ~/Work", "folder", p.home+"/Work")
+}
+
 // TestInTheForeground is what a container does: everything comes from the command and a file.
 func TestInTheForeground(t *testing.T) {
 	p := newPerson(t)

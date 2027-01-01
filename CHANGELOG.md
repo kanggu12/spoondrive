@@ -35,6 +35,8 @@ fixes raises the patch number. Each release's section here is its release notes.
 - A kept folder that you rename, or a folder in it, opens under its new name also if the connection ends right after that. Before,
   that took up to 10 minutes.
 - If the folder for the libraries has files in it, `spoondrive` says so before you sign in and choose, with the command that goes on.
+- If `spoondrive up` or `spoondrive folder` cannot go on because this terminal is in the folder, it offers the same command once more.
+  Before, it offered `down`.
 
 ## [0.17.0] - 2027-01-02
 
