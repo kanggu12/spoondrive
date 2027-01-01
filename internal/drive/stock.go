@@ -999,6 +999,21 @@ func (s *stock) note(p string, all []Entry, wanted map[string]bool) {
 	s.notes.Lock()
 	defer s.notes.Unlock()
 	old, found := s.holds(p)
+	s.settles(p, old, found, all, wanted)
+}
+
+// came writes the record of a folder after some of its files have come. What is in the folder it knows by itself: that took a while, and what somebody has
+// saved, renamed or deleted here meanwhile is in the record, and not in the listing from before.
+func (s *stock) came(p string) {
+	s.notes.Lock()
+	defer s.notes.Unlock()
+	if old, found := s.holds(p); found && !old.Way {
+		s.settles(p, old, true, old.All, nil)
+	}
+}
+
+// settles makes the record of a folder from the one before and what is in the folder now. notes is held.
+func (s *stock) settles(p string, old ledger, found bool, all []Entry, wanted map[string]bool) {
 	last, before := map[string]Entry{}, map[string]Entry{}
 	for _, e := range old.All {
 		last[e.Name] = e
@@ -1162,7 +1177,7 @@ func (s *stock) fetch(ctx context.Context, f Stocked, look *looker) error {
 				s.one(f, func(k *Stock) { k.FilesHere++ })
 			case noAnswer(err) || ctx.Err() != nil || errors.Is(err, errDisk) || errors.Is(err, errRoom):
 				if came {
-					s.note(p, all, nil)
+					s.came(p)
 				}
 				return err
 			default:
@@ -1172,7 +1187,7 @@ func (s *stock) fetch(ctx context.Context, f Stocked, look *looker) error {
 		}
 		if came {
 			// From now on the new ones open without a connection, and not the ones before.
-			s.note(p, all, nil)
+			s.came(p)
 		}
 		return nil
 	})

@@ -25,6 +25,8 @@ fixes raises the patch number. Each release's section here is its release notes.
   file does.
 - Without a connection, `spoondrive offline on` for a folder that has a kept one in it says what is still missing. Before, it
   said that all of it is here.
+- What you save, rename or delete in a kept folder while the rest of it is still on its way stays like that without a connection.
+  Before, the drive could show the folder as it was before that, until the connection was back. Nothing was lost on SharePoint.
 
 ## [0.17.0] - 2027-01-02
 
