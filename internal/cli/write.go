@@ -621,29 +621,65 @@ func reasons(left []drive.Change) bool {
 	return !slices.ContainsFunc(left, func(c drive.Change) bool { return c.Why == "" })
 }
 
-// notSent is the problem that something is not on SharePoint, with the names of what that is.
+// mostChanges is how many files are named that are not on SharePoint yet.
+const mostChanges = 8
+
+// someOf returns the changes that people see by name. Each reason that one of them has is among those, also when the first ones all have another one.
+func someOf(all []drive.Change) []drive.Change {
+	if len(all) <= mostChanges {
+		return all
+	}
+	reasons, left := map[string]bool{}, mostChanges
+	for _, c := range all {
+		reasons[c.Why] = true
+	}
+	some := make([]drive.Change, 0, mostChanges)
+	for _, c := range all {
+		// One place is kept for each reason that is still to come.
+		if left > len(reasons) || reasons[c.Why] && left > 0 {
+			some, left = append(some, c), left-1
+			delete(reasons, c.Why)
+		}
+	}
+	return some
+}
+
+// notSent is the problem that something is not on SharePoint, with the names of what that is. A reason that several files have is there once.
 func (a *app) notSent(left []drive.Change) *problem {
-	const most = 8
 	p := &problem{code: failed, text: plural(len(left), "file is", "files are") + " not on SharePoint yet"}
-	same := len(left) > 1 && left[0].Why != "" && !slices.ContainsFunc(left, func(c drive.Change) bool { return c.Why != left[0].Why })
+	some, count := someOf(left), map[string]int{}
+	for _, c := range left {
+		count[c.Why]++
+	}
+	same := len(left) > 1 && len(count) == 1 && left[0].Why != ""
 	if same {
-		// Then it is there once, and below it are only the names.
 		p.text += ": " + left[0].Why
 	}
-	for i, c := range left {
-		if i == most {
-			p.more = append(p.more, fmt.Sprintf("and %d more", len(left)-i))
-			break
-		}
+	done := map[string]bool{}
+	for _, c := range some {
 		line := c.Path
 		switch {
 		case same:
+		case count[c.Why] > 1 && c.Why != "":
+			if done[c.Why] {
+				continue
+			}
+			// All of those stand together, below it.
+			done[c.Why], line = true, c.Why+":"
+			for _, one := range some {
+				if one.Why == c.Why {
+					line += "\n  " + one.Path
+				}
+			}
 		case c.Why != "":
 			line += ": " + c.Why
 		case c.Open:
 			line += ": a program still has it open"
 		}
-		p.more = append(p.more, line)
+		p.more = append(p.more, strings.Split(line, "\n")...)
+	}
+	if more := len(left) - len(some); more > 0 {
+		p.more = append(p.more, fmt.Sprintf("and %d more", more))
 	}
 	return p
 }

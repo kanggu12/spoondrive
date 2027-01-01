@@ -61,6 +61,11 @@ func TestTheSameReasonForAll(t *testing.T) {
 		{[]drive.Change{{Path: "a", Why: "no room"}, {Path: "b", Why: "too large"}}, "2 files are not on SharePoint yet", []string{"a: no room", "b: too large"}},
 		{[]drive.Change{{Path: "a", Why: "no room"}, {Path: "b", Open: true}}, "2 files are not on SharePoint yet", []string{"a: no room", "b: a program still has it open"}},
 		{[]drive.Change{{Path: "a"}, {Path: "b"}}, "2 files are not on SharePoint yet", []string{"a", "b"}},
+		{[]drive.Change{{Path: "a", Why: "no room"}, {Path: "b", Why: "too large"}, {Path: "c", Open: true}, {Path: "d", Why: "no room"}}, "4 files are not on SharePoint yet",
+			[]string{"no room:", "  a", "  d", "b: too large", "c: a program still has it open"}},
+		{append(slices.Repeat([]drive.Change{{Path: "a", Why: "no room"}}, 9), drive.Change{Path: "b", Why: "too large"}), "10 files are not on SharePoint yet",
+			[]string{"no room:", "  a", "  a", "  a", "  a", "  a", "  a", "  a", "b: too large", "and 2 more"}},
+		{slices.Repeat([]drive.Change{{Path: "a", Why: "no room"}}, 9), "9 files are not on SharePoint yet: no room", []string{"a", "a", "a", "a", "a", "a", "a", "a", "and 1 more"}},
 	} {
 		if p := a.notSent(one.all); p.text != one.text || !slices.Equal(p.more, one.more) {
 			t.Errorf("%s: %s %q", fmt.Sprint(one.all), p.text, p.more)

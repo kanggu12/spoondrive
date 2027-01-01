@@ -311,7 +311,6 @@ func (a *app) showFiles(st service.Status) {
 
 // showChanges writes what SharePoint does not have yet, the oldest first.
 func (a *app) showChanges(st service.Status) {
-	const most = 8
 	all := st.Unsent()
 	if len(all) == 0 {
 		return
@@ -319,7 +318,8 @@ func (a *app) showChanges(st service.Status) {
 	var rows [][]cell
 	// below are the files with a reason that has a line of its own. Those with the same one stand together, and it is there once, below them.
 	below := map[string][]int{}
-	for _, c := range all[:min(most, len(all))] {
+	some := someOf(all)
+	for _, c := range some {
 		size, state := bytes(c.Size), cell{"waits", plain}
 		if c.Folder {
 			size = ""
@@ -361,7 +361,7 @@ func (a *app) showChanges(st service.Status) {
 	}
 	a.say("")
 	a.table([]column{{title: "NOT ON SHAREPOINT YET", shrink: true}, {title: "SIZE", right: true, drop: 1}, {title: "STATE"}}, rows)
-	if more := len(all) - most; more > 0 {
+	if more := len(all) - len(some); more > 0 {
 		a.say("  and %d more", more)
 	}
 }
