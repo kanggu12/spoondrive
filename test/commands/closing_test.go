@@ -283,8 +283,22 @@ func TestAnotherFolderThanTheLastTime(t *testing.T) {
 		}
 	}
 
-	// A name that nobody finds is a reason to close the old folder too, once nobody can have moved it there a moment ago.
+	// There is room again, and what waited in the old one is not put aside.
+	p.fake.Folder("/sites/finance/Shared Documents/Other")
 	r, said, ends := p.begin(file, "--write", "Finance/Documents/Plans", "finance/doc")
+	p.soon("the folder is open", func() bool { return p.open() == "Finance/Documents/Plans" })
+	p.waits("three.txt", "three\n")
+	p.stop(r, said, ends)
+	p.fake.Break(fakepoint.Faults{})
+	r, said, ends = p.begin(file, "--write", "Finance/Documents/Other", "finance/doc")
+	p.soon("the other folder is open", func() bool { return p.open() == "Finance/Documents/Other" })
+	if got, _ := p.fake.Has(plans + "/three.txt"); string(got) != "three\n" || p.rescued("three.txt") != "" {
+		t.Errorf("the server has %q, and %q was put aside: %s", got, p.rescued("three.txt"), said)
+	}
+	p.stop(r, said, ends)
+
+	// A name that nobody finds is a reason to close the old folder too, once nobody can have moved it there a moment ago.
+	r, said, ends = p.begin(file, "--write", "Finance/Documents/Plans", "finance/doc")
 	p.soon("the folder is open", func() bool { return p.open() == "Finance/Documents/Plans" })
 	p.waits("two.txt", "two\n")
 	p.stop(r, said, ends)

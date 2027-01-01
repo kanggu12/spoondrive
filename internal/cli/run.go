@@ -301,6 +301,8 @@ type keeper struct {
 	deletes bool
 
 	signIn, libraries, opening attempt
+	// noFolder is since when the server says that there is no folder with the name that the command line has.
+	noFolder time.Time
 
 	// in is the library with the folder that was opened, and at the path there. A logout closes it, and then it is opened again for
 	// whoever signs in.
@@ -320,8 +322,6 @@ type attempt struct {
 	of   string
 	wait time.Duration
 	next time.Time
-	// since is when it failed first.
-	since time.Time
 	// said is the last failure that the log has.
 	said string
 }
@@ -337,9 +337,6 @@ func (t *attempt) due(of string, now time.Time) bool {
 // failed notes a failure, and returns whether it is another one than before. It is tried again after
 // most at the latest.
 func (t *attempt) failed(why string, now time.Time, most time.Duration) bool {
-	if t.since.IsZero() {
-		t.since = now
-	}
 	t.wait = min(max(2*t.wait, soonest), most)
 	t.next = now.Add(t.wait)
 	news := why != t.said
@@ -541,6 +538,7 @@ func (k *keeper) open() {
 	}
 	var moved []string
 	if err == nil && !gone {
+		k.lastTry(at)
 		moved = k.movedTo(at)
 	}
 	// not is why it is not open for deleting, although the command line says so. Only a person gives that back.
@@ -602,7 +600,7 @@ func (k *keeper) open() {
 		k.closeOthers(err)
 		return
 	}
-	k.opening = attempt{}
+	k.opening, k.noFolder = attempt{}, time.Time{}
 	if not != "" {
 		k.log.Say("Nothing can be deleted in %s: %s. To go on: spoondrive write on --delete %s", at, not, quoted(at))
 	}
@@ -619,12 +617,15 @@ const patient = 10 * time.Second
 // waits goes to where people find it.
 func (k *keeper) closeOthers(why error) {
 	p := (*problem)(nil)
-	switch {
-	case !errors.As(why, &p):
+	if !errors.As(why, &p) || !p.final && !strings.HasPrefix(p.text, "there is no \"") {
 		// The server did not say anything about the folder.
+		k.noFolder = time.Time{}
 		return
-	case p.final:
-	case !strings.HasPrefix(p.text, "there is no \"") || k.now().Sub(k.opening.since) < patient:
+	}
+	if k.noFolder.IsZero() {
+		k.noFolder = k.now()
+	}
+	if !p.final && k.now().Sub(k.noFolder) < patient {
 		return
 	}
 	// others are those of a library that the command line cannot mean. The one that it names stays as it is: if somebody has deleted that, it can come back.
@@ -635,6 +636,7 @@ func (k *keeper) closeOthers(why error) {
 	if err != nil || c.ByHand || !slices.ContainsFunc(c.On, func(l config.Library) bool { return len(others(c, l)) > 0 }) {
 		return
 	}
+	k.lastTry("")
 	_, err = config.Change(k.places, func(c *config.Config) error {
 		// Somebody can have chosen others a moment ago.
 		for _, l := range c.On {
@@ -650,6 +652,17 @@ func (k *keeper) closeOthers(why error) {
 	if err != nil {
 		k.log.Say("What was open for changes before could not be closed: %s", oneLine(err))
 	}
+}
+
+// lastTry sends once more what waits in other open folders than this one, before those are closed. The reason for which SharePoint did not take it before
+// can be gone.
+func (k *keeper) lastTry(at string) {
+	st, err := k.client.Status()
+	if err != nil || !slices.ContainsFunc(writables(st), func(one writable) bool { return one.Path != at && one.Unsent > 0 }) {
+		return
+	}
+	// What is not there after this is put where people find it, and the log says so.
+	_, _ = k.client.Send(k.ctx, 20*time.Second)
 }
 
 // movedTo returns the folders that were open at the last start and that somebody has moved to this path. They are open only as long as something waits in
