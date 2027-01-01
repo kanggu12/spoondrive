@@ -177,6 +177,10 @@ func (a *app) offlineOn(folder string) error {
 	}
 	a.erase()
 	a.answer = offliners(st)
+	if strings.HasPrefix(one.Why, service.Unusable) {
+		// Nothing of it can come. It does when the disk takes something again.
+		return wrong("spoondrive doctor", "nothing of %s is here: %s", at, oneLine(errors.New(one.Why)))
+	}
 	a.say("%s opens without a connection too, as soon as all of it is here.", here)
 	switch {
 	case one.Why != "":

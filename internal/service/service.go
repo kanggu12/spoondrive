@@ -603,6 +603,9 @@ func (s *service) stock(first bool) {
 	}
 }
 
+// Unusable is how the reason begins when a library cannot keep anything because of the disk of this computer.
+const Unusable = "the folder for it on this disk cannot be used: "
+
 // keeps has the drive of a library keep these folders on this computer.
 func (s *service) keeps(l config.Library, d *drive.Drive, folders []drive.Stocked) error {
 	// Somebody can have turned it off at the moment when this is found out, and then it is no news.
@@ -1097,7 +1100,7 @@ func (s *service) status() Status {
 				case !s.signedInto(l.Host):
 					k.Why = "nobody is signed in"
 				case why != nil:
-					k.Why = "the folder for it on this disk cannot be used: " + why.Error()
+					k.Why = Unusable + why.Error()
 				default:
 					// It is about to begin.
 					k.Stage, k.Why = drive.Counting, ""

@@ -325,3 +325,15 @@ func TestRunWithTheSameLineAfterAnotherChoice(t *testing.T) {
 	p.soon("both are here", func() bool { return p.offline() == other+" here|"+its+" here" })
 	end()
 }
+
+// TestOfflineWithoutAFolderForIt has a file where the folder for what is kept would be.
+func TestOfflineWithoutAFolderForIt(t *testing.T) {
+	p := stocked(t)
+	if err := os.WriteFile(p.home+"/.cache/spoondrive/kept", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.want(1, "the folder for it on this disk cannot be used", "offline", "on", "Finance/Documents/Plans")
+	if now := p.status().Libraries[0].Offline; len(now) != 1 || !strings.Contains(now[0].Why, "on this disk") {
+		t.Errorf("%+v", now)
+	}
+}
