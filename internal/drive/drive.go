@@ -720,7 +720,10 @@ func (d *Drive) folder(ctx context.Context, p string, shown time.Duration) (*fol
 		// Signed out or offline: what was there is still there. Any other failure is about the
 		// folder itself and has to be told.
 		if have != nil && (errors.Is(next.err, ErrSignedOut) || errors.Is(next.err, ErrOffline)) {
-			return have, nil
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			// It can have other versions now: those that are on this computer.
+			return cmp.Or(d.folders[p], have), nil
 		}
 		if _, kept := o.kept(ctx, p); kept {
 			// Somebody else has deleted it, and that has just come out.
@@ -815,8 +818,14 @@ func (d *Drive) fetch(p string, f *folder) {
 	var old []Entry
 	var since time.Time
 	known := false
+	// here is what this computer has of a folder that is kept on it.
+	var here ledger
 	if errors.Is(err, ErrSignedOut) || errors.Is(err, ErrOffline) {
 		old, since, onDisk, known = d.index.before(p)
+		is, at, kept := d.blocks.stock.Load().known(p)
+		if here = is; kept && (!known || !at.Before(since)) {
+			old, since, onDisk, known = slices.Clone(is.All), at, false, true
+		}
 	}
 	f.fill(entries)
 	d.mu.Lock()
@@ -833,6 +842,9 @@ func (d *Drive) fetch(p string, f *folder) {
 					old[i] = o
 				}
 			}
+		}
+		if now := d.blocks.instead(p, old, here); now != nil {
+			old = now
 		}
 		f.fill(old)
 		err, at, asked = nil, since, since
@@ -857,6 +869,12 @@ func (d *Drive) fetch(p string, f *folder) {
 	case errors.Is(err, ErrSignedOut) || errors.Is(err, ErrOffline):
 		if have := d.folders[p]; have != nil && !(f.direct && errors.Is(err, ErrSignedOut)) {
 			have.missed, have.why = time.Now(), err
+			if now := d.blocks.instead(p, have.entries, here); now != nil {
+				// Others may be reading the one before.
+				next := &folder{done: have.done, at: have.at, asked: have.asked, began: have.began, kept: have.kept, missed: have.missed, why: have.why, self: have.self, news: maps.Clone(have.news)}
+				next.fill(now)
+				d.folders[p] = next
+			}
 		}
 	case err == nil:
 		d.recalls(p, f)
@@ -984,7 +1002,10 @@ func (d *Drive) copy(p string, f *folder) bool {
 		defer d.mu.Unlock()
 		return d.folders[p] == f
 	}
-	if !to.Replace(d.listing(p), at.Format(time.RFC3339Nano), all, current) {
+	if !to.Replace(d.listing(p), at.Format(time.RFC3339Nano), all, func() bool {
+		// Somebody can have given up the folders meanwhile, and nobody would delete it there any more.
+		return current() && d.shelf(p) == to
+	}) {
 		return false
 	}
 	d.mu.Lock()
@@ -1155,6 +1176,10 @@ func (d *Drive) patch(p string, e Entry, ours bool) {
 	// The one on the disk has the version before, and would show that after a restart.
 	d.erase(above)
 	d.tell(above, false)
+	if ours {
+		// What was saved here shall open without a connection too.
+		d.blocks.stock.Load().saved(p, e)
+	}
 }
 
 // moved notes that something has another place on the server now. sure is whether nobody else has saved it meanwhile. What nobody here
@@ -1327,6 +1352,8 @@ func (d *Drive) unlist(p string, isFolder bool) {
 	for _, at := range gone {
 		d.erase(at)
 	}
+	// Nor is it there without a connection.
+	d.blocks.stock.Load().turns(p, nil)
 }
 
 // below says whether a path is a folder or something below it.

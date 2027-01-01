@@ -592,7 +592,13 @@ func (s *service) stock(first bool) {
 	}
 	if first {
 		// The drive can have been down when somebody turned a library off.
-		_, err := EmptyKept(s.places, func(id string) bool { _, on := here[id]; return on })
+		var wanted []string
+		for _, l := range c.On {
+			if len(c.Kept(l)) > 0 {
+				wanted = append(wanted, l.ID())
+			}
+		}
+		_, err := EmptyKept(s.places, wanted)
 		failed("The start", err)
 	}
 }
@@ -616,26 +622,29 @@ func (s *service) dropKept() (int64, error) {
 	s.stocking.Lock()
 	defer s.stocking.Unlock()
 	s.mu.Lock()
-	stays, drives := map[string]bool{}, maps.Clone(s.drives)
+	var stays []string
+	drives := maps.Clone(s.drives)
 	for _, l := range s.config.On {
-		stays[l.ID()] = s.signedInto(l.Host)
+		if s.signedInto(l.Host) {
+			stays = append(stays, l.ID())
+		}
 	}
 	s.mu.Unlock()
 	var errs []error
 	had := int64(0)
 	for id, d := range drives {
-		if !stays[id] {
+		if !slices.Contains(stays, id) {
 			bytes, err := d.KeepsNoMore(s.places.Kept(id))
 			had, errs = had+bytes, append(errs, err)
 		}
 	}
-	bytes, err := EmptyKept(s.places, func(id string) bool { return stays[id] })
+	bytes, err := EmptyKept(s.places, stays)
 	return had + bytes, errors.Join(append(errs, err)...)
 }
 
-// EmptyKept deletes what was kept on this computer of all libraries but those that somebody still wants, and returns how many bytes that were. No
-// drive may have these open.
-func EmptyKept(p place.Places, wanted func(id string) bool) (bytes int64, err error) {
+// EmptyKept deletes what was kept on this computer of all libraries but those with these IDs, and returns how many bytes that were. No drive may have the
+// others open. It does not look into the settings: if these cannot be read at this moment, nothing would be wanted.
+func EmptyKept(p place.Places, wanted []string) (bytes int64, err error) {
 	dirs, err := os.ReadDir(p.AllKept())
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -644,10 +653,8 @@ func EmptyKept(p place.Places, wanted func(id string) bool) (bytes int64, err er
 		return 0, err
 	}
 	stays := map[string]bool{}
-	if c, err := config.Load(p); err == nil {
-		for id := range c.Offline {
-			stays[filepath.Base(p.Kept(id))] = wanted(id)
-		}
+	for _, id := range wanted {
+		stays[filepath.Base(p.Kept(id))] = true
 	}
 	var errs []error
 	for _, d := range dirs {

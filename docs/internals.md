@@ -460,7 +460,11 @@ folders, fetches the pieces that are missing with one request at a time, and the
 piece has the number of its file and the version in its name, and not the path, so a folder with a new name costs
 nothing. Before each request it waits up to 10 seconds for programs that are reading, and for as long as less than half
 of the requests are left that may go out at once. It never asks anybody to sign in. A file that does not come is tried
-again after half a minute, and then less and less often, up to every 10 minutes.
+again after half a minute, and then less and less often, up to every 10 minutes. Until a new version is here as a whole,
+the one before stays, and opens when there is no connection. What was saved here comes two minutes after the last save.
+
+If SharePoint says twice in a row that such a folder is not there, or for an hour that your account may not see it while
+the library itself answers, what was kept of it is deleted.
 
 The lists of folders are among them, each with the time at which SharePoint gave it. After a restart, a list that is not
 older than 30 seconds is used as it is. For an older one the drive waits up to 2 seconds for SharePoint, and then shows what

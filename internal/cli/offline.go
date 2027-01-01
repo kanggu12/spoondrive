@@ -311,9 +311,13 @@ func (a *app) emptyKept() error {
 	if err != nil {
 		return err
 	}
-	_, err = service.EmptyKept(a.places, func(id string) bool {
-		return slices.ContainsFunc(c.On, func(l config.Library) bool { return l.ID() == id })
-	})
+	var wanted []string
+	for _, l := range c.On {
+		if len(c.Kept(l)) > 0 {
+			wanted = append(wanted, l.ID())
+		}
+	}
+	_, err = service.EmptyKept(a.places, wanted)
 	return err
 }
 

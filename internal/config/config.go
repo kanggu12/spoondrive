@@ -233,7 +233,9 @@ func (c *Config) changeKept(l Library, which func(*drive.Stocked) bool, to drive
 	// It can be in another one now that is kept too, and is there twice otherwise.
 	to.By = all[i].By
 	rest := slices.Delete(all, i, i+1)
-	if in := slices.IndexFunc(rest, func(f drive.Stocked) bool { return f.Path == to.Path || drive.Inside([]string{f.Path}, to.Path) }); in >= 0 {
+	// One with this name and another number has moved too, and nobody has told that yet. It stays until then.
+	same := func(f drive.Stocked) bool { return f.Path == to.Path && (f.ID == "" || to.ID == "" || f.ID == to.ID) }
+	if in := slices.IndexFunc(rest, func(f drive.Stocked) bool { return same(f) || drive.Inside([]string{f.Path}, to.Path) }); in >= 0 {
 		rest[in].By = cmp.Or(rest[in].By, to.By)
 	} else {
 		rest = append(slices.DeleteFunc(rest, func(f drive.Stocked) bool { return drive.Inside([]string{to.Path}, f.Path) }), to)

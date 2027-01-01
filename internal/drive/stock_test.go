@@ -20,6 +20,8 @@ type cellar struct {
 	*town
 	reads int
 	bytes int64
+	// read are the files of which parts were handed out.
+	read []string
 	// bad are files that the server does not hand out, and slow is how long it takes for a part of one.
 	bad  map[string]error
 	slow time.Duration
@@ -62,6 +64,7 @@ func (c *cellar) Read(ctx context.Context, p string, off, n int64) ([]byte, Vers
 		return nil, Version{}, ErrNotFound
 	}
 	c.reads++
+	c.read = append(c.read, p)
 	n = min(n, i.Size-off)
 	c.bytes += n
 	return slices.Clone(c.text(i)[off : off+n]), Version{c.tag(i), i.Size}, nil
@@ -254,12 +257,22 @@ func TestKeepsFolders(t *testing.T) {
 		if all, err := k.d.List(k.Context(), "Work/2027"); err != nil || len(all) != 31 {
 			k.Errorf("%d, %v", len(all), err)
 		}
-		// It says so, and goes on when the server is there again.
-		k.until(Waits, time.Minute)
+		// It says so, by what the disk knows, and goes on when the server is there again.
+		if is := k.until(Here, time.Minute); is.Files != 61 || is.FilesHere != 61 {
+			k.Errorf("%+v", is)
+		}
+		k.mu.Lock()
+		k.read = nil
+		k.mu.Unlock()
 		k.broken(nil)
-		k.until(Here, 2*time.Minute)
-		if reads, _ := k.took(); reads != 0 {
-			k.Errorf("%d reads of what was there", reads)
+		// Long enough for a round, and for the end of all that is on its way then.
+		time.Sleep(2 * time.Minute)
+		k.until(Here, 0)
+		// The two files elsewhere can come now, because somebody has tried to open them just before.
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		if slices.ContainsFunc(k.read, func(p string) bool { return below("Work/2027", p) }) {
+			k.Errorf("what was there is read again: %q", k.read)
 		}
 	})
 }
@@ -286,8 +299,8 @@ func TestKeepsUpWithOthers(t *testing.T) {
 		if reads, bytes := k.took(); reads != 2 || bytes != 5000 {
 			k.Errorf("%d reads of %d bytes", reads, bytes)
 		}
-		// The version before and the deleted file are gone from the disk: three files and the listings of three folders.
-		if after := len(s.kept()); before != 6 || after != 6 {
+		// The version before and the deleted file are gone from the disk: three files, for each of three folders the listing and the record, and the time.
+		if after := len(s.kept()); before != 10 || after != 10 {
 			k.Errorf("%d and then %d on the disk", before, after)
 		}
 		k.broken(ErrOffline)
@@ -368,9 +381,9 @@ func TestKeepsARenamedFolder(t *testing.T) {
 		k.deleted = time.Now()
 		k.mu.Unlock()
 		k.until(Lost, rounds+time.Minute)
-		// What is left are the listings of the folders above it.
+		// What is left are the listings of the folders above it, their records, and the time.
 		time.Sleep(time.Minute)
-		if left := k.d.blocks.stock.Load().kept(); len(left) > 2 {
+		if left := k.d.blocks.stock.Load().kept(); len(left) > 5 {
 			k.Errorf("%d are left", len(left))
 		}
 	})
@@ -421,7 +434,7 @@ func TestKeepsWithTrouble(t *testing.T) {
 		// There is no room for the next one, and the others stay.
 		space = func(string) (int64, error) { return reserve + 10<<20, nil }
 		k.put("Work/more.mp4", 30<<20)
-		if is := k.until(Full, rounds+time.Minute); is.Why != "it needs 30.0 MB more, and 10.0 MB are free" {
+		if is := k.until(Full, rounds+time.Minute); is.Why != "it needs 30.0 MB more, and 10.0 MB are free beside the 1 GB that stays free" {
 			k.Errorf("%+v", is)
 		}
 		if reads, _ := k.took(); reads != 0 {
@@ -475,8 +488,8 @@ func TestKeepsNoMore(t *testing.T) {
 		k.keep(Stocked{Path: "Work"})
 		time.Sleep(time.Minute)
 		k.until(Here, 0)
-		// A file and two listings.
-		if left := s.kept(); len(left) != 3 {
+		// A file, for two folders the listing and the record, and the time.
+		if left := s.kept(); len(left) != 6 {
 			k.Errorf("%d are left", len(left))
 		}
 		k.keep()

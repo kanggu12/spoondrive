@@ -308,16 +308,33 @@ func (c *Copies) Has(name string) bool {
 	return c.byID[ident(name)] != nil
 }
 
+// Whole is Has for something with so many bytes, and says no when the file is too short for that. A computer that goes off can leave such a file.
+func (c *Copies) Whole(name string, bytes int64) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.byID[ident(name)]
+	return e != nil && e.Value.(*copied).size >= taken(bytes+tail)
+}
+
 // Put keeps a part, if it is still wanted when its turn comes and the disk keeps up. It says nothing
 // when it cannot: the part is fetched again then.
 func (c *Copies) Put(name, etag string, data []byte, wanted func() bool) {
-	c.put(name, etag, data, wanted, false)
+	c.put(name, etag, data, wanted, false, false)
 }
 
 // Replace is Put for what can change under its name, and says whether it is on the disk now. What is wanted no more goes
 // with Drop, after wanted says so.
 func (c *Copies) Replace(name, etag string, data []byte, wanted func() bool) bool {
-	return c.put(name, etag, data, wanted, true)
+	return c.put(name, etag, data, wanted, true, false)
+}
+
+// Firm is Replace for what nobody fetches again once it is here. It stays there when the computer goes off in the next moment: a name can reach the disk
+// before the contents, and the file would then seem to be there. That takes the disk some milliseconds, so a listing does without.
+func (c *Copies) Firm(name, etag string, data []byte, wanted func() bool) bool {
+	return c.put(name, etag, data, wanted, true, true)
 }
 
 // Drop deletes what is kept under a name.
@@ -376,7 +393,7 @@ func (c *Copies) turn(wait bool) bool {
 	}
 }
 
-func (c *Copies) put(name, etag string, data []byte, wanted func() bool, replace bool) bool {
+func (c *Copies) put(name, etag string, data []byte, wanted func() bool, replace, firm bool) bool {
 	if c == nil || name == "" {
 		return false
 	}
@@ -401,7 +418,7 @@ func (c *Copies) put(name, etag string, data []byte, wanted func() bool, replace
 	check := sha256.New()
 	check.Write(data)
 	check.Write(end)
-	if err := c.write(id, data, check.Sum(end), replace); err != nil {
+	if err := c.write(id, data, check.Sum(end), replace, firm); err != nil {
 		// On a full disk half of the copies leave, so that they are never what keeps other programs from
 		// saving. Anything else is no reason to lose them.
 		if system.Full(err) {
@@ -444,7 +461,7 @@ func (c *Copies) put(name, etag string, data []byte, wanted func() bool, replace
 }
 
 // write makes the file in one step, so that nobody finds half of one.
-func (c *Copies) write(id string, data, end []byte, replace bool) error {
+func (c *Copies) write(id string, data, end []byte, replace, firm bool) error {
 	dir := filepath.Dir(c.file(id))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -456,6 +473,9 @@ func (c *Copies) write(id string, data, end []byte, replace bool) error {
 	_, err = f.Write(data)
 	if err == nil {
 		_, err = f.Write(end)
+	}
+	if err == nil && firm {
+		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err == nil {
 		err = c.move(f.Name(), c.file(id), replace)

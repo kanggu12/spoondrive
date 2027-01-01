@@ -688,12 +688,14 @@ func (a *app) clearCopies() (int64, error) {
 	for _, l := range c.On {
 		on = append(on, l.ID())
 	}
-	kept, err := service.EmptyKept(a.places, func(id string) bool {
-		return slices.ContainsFunc(c.On, func(l config.Library) bool {
-			_, err := a.sessions().Cookie(l.Host)
-			return l.ID() == id && !errors.Is(err, sharepoint.ErrNoSession)
-		})
-	})
+	var wanted []string
+	for _, l := range c.On {
+		// A sign-in that Windows does not unlock has not ended on purpose.
+		if _, err := a.sessions().Cookie(l.Host); len(c.Kept(l)) > 0 && (!errors.Is(err, sharepoint.ErrNoSession) || errors.Is(err, sharepoint.ErrLocked)) {
+			wanted = append(wanted, l.ID())
+		}
+	}
+	kept, err := service.EmptyKept(a.places, wanted)
 	return drive.ClearCopies(copies, on) + kept, err
 }
 

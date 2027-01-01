@@ -510,7 +510,7 @@ towards that limit, and `cache clear` leaves it there. FOLDER is what [`write on
 | `here` | all of it is on this computer |
 | `waiting` | SharePoint does not answer, the sign-in has ended, or this account may not see the folder. The line below says which. What is here opens all the same |
 | `disk full` | there is not enough room |
-| `not there` | somebody has deleted the folder, or moved it to another library |
+| `not there` | somebody has deleted the folder, or moved it to another library, or you have no right to it any more |
 
 `offline off` without a folder ends it for all of them. Signing out and `off` delete what was kept, too.
 

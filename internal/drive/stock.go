@@ -27,10 +27,16 @@ const (
 	pause = 30 * time.Second
 	// sure is how long nobody goes through the folders again while the server says that nothing has changed. Not everything may show in that.
 	sure = time.Hour
+	// afterSaves is how long after the last save here somebody looks for what is new.
+	afterSaves = 2 * time.Minute
 	// few is how many folders are listed one by one. With more of them the names of the whole library take fewer requests.
 	few = 10
 	// reserve is what stays free on the disk.
 	reserve = 1 << 30
+	// closedFor is how long the server has to refuse a folder before what is here of it goes. A site that somebody works on is closed to all for a while.
+	closedFor = time.Hour
+	// unsureFor is how long nothing is deleted while something in the folders cannot be listed. After that only what is here of that stays.
+	unsureFor = 3 * time.Hour
 	// yieldsFor is how long a request waits at the most for people who read at this moment. One that plays a film would hold it up for hours.
 	yieldsFor = 10 * time.Second
 )
@@ -89,11 +95,20 @@ type stock struct {
 	over     chan struct{}
 	// wake ends a pause.
 	wake chan struct{}
+	// quiet wakes it some time after the last save here, and is nil before the first one.
+	quiet *time.Timer
+
+	// notes is held from reading a record on the disk until it is written. It comes before mu, and no lock of the drive is taken while it is held.
+	notes sync.Mutex
 
 	// mu guards what is below. No other lock is taken while it is held.
 	mu      sync.Mutex
 	folders []Stocked
-	state   map[string]*Stock
+	state   map[Stocked]*Stock
+	// missing is since when the server has said of a folder that it is not there, or that it is closed.
+	missing map[Stocked]time.Time
+	// swept is when all was deleted last that nobody wants.
+	swept time.Time
 	// late are the names of what came during a round. They belong to what is newer than the listings of that round.
 	late map[string]bool
 	// mark is how the library stood when somebody went through all of it last, at walked. whole is whether nothing was missing after that.
@@ -149,7 +164,7 @@ func (d *Drive) Keeps(dir string, folders []Stocked, moved func(id, now string),
 		return err
 	}
 	ctx, stop := context.WithCancel(Unattended(context.Background()))
-	s := &stock{d: d, copies: copies, moved: moved, numbered: numbered, stop: stop, over: make(chan struct{}), wake: make(chan struct{}, 1), state: map[string]*Stock{}, late: map[string]bool{}}
+	s := &stock{d: d, copies: copies, moved: moved, numbered: numbered, stop: stop, over: make(chan struct{}), wake: make(chan struct{}, 1), state: map[Stocked]*Stock{}, missing: map[Stocked]time.Time{}, late: map[string]bool{}, swept: time.Now()}
 	s.set(folders)
 	d.keepers.Lock()
 	defer d.keepers.Unlock()
@@ -190,7 +205,7 @@ func (d *Drive) Stocks() []Stock {
 	defer s.mu.Unlock()
 	all := make([]Stock, 0, len(s.folders))
 	for _, f := range s.folders {
-		all = append(all, *s.state[f.Path])
+		all = append(all, *s.state[f])
 	}
 	return all
 }
@@ -204,6 +219,11 @@ func (d *Drive) keepsNothing() {
 	defer d.keepers.Unlock()
 	if s := d.blocks.stock.Swap(nil); s != nil {
 		s.stop()
+		s.mu.Lock()
+		if s.quiet != nil {
+			s.quiet.Stop()
+		}
+		s.mu.Unlock()
 		d.halted = s
 	}
 }
@@ -219,23 +239,68 @@ func (s *stock) set(folders []Stocked) {
 	}
 	// One that only has another name is the same one.
 	before := s.state
-	s.state = map[string]*Stock{}
+	s.state = map[Stocked]*Stock{}
 	for _, f := range folders {
-		old := before[f.Path]
-		if i := slices.IndexFunc(s.folders, func(o Stocked) bool { return o.ID != "" && o.ID == f.ID }); old == nil && i >= 0 {
-			old = before[s.folders[i].Path]
+		is := Stock{Stage: Counting}
+		i := slices.IndexFunc(s.folders, func(o Stocked) bool { return o.ID != "" && o.ID == f.ID })
+		if i < 0 {
+			// The name says it only as long as the number of one of the two is not known. Another folder can have taken it over.
+			i = slices.IndexFunc(s.folders, func(o Stocked) bool { return o.Path == f.Path && (o.ID == "" || f.ID == "") })
 		}
-		if old == nil {
-			old = &Stock{Stage: Counting}
+		if i >= 0 {
+			// Each has its own: two folders can have traded their names.
+			is = *before[s.folders[i]]
 		}
-		old.Path = f.Path
-		s.state[f.Path] = old
+		is.Path = f.Path
+		s.state[f] = &is
+	}
+	// What was in one that nobody wants any more goes at once, and not only when the server says how things are.
+	var gone []string
+	for _, old := range s.folders {
+		if !slices.ContainsFunc(folders, func(f Stocked) bool { return below(f.Path, old.Path) || f.ID != "" && f.ID == old.ID }) {
+			gone = append(gone, old.Path)
+		}
 	}
 	s.folders = folders
+	// Whoever is asked for once more gets the same patience as at first.
+	clear(s.missing)
 	// What the last round knew is not about these.
 	s.walked, s.whole, s.futile = time.Time{}, false, 0
 	s.mu.Unlock()
+	for _, p := range gone {
+		s.release(p)
+	}
 	s.soon()
+}
+
+// release deletes what is here of a folder that is kept no more, by the records of it. What these do not say is left for the next round, which knows all
+// that is wanted.
+func (s *stock) release(from string) {
+	s.notes.Lock()
+	defer s.notes.Unlock()
+	for line := []string{from}; len(line) > 0; {
+		p := line[len(line)-1]
+		line = line[:len(line)-1]
+		is, _ := s.holds(p)
+		for _, e := range append(is.All, is.Before...) {
+			at := path.Join(p, e.Name)
+			if s.has(at) {
+				// Another one that stays can be in this one.
+				continue
+			}
+			if e.Folder {
+				line = append(line, at)
+				continue
+			}
+			for i := int64(0); i*blockSize < e.Size; i++ {
+				s.copies.Drop(s.name(s.d.blocks.key(at, e, i)))
+			}
+		}
+		if !s.leads(p) {
+			s.copies.Drop(s.d.listing(p))
+			s.copies.Drop(s.held(p))
+		}
+	}
 }
 
 // soon has the next round begin.
@@ -247,6 +312,43 @@ func (s *stock) soon() {
 	case s.wake <- struct{}{}:
 	default:
 	}
+}
+
+// saved is told that something has gone to the server from here. It comes here too, once nobody has saved anything for a while: who saves every minute
+// would otherwise download each version.
+func (s *stock) saved(p string, e Entry) {
+	if !s.has(p) {
+		return
+	}
+	// The version before is not offered any more, also not without a connection: who saved this one would believe that it is lost.
+	s.turns(p, &e)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.quiet == nil {
+		s.quiet = time.AfterFunc(afterSaves, s.soon)
+		return
+	}
+	s.quiet.Reset(afterSaves)
+}
+
+// turns writes into the record of a folder what something in it is now, because of what somebody does here. It is nil when that is not there any more.
+func (s *stock) turns(p string, now *Entry) {
+	if p == "" || !s.has(parent(p)) {
+		return
+	}
+	s.notes.Lock()
+	defer s.notes.Unlock()
+	was, found := s.holds(parent(p))
+	if !found {
+		// The next round makes one.
+		return
+	}
+	named := func(e Entry) bool { return e.Name == path.Base(p) }
+	is := ledger{All: slices.DeleteFunc(slices.Clone(was.All), named), Before: slices.DeleteFunc(slices.Clone(was.Before), named)}
+	if now != nil {
+		is.All = append(is.All, *now)
+	}
+	s.holdsNow(parent(p), was, is, true)
 }
 
 // has says whether something is in one of the folders, or is one.
@@ -278,14 +380,27 @@ func (s *stock) name(k blockKey) string {
 	return fmt.Sprintf("%s\x00%s\x00%d\x00%d\x00%d", k.library, k.etag, k.size, k.mtime, k.index)
 }
 
-// put keeps something, and says whether the disk has it.
+// put keeps a part of a file, and says whether the disk has it.
 func (s *stock) put(name, etag string, data []byte) bool {
-	s.mu.Lock()
-	// Before it is there, so that no round takes it for something old.
-	s.late[ident(name)] = true
-	s.mu.Unlock()
-	return s.copies.Replace(name, etag, data, func() bool { return !s.d.blocks.closed.Load() })
+	s.comes(name)
+	return s.copies.Firm(name, etag, data, s.goesOn)
 }
+
+// write keeps what the next round would write again.
+func (s *stock) write(name, etag string, data []byte) {
+	s.comes(name)
+	s.copies.Replace(name, etag, data, s.goesOn)
+}
+
+// comes notes what comes during a round, before it is there, so that the round does not take it for something old.
+func (s *stock) comes(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.late[ident(name)] = true
+}
+
+// goesOn says whether this is still what the drive keeps. What waits for a slow disk longer than that would stay there for ever.
+func (s *stock) goesOn() bool { return !s.d.blocks.closed.Load() && s.d.blocks.stock.Load() == s }
 
 // find returns a part of a file from this computer.
 func (b *blocks) find(k blockKey) (data []byte, etag string, found bool) {
@@ -318,11 +433,13 @@ func (s *stock) run(ctx context.Context) {
 		case <-ctx.Done():
 		case <-s.wake:
 			// Somebody who saves every few seconds does not have it go around all the time.
-			if left := pause - time.Since(began); left > 0 && s.settled() {
+			for left := pause - time.Since(began); left > 0 && s.settled() && ctx.Err() == nil; left = pause - time.Since(began) {
 				t.Reset(left)
 				select {
 				case <-t.C:
 				case <-ctx.Done():
+				case <-s.wake:
+					// Somebody can have chosen another folder just now, and that one does not wait for this.
 				}
 			}
 		}
@@ -342,15 +459,23 @@ var errUnsure = errors.New("it changed meanwhile")
 
 // round finds out what there is, lets go of what is there no more, and fetches the rest. It returns when the next one is due.
 func (s *stock) round(ctx context.Context) time.Duration {
+	if _, err := os.Lstat(s.copies.dir); errors.Is(err, fs.ErrNotExist) {
+		// Somebody has emptied the folder of the copies, as programs that tidy up do. What was there has to come again.
+		s.copies.Clear()
+		s.mu.Lock()
+		s.whole = false
+		s.mu.Unlock()
+	}
 	s.mu.Lock()
 	folders, mark, walked, whole := slices.Clone(s.folders), s.mark, s.walked, s.whole
 	s.mu.Unlock()
 	// What a listing from before this says can be older than the change that the mark is about.
-	look := &looker{s: s, since: time.Now(), listed: map[string]bool{}}
+	look := &looker{s: s, since: time.Now(), listed: map[string]map[string]Entry{}, failed: map[string]error{}}
 	if census, can := s.d.remote.(Census); can {
 		now, err := census.Mark(ctx)
 		switch {
 		case noAnswer(err) || ctx.Err() != nil:
+			s.recount(folders)
 			s.all(func(k *Stock) { k.wait(err) })
 			return pause
 		case err == nil:
@@ -365,33 +490,52 @@ func (s *stock) round(ctx context.Context) time.Duration {
 	clear(s.late)
 	s.mu.Unlock()
 	wanted, certain := map[string]bool{}, true
+	// unknown are the folders of which nothing new could be found out in this round.
+	var unknown []string
 	for _, f := range folders {
 		at, err := s.place(ctx, f, look)
 		if err == nil {
-			err = s.count(ctx, f.Path, at, look, wanted)
+			err = s.count(ctx, f, at, look, wanted)
 		}
 		switch {
 		case ctx.Err() != nil:
 			return pause
 		case noAnswer(err):
+			s.recount(folders)
 			s.all(func(k *Stock) { k.wait(err) })
 			return pause
-		case errors.Is(err, ErrNotFound):
-			s.one(f.Path, func(k *Stock) { *k = Stock{Path: k.Path, Stage: Lost, Checked: time.Now()} })
+		case s.lost(f, err, look.mark != nil):
+			s.one(f, func(k *Stock) { *k = Stock{Path: k.Path, Stage: Lost, Checked: time.Now()} })
+			if errors.Is(err, ErrDenied) {
+				s.one(f, func(k *Stock) { k.Why = err.Error() })
+			}
 		case err != nil:
 			certain = false
-			s.one(f.Path, func(k *Stock) { k.wait(err) })
+			unknown = append(unknown, f.Path)
+			s.one(f, func(k *Stock) { k.wait(err) })
 		}
 	}
-	for p := range look.listed {
-		wanted[ident(s.d.listing(p))] = true
-	}
+	// A folder in one of them that could not be listed is as good as unknown.
+	unknown = slices.AppendSeq(unknown, maps.Keys(look.failed))
+	certain = certain && len(look.failed) == 0
+	s.ways(folders, look.listed, wanted)
+	wanted[ident(s.roundName())] = true
 	if certain {
+		s.went(look.since)
+	}
+	s.mu.Lock()
+	late := time.Since(s.swept) >= unsureFor
+	s.mu.Unlock()
+	if certain || late {
+		// One folder that is never listed would otherwise keep all older versions of all others here, until the disk is full.
+		for _, p := range unknown {
+			s.stays(p, wanted)
+		}
 		s.sweep(wanted)
 	}
 	all := true
 	for _, f := range folders {
-		err := s.fetch(ctx, f.Path, look)
+		err := s.fetch(ctx, f, look)
 		if noAnswer(err) || ctx.Err() != nil {
 			s.all(func(k *Stock) { k.wait(err) })
 			return pause
@@ -416,7 +560,7 @@ func (s *stock) round(ctx context.Context) time.Duration {
 	case look.brought:
 		s.futile = 0
 	default:
-		s.futile++
+		defer func() { s.futile++ }()
 	}
 	// A file that never comes is asked for less and less often.
 	return min(pause<<min(s.futile, 10), rounds)
@@ -424,6 +568,50 @@ func (s *stock) round(ctx context.Context) time.Duration {
 
 // noAnswer says whether the server cannot be asked at all now.
 func noAnswer(err error) bool { return errors.Is(err, ErrOffline) || errors.Is(err, ErrSignedOut) }
+
+// recount says how much is here of the folders that nobody has counted since the start, by the records on the disk. Without a connection a person wants to
+// know most whether all of it is here. What the records do not say stays open.
+func (s *stock) recount(folders []Stocked) {
+	_, when, _ := s.copies.Get(s.roundName())
+	at, err := time.Parse(time.RFC3339Nano, when)
+	if err != nil {
+		// Nobody has gone through all of them yet.
+		return
+	}
+	for _, f := range folders {
+		s.mu.Lock()
+		k := s.state[f]
+		counted := k == nil || !k.Checked.IsZero()
+		s.mu.Unlock()
+		if counted {
+			continue
+		}
+		now, whole := Stock{Path: f.Path, Checked: at}, true
+		for line := []string{f.Path}; len(line) > 0 && whole; {
+			p := line[len(line)-1]
+			line = line[:len(line)-1]
+			var is ledger
+			if is, whole = s.holds(p); !whole {
+				break
+			}
+			for _, e := range is.All {
+				if e.Folder {
+					line = append(line, path.Join(p, e.Name))
+					continue
+				}
+				missing := s.lacks(path.Join(p, e.Name), e, nil)
+				now.Files, now.Bytes, now.BytesHere = now.Files+1, now.Bytes+e.Size, now.BytesHere+e.Size-missing
+				if missing == 0 {
+					now.FilesHere++
+				}
+			}
+		}
+		if whole {
+			now.stage()
+			s.one(f, func(k *Stock) { *k = now })
+		}
+	}
+}
 
 // wait notes why something does not go on. What is here as a whole stays so.
 func (k *Stock) wait(err error) {
@@ -442,12 +630,31 @@ func (s *stock) all(change func(*Stock)) {
 	}
 }
 
-func (s *stock) one(p string, change func(*Stock)) {
+func (s *stock) one(f Stocked, change func(*Stock)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if k := s.state[p]; k != nil {
+	if k := s.state[f]; k != nil {
 		change(k)
 	}
+}
+
+// lost says whether a folder is not there any more, or closed to this account, by what the server said of it now and before. Once can be a mistake of the
+// server, and all that is here of it goes then. open is whether the library itself answers: a company can have it closed to everybody who is not in the
+// office, and that says nothing about the folder.
+func (s *stock) lost(f Stocked, err error, open bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	gone, closed := errors.Is(err, ErrNotFound), open && errors.Is(err, ErrDenied)
+	if !gone && !closed {
+		delete(s.missing, f)
+		return false
+	}
+	since, before := s.missing[f]
+	if !before {
+		s.missing[f] = time.Now()
+		return false
+	}
+	return gone || time.Since(since) >= closedFor
 }
 
 // sweep deletes what is in none of the folders any more: older versions, and what somebody has deleted.
@@ -460,6 +667,9 @@ func (s *stock) sweep(wanted map[string]bool) {
 		defer s.mu.Unlock()
 		return s.late[id]
 	})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.swept = time.Now()
 }
 
 // place returns where a folder is now.
@@ -481,8 +691,13 @@ func (s *stock) place(ctx context.Context, f Stocked, look *looker) (string, err
 			// Who may see only this folder gets no listing of those above it.
 			break
 		}
-		look.listed[at] = true
-		is, found = f.byName[next]
+		if look.listed[at] == nil {
+			look.listed[at] = map[string]Entry{}
+		}
+		if is, found = f.byName[next]; found {
+			// Without a connection this is the way there.
+			look.listed[at][next] = is
+		}
 		at = path.Join(at, next)
 	}
 	id := guid(is.ETag)
@@ -523,8 +738,10 @@ type looker struct {
 	tried bool
 	// asked is how many folders were listed one by one.
 	asked int
-	// listed are the paths above the folders.
-	listed map[string]bool
+	// listed are the paths above the folders, with what leads to these from there.
+	listed map[string]map[string]Entry
+	// failed are the folders that the server did not list in this round, and why.
+	failed map[string]error
 }
 
 // list returns what is in a folder.
@@ -551,6 +768,10 @@ func (l *looker) list(ctx context.Context, p string) ([]Entry, error) {
 		}
 	}
 	l.asked++
+	if err := l.failed[p]; err != nil {
+		// The second time in the same round brings no more.
+		return nil, err
+	}
 	f, err := l.s.d.glance(ctx, p, l.since)
 	if err != nil {
 		return nil, err
@@ -558,8 +779,13 @@ func (l *looker) list(ctx context.Context, p string) ([]Entry, error) {
 	return f.entries, nil
 }
 
-// through calls do for each folder from a place on.
-func (l *looker) through(ctx context.Context, from string, do func(p string, all []Entry) error) error {
+// partly is the error of somebody who has listed all folders but some.
+type partly struct{ error }
+
+func (p partly) Unwrap() error { return p.error }
+
+// through calls do for each folder from a place on. One that the server does not list holds up none of the others, and the error says which that was.
+func (l *looker) through(ctx context.Context, from string, do func(p string, all []Entry) error) (missed error) {
 	for line := []string{from}; len(line) > 0; {
 		p := line[len(line)-1]
 		line = line[:len(line)-1]
@@ -568,9 +794,16 @@ func (l *looker) through(ctx context.Context, from string, do func(p string, all
 		case p != from && errors.Is(err, ErrDenied):
 			// Nobody who is signed in here may see that one, and that stays so.
 			continue
-		case p != from && errors.Is(err, ErrNotFound):
-			// It went away while somebody looked.
-			return errUnsure
+		case p != from && err != nil && !noAnswer(err) && ctx.Err() == nil:
+			l.failed[p] = err
+			if errors.Is(err, ErrNotFound) {
+				// It went away while somebody looked.
+				err = errUnsure
+			}
+			if missed == nil {
+				missed = partly{fmt.Errorf("%s: %w", path.Base(p), err)}
+			}
+			continue
 		case err != nil:
 			return err
 		}
@@ -583,15 +816,15 @@ func (l *looker) through(ctx context.Context, from string, do func(p string, all
 			}
 		}
 	}
-	return nil
+	return missed
 }
 
 // count goes through a folder, and notes what belongs to it and how much of that is here.
-func (s *stock) count(ctx context.Context, name, at string, look *looker, wanted map[string]bool) error {
-	now := Stock{Path: name, Checked: time.Now()}
+func (s *stock) count(ctx context.Context, f Stocked, at string, look *looker, wanted map[string]bool) error {
+	now := Stock{Path: f.Path, Checked: time.Now()}
 	err := look.through(ctx, at, func(p string, all []Entry) error {
-		s.note(p, all)
-		wanted[ident(s.d.listing(p))] = true
+		s.note(p, all, wanted)
+		wanted[ident(s.d.listing(p))], wanted[ident(s.held(p))] = true, true
 		for _, e := range all {
 			if e.Folder {
 				continue
@@ -607,11 +840,14 @@ func (s *stock) count(ctx context.Context, name, at string, look *looker, wanted
 		}
 		return nil
 	})
-	if err != nil {
+	if some := (partly{}); err != nil && !errors.As(err, &some) {
+		// Nothing is known of the folder itself.
 		return err
 	}
-	now.stage()
-	s.one(name, func(k *Stock) { *k = now })
+	if now.stage(); err != nil {
+		now.Stage, now.Why = Coming, err.Error()
+	}
+	s.one(f, func(k *Stock) { *k = now })
 	return nil
 }
 
@@ -630,53 +866,197 @@ func (s *stock) lacks(p string, e Entry, wanted map[string]bool) (missing int64)
 		if wanted != nil {
 			wanted[ident(name)] = true
 		}
-		if !s.copies.Has(name) {
+		if !s.copies.Whole(name, k.room()) {
 			missing += k.room()
 		}
 	}
 	return missing
 }
 
-// note keeps the listing of a folder for the time without a connection, if it is not here like that.
-func (s *stock) note(p string, all []Entry) {
-	name := s.d.listing(p)
-	data, _, found := s.copies.Get(name)
-	var before []Entry
-	if found && json.Unmarshal(data, &before) == nil {
-		own, rest := 0, map[string]Entry{}
-		for _, e := range before {
-			if e.Name == itself {
-				own = 1
-				continue
-			}
-			rest[e.Name] = e
-		}
-		if len(before)-own == len(all) && !slices.ContainsFunc(all, func(e Entry) bool {
-			is, there := rest[e.Name]
-			// The names of a library come without the numbers of folders.
-			return !there || !(same(e, is) || e.Folder && is.Folder && e.ETag == "")
-		}) {
-			return
-		}
-		all = slices.Clone(all)
-		for i, e := range all {
-			if is := rest[e.Name]; e.Folder && is.Folder && e.ETag == "" {
-				all[i].ETag = is.ETag
-			}
-		}
-		if own == 1 {
-			all = append(all, before[slices.IndexFunc(before, func(e Entry) bool { return e.Name == itself })])
-		}
+// ledger is what the disk has of a folder that is kept, beside its listing. That one goes as soon as anything in the folder has changed, and is from when
+// somebody looked into the folder last. Nobody but the stock writes this, and it is as new as the last round.
+type ledger struct {
+	// All is what was in the folder. Before are the versions from before of those files of which the newest one is not here as a whole, if these are.
+	All    []Entry
+	Before []Entry `json:",omitempty"`
+}
+
+// held is the name of the record of a folder.
+func (s *stock) held(p string) string { return s.d.blocks.id + "\x00" + p + "\x00/here" }
+
+// roundName is the name of the time of the last round in which all folders were listed. What the records say was so at that time.
+func (s *stock) roundName() string { return s.d.blocks.id + "\x00/round" }
+
+// holds returns the record of a folder.
+func (s *stock) holds(p string) (is ledger, found bool) {
+	if s == nil {
+		return is, false
 	}
-	if data, err := json.Marshal(all); err == nil {
-		s.put(name, time.Now().Round(0).Format(time.RFC3339Nano), data)
+	data, _, found := s.copies.Get(s.held(p))
+	return is, found && json.Unmarshal(data, &is) == nil
+}
+
+// holdsNow puts a record on the disk, if it is something else than what is there.
+func (s *stock) holdsNow(p string, was, is ledger, found bool) {
+	// A server has its own order, and another one each time is nothing new.
+	byName := func(a, b Entry) int { return strings.Compare(a.Name, b.Name) }
+	slices.SortFunc(is.All, byName)
+	slices.SortFunc(is.Before, byName)
+	if found && slices.EqualFunc(was.All, is.All, same) && slices.EqualFunc(was.Before, is.Before, same) {
+		return
+	}
+	if data, err := json.Marshal(is); err == nil {
+		s.write(s.held(p), "", data)
 	}
 }
 
+// known returns what was in a folder at the last round, and when that was.
+func (s *stock) known(p string) (is ledger, at time.Time, found bool) {
+	if is, found = s.holds(p); !found {
+		return is, at, false
+	}
+	_, when, _ := s.copies.Get(s.roundName())
+	// Without a time it is from long ago, and better than nothing.
+	at, _ = time.Parse(time.RFC3339Nano, when)
+	return is, at, true
+}
+
+// went notes that all folders were listed after some time.
+func (s *stock) went(since time.Time) {
+	s.write(s.roundName(), since.Round(0).Format(time.RFC3339Nano), nil)
+}
+
+// note writes the record of a folder. Of a file with a new version that is not here yet, the one before has to do for the time without a connection, and
+// stays. wanted gets the names of its parts. Without wanted, what was replaced goes at once.
+func (s *stock) note(p string, all []Entry, wanted map[string]bool) {
+	s.notes.Lock()
+	defer s.notes.Unlock()
+	old, found := s.holds(p)
+	last, before := map[string]Entry{}, map[string]Entry{}
+	for _, e := range old.All {
+		last[e.Name] = e
+	}
+	for _, e := range old.Before {
+		before[e.Name] = e
+	}
+	now := ledger{All: make([]Entry, 0, len(all))}
+	for _, e := range all {
+		if e.Name == itself {
+			continue
+		}
+		at := path.Join(p, e.Name)
+		was, there := last[e.Name]
+		if e.Folder && e.ETag == "" && was.Folder {
+			// The names of a library come without the numbers of folders.
+			e.ETag = was.ETag
+		}
+		now.All = append(now.All, e)
+		if e.Folder {
+			continue
+		}
+		if there && !was.Folder && same(was, e) {
+			was, there = before[e.Name]
+		} else if one, is := before[e.Name]; is && (!there || was.Folder || s.lacks(at, was, nil) > 0) {
+			// Of several versions that came one after the other, the last one that is here as a whole counts.
+			was, there = one, true
+		}
+		switch {
+		case !there || was.Folder:
+		case s.lacks(at, e, nil) == 0:
+			for i := int64(0); wanted == nil && i*blockSize < was.Size; i++ {
+				s.copies.Drop(s.name(s.d.blocks.key(at, was, i)))
+			}
+		case s.lacks(at, was, nil) == 0:
+			s.lacks(at, was, wanted)
+			now.Before = append(now.Before, was)
+		}
+	}
+	s.holdsNow(p, old, now, found)
+}
+
+// ways keeps what leads to the folders from those above them. What is known of one from before stays when nobody could look this time.
+func (s *stock) ways(folders []Stocked, listed map[string]map[string]Entry, wanted map[string]bool) {
+	s.notes.Lock()
+	defer s.notes.Unlock()
+	above := map[string]map[string]bool{}
+	for _, f := range folders {
+		for at := f.Path; at != ""; at = parent(at) {
+			if above[parent(at)] == nil {
+				above[parent(at)] = map[string]bool{}
+			}
+			above[parent(at)][path.Base(at)] = true
+		}
+	}
+	// Where the library itself is kept, nothing is above it.
+	for p, names := range above {
+		wanted[ident(s.d.listing(p))], wanted[ident(s.held(p))] = true, true
+		old, found := s.holds(p)
+		var now ledger
+		for name := range names {
+			if e, there := listed[p][name]; there {
+				now.All = append(now.All, e)
+			} else if i := slices.IndexFunc(old.All, func(o Entry) bool { return o.Name == name }); i >= 0 {
+				now.All = append(now.All, old.All[i])
+			}
+		}
+		s.holdsNow(p, old, now, found)
+	}
+}
+
+// stays adds to what is wanted all that is here from a folder on, by what was known of it last.
+func (s *stock) stays(from string, wanted map[string]bool) {
+	for line := []string{from}; len(line) > 0; {
+		p := line[len(line)-1]
+		line = line[:len(line)-1]
+		is, _ := s.holds(p)
+		wanted[ident(s.d.listing(p))], wanted[ident(s.held(p))] = true, true
+		for _, e := range append(is.All, is.Before...) {
+			if e.Folder {
+				line = append(line, path.Join(p, e.Name))
+				continue
+			}
+			s.lacks(path.Join(p, e.Name), e, wanted)
+		}
+	}
+}
+
+// instead returns what a folder has for somebody who cannot ask the server: where the newest version of a file is not here as a whole, the one that is. It
+// is nil when nothing is another one by that.
+func (b *blocks) instead(p string, all []Entry, is ledger) []Entry {
+	have := make(map[string]Entry, len(is.Before))
+	for _, e := range is.All {
+		if !e.Folder {
+			have[e.Name] = e
+		}
+	}
+	older := make(map[string]Entry, len(is.Before))
+	for _, e := range is.Before {
+		older[e.Name] = e
+	}
+	var now []Entry
+	for i, e := range all {
+		at := path.Join(p, e.Name)
+		if _, there := have[e.Name]; e.Folder || !there || b.holds(at, e) == Whole {
+			continue
+		}
+		for _, was := range []Entry{have[e.Name], older[e.Name]} {
+			if was.Name == "" || same(e, was) || b.holds(at, was) != Whole {
+				continue
+			}
+			if now == nil {
+				now = slices.Clone(all)
+			}
+			now[i] = was
+			break
+		}
+	}
+	return now
+}
+
 // fetch brings what is missing in a folder. It returns an error when something is still missing after that.
-func (s *stock) fetch(ctx context.Context, name string, look *looker) error {
+func (s *stock) fetch(ctx context.Context, f Stocked, look *looker) error {
 	s.mu.Lock()
-	k := s.state[name]
+	k := s.state[f]
 	if k == nil || k.Stage == Here || k.Stage == Lost || k.Stage == Waits || k.Stage == Counting {
 		defer s.mu.Unlock()
 		if k == nil || k.Stage == Here || k.Stage == Lost {
@@ -686,67 +1066,107 @@ func (s *stock) fetch(ctx context.Context, name string, look *looker) error {
 	}
 	need := k.Bytes - k.BytesHere
 	s.mu.Unlock()
-	if free, err := space(s.copies.dir); err == nil && free-need < reserve {
-		s.one(name, func(k *Stock) {
-			k.Stage, k.Why = Full, fmt.Sprintf("it needs %s more, and %s are free", size(need), size(max(0, free-reserve)))
+	// full tells how much is missing at this moment.
+	full := func(free int64) {
+		s.one(f, func(k *Stock) {
+			k.Stage, k.Why = Full, fmt.Sprintf("it needs %s more, and %s are free beside the 1 GB that stays free", size(k.Bytes-k.BytesHere), size(max(0, free-reserve)))
 		})
+	}
+	if free, err := space(s.copies.dir); err == nil && free-need < reserve {
+		full(free)
 		return errUnsure
 	}
 	var failed error
-	err := look.through(ctx, name, func(p string, all []Entry) error {
+	err := look.through(ctx, f.Path, func(p string, all []Entry) error {
+		came := false
 		for _, e := range all {
 			if e.Folder || e.Size == 0 {
 				continue
 			}
 			at := path.Join(p, e.Name)
-			missing := s.lacks(at, e, nil)
-			if missing == 0 {
+			if s.lacks(at, e, nil) == 0 {
 				continue
 			}
-			err := s.bring(ctx, at, e)
+			// A large file takes hours, and people want to see that it goes on.
+			err := s.bring(ctx, at, e, func(bytes int64) { s.one(f, func(k *Stock) { k.BytesHere += bytes }) })
 			switch {
 			case err == nil:
-				look.brought = true
-				s.one(name, func(k *Stock) { k.FilesHere, k.BytesHere = k.FilesHere+1, k.BytesHere+missing })
-			case noAnswer(err) || ctx.Err() != nil || errors.Is(err, errDisk):
+				look.brought, came = true, true
+				s.one(f, func(k *Stock) { k.FilesHere++ })
+			case noAnswer(err) || ctx.Err() != nil || errors.Is(err, errDisk) || errors.Is(err, errRoom):
+				if came {
+					s.note(p, all, nil)
+				}
 				return err
 			default:
 				// This one stays away, and the others come all the same.
 				failed = fmt.Errorf("%s: %w", e.Name, err)
 			}
 		}
+		if came {
+			// From now on the new ones open without a connection, and not the ones before.
+			s.note(p, all, nil)
+		}
 		return nil
 	})
-	s.one(name, func(k *Stock) {
-		k.stage()
-		if err := cmp.Or(err, failed); err != nil && k.Stage != Here {
-			k.Why = err.Error()
-			if errors.Is(err, errDisk) {
-				k.Stage = Full
-			}
+	why := cmp.Or(err, failed)
+	if errors.Is(why, errRoom) {
+		// The disk is asked before the lock.
+		free, _ := space(s.copies.dir)
+		full(free)
+		return why
+	}
+	s.one(f, func(k *Stock) {
+		switch {
+		case why == nil:
+			// Somebody can have added a file since they were counted.
+			k.Stage, k.Why, k.Files, k.Bytes = Here, "", max(k.Files, k.FilesHere), max(k.Bytes, k.BytesHere)
+		case errors.Is(why, errDisk):
+			k.Stage, k.Why = Full, why.Error()
+		default:
+			k.Stage, k.Why = Coming, why.Error()
 		}
 	})
-	return cmp.Or(err, failed)
+	return why
 }
 
-// errDisk means that the disk does not take a part.
-var errDisk = errors.New("it could not be written to the disk")
+var (
+	// errDisk means that the disk does not take a part, and errRoom that something else has used up the room meanwhile.
+	errDisk = errors.New("it could not be written to the disk")
+	errRoom = errors.New("there is no room on the disk")
+	// errNameless is for a file that the server gives no name for its version. Nobody could tell it from the next one.
+	errNameless = errors.New("SharePoint does not say which version it is")
+)
 
-// bring fetches what is missing of a file, a few parts with each request.
-func (s *stock) bring(ctx context.Context, p string, e Entry) error {
+// bring fetches what is missing of a file, a few parts with each request. got is told how much came with each.
+func (s *stock) bring(ctx context.Context, p string, e Entry, got func(bytes int64)) error {
 	b := s.d.blocks
+	if s.name(b.key(p, e, 0)) == "" {
+		return errNameless
+	}
+	// All parts have to be of one version. Somebody can save the file at any moment, also with the same size as before.
+	var seen Seen
 	for i := int64(0); i*blockSize < e.Size; {
+		if !s.has(p) {
+			// Somebody has given the folder up meanwhile, and nothing more of it is to come.
+			return errUnsure
+		}
 		first := b.key(p, e, i)
-		if s.copies.Has(s.name(first)) {
+		if s.copies.Whole(s.name(first), first.room()) {
+			if _, etag, found := s.copies.Get(s.name(first)); i == 0 && found {
+				// What came in an earlier round says which version that was.
+				seen.same(etag)
+			}
 			i++
 			continue
 		}
 		// Somebody has read it before, and it only has to come over here.
-		if data, etag, found := b.copies.Get(b.name(first)); found && int64(len(data)) == first.room() {
+		if data, etag, found := b.copies.Get(b.name(first)); found && int64(len(data)) == first.room() && seen.same(etag) {
 			if !s.put(s.name(first), etag, data) {
 				return errDisk
 			}
 			b.copies.Drop(b.name(first))
+			got(first.room())
 			i++
 			continue
 		}
@@ -754,7 +1174,7 @@ func (s *stock) bring(ctx context.Context, p string, e Entry) error {
 		var want int64
 		for j := i; j < i+together && j*blockSize < e.Size; j++ {
 			k := b.key(p, e, j)
-			if s.copies.Has(s.name(k)) || b.copies.Has(b.name(k)) {
+			if j > i && (s.copies.Whole(s.name(k), k.room()) || b.copies.Has(b.name(k))) {
 				break
 			}
 			some, want = append(some, k), want+k.room()
@@ -762,9 +1182,14 @@ func (s *stock) bring(ctx context.Context, p string, e Entry) error {
 		if err := s.turn(ctx); err != nil {
 			return err
 		}
+		if free, err := space(s.copies.dir); err == nil && free-want < reserve {
+			// Other programs write to the disk too, and other libraries. One request at a time is on its way for all of those.
+			b.done()
+			return errRoom
+		}
 		data, v, err := b.remote.Read(ctx, p, i*blockSize, want)
 		b.done()
-		if err == nil && (v.Size >= 0 && v.Size != e.Size || int64(len(data)) != want) {
+		if err == nil && (v.Size >= 0 && v.Size != e.Size || int64(len(data)) != want || !seen.same(v.ETag)) {
 			err = ErrChanged
 		}
 		if err != nil {
@@ -778,6 +1203,7 @@ func (s *stock) bring(ctx context.Context, p string, e Entry) error {
 			if !s.put(s.name(k), v.ETag, data[:k.room()]) {
 				return errDisk
 			}
+			got(k.room())
 			data = data[k.room():]
 		}
 		i += int64(len(some))
@@ -807,25 +1233,57 @@ func (s *stock) turn(ctx context.Context) error {
 	return nil
 }
 
+// roomy waits until at least half of the requests are left for people.
+func (d *Drive) roomy(ctx context.Context) error {
+	ample, can := d.remote.(interface{ Ample() bool })
+	for can && !ample.Ample() {
+		t := time.NewTimer(200 * time.Millisecond)
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
 // done lets the next one have its turn.
 func (b *Memory) done() { <-b.turn }
 
 // glance returns a listing that the server was asked for at some time or later, for nobody in particular. Nobody is asked to sign in for it, and
 // others go first.
 func (d *Drive) glance(ctx context.Context, p string, since time.Time) (*folder, error) {
-	for {
+	for room := false; ; {
 		d.mu.Lock()
 		if have := d.folders[p]; have != nil && !have.asked.Before(since) {
 			d.mu.Unlock()
 			return have, nil
 		}
 		next := d.coming[p]
+		if next == nil && !room {
+			// Folders are many requests too, and nobody waits for these.
+			d.mu.Unlock()
+			if err := d.roomy(ctx); err != nil {
+				return nil, err
+			}
+			room = true
+			continue
+		}
+		// Also the one on the disk. After a restart the next one is held against that, and says what somebody else has saved and nobody here has seen.
+		d.remembered(p)
+		if next = d.coming[p]; d.blocks.closed.Load() {
+			// Close forgets what it knows after this lock, and nothing may come after that.
+			d.mu.Unlock()
+			return nil, cmp.Or(ctx.Err(), context.Canceled)
+		}
 		if next == nil {
 			next = d.expect(p)
 			next.direct = true
 			go d.fetch(p, next)
 		}
 		d.mu.Unlock()
+		room = false
 		select {
 		case <-next.done:
 			// One that was on its way already may be from before.

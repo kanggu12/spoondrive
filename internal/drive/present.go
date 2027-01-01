@@ -27,7 +27,13 @@ func (d *Drive) Present(paths []string) []string {
 			// Since the start nobody has looked into that folder, and its listing can be on the disk.
 			f, was := from[parent(p)]
 			if !was {
-				f = d.copied(parent(p))
+				if f = d.copied(parent(p)); f == nil {
+					if is, kept := d.blocks.stock.Load().holds(parent(p)); kept {
+						// What is here of a folder that is kept as a whole.
+						f = &folder{}
+						f.fill(is.All)
+					}
+				}
 				from[parent(p)] = f
 			}
 			if f != nil {
