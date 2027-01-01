@@ -107,6 +107,8 @@ type stock struct {
 	state   map[Stocked]*Stock
 	// missing is since when the server has said of a folder that it is not there, or that it is closed.
 	missing map[Stocked]time.Time
+	// went is where a folder with some number is by now, as long as the settings do not have that yet.
+	went map[string]string
 	// swept is when all was deleted last that nobody wants.
 	swept time.Time
 	// late are the names of what came during a round. They belong to what is newer than the listings of that round.
@@ -164,7 +166,7 @@ func (d *Drive) Keeps(dir string, folders []Stocked, moved func(id, now string),
 		return err
 	}
 	ctx, stop := context.WithCancel(Unattended(context.Background()))
-	s := &stock{d: d, copies: copies, moved: moved, numbered: numbered, stop: stop, over: make(chan struct{}), wake: make(chan struct{}, 1), state: map[Stocked]*Stock{}, missing: map[Stocked]time.Time{}, late: map[string]bool{}, swept: time.Now()}
+	s := &stock{d: d, copies: copies, moved: moved, numbered: numbered, stop: stop, over: make(chan struct{}), wake: make(chan struct{}, 1), state: map[Stocked]*Stock{}, missing: map[Stocked]time.Time{}, went: map[string]string{}, late: map[string]bool{}, swept: time.Now()}
 	s.set(folders)
 	d.keepers.Lock()
 	defer d.keepers.Unlock()
@@ -257,11 +259,19 @@ func (s *stock) set(folders []Stocked) {
 	// What was in one that nobody wants any more goes at once, and not only when the server says how things are.
 	var gone []string
 	for _, old := range s.folders {
-		if !slices.ContainsFunc(folders, func(f Stocked) bool { return below(f.Path, old.Path) || f.ID != "" && f.ID == old.ID }) {
+		// Somebody else can have moved it into another one that stays. What is here of it is part of that one now.
+		now, moved := s.went[old.ID]
+		if !slices.ContainsFunc(folders, func(f Stocked) bool {
+			return below(f.Path, old.Path) || f.ID != "" && f.ID == old.ID || moved && below(f.Path, now)
+		}) {
 			gone = append(gone, old.Path)
 		}
 	}
 	s.folders = folders
+	maps.DeleteFunc(s.went, func(id, now string) bool {
+		// The settings have it, in one way or the other.
+		return !slices.ContainsFunc(folders, func(f Stocked) bool { return f.ID == id && f.Path != now })
+	})
 	// Whoever is asked for once more gets the same patience as at first.
 	clear(s.missing)
 	// What the last round knew is not about these.
@@ -380,10 +390,11 @@ func (s *stock) name(k blockKey) string {
 	return fmt.Sprintf("%s\x00%s\x00%d\x00%d\x00%d", k.library, k.etag, k.size, k.mtime, k.index)
 }
 
-// put keeps a part of a file, and says whether the disk has it.
-func (s *stock) put(name, etag string, data []byte) bool {
+// put keeps a part of the file at p, and says whether the disk has it.
+func (s *stock) put(p, name, etag string, data []byte) bool {
 	s.comes(name)
-	return s.copies.Firm(name, etag, data, s.goesOn)
+	// Somebody can give the folder up while it is on its way.
+	return s.copies.Firm(name, etag, data, func() bool { return s.goesOn() && s.has(p) })
 }
 
 // write keeps what the next round would write again.
@@ -415,7 +426,7 @@ func (b *blocks) find(k blockKey) (data []byte, etag string, found bool) {
 // shelve keeps a part of a file that somebody has read.
 func (b *blocks) shelve(k blockKey, etag string, data []byte) {
 	if s := b.stock.Load(); k.etag != "" && s.has(k.path) {
-		s.put(s.name(k), etag, data)
+		s.put(k.path, s.name(k), etag, data)
 		return
 	}
 	b.copies.Put(b.name(k), etag, data, func() bool { return !b.closed.Load() })
@@ -464,13 +475,17 @@ func (s *stock) round(ctx context.Context) time.Duration {
 		s.copies.Clear()
 		s.mu.Lock()
 		s.whole = false
+		for _, k := range s.state {
+			// Nor is anybody told that it is here, who may have no connection now.
+			*k = Stock{Path: k.Path, Stage: Counting}
+		}
 		s.mu.Unlock()
 	}
 	s.mu.Lock()
 	folders, mark, walked, whole := slices.Clone(s.folders), s.mark, s.walked, s.whole
 	s.mu.Unlock()
 	// What a listing from before this says can be older than the change that the mark is about.
-	look := &looker{s: s, since: time.Now(), listed: map[string]map[string]Entry{}, failed: map[string]error{}}
+	look := &looker{s: s, since: time.Now(), listed: map[string]map[string]Entry{}, failed: map[string]error{}, closed: map[string]bool{}}
 	if census, can := s.d.remote.(Census); can {
 		now, err := census.Mark(ctx)
 		switch {
@@ -521,7 +536,7 @@ func (s *stock) round(ctx context.Context) time.Duration {
 	s.ways(folders, look.listed, wanted)
 	wanted[ident(s.roundName())] = true
 	if certain {
-		s.went(look.since)
+		s.wentRound(look.since)
 	}
 	s.mu.Lock()
 	late := time.Since(s.swept) >= unsureFor
@@ -594,6 +609,7 @@ func (s *stock) recount(folders []Stocked) {
 			if is, whole = s.holds(p); !whole {
 				break
 			}
+			// Of one that is closed there is nothing to count.
 			for _, e := range is.All {
 				if e.Folder {
 					line = append(line, path.Join(p, e.Name))
@@ -657,6 +673,23 @@ func (s *stock) lost(f Stocked, err error, open bool) bool {
 	return gone || time.Since(since) >= closedFor
 }
 
+// patient says whether a folder in one of them that is closed to this account now gets time, as the one that it is in does. That is so as long as something
+// of it is here: a site that somebody works on is closed for a while, and all of it would have to come again after that.
+func (s *stock) patient(p string, open bool) bool {
+	is, found := s.holds(p)
+	if !found || is.Closed {
+		return false
+	}
+	return !s.lost(Stocked{Path: p}, ErrDenied, open)
+}
+
+// opened notes that the server has listed such a folder.
+func (s *stock) opened(p string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.missing, Stocked{Path: p})
+}
+
 // sweep deletes what is in none of the folders any more: older versions, and what somebody has deleted.
 func (s *stock) sweep(wanted map[string]bool) {
 	s.copies.Only(func(id string) bool {
@@ -718,6 +751,9 @@ func (s *stock) place(ctx context.Context, f Stocked, look *looker) (string, err
 		return "", err
 	}
 	if now != f.Path && s.moved != nil {
+		s.mu.Lock()
+		s.went[f.ID] = now
+		s.mu.Unlock()
 		// Whoever hears this may be about to end this here.
 		go s.moved(f.ID, now)
 		return "", errUnsure
@@ -742,6 +778,8 @@ type looker struct {
 	listed map[string]map[string]Entry
 	// failed are the folders that the server did not list in this round, and why.
 	failed map[string]error
+	// closed are those in them that this account may not see.
+	closed map[string]bool
 }
 
 // list returns what is in a folder.
@@ -791,8 +829,9 @@ func (l *looker) through(ctx context.Context, from string, do func(p string, all
 		line = line[:len(line)-1]
 		all, err := l.list(ctx, p)
 		switch {
-		case p != from && errors.Is(err, ErrDenied):
+		case p != from && errors.Is(err, ErrDenied) && !l.s.patient(p, l.mark != nil):
 			// Nobody who is signed in here may see that one, and that stays so.
+			l.closed[p] = true
 			continue
 		case p != from && err != nil && !noAnswer(err) && ctx.Err() == nil:
 			l.failed[p] = err
@@ -806,6 +845,9 @@ func (l *looker) through(ctx context.Context, from string, do func(p string, all
 			continue
 		case err != nil:
 			return err
+		}
+		if p != from {
+			l.s.opened(p)
 		}
 		if err := do(p, all); err != nil {
 			return err
@@ -844,6 +886,11 @@ func (s *stock) count(ctx context.Context, f Stocked, at string, look *looker, w
 		// Nothing is known of the folder itself.
 		return err
 	}
+	for p := range look.closed {
+		// Without this, nobody could tell after a start without a connection whether all of it is here.
+		s.shut(p)
+		wanted[ident(s.held(p))] = true
+	}
 	if now.stage(); err != nil {
 		now.Stage, now.Why = Coming, err.Error()
 	}
@@ -879,6 +926,8 @@ type ledger struct {
 	// All is what was in the folder. Before are the versions from before of those files of which the newest one is not here as a whole, if these are.
 	All    []Entry
 	Before []Entry `json:",omitempty"`
+	// Closed is for a folder that this account may not see. Nothing of it is here, and nothing is missing.
+	Closed bool `json:",omitempty"`
 }
 
 // held is the name of the record of a folder.
@@ -902,7 +951,11 @@ func (s *stock) holdsNow(p string, was, is ledger, found bool) {
 	byName := func(a, b Entry) int { return strings.Compare(a.Name, b.Name) }
 	slices.SortFunc(is.All, byName)
 	slices.SortFunc(is.Before, byName)
-	if found && slices.EqualFunc(was.All, is.All, same) && slices.EqualFunc(was.Before, is.Before, same) {
+	if found && was.Closed == is.Closed && slices.EqualFunc(was.All, is.All, same) && slices.EqualFunc(was.Before, is.Before, same) {
+		return
+	}
+	if !s.leads(p) {
+		// Somebody has given the folder up in the middle of a round, and what was here of it is deleted.
 		return
 	}
 	if data, err := json.Marshal(is); err == nil {
@@ -910,10 +963,19 @@ func (s *stock) holdsNow(p string, was, is ledger, found bool) {
 	}
 }
 
+// shut writes into the record of a folder that this account may not see it.
+func (s *stock) shut(p string) {
+	s.notes.Lock()
+	defer s.notes.Unlock()
+	was, found := s.holds(p)
+	s.holdsNow(p, was, ledger{Closed: true}, found)
+}
+
 // known returns what was in a folder at the last round, and when that was.
 func (s *stock) known(p string) (is ledger, at time.Time, found bool) {
-	if is, found = s.holds(p); !found {
-		return is, at, false
+	if is, found = s.holds(p); !found || is.Closed {
+		// Of one that this account may not see, nobody is told that it is empty.
+		return ledger{}, at, false
 	}
 	_, when, _ := s.copies.Get(s.roundName())
 	// Without a time it is from long ago, and better than nothing.
@@ -921,8 +983,8 @@ func (s *stock) known(p string) (is ledger, at time.Time, found bool) {
 	return is, at, true
 }
 
-// went notes that all folders were listed after some time.
-func (s *stock) went(since time.Time) {
+// wentRound notes that all folders were listed after some time.
+func (s *stock) wentRound(since time.Time) {
 	s.write(s.roundName(), since.Round(0).Format(time.RFC3339Nano), nil)
 }
 
@@ -1162,8 +1224,8 @@ func (s *stock) bring(ctx context.Context, p string, e Entry, got func(bytes int
 		}
 		// Somebody has read it before, and it only has to come over here.
 		if data, etag, found := b.copies.Get(b.name(first)); found && int64(len(data)) == first.room() && seen.same(etag) {
-			if !s.put(s.name(first), etag, data) {
-				return errDisk
+			if !s.put(p, s.name(first), etag, data) {
+				return s.refused(p)
 			}
 			b.copies.Drop(b.name(first))
 			got(first.room())
@@ -1200,8 +1262,8 @@ func (s *stock) bring(ctx context.Context, p string, e Entry, got func(bytes int
 			return err
 		}
 		for _, k := range some {
-			if !s.put(s.name(k), v.ETag, data[:k.room()]) {
-				return errDisk
+			if !s.put(p, s.name(k), v.ETag, data[:k.room()]) {
+				return s.refused(p)
 			}
 			got(k.room())
 			data = data[k.room():]
@@ -1209,6 +1271,14 @@ func (s *stock) bring(ctx context.Context, p string, e Entry, got func(bytes int
 		i += int64(len(some))
 	}
 	return nil
+}
+
+// refused is why a part of a file is not on the disk: nobody wants it any more, or the disk does not take it.
+func (s *stock) refused(p string) error {
+	if !s.has(p) {
+		return errUnsure
+	}
+	return errDisk
 }
 
 // turn waits until nobody else has anything to ask, for a while, and until no other library fetches something for this.
