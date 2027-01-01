@@ -7,6 +7,9 @@
 {{- if and .Values.write (not .Values.libraries) -}}
 {{- fail "write needs the library of the folder in libraries" -}}
 {{- end -}}
+{{- if and .Values.offline (not .Values.libraries) -}}
+{{- fail "offline needs the library of the folder in libraries" -}}
+{{- end -}}
 {{- if .Values.delete -}}
 {{- fail "delete cannot be turned on here: the folder is on the node, and what cleans up a node or a pod would delete the files on SharePoint too" -}}
 {{- end -}}
@@ -73,6 +76,9 @@ spec:
             - {{ printf "--cache=%s" .Values.cache | quote }}
             {{- with .Values.write }}
             - {{ printf "--write=%s" . | quote }}
+            {{- end }}
+            {{- with .Values.offline }}
+            - {{ printf "--offline=%s" . | quote }}
             {{- end }}
             {{- with include "spoondrive.owner" . }}
             - {{ printf "--owner=%s" . | quote }}

@@ -53,6 +53,10 @@ one() {
       # shellcheck disable=SC2086
       refused "write needs the library" $least --set write=finance/documents/plans
       # shellcheck disable=SC2086
+      refused "offline" $least --set offline=/
+      # shellcheck disable=SC2086
+      refused "offline needs the library" $least --set offline=finance/documents/plans
+      # shellcheck disable=SC2086
       refused "delete cannot be turned on here" $least --set delete=true
       # shellcheck disable=SC2086
       helm template spoondrive "$chart" $least --set delete=false | grep -q -- "- --never-delete" || { echo "a pod could delete" >&2; exit 1; }

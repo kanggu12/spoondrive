@@ -177,6 +177,20 @@ Before you delete the volume, look for files that are nowhere else. They can be 
 | that still wait | `docker exec spoondrive spoondrive send` sends them, and names what does not get through |
 | whose folder was closed before they went out | `docker cp spoondrive:/data/spoondrive/unsent .` copies them here. "Could not find the file" means that there are none |
 
+## A folder that is always here
+
+`--offline` [keeps a folder](commands.md#spoondrive-offline) in the volume `/data` as a whole, so that it opens while
+SharePoint does not answer, and what others change there is here before anybody reads it:
+
+```sh
+run --others --server contoso.sharepoint.com --sign-in /etc/spoondrive/cookie \
+  --offline Finance/Documents/Plans finance/documents
+```
+
+It comes on top of what `--cache` allows. The container is healthy before all of it is there, and
+`docker exec spoondrive spoondrive offline` shows how far it is. For more than one folder, use `offline on` with
+`docker exec`. That lasts until the command names another folder after `--offline`, or none any more.
+
 ## Other containers
 
 A container that starts after the drive can mount the folder like any other:

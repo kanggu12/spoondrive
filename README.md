@@ -84,6 +84,7 @@ spoondrive find budget 2026  # files by name, in all of it, without opening a fo
 spoondrive search 'travel'   # files by what is in them, also PDFs
 spoondrive read FILE         # the text of a document, without its pictures
 spoondrive write on FOLDER   # let programs save in this folder, and in no other
+spoondrive offline on FOLDER # keep all of it on this computer, for the train
 spoondrive folder T:         # another letter on Windows, or another folder on Linux
 spoondrive doctor            # find out why something does not work
 spoondrive help              # all commands. man spoondrive has every detail

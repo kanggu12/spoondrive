@@ -34,6 +34,10 @@
       "type": "string",
       "pattern": "^$|[^ /]"
     },
+    "offline": {
+      "type": "string",
+      "pattern": "^$|[^ /]"
+    },
     "delete": {
       "type": "boolean"
     },

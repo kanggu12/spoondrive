@@ -11,6 +11,7 @@
 | [`spoondrive on`, `off`](#spoondrive-on-and-off) | show libraries in your folder, or take them out |
 | [`spoondrive write`](#spoondrive-write) | choose the folders that programs can save in |
 | [`spoondrive send`](#spoondrive-send) | send saved files to SharePoint now |
+| [`spoondrive offline`](#spoondrive-offline) | keep whole folders on this computer |
 | [`spoondrive open`](#spoondrive-open) | open the folder, or what a link leads to, in the file manager |
 | [`spoondrive web`](#spoondrive-web) | open a file or a folder in the browser |
 | [`spoondrive find`](#spoondrive-find) | find files by name, type, age and size |
@@ -474,6 +475,45 @@ seconds for it to close the file.
 |:---|:---|
 | `--wait SECONDS` | wait at most so long. Without it, 10 minutes |
 
+## spoondrive offline
+
+```
+$ spoondrive offline on Finance/Documents/Plans
+Finance/Documents/Plans opens without a connection too, as soon as all of it is here.
+214 files with 1.3 GB come in the background. What others change there comes too. spoondrive offline shows
+how far it is.
+
+$ spoondrive offline
+  FOLDER                   STATE   FILES  HERE
+  Finance/Documents/Plans  coming    214  412 MB of 1.3 GB
+
+$ spoondrive offline off Finance/Documents/Plans
+Finance/Documents/Plans is downloaded again when somebody opens it.
+What was kept of it on this disk is deleted. Nothing on SharePoint was changed.
+```
+
+What you open stays on this disk anyway, until its [limit](#spoondrive-cache) is reached. `offline on` downloads all of a
+folder before anybody opens it, with the folders below it, and keeps it for as long as you want. It does not count
+towards that limit, and `cache clear` leaves it there. FOLDER is what [`write on`](#spoondrive-write) takes.
+
+- **What others change comes by itself**, within about 10 minutes. Only what has changed is downloaded, and a folder that
+  somebody renames or moves within its library stays here under its new name.
+- **People go first.** It downloads with one request at a time, waits while a program reads something, and leaves half of
+  [what Microsoft lets through](internals.md#reading) to you.
+- **1 GB of the disk stays free.** If the rest is not enough, `offline` says how much is missing, and goes on once there is
+  room.
+
+| State | What it means |
+|:---|:---|
+| `counting` | the drive is finding out how much is in the folder |
+| `coming` | files are being downloaded. HERE shows how much there is already |
+| `here` | all of it is on this computer |
+| `waiting` | SharePoint does not answer, or the sign-in has ended. What is here opens all the same |
+| `disk full` | there is not enough room |
+| `not there` | somebody has deleted the folder, or moved it to another library |
+
+`offline off` without a folder ends it for all of them. Signing out and `off` delete what was kept, too.
+
 ## spoondrive open
 
 ```
@@ -621,6 +661,8 @@ $ spoondrive status
 | `not there` | nothing is at the address of a single folder any more: somebody has renamed, moved or deleted it, or you have no right to it. Its new address [turns it on again](#working-in-one-folder-with-others) |
 | `down` | the drive is down. `spoondrive up` brings the library back |
 
+`Offline` is there if you [keep whole folders on this computer](#spoondrive-offline), and says how far they are.
+
 `Write` names the folders that are [open for changes](#spoondrive-write), and says so if there are none. If something
 that you saved there is not on SharePoint yet, [a third table](#files-that-are-not-on-sharepoint-yet) lists it, and
 another one lists files that [somebody else changed too](#spoondrive-write), for 14 days or until one of the two versions
@@ -673,6 +715,7 @@ shows what you chose with `on` and `off`.
 | `--write FOLDER` | let programs save in this folder and in no other, like [`spoondrive write on`](#spoondrive-write). Its library has to be on. The drive opens the folder again after a new sign-in, unless you closed it with `write off`. What else you open with `write on` counts until the next `run` or a new sign-in. An address from **Share** works too: nothing is open until the drive has found out where it leads |
 | `--delete` | with `--write`: let programs also rename, move and delete there, like `spoondrive write on --delete`. If you take that away with `write on` or `write off`, it stays away after a restart too, until you type `write on --delete` |
 | `--never-delete` | nobody can turn deleting on while this drive runs, not with `write on --delete` either |
+| `--offline FOLDER` | keep this folder on this computer as a whole, like [`spoondrive offline on`](#spoondrive-offline). Its library has to be on. If the next `run` names another folder or none, what was kept is deleted |
 | `--owner UID[:GID]` | who can save, and whom the files belong to, as `1000` or `1000:100`. Without it, that is the user who runs the drive. For a container that runs as root. Linux only |
 | `--others` | let every user of this computer read the folder. Unless you are root, `/etc/fuse.conf` has to contain the line `user_allow_other`. Linux only |
 
@@ -720,7 +763,7 @@ were read only once first. A program that goes through a whole library then leav
 | Command | What it does |
 |:---|:---|
 | `spoondrive cache size 10G` | set the limit, in `G` or `M` |
-| `spoondrive cache clear` | delete all copies. Nothing on SharePoint changes, and the drive still knows what programs that are open have read |
+| `spoondrive cache clear` | delete all copies. Nothing on SharePoint changes, and the drive still knows what programs that are open have read. What [`offline`](#spoondrive-offline) keeps stays |
 
 ## spoondrive log
 

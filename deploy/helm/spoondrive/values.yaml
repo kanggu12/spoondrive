@@ -26,7 +26,11 @@ libraries: []
 # delete the files on SharePoint too.
 write: ""
 
-# Who may save there: the user that the pods run as, by its number, such as 1000 or 1000:100. When it
+# A folder of these libraries that every node keeps as a whole, by its whole path or its address, so that
+# pods can read it while SharePoint does not answer. It takes its room in `state`, on top of `cache`.
+offline: ""
+
+# Who may save in `write`: the user that the pods run as, by its number, such as 1000 or 1000:100. When it
 # is empty, only root may.
 owner: ""
 

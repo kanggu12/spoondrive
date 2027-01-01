@@ -26,7 +26,8 @@ to do it without spoondrive on your computer, how a pod uses the claim, and what
 | `cookie.value` | | The sign-in itself. The chart then creates the Secret. |
 | `libraries` | `[]` | The libraries to show, by name, by a part of the name that only one library has, or by address. |
 | `write` | | A folder of these libraries in which pods may save, by its whole path or its address. If empty, everything is for reading only. Pods cannot delete, move or rename what is on SharePoint, and no value changes that: whatever cleans up a node or a pod would delete the files on SharePoint too. |
-| `owner` | | Who may save there: the user that the pods run as, such as `1000` or `1000:100`. If empty, only root. |
+| `offline` | | A folder of these libraries that every node keeps as a whole, by its whole path or its address, so that pods can read it while SharePoint does not answer. It takes its room in `state`, on top of `cache`. |
+| `owner` | | Who may save in `write`: the user that the pods run as, such as `1000` or `1000:100`. If empty, only root. |
 | `claims` | `[]` | The namespaces that get a volume claim, with the name of the release. They have to exist. |
 | `folder` | `/var/lib/spoondrive/mnt` | The folder on every node in which the folder `SharePoint` appears. |
 | `state` | `/var/lib/spoondrive/state` | The folder on every node for the renewed sign-in, the copies, and what pods saved until SharePoint has it. |

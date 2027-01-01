@@ -5,6 +5,7 @@ libraries:
   - People & Culture/Documents
   - https://contoso.sharepoint.com/sites/design/Assets
 write: People & Culture/Documents/Plans
+offline: People & Culture/Documents/Handbook
 owner: "1000:100"
 claims: [apps, reports]
 cache: 20G

@@ -200,17 +200,21 @@ func TestAContainerIsOffline(t *testing.T) {
 	p.fake.Put(plans+"/a.txt", fakepoint.File{Data: []byte("one\n"), Modified: day})
 	p.fake.Put(docs+"/Other/b.txt", fakepoint.File{Data: []byte("two\n"), Modified: day})
 	file := p.secret()
-	for _, one := range []struct{ folder, want string }{{its, its + " here"}, {its, its + " here"}, {other, other + " here"}, {"", ""}} {
+	for i, one := range []struct{ folder, want string }{{its, its + " here"}, {its, its + " here"}, {other, other + " here"}, {"", ""}, {"", other + " here"}} {
 		words := []string{"finance/doc"}
 		if one.folder != "" {
 			words = []string{"--offline", one.folder, "finance/doc"}
 		}
 		r, said, ends := p.begin(file, words...)
 		p.soon("it is as the line says", func() bool { return p.ready() && p.offline() == one.want })
+		if i == 3 {
+			if left := p.kept(); left != 0 {
+				t.Errorf("%d bytes are left", left)
+			}
+			// What somebody adds with docker exec is there after a restart with the same line.
+			p.want(0, "", "offline", "on", other)
+		}
 		p.stop(r, said, ends)
-	}
-	if left := p.kept(); left != 0 {
-		t.Errorf("%d bytes are left", left)
 	}
 	p.want(2, "--offline is empty", "run", "--offline", "", "finance/doc")
 	p.want(2, "--offline needs the library", "run", "--none", "--offline", its)

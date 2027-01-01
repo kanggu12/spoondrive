@@ -36,6 +36,7 @@ The answer goes to standard output, in one piece and with nothing else. All comm
 | `ls` | a list of libraries: `name`, `host`, `web`, `root`, when somebody `changed` something there last, when you `edited` something there, and whether it is `on`. If a change was long ago, its field is not there |
 | `on`, `off` | the libraries that were turned on or off, with the `folder` of each |
 | `write`, `write on`, `write off` | the folders that are open for changes: `path`, the `folder` on this computer, and whether programs can also rename, move and `delete` there, and how many files in it are `unsent`. `now` is there only if somebody else has moved the folder, and is the path that it has now |
+| `offline`, `offline on`, `offline off` | the folders that are kept on this computer as a whole, as in [the status](#the-status), and the `folder` of each on this computer |
 | `send` | what is `unsent`: [the same list](#the-status) as in the status, and empty if SharePoint has everything. It exits with 1 if not. `moved` is there if files waited in a folder that is closed: their new places in `files`, and in `failed` why some could not be moved |
 | `status`, `up` | [the status](#the-status) |
 | `down` | `running`, which is `false`, and how many files are `unsent`, if there are any |
@@ -134,6 +135,7 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 | `taken` | the folders in `moved` whose name another folder has by now. That one is open for changes, and something still waits that was saved in the one before. If there are none, it is not there |
 | `looking` | the folders in `write` of which the drive is still asking SharePoint whether they are where they were, as for a moment after a start. If there are none, it is not there |
 | `delete` | those folders, or parts of them, in which programs can also rename, move and delete |
+| `offline` | the folders of the library that are [kept on this computer](commands.md#spoondrive-offline) as a whole: `path`, `state`, how many `files` and `bytes` are in it, how many of them are here in `files_here` and `bytes_here`, and when that was `checked`. `state` is `counting`, `coming`, `here`, `waiting`, `full` or `gone`, and `why` says what it waits for. If there are none, it is not there |
 | `changes` | what is not on SharePoint yet. `state` is `waiting`, `sending`, or `refused` if SharePoint does not take it. `why` says what went wrong the last time, and `open` is `true` while a program still writes to the file |
 | `stuck` | files of libraries that are off, or were, and that could not be moved to `~/spoondrive-unsent`, in the same form as `changes`. A `path` begins with the name of the library here |
 | `conflicts` | files that somebody else changed at the same time: `path`, `yours` with the path of your version beside it, and `since`. Without any, it is not there |
@@ -242,10 +244,12 @@ curl.exe --unix-socket $socket http://localhost/api/status
 | `POST /api/off` | `names`, `now` | take libraries out |
 | `POST /api/write` | `folder`, `delete` | open a folder [for changes](commands.md#spoondrive-write). With `delete=true`, programs can also rename, move and delete there. `false` takes that away. Without it, that stays as it is. For a folder that is open and has another name by now, the error says which |
 | `DELETE /api/write` | `folder`, `now` | close a folder again, or without `folder` all of them. The name with which it was opened works too, as long as no other folder has that |
+| `POST /api/offline` | `folder` | keep a folder [on this computer](commands.md#spoondrive-offline) as a whole. It answers before all of it is here |
+| `DELETE /api/offline` | `folder` | keep it no more, or without `folder` none of them, and delete what was kept |
 | `POST /api/send` | `wait_seconds` | send what was saved now, and answer when it is there. A program that still has a file open gets up to 15 seconds to close it. `unsent` lists what is not, and `moved` is there as with [`send`](#json-from-the-commands) |
 | `PUT /api/copies` | `size` | limit the copies, such as `10G` |
 | `PUT /api/tray` | `how` | show the icon in the taskbar of Windows, or hide it: `on` or `off`, as with [`tray`](commands.md#spoondrive-tray) |
-| `DELETE /api/copies` | | delete the copies |
+| `DELETE /api/copies` | | delete the copies, and not what is kept with `offline` |
 | `GET /api/log` | `lines` | the last events, 20 unless you say how many |
 | `GET /api/doctor` | | check this computer for problems |
 | `POST /api/reload` | | read the settings again, after something other than spoondrive changed them. If that closed a folder with files that were not on SharePoint, `moved` has their new places in `files`, and in `failed` why some could not be moved |

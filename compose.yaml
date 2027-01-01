@@ -36,6 +36,8 @@ services:
     # command: [run, --others, --server, contoso.sharepoint.com, --sign-in, /sign-in/cookie, finance/documents]
     # This one opens a folder too. Without --delete, programs can only save in it:
     # command: [run, --others, --owner, "${SPOONDRIVE_OWNER:-0}", --server, contoso.sharepoint.com, --sign-in, /sign-in/cookie, --write, finance/documents/plans, --delete, finance/documents]
+    # With --offline, finance/documents/plans, before the libraries, all of that folder is on this machine before anybody
+    # reads it, and opens while SharePoint does not answer.
     # So that the commands say where the libraries are on this machine, and not in the container.
     environment:
       SPOONDRIVE_ON_HOST: ${SPOONDRIVE_FOLDER:-/srv/spoondrive}/SharePoint

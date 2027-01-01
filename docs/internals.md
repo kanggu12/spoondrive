@@ -453,6 +453,15 @@ replayed 90 days of made-up use of a library with 3,600 files, 20 files a day, w
 once a week. With 5 GB of copies, 44% of what people opened was still on the disk. It was 38% when the ones used longest
 ago left first, as before 0.6.0. With a program that reads everything every two weeks, it was 37%, and 28% before.
 
+**Folders that are kept as a whole** have copies of their own, in `~/.cache/spoondrive/kept`, without a limit and with
+nothing that makes them leave. Every 10 minutes the drive asks for three values of the library: how many items it has, and when one
+was changed and deleted last. If they are the same, it reads nothing else, for up to an hour. If not, it goes through the lists of these
+folders, fetches the pieces that are missing with one request at a time, and then deletes what no list names any more. A
+piece has the number of its file and the version in its name, and not the path, so a folder with a new name costs
+nothing. Before each request it waits up to 10 seconds for programs that are reading, and for as long as less than half
+of the requests are left that may go out at once. It never asks anybody to sign in. A file that does not come is tried
+again after half a minute, and then less and less often, up to every 10 minutes.
+
 The lists of folders are among them, each with the time at which SharePoint gave it. After a restart, a list that is not
 older than 30 seconds is used as it is. For an older one the drive waits up to 2 seconds for SharePoint, and then shows what
 it has, except in [the cases above](#reading) in which it comes at once. A list with 5,000 files takes 7 ms
@@ -555,7 +564,7 @@ fail if the broken mount were the volume itself.
 | Path | What is in it |
 |:---|:---|
 | `~/SharePoint` | the folder |
-| `~/.config/spoondrive/config.json` | the settings: the folder, the limit of the copies, the accounts, which libraries are on, and which folders are open for changes |
+| `~/.config/spoondrive/config.json` | the settings: the folder, the limit of the copies, the accounts, which libraries are on, which folders are open for changes, and which are kept on this computer as a whole |
 | `~/.config/systemd/user/spoondrive.service` | the unit for systemd, while the drive is up |
 | `~/.local/state/spoondrive/sessions.json` | the cookies, on Windows encrypted |
 | `~/.local/state/spoondrive/browser` | the browser profile. On WSL it is `%LOCALAPPDATA%\spoondrive\browser` on Windows, and for the Chromium snap of Ubuntu `~/snap/chromium/common/spoondrive` |
@@ -568,6 +577,7 @@ fail if the broken mount were the volume itself.
 | `%LOCALAPPDATA%\spoondrive\icon.png` | on WSL: the picture of the notifications |
 | `$XDG_RUNTIME_DIR/spoondrive/` | the socket of the service. If there is no such folder, the socket is next to the log |
 | `~/.cache/spoondrive/copies` | the copies |
+| `~/.cache/spoondrive/kept` | the folders that are kept on this computer as a whole, for each library |
 | `~/.local/state/spoondrive/outbox` | what was saved and is not on SharePoint yet, for each library, and the numbers of its folders that are open for changes |
 | `~/spoondrive-unsent` | files that could not be sent before their folder was closed. In the image, `/data/spoondrive/unsent` |
 
