@@ -23,7 +23,7 @@ type Options struct {
 	// Wanted says whether the icon should go on being there. It is asked when the drive does not answer.
 	Wanted func() bool
 	// Do runs a command of spoondrive, and returns what went wrong.
-	Do func(ctx context.Context, words ...string) error
+	Do func(words ...string) error
 	// Open shows a folder in Explorer.
 	Open func(folder string) error
 }
@@ -417,7 +417,14 @@ func (t *tray) toggle() {
 	const shown = 5
 	_, _, _ = showWindow.Call(uintptr(t.window), shown)
 	_, _, _ = setForeground.Call(uintptr(t.window))
-	_, _, _ = setFocus.Call(uintptr(t.keys[openButton]))
+	// The line around the button that has the keyboard is for somebody who came here with it, and not for the pointer.
+	const changeCues, asLastUsed = 0x127, 3
+	_, _, _ = send.Call(uintptr(t.window), changeCues, asLastUsed, 0)
+	first := openButton
+	if t.shown.Do != nil {
+		first = actButton
+	}
+	_, _, _ = setFocus.Call(uintptr(t.keys[first]))
 }
 
 func (t *tray) hide() {
@@ -459,7 +466,7 @@ func (t *tray) run(words ...string) {
 	t.shown.Do = nil
 	t.arrange()
 	go func() {
-		err := t.Do(t.ctx, words...)
+		err := t.Do(words...)
 		t.busy.Store(false)
 		t.failed(err)
 		t.soon()

@@ -242,6 +242,10 @@ func init() {
 		// The tool opens it too.
 		{at: "GET /api/path", own: true, Tool: mcp.Tool{About: "Returns where the folder has what an address of SharePoint leads to, also a link that somebody has shared.",
 			Takes: []mcp.Param{{Name: "address", Kind: mcp.Text, Needs: true, What: "the address, from a browser or from somebody"}}}},
+		// No tool: it is about what a person sees, and no model has to know of it.
+		{at: "PUT /api/tray", runs: "tray", words: func(g mcp.Given) []string { return []string{"--", g.Text("how")} }, Tool: mcp.Tool{Repeats: true,
+			About: "Shows the icon in the taskbar of Windows, or hides it.",
+			Takes: []mcp.Param{{Name: "how", Kind: mcp.Text, Needs: true, What: "on or off"}}}},
 		// No tool: the commands tell the service by themselves.
 		{at: "POST /api/reload", own: true, Tool: mcp.Tool{About: "Reads the settings again after something else than spoondrive changed them, and answers with the status."}},
 	}

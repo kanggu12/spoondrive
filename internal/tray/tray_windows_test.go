@@ -35,16 +35,16 @@ func TestPictures(t *testing.T) {
 	}
 }
 
-// take returns what the screen shows in a box.
-func takePicture(t *testing.T, at rect) *image.RGBA {
+// takePicture returns what the screen shows in a box, or what a window draws, also while something else is in front of it.
+func takePicture(t *testing.T, w uintptr, at rect) *image.RGBA {
 	t.Helper()
-	getDC, releaseDC := user.NewProc("GetDC"), user.NewProc("ReleaseDC")
+	getDC, releaseDC, printWindow := user.NewProc("GetDC"), user.NewProc("ReleaseDC"), user.NewProc("PrintWindow")
 	screen, _, _ := getDC.Call(0)
 	defer releaseDC.Call(0, screen)
-	w, h := at.right-at.left, at.bottom-at.top
+	wide, high := at.right-at.left, at.bottom-at.top
 	memory, _, _ := createDC.Call(screen)
 	defer deleteDC.Call(memory)
-	head := bitmapHeader{size: uint32(unsafe.Sizeof(bitmapHeader{})), width: w, height: -h, planes: 1, bits: 32}
+	head := bitmapHeader{size: uint32(unsafe.Sizeof(bitmapHeader{})), width: wide, height: -high, planes: 1, bits: 32}
 	var bits *byte
 	bitmap, _, err := createPicture.Call(memory, uintptr(unsafe.Pointer(&head)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
 	if bitmap == 0 {
@@ -52,17 +52,56 @@ func takePicture(t *testing.T, at rect) *image.RGBA {
 	}
 	defer deleteObject.Call(bitmap)
 	before, _, _ := selectObject.Call(memory, bitmap)
-	const copies = 0xCC0020
-	if ok, _, err := copyBits.Call(memory, 0, 0, uintptr(w), uintptr(h), screen, uintptr(at.left), uintptr(at.top), copies); ok == 0 {
+	const copies, all = 0xCC0020, 2
+	if w != 0 {
+		if ok, _, err := printWindow.Call(w, memory, all); ok == 0 {
+			t.Fatal(err)
+		}
+	} else if ok, _, err := copyBits.Call(memory, 0, 0, uintptr(wide), uintptr(high), screen, uintptr(at.left), uintptr(at.top), copies); ok == 0 {
 		t.Fatal(err)
 	}
 	_, _, _ = selectObject.Call(memory, before)
-	one := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
+	one := image.NewRGBA(image.Rect(0, 0, int(wide), int(high)))
 	from := unsafe.Slice(bits, len(one.Pix))
 	for i := 0; i < len(from); i += 4 {
 		one.Pix[i], one.Pix[i+1], one.Pix[i+2], one.Pix[i+3] = from[i+2], from[i+1], from[i], 255
 	}
 	return one
+}
+
+// save keeps a picture where SPOONDRIVE_TEST_PICTURES says.
+func save(t *testing.T, name string, one image.Image) {
+	t.Helper()
+	f, err := os.Create(filepath.Join(os.Getenv("SPOONDRIVE_TEST_PICTURES"), name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(png.Encode(f, one), f.Close()); err != nil {
+		t.Error(err)
+	}
+}
+
+// promote takes the icon of this program out of those that the taskbar hides, as a person does who drags it. Windows knows it only after it was there once.
+func promote(t *testing.T) {
+	const at = `Control Panel\NotifyIconSettings`
+	all, err := registry.OpenKey(registry.CURRENT_USER, at, registry.ENUMERATE_SUB_KEYS)
+	if err != nil {
+		t.Log(err)
+		return
+	}
+	defer all.Close()
+	names, _ := all.ReadSubKeyNames(-1)
+	self, _ := os.Executable()
+	for _, n := range names {
+		k, err := registry.OpenKey(registry.CURRENT_USER, at+`\`+n, registry.QUERY_VALUE|registry.SET_VALUE)
+		if err != nil {
+			continue
+		}
+		if of, _, err := k.GetStringValue("ExecutablePath"); err == nil && strings.EqualFold(filepath.Base(of), filepath.Base(self)) {
+			t.Log("out of the hidden ones: ", k.SetDWordValue("IsPromoted", 1))
+		}
+		k.Close()
+	}
 }
 
 // TestTheWindow shows the icon and its window with all that can be going on, and presses the buttons. It leaves pictures of them where
@@ -96,7 +135,7 @@ func TestTheWindow(t *testing.T) {
 	o := Options{Version: "0.16.0",
 		Status: func() (service.Status, error) { mu.Lock(); defer mu.Unlock(); return now.st, now.err },
 		Wanted: func() bool { return true },
-		Do: func(_ context.Context, words ...string) error {
+		Do: func(words ...string) error {
 			mu.Lock()
 			defer mu.Unlock()
 			did = append(did, strings.Join(words, " "))
@@ -134,6 +173,10 @@ func TestTheWindow(t *testing.T) {
 		}
 		until("the window is made", Here)
 		w := find()
+		if pictures != "" {
+			time.Sleep(3 * time.Second)
+			promote(t)
+		}
 		// A second one goes away by itself.
 		if err := Run(ctx, o); !errors.Is(err, ErrThere) {
 			t.Errorf("a second icon: %v", err)
@@ -157,14 +200,8 @@ func TestTheWindow(t *testing.T) {
 				t.Errorf("%s %s: the window is at %+v", c.name, s.name, at)
 			}
 			if pictures != "" {
-				around := rect{max(0, at.left-40), max(0, at.top-20), at.right + 12, at.bottom + 60}
-				f, err := os.Create(filepath.Join(pictures, c.name+"-"+s.name+".png"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := errors.Join(png.Encode(f, takePicture(t, around)), f.Close()); err != nil {
-					t.Error(err)
-				}
+				save(t, c.name+"-"+s.name, takePicture(t, w, at))
+				save(t, "bar-"+c.name+"-"+s.name, takePicture(t, 0, rect{at.right - 440, at.bottom + 2, at.right + 12, at.bottom + 60}))
 			}
 			// A second press closes it.
 			_, _, _ = post.Call(w, fromIcon, 0, wmUser)

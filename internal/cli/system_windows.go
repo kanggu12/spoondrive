@@ -1,17 +1,24 @@
 package cli
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"syscall"
+	"time"
+
+	"golang.org/x/sys/windows"
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/mount"
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/system"
+	"github.com/kanggu12/spoondrive/internal/tray"
+	"github.com/kanggu12/spoondrive/internal/version"
 )
 
 // driverPage is where the driver comes from, for somebody who has the program without the installer.
@@ -113,7 +120,141 @@ func installBrowser() string { return "winget install Microsoft.Edge" }
 func install(pkg string) string { return "install the package " + pkg }
 
 // keep starts the drive, and starts it again when it fails.
-func (a *app) keep([]string) error { return taken(service.Keep(a.ctx, a.places)) }
+func (a *app) keep([]string) error { return taken(service.Keep(a.ctx, a.places, a.keepIcon)) }
+
+// iconName is the command that is the icon in the taskbar.
+const iconName = "__icon"
+
+// wantsIcon says whether the person wants the icon. Nobody has said no when the settings cannot be read.
+func (a *app) wantsIcon() bool {
+	c, err := config.Load(a.places)
+	return err != nil || !c.NoTray
+}
+
+// keepIcon has the icon be there as long as the drive is kept up.
+func (a *app) keepIcon(ctx context.Context) {
+	// One that ends at once every time does so for a reason that stays.
+	const look, most = 15 * time.Second, 5
+	for tries := 0; tries < most; {
+		if a.wantsIcon() && !tray.Here() {
+			tries++
+			if err := startIcon(); err != nil {
+				return
+			}
+		} else {
+			tries = 0
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(look):
+		}
+	}
+}
+
+// startIcon starts the icon as a program of its own: a fault in it then reaches nothing else.
+func startIcon() error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	c := exec.Command(self, iconName)
+	system.Outlive(c)
+	if err := c.Start(); err != nil {
+		return err
+	}
+	return c.Process.Release()
+}
+
+// icon is the icon itself.
+func (a *app) icon([]string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	err = tray.Run(a.ctx, tray.Options{
+		Version: version.Version,
+		Status:  a.client.Status,
+		Wanted:  func() bool { return service.Installed(a.places) && a.wantsIcon() },
+		// It goes on when the icon ends: to turn the drive off ends both.
+		Do: func(words ...string) error {
+			c := exec.Command(self, append([]string{words[0], "--json"}, words[1:]...)...)
+			system.Apart(c)
+			out, err := c.Output()
+			if err == nil {
+				return nil
+			}
+			// What went wrong is in the answer, in words for a person.
+			var said struct {
+				Error string `json:"error"`
+			}
+			if json.Unmarshal(out, &said) == nil && said.Error != "" {
+				return errors.New(said.Error)
+			}
+			return err
+		},
+		Open: a.reveal,
+	})
+	if errors.Is(err, tray.ErrThere) {
+		return nil
+	}
+	return err
+}
+
+// aboutIcon says at the end of the first start where the icon is, because Windows 11 hides a new one.
+func (a *app) aboutIcon() string {
+	if !a.wantsIcon() {
+		return ""
+	}
+	// The first build of Windows 11.
+	if windows.RtlGetVersion().BuildNumber >= 22000 {
+		return "An icon in the taskbar shows how the drive is doing. It is behind the ^"
+	}
+	return "An icon in the taskbar shows how the drive is doing"
+}
+
+// shelveIcon takes the icon away, with a drive that somebody has taken down. One that could not be taken down keeps it.
+func (a *app) shelveIcon() {
+	if !service.Installed(a.places) {
+		_ = tray.Close(5 * time.Second)
+	}
+}
+
+// trayed says whether the person wants the icon, for a program.
+type trayed struct {
+	On bool `json:"on"`
+}
+
+// tray shows the icon in the taskbar, or takes it away.
+func (a *app) tray(words []string) error {
+	if len(words) > 1 || len(words) == 1 && words[0] != "on" && words[0] != "off" {
+		return &problem{code: misused, text: "tray takes on or off", try: "spoondrive help tray"}
+	}
+	if len(words) == 1 {
+		off := words[0] == "off"
+		if _, err := config.Change(a.places, func(c *config.Config) error { c.NoTray = off; return nil }); err != nil {
+			return err
+		}
+		if off {
+			if err := tray.Close(5 * time.Second); err != nil {
+				return err
+			}
+		} else if service.Installed(a.places) && !tray.Here() {
+			// It belongs to a drive that Windows starts, and comes with the next start of one that is down.
+			if err := startIcon(); err != nil {
+				return err
+			}
+		}
+	}
+	wants := a.wantsIcon()
+	a.answer = trayed{wants}
+	if wants {
+		a.say("The icon in the taskbar is %s. It is there while the drive is up.", a.paint(green, "on"))
+	} else {
+		a.say("The icon in the taskbar is off.")
+	}
+	return nil
+}
 
 // vacant makes sure that the letter can be used. The first time nobody chose it, and another one does as well. After
 // that people have paths with it, and only they can say what should become of those.

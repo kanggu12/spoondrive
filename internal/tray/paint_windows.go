@@ -128,8 +128,14 @@ func (t *tray) arrange() {
 	_, _, _ = deleteDC.Call(screen)
 
 	// All buttons that are there share the width. The one that helps is first.
-	ids := []int{openButton, downButton}
+	ids := []int{downButton}
 	const hidden, shown = 0, 4
+	if t.shown.Down {
+		_, _, _ = showWindow.Call(uintptr(t.keys[openButton]), hidden)
+	} else {
+		ids = []int{openButton, downButton}
+		_, _, _ = showWindow.Call(uintptr(t.keys[openButton]), shown)
+	}
 	if t.shown.Do != nil {
 		ids = append([]int{actButton}, ids...)
 		_, _, _ = setText.Call(uintptr(t.keys[actButton]), uintptr(unsafe.Pointer(text(t.shown.Do.Label))))

@@ -39,11 +39,19 @@ func TestExplorerPicks(t *testing.T) {
 		said := ""
 		for began := time.Now(); time.Since(began) < 40*time.Second && said != name; time.Sleep(time.Second) {
 			out, err := signin.PowerShell(`[Console]::OutputEncoding = [Text.Encoding]::UTF8
-foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) { foreach ($i in @($w.Document.SelectedItems())) { [IO.Path]::GetFileName($i.Path) } }`).Output()
+foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) { "at " + $w.LocationURL; foreach ($i in @($w.Document.SelectedItems())) { "picked " + [IO.Path]::GetFileName($i.Path) } }`).Output()
 			if err != nil {
 				t.Log(err)
 			}
-			said = strings.TrimSpace(string(out))
+			said = ""
+			for line := range strings.Lines(string(out)) {
+				if one, is := strings.CutPrefix(strings.TrimSpace(line), "picked "); is {
+					said += one
+				}
+			}
+			if said != name {
+				t.Logf("%s after %.0f s: %q", name, time.Since(began).Seconds(), out)
+			}
 		}
 		if said != name {
 			t.Errorf("%q is picked and not %q", said, name)

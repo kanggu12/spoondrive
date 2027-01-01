@@ -20,6 +20,7 @@
 | [`spoondrive up`, `down`](#spoondrive-up-and-down) | start and stop the drive |
 | [`spoondrive run`](#spoondrive-run) | run the drive in the foreground, for containers and other service managers |
 | [`spoondrive folder`](#spoondrive-folder) | show or change where the libraries appear: the folder, or the letter on Windows |
+| [`spoondrive tray`](#spoondrive-tray) | show or hide the icon in the taskbar of Windows |
 | [`spoondrive cache`](#spoondrive-cache) | show, limit or delete the copies on this disk |
 | [`spoondrive log`](#spoondrive-log) | show recent events |
 | [`spoondrive doctor`](#spoondrive-doctor) | check this computer for problems |
@@ -685,6 +686,23 @@ be empty or not exist yet.
 
 On Windows it prints the letter of the drive, and changes it: `spoondrive folder T:`. `spoondrive letter` is the same
 command. The drive is `S:`, or another free letter if `S:` was taken the first time, and it keeps its letter from then on.
+
+## spoondrive tray
+
+On Windows, an icon in the corner of the taskbar says how the drive is doing:
+
+| Icon | What it means |
+|:---|:---|
+| a folder | everything that you saved is on SharePoint |
+| with an arrow | files are on their way |
+| with a red mark | you are needed: you are signed out, or SharePoint does not take a file |
+| pale | the drive has stopped, or there is no connection |
+
+A press on it opens a small window with the files that wait. It has a button for what you can do, such as **Sign in**, one
+that opens the folder, and one that turns the drive off. Windows 11 puts new icons behind the **^** in the taskbar, and you
+can drag it out from there.
+
+`spoondrive tray off` hides the icon, and `spoondrive tray on` brings it back. It is there while the drive is up.
 
 ## spoondrive cache
 

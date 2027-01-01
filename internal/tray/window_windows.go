@@ -43,6 +43,7 @@ var (
 	translate       = user.NewProc("TranslateMessage")
 	dispatch        = user.NewProc("DispatchMessageW")
 	post            = user.NewProc("PostMessageW")
+	send            = user.NewProc("SendMessageW")
 	quit            = user.NewProc("PostQuitMessage")
 	findWindow      = user.NewProc("FindWindowW")
 	registerMessage = user.NewProc("RegisterWindowMessageW")

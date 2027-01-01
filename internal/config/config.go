@@ -86,6 +86,8 @@ type Config struct {
 	Link string `json:"link,omitempty"`
 	// Renew is what happens when a sign-in ends, and "" is the usual.
 	Renew string `json:"renew,omitempty"`
+	// NoTray is whether the person wants no icon in the taskbar of Windows.
+	NoTray bool `json:"no_tray,omitempty"`
 }
 
 // Open are the folders of a library in which something may be changed.

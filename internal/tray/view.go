@@ -35,6 +35,8 @@ type View struct {
 	More int
 	// Do is what a person can do about it, if there is something.
 	Do *Act
+	// Down is whether there is no drive, and so no folder to open.
+	Down bool
 }
 
 // Row is a file in the window.
@@ -55,7 +57,7 @@ type Act struct {
 // Of turns the status of the drive into what the window shows. down is whether nobody answered.
 func Of(st service.Status, down bool) View {
 	if down {
-		return View{Mark: Off, Title: "The drive has stopped", Detail: "Your files are on SharePoint, and what was not sent yet is on this computer.", Do: &Act{"Start", []string{"up"}}}
+		return View{Mark: Off, Down: true, Title: "The drive has stopped", Detail: "Your files are on SharePoint, and what was not sent yet is on this computer.", Do: &Act{"Start", []string{"up"}}}
 	}
 	v := View{Title: "All files are on SharePoint", Detail: count(len(st.Libraries), "library", "libraries") + " in " + st.Folder}
 	if len(st.Libraries) == 0 {

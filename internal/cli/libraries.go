@@ -839,6 +839,9 @@ func (a *app) opens(c config.Config, folder string) error {
 	if a.guided {
 		a.say("")
 		a.did("Opened " + a.places.Short(folder))
+		if about := a.aboutIcon(); about != "" {
+			a.did(about)
+		}
 		return nil
 	}
 	a.say("Opened %s", a.places.Short(folder))

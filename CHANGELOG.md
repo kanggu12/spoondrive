@@ -12,6 +12,9 @@ fixes raises the patch number. Each release's section here is its release notes.
   PowerPoint for the web, or what "Copy link" gives. It opens the folder in the file manager, with the file picked. Programs
   get the same from `GET /api/path` and from the MCP tool `open_folder`.
 - `spoondrive open` takes the path of a file too, and picks it in its folder. Before, it said that this is a file.
+- On Windows, an icon in the taskbar says how the drive is doing: all is on SharePoint, files are on their way, you are
+  needed, or there is no connection. A press on it opens a small window with the files that wait, why one of them was not
+  taken, and buttons to sign in, to try again, to open the folder and to turn the drive off. `spoondrive tray off` hides it.
 
 ## [0.15.0] - 2027-01-02
 

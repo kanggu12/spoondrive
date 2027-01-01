@@ -134,6 +134,22 @@ func (a *app) keep([]string) error {
 	return &problem{code: misused, text: "keep is for Windows", try: "spoondrive up"}
 }
 
+// iconName is the command that is the icon in the taskbar of Windows.
+const iconName = "__icon"
+
+func (a *app) icon(words []string) error { return a.tray(words) }
+
+// aboutIcon has nothing to say here.
+func (a *app) aboutIcon() string { return "" }
+
+// shelveIcon has nothing to take away here.
+func (a *app) shelveIcon() {}
+
+// tray is for Windows.
+func (a *app) tray([]string) error {
+	return &problem{code: misused, text: "the icon in the taskbar is for Windows", try: "spoondrive status"}
+}
+
 // vacant makes sure that nothing is in the way where the libraries should be.
 func (a *app) vacant(folder string) error {
 	if err := mount.Usable(folder); errors.Is(err, mount.ErrFiles) {

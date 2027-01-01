@@ -34,6 +34,14 @@ $out = Run status --json; Check 'the status for programs' (($out | ConvertFrom-J
 $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').spoondrive
 Check 'Windows starts it at the sign-in' ($run -match 'spoondrivew\.exe" keep$') $run
 Check 'one drive runs' (@(Drive).Count -eq 1) (Drive | Out-String)
+# The icon in the taskbar is a program of its own, which comes and goes with the drive.
+function Icon { @(Get-CimInstance Win32_Process -Filter "Name='spoondrive.exe'" | Where-Object CommandLine -match '__icon"?$') }
+Until 'the icon is in the taskbar' 20 { @(Icon).Count -eq 1 }
+Start-Sleep 5; $own = (Get-Process -Id @(Icon)[0].ProcessId).PrivateMemorySize64 / 1MB; Check "it takes $([Math]::Round($own)) MB" ($own -lt 40) $own
+$out = Run tray off; Check 'it can be hidden' ($code -eq 0 -and -not (Icon)) "$out$(Icon | Out-String)"
+$out = Run tray on; Until 'and shown again' 10 { @(Icon).Count -eq 1 }
+Stop-Process -Force @(Icon)[0].ProcessId
+Until 'it is back after it was killed' 30 { @(Icon).Count -eq 1 }
 
 # How Explorer names it, and that nobody else on this computer reads it.
 $self = (New-Object -ComObject Shell.Application).NameSpace('S:\').Self

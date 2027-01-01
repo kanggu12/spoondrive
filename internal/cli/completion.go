@@ -190,6 +190,10 @@ func (a *app) candidates(c *command, before []string, last string) (all []string
 		if len(before) == 0 {
 			from("clear", "size")
 		}
+	case "tray":
+		if len(before) == 0 {
+			from("on", "off")
+		}
 	case "renew":
 		if len(before) == 0 {
 			from(config.AgainAuto, config.AgainAsk, config.AgainOff)

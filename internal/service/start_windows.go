@@ -95,8 +95,11 @@ func forget(place.Places) error {
 func tell(string) {}
 
 // Keep starts the service, and starts it again when it fails or hangs. It returns when the service ended in order, when
-// another one runs, and when ctx ends.
-func Keep(ctx context.Context, p place.Places) error {
+// another one runs, and when ctx ends. beside goes on next to that, until its own ctx ends.
+func Keep(ctx context.Context, p place.Places, beside func(context.Context)) error {
+	along, stop := context.WithCancel(ctx)
+	defer stop()
+	go beside(along)
 	self, err := os.Executable()
 	if err != nil {
 		return err

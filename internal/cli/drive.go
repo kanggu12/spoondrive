@@ -468,6 +468,7 @@ func (a *app) down([]string) error {
 
 // goDown stops the drive. err is what came of asking it how it is.
 func (a *app) goDown(err error) error {
+	defer a.shelveIcon()
 	if errors.Is(err, service.ErrSilent) {
 		// It would not hear that it should stop either.
 		if !a.has("now") {

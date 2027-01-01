@@ -242,6 +242,7 @@ curl.exe --unix-socket $socket http://localhost/api/status
 | `DELETE /api/write` | `folder`, `now` | close a folder again, or without `folder` all of them. The name with which it was opened works too, as long as no other folder has that |
 | `POST /api/send` | `wait_seconds` | send what was saved now, and answer when it is there. A program that still has a file open gets up to 15 seconds to close it. `unsent` lists what is not, and `moved` is there as with [`send`](#json-from-the-commands) |
 | `PUT /api/copies` | `size` | limit the copies, such as `10G` |
+| `PUT /api/tray` | `how` | show the icon in the taskbar of Windows, or hide it: `on` or `off`, as with [`tray`](commands.md#spoondrive-tray) |
 | `DELETE /api/copies` | | delete the copies |
 | `GET /api/log` | `lines` | the last events, 20 unless you say how many |
 | `GET /api/doctor` | | check this computer for problems |

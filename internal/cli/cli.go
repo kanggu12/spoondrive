@@ -185,6 +185,8 @@ func init() {
 				{"write", "FOLDER", "let programs save in this folder, as with write on"},
 				{"delete", "", "let them rename, move and delete in it too"}, {"never-delete", "", "refuse that to everybody as long as this drive runs"}, {"owner", "UID[:GID]", "who can save, and whom the files belong to, when that is not who runs this"}}, (*app).foreground},
 		{"Drive", "folder", "[PATH]", "show or change where the libraries appear", "", forPrograms, (*app).folder},
+		{"Drive", "tray", "[on | off]", "show or hide the icon in the taskbar of Windows",
+			"The icon says how the drive is doing: a folder when all is well, one with an arrow while files are on their way, a red mark when you are needed, and a pale one when the drive or the network is down. A press on it opens a small window with the files that wait, and with a button for what you can do.\n\n  spoondrive tray off", forPrograms, (*app).tray},
 		{"Drive", "cache", "[clear | size SIZE]", "show, limit or delete the copies on this disk",
 			"What was read once opens again without SharePoint. When the limit is reached, copies that were read only once are deleted first.\n\n  spoondrive cache size 10G\n  spoondrive cache clear", forPrograms, (*app).cache},
 		{"Programs", "mcp", "", "let agents and editors use spoondrive (MCP)",
@@ -197,11 +199,12 @@ func init() {
 		{"Help", "version", "", "print the version", "", forPrograms, (*app).version},
 		{"Help", "completion", "SHELL", "print the completion script for a shell", "SHELL is bash, zsh, fish or powershell.", nil, (*app).completion},
 		// Without a group they are not in the help: the first is run by systemd, or by the second on Windows, the third
-		// by a sign-in, the fourth by the drive on Linux, the fifth by Explorer, and the others at a press of Tab and when a release is made.
+		// by a sign-in, the fourth by the drive on Linux, the fifth by the second, the sixth by Explorer, and the others at a press of Tab and when a release is made.
 		{"", "serve", "", "", "", nil, (*app).serve},
 		{"", "keep", "", "", "", nil, (*app).keep},
 		{"", signin.Holding, "TO FROM", "", "", nil, (*app).hold},
 		{"", "herald", "", "", "", nil, (*app).herald},
+		{"", iconName, "", "", "", nil, (*app).icon},
 		{"", service.FromMenu, "PATH", "", "", nil, (*app).fromMenu},
 		{"", "__complete", "", "", "", nil, (*app).complete},
 		{"", "__man", "", "", "", nil, (*app).man},
