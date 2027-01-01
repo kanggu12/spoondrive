@@ -2002,7 +2002,8 @@ func (o *outbox) sought(ctx context.Context, p, id string, folder bool) error {
 		defer o.mu.Unlock()
 		if o.needless(); err != nil {
 			o.staysBehind(from, to, id, err)
-			o.kick()
+			// Somebody can wait for everything to go out, and this does not.
+			o.stir()
 			return
 		}
 		delete(o.behindOf, from)
@@ -2017,9 +2018,9 @@ type laggard struct {
 	id, to, why string
 	// full is when something waits in the new place that is from another folder. It can need a person before it goes.
 	full bool
-	// next is when somebody tries that again, and times how often that was in vain.
-	next  time.Time
-	times int
+	// tried is when somebody has tried it last, next when somebody does so again, and times how often that was in vain.
+	tried, next time.Time
+	times       int
 }
 
 // staysBehind notes that. Everything that waits in there would ask for it again and again. mu is held.
@@ -2031,8 +2032,12 @@ func (o *outbox) staysBehind(from, to, id string, err error) {
 	if l.id != id || l.why != err.Error() {
 		o.tell("%s is now %s on SharePoint, and what is here could not follow it yet: %v", from, to, err)
 	}
+	if l.id != id || l.to != to {
+		l.times = 0
+	}
 	l.id, l.to, l.why, l.full = id, to, err.Error(), errors.Is(err, errUnsent)
-	l.next = time.Now().Add(min(time.Second<<min(l.times, 10), occupied))
+	l.tried = time.Now()
+	l.next = l.tried.Add(min(time.Second<<min(l.times, 10), occupied))
 	l.times++
 	o.behindOf[from] = l
 }
@@ -2049,10 +2054,34 @@ func (o *outbox) isBehind(d *draft, p string) bool {
 	return false
 }
 
-// behindWhat says in words what something waits for that cannot follow its folder for so long that nobody can take it for a moment. mu is held.
-func (o *outbox) behindWhat(d *draft, p string) string {
+// stuckBehind returns the folders that could not go along a few times, which takes some seconds, because something from another folder waits in the new
+// place. What waits there can need a person, and only that one says so. mu is held.
+func (o *outbox) stuckBehind() map[string]laggard {
+	stuck := map[string]laggard{}
 	for from, l := range o.behindOf {
-		if id := d.insideOf(from); l.full && l.times > mostAgain && below(from, p) && (id == "" || strings.EqualFold(id, l.id)) {
+		if !l.full || l.times <= 2 || time.Since(l.tried) > 3*occupied {
+			// It can have gone along in another way, or has its old name again. As long as it is stuck somebody tries it every half minute.
+			continue
+		}
+		for in, some := range o.in {
+			if !below(l.to, in) {
+				continue
+			}
+			for _, d := range some {
+				if d.to != nil && !d.rested() {
+					stuck[from] = l
+				}
+			}
+		}
+	}
+	return stuck
+}
+
+// behindWhat says in words why something cannot follow its folder, if that is one of those, or returns "".
+func (o *outbox) behindWhat(stuck map[string]laggard, d *draft, p string) string {
+	for from, l := range stuck {
+		// The folder itself can be a new one with that name.
+		if id := d.insideOf(from); p != from && below(from, p) && (id == "" || strings.EqualFold(id, l.id)) {
 			return "the folder is " + path.Join(o.drive.Name, l.to+parent(p)[len(from):]) + " now, and what waits there has to go first"
 		}
 	}

@@ -969,6 +969,10 @@ func (o *outbox) isIn(ctx context.Context, d *draft, p, in string, most time.Dur
 		o.found = map[string]time.Time{}
 	}
 	o.found[key] = time.Now()
+	if l, was := o.behindOf[in]; was && strings.EqualFold(l.id, is.ID) {
+		// It has the name again that it had when this was saved, and has nowhere to follow.
+		delete(o.behindOf, in)
+	}
 	return nil
 }
 
@@ -1217,6 +1221,10 @@ func (d *Drive) Settle(ctx context.Context) int {
 			a.verdict.stuck.Store(false)
 		}
 	}
+	for from, l := range o.behindOf {
+		l.next = time.Time{}
+		o.behindOf[from] = l
+	}
 	// It can wait for a folder that has another name.
 	o.regains()
 	o.stir()
@@ -1233,7 +1241,7 @@ func (d *Drive) Settle(ctx context.Context) int {
 	}
 	for {
 		o.mu.Lock()
-		moved, left := o.moved, 0
+		moved, left, stuck := o.moved, 0, o.stuckBehind()
 		for _, a := range o.aways {
 			// It is about to move, or to be deleted once the new files of that program are there. If one of those has failed, that takes as
 			// long as the next try, and nobody waits for that here.
@@ -1248,6 +1256,7 @@ func (d *Drive) Settle(ctx context.Context) int {
 					d.why, d.refused = err, true
 					continue
 				}
+				waits := false
 				d.mu.Lock()
 				// What failed since is not tried again and again, and a file that is being written is not whole.
 				switch {
@@ -1256,10 +1265,15 @@ func (d *Drive) Settle(ctx context.Context) int {
 					if d.ready && d.users == 0 && doubtful(path.Base(d.path)) {
 						left++
 					}
-				case d.to.busy, d.going, d.why == nil && (d.ready || d.folder) && !o.unmade(d.path):
+				case d.to.busy, d.going:
 					left++
+				case d.why == nil && (d.ready || d.folder) && !o.unmade(d.path):
+					waits = true
 				}
 				d.mu.Unlock()
+				if waits && o.behindWhat(stuck, d, d.path) == "" {
+					left++
+				}
 			}
 		}
 		o.mu.Unlock()

@@ -1671,6 +1671,7 @@ func (d *Drive) Changes() []Change {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	var all []Change
+	stuck := o.stuckBehind()
 	for _, some := range o.in {
 		for _, d := range some {
 			if d.remade {
@@ -1717,7 +1718,7 @@ func (d *Drive) Changes() []Change {
 						break
 					}
 				}
-				c.Why = cmp.Or(c.Why, o.behindWhat(d, c.Path))
+				c.Why = cmp.Or(c.Why, o.behindWhat(stuck, d, c.Path))
 			}
 			all = append(all, c)
 		}

@@ -868,10 +868,16 @@ func TestSomethingWaitsInTheNewPlace(t *testing.T) {
 				c.carry("plans/other", "archive/x")
 				c.carry("plans/work", "plans/other")
 				c.with(func() { c.fail = nil })
-				for range 30 {
-					looks()
-					time.Sleep(time.Minute)
+				// Somebody asks for all of it to go out, and has an answer before long.
+				looks()
+				time.Sleep(fresh)
+				looks()
+				ctx, stop := context.WithTimeout(t.Context(), time.Hour)
+				began := time.Now()
+				if left := d.Settle(ctx); left != 2 || time.Since(began) > 20*time.Second {
+					t.Errorf("after %v %d are left", time.Since(began), left)
 				}
+				stop()
 				want := map[string]string{
 					"plans/work" + in + "/New.txt":  "the folder is plans/other" + in + " now, and what waits there has to go first",
 					"plans/other" + in + "/New.txt": "the folder is archive/x" + in + " now, and saving is not on there",
@@ -889,7 +895,13 @@ func TestSomethingWaitsInTheNewPlace(t *testing.T) {
 				if err := d.Allow(s.open, dir, t.Logf); err != nil {
 					t.Fatal(err)
 				}
-				time.Sleep(time.Hour)
+				// Now both can go, and the second one does as soon as the first one has.
+				ctx, stop = context.WithTimeout(t.Context(), time.Hour)
+				began = time.Now()
+				if left := d.Settle(ctx); left != 0 || time.Since(began) > time.Minute {
+					t.Errorf("after %v %d are left", time.Since(began), left)
+				}
+				stop()
 				all := c.texts()
 				if all["archive/x"+in+"/New.txt"] != "of other" || all["plans/other"+in+"/New.txt"] != "of work" || len(d.Changes()) > 0 {
 					t.Errorf("the server has %q, and %v waits", all, d.Changes())
@@ -1044,6 +1056,104 @@ func TestACopiedFolderAndAStranger(t *testing.T) {
 					// Four go out at once, and each of them takes that long.
 					if most := 4 * (int(inLine/c.slow) + 2); theirs > most || ours+theirs != files {
 						t.Errorf("%d are where they belong, and %d in the folder of somebody else", ours, theirs)
+					}
+				})
+			})
+		}
+	}
+}
+
+// TestTheReasonIsOver has a folder wait for what is in its new place, and then a colleague gives it its old name back. Nothing says any more that
+// something has to go first: not for a file that is saved there later, and not for a new folder with that name.
+func TestTheReasonIsOver(t *testing.T) {
+	for _, soon := range []bool{true, false} {
+		for _, then := range []string{"a file", "a folder"} {
+			t.Run(fmt.Sprintf("%s, soon %v", then, soon), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c, s := aLibrary(), &settings{open: []string{"plans"}, deletes: []string{"plans"}}
+					c.with(func() { c.folders["plans/other"] = true })
+					d := s.opens(t, c, t.TempDir())
+					defer func() { finish(t, d) }()
+					looks := func() {
+						for _, p := range []string{"", "plans", "plans/work", "plans/other"} {
+							_, _ = d.List(By(t.Context(), 9), p)
+						}
+						time.Sleep(fresh + time.Second)
+						// What has failed waits for up to ten minutes, unless somebody asks for it.
+						ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+						defer stop()
+						d.Settle(ctx)
+					}
+					said := func() (all string) {
+						for _, w := range d.Changes() {
+							all += w.Path + ": " + w.Why + "\n"
+						}
+						return all
+					}
+					looks()
+					file := map[string]string{"work": "One.txt", "other": "Two.txt"}
+					c.with(func() {
+						c.fail = func(what, _ string) error {
+							if what == "put" || what == "folder" {
+								return ErrFull
+							}
+							return nil
+						}
+					})
+					for _, of := range []string{"work", "other"} {
+						if err := saves(t, d, "plans/"+of+"/"+file[of], "of "+of, 0, 8); err != nil {
+							t.Fatal(err)
+						}
+					}
+					time.Sleep(time.Minute)
+					c.discard("plans/other")
+					c.carry("plans/work", "plans/other")
+					c.with(func() {
+						// This one waits until the end.
+						c.fail = func(what, p string) error {
+							if what == "put" && p == "plans/other/Two.txt" {
+								return ErrName
+							}
+							return nil
+						}
+					})
+					for range 10 {
+						looks()
+					}
+					if !strings.Contains(said(), "plans/work/One.txt: the folder is plans/other now, and what waits there has to go first") {
+						t.Errorf("before: %s", said())
+					}
+					c.carry("plans/other", "plans/work")
+					for range 3 {
+						looks()
+					}
+					if !soon {
+						time.Sleep(5 * time.Hour)
+					}
+					if got := c.texts()["plans/work/One.txt"]; got != "of work" {
+						t.Errorf("the server has %q, and %s", got, said())
+					}
+					c.with(func() { c.slow = 2 * time.Second })
+					if then == "a file" {
+						if err := saves(t, d, "plans/work/Later.txt", "later", 0, 8); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						c.carry("plans/work", "plans/y")
+						// For a program that has never used the old name it leads nowhere after a while.
+						for range 3 {
+							d.names(t, "plans")
+							time.Sleep(20 * time.Minute)
+						}
+						if _, err := d.Mkdir(By(t.Context(), 10), "plans/work"); err != nil {
+							t.Fatal(err)
+						}
+					}
+					for range 60 {
+						time.Sleep(time.Second)
+						if s := said(); strings.Contains(s, "has to go first") {
+							t.Fatalf("it says: %s", s)
+						}
 					}
 				})
 			})
