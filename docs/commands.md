@@ -67,7 +67,7 @@ own.
 
 ```
 $ spoondrive
-spoondrive 0.14.1  SharePoint as a folder, signed in through your browser
+spoondrive 0.15.0  SharePoint as a folder, signed in through your browser
 
   ● Sign in   in a browser window
   ○ Choose    the libraries that you want
@@ -709,7 +709,7 @@ that did not answer, and files that could not be read.
 
 ```
 $ spoondrive doctor
-spoondrive 0.14.1
+spoondrive 0.15.0
   ok    FUSE       /dev/fuse and fusermount3
   ok    Folder     ~/SharePoint
   ok    Start      systemd keeps the drive up
