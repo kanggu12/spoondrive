@@ -889,6 +889,45 @@ func (o *outbox) fromAnother(d *draft, p string, isNew bool) error {
 	return nil
 }
 
+// question is one that several senders have at the same time. is and err are the answer, once done is closed.
+type question struct {
+	done chan struct{}
+	is   Facts
+	err  error
+}
+
+// whoHas asks which folder has a path. Many files of one folder go out side by side, and one answer is enough for all of them.
+func (o *outbox) whoHas(ctx context.Context, asks facts, in string) (Facts, error) {
+	for {
+		o.mu.Lock()
+		one := o.seeking[in]
+		if one == nil {
+			one = &question{done: make(chan struct{})}
+			if o.seeking == nil {
+				o.seeking = map[string]*question{}
+			}
+			o.seeking[in] = one
+			o.mu.Unlock()
+			one.is, one.err = asks.Facts(ctx, in, true)
+			o.mu.Lock()
+			delete(o.seeking, in)
+			o.mu.Unlock()
+			close(one.done)
+			return one.is, one.err
+		}
+		o.mu.Unlock()
+		select {
+		case <-one.done:
+		case <-ctx.Done():
+			return Facts{}, ctx.Err()
+		}
+		if !errors.Is(one.err, context.Canceled) && !errors.Is(one.err, context.DeadlineExceeded) {
+			return one.is, one.err
+		}
+		// Only the one who asked has given up.
+	}
+}
+
 // isIn asks which folder has the name of the one above something new, if nobody has done that for so long, and has it go along with the one in which it
 // was saved. A folder in the one that is open can have another name too, or be somewhere else.
 func (o *outbox) isIn(ctx context.Context, d *draft, p, in string, most time.Duration) error {
@@ -904,7 +943,7 @@ func (o *outbox) isIn(ctx context.Context, d *draft, p, in string, most time.Dur
 	if known || o.drive.listsIt(in, id, most) {
 		return nil
 	}
-	is, err := asks.Facts(ctx, in, true)
+	is, err := o.whoHas(ctx, asks, in)
 	if errors.Is(err, ErrNotFound) {
 		// It would be made again for this, and only in the folder that a person has opened.
 		return o.strays(ctx, d, p)

@@ -1197,6 +1197,62 @@ func TestNamesGoRoundWhileFilesWait(t *testing.T) {
 	}
 }
 
+// TestOneAsksForAll copies files into many folders that are there already, and the server needs a moment for each answer. Those that go out side by side
+// ask once for each folder.
+func TestOneAsksForAll(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const folders, files = 40, 5
+		c, s := aLibrary(), &settings{open: []string{"plans/work"}}
+		in := func(n int) string { return fmt.Sprintf("plans/work/part %d", n) }
+		c.with(func() {
+			for n := range folders {
+				c.folders[in(n)] = true
+			}
+		})
+		d := s.opens(t, slowFacts{c}, t.TempDir())
+		defer func() { finish(t, d) }()
+		for _, p := range []string{"", "plans", "plans/work"} {
+			d.names(t, p)
+		}
+		time.Sleep(2 * time.Minute)
+		asked := 0
+		c.with(func() {
+			c.slow = 200 * time.Millisecond
+			c.fail = func(what, _ string) error {
+				if what == "facts" {
+					asked++
+				}
+				return nil
+			}
+		})
+		for n := range folders {
+			for i := range files {
+				if err := saves(t, d, fmt.Sprintf("%s/New %d.txt", in(n), i), "mine", 0, 8); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		time.Sleep(time.Hour)
+		if n := len(d.Changes()); n > 0 {
+			t.Errorf("%d wait", n)
+		}
+		c.with(func() {
+			t.Logf("%d questions for %d files in %d folders", asked, folders*files, folders)
+			if asked > 2*folders {
+				t.Errorf("there were %d questions for %d folders", asked, folders)
+			}
+		})
+	})
+}
+
+// slowFacts is a server that needs a moment to say what a folder is.
+type slowFacts struct{ *cabinet }
+
+func (c slowFacts) Facts(ctx context.Context, p string, folder bool) (Facts, error) {
+	time.Sleep(400 * time.Millisecond)
+	return c.cabinet.Facts(ctx, p, folder)
+}
+
 // TestAThirdOneInTheRing has two open folders trade their names while a file waits in each. Under one of the names a file waits for a third folder too, and all
 // of them have the same name. None takes the place of another one, and each goes to its own folder in the end.
 func TestAThirdOneInTheRing(t *testing.T) {

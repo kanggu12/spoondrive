@@ -621,6 +621,8 @@ type outbox struct {
 	behindOf map[string]laggard
 	// found is when a folder was last seen to be the one in which something was saved, by its path and its number.
 	found map[string]time.Time
+	// seeking are the paths for which somebody asks at this moment which folder has them.
+	seeking map[string]*question
 	// full is whether something that somebody waits for has no place to go out, because others are on their way.
 	full atomic.Bool
 	// hurry counts those who want what is whole to go out at once.
