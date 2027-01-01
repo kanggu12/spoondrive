@@ -127,8 +127,9 @@ type Drive struct {
 	Traded  func(one, other string)
 	Unused  func(p string)
 
-	// keepers is held by whoever changes which folders are kept on this computer.
+	// keepers is held by whoever changes whether folders are kept on this computer, and guards halted: the last one that did this and was told to end.
 	keepers sync.Mutex
+	halted  *stock
 	// mu guards what is known of the folders.
 	mu      sync.Mutex
 	folders map[string]*folder

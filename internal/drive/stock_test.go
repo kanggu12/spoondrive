@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -138,11 +139,7 @@ func (k *keeping) open(folders ...Stocked) {
 
 func (k *keeping) keep(folders ...Stocked) {
 	k.Helper()
-	s, err := OpenStock(k.dir)
-	if err != nil {
-		k.Fatal(err)
-	}
-	k.d.Keeps(s, folders, func(id, now string) {
+	if err := k.d.Keeps(k.dir, folders, func(id, now string) {
 		k.mu.Lock()
 		defer k.mu.Unlock()
 		k.moves = append(k.moves, id+" "+now)
@@ -150,7 +147,9 @@ func (k *keeping) keep(folders ...Stocked) {
 		k.mu.Lock()
 		defer k.mu.Unlock()
 		k.moves = append(k.moves, p+" is "+id)
-	})
+	}); err != nil {
+		k.Error(err)
+	}
 }
 
 // until waits for a folder to be in some state, and says how long that took.
@@ -480,9 +479,9 @@ func TestKeepsNoMore(t *testing.T) {
 		if left := s.kept(); len(left) != 3 {
 			k.Errorf("%d are left", len(left))
 		}
-		k.d.Keeps(nil, nil, nil, nil)
-		if left := s.kept(); len(left) != 0 || len(k.d.Stocks()) != 0 {
-			k.Errorf("%d are left after the last one, and %v", len(left), k.d.Stocks())
+		k.keep()
+		if _, err := os.Stat(k.dir); !errors.Is(err, os.ErrNotExist) || len(k.d.Stocks()) != 0 {
+			k.Errorf("after the last one: %v, and %v", err, k.d.Stocks())
 		}
 		// The library itself can be one.
 		k.keep(Stocked{})

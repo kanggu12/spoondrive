@@ -131,26 +131,35 @@ func (a *app) write(words []string) error {
 // use it, because only a person turns deleting on, and other programs that say nothing about it.
 const asIs = "as-is"
 
-func (a *app) writeOn(folder string) error {
+// ready is a drive that is up, for a command that changes what it does. It starts one if there is none.
+func (a *app) ready() (service.Status, error) {
 	st, err := a.client.Status()
 	if err == nil && st.Older() {
-		return wrong("spoondrive up", "version %s of the drive still runs, and %s is installed", st.Version, version.Version)
+		return st, wrong("spoondrive up", "version %s of the drive still runs, and %s is installed", st.Version, version.Version)
 	}
 	if err != nil && !errors.Is(err, service.ErrDown) {
-		return err
+		return st, err
 	}
 	if err != nil {
 		if c, err := config.Load(a.places); err == nil && len(c.Accounts) == 0 {
-			return &problem{code: needLogin, text: "nobody is signed in", try: "spoondrive login"}
+			return st, &problem{code: needLogin, text: "nobody is signed in", try: "spoondrive login"}
 		}
 		if st, err = a.start(); err != nil {
-			return err
+			return st, err
 		}
+	}
+	return st, nil
+}
+
+func (a *app) writeOn(folder string) error {
+	st, err := a.ready()
+	if err != nil {
+		return err
 	}
 	if a.has("delete") && st.NeverDelete {
 		return &problem{code: failed, text: "deleting is off for good here: the drive was started with --never-delete"}
 	}
-	at, err := a.oneFolder(folder)
+	at, err := a.oneFolder(folder, "write")
 	n, known := a.newPlace(folder)
 	if known && (err != nil || n.unsent > 0) {
 		// What waits keeps the old one in view on this computer. To open that again would bring nothing.
@@ -325,8 +334,9 @@ func recycleBin(l config.Library) string {
 
 // oneFolder finds the folder that somebody means, and returns its path as SharePoint has it.
 //
-// Everywhere else a part of a name is enough. Here it is not: a name that stops too early would open a whole library.
-func (a *app) oneFolder(folder string) (string, error) {
+// Everywhere else a part of a name is enough. Here it is not: a name that stops too early would open a whole library, or download it. command is
+// write or offline, for what a person can type instead.
+func (a *app) oneFolder(folder, command string) (string, error) {
 	typed, isAddress := folder, sharepoint.IsAddress(folder)
 	if !isAddress {
 		c, err := config.Load(a.places)
@@ -346,17 +356,17 @@ func (a *app) oneFolder(folder string) (string, error) {
 	defer a.erase()
 	var got service.Files
 	if err := a.client.Ask(a.ctx, "folder", url.Values{"in": {folder}, "limit": {"1"}}, &got); err != nil {
-		err = a.answered("write", err)
+		err = a.answered(command, err)
 		if several := (*problem)(nil); errors.As(err, &several) && len(several.more) > 0 && several.try == "spoondrive status" {
-			several.try = "spoondrive write on " + quoted(several.more[0])
+			several.try = "spoondrive " + command + " on " + quoted(several.more[0])
 		}
 		return "", err
 	}
 	if got.In == "" {
-		return "", &problem{code: misused, text: "write on needs a library or a folder in one", try: "spoondrive find --type folder"}
+		return "", &problem{code: misused, text: command + " on needs a library or a folder in one", try: "spoondrive find --type folder"}
 	}
 	if !isAddress && !strings.EqualFold(typed, got.In) {
-		return "", wrong("spoondrive write on "+quoted(got.In), "%q is not the whole path of a folder", typed)
+		return "", wrong("spoondrive "+command+" on "+quoted(got.In), "%q is not the whole path of a folder", typed)
 	}
 	if isAddress {
 		// An address loses its folder easily: a shell without quotes ends it at the first "&". Its name says it for sure.
@@ -366,7 +376,7 @@ func (a *app) oneFolder(folder string) (string, error) {
 		}
 		// What is on can be a folder itself, and then the address did name one.
 		if l, p, found := inLibrary(c.On, got.In); found && p == "" && !l.Single() {
-			return "", &problem{code: failed, text: "this address names no folder, only the whole library " + got.In, try: "spoondrive write on " + quoted(got.In), final: true}
+			return "", &problem{code: failed, text: "this address names no folder, only the whole library " + got.In, try: "spoondrive " + command + " on " + quoted(got.In), final: true}
 		}
 	}
 	return got.In, nil

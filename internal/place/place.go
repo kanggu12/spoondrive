@@ -80,6 +80,15 @@ func (p Places) Outbox(library string) string {
 // Outboxes is the folder that these are in.
 func (p Places) Outboxes() string { return filepath.Join(p.State, "outbox") }
 
+// Kept is the folder with what is on this computer as a whole of a library. It is beside the other copies, and not under their limit.
+func (p Places) Kept(library string) string {
+	sum := sha256.Sum256([]byte(library))
+	return filepath.Join(p.AllKept(), hex.EncodeToString(sum[:8]))
+}
+
+// AllKept is the folder that these are in.
+func (p Places) AllKept() string { return filepath.Join(filepath.Dir(p.Copies), "kept") }
+
 // Unsent is where files go that cannot be sent any more, because somebody closed their folder or signed out. People look for
 // them, and so it is no hidden place.
 func (p Places) Unsent() string {

@@ -15,6 +15,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/mount"
 	"github.com/kanggu12/spoondrive/internal/service"
+	"github.com/kanggu12/spoondrive/internal/sharepoint"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
 
@@ -208,6 +209,27 @@ func (a *app) tell(st service.Status) (next string) {
 	if len(open) == 0 && len(st.Libraries) > 0 {
 		// Whoever wonders why a program cannot save looks here first.
 		a.line("Write", plain, a.typed(dim, "nowhere. spoondrive write on FOLDER opens a folder"))
+	}
+	for i, o := range offliners(st) {
+		name := "Offline"
+		if i > 0 {
+			name = ""
+		}
+		if all := len(offliners(st)); i == 3 && all > 4 {
+			a.line(name, plain, fmt.Sprintf("and %d more", all-i))
+			break
+		}
+		text, size := o.Path, o.size()
+		if state, colour := o.stands(); o.Stage != drive.Here {
+			text += "  " + a.paint(colour, state)
+		}
+		if size != "" {
+			text += a.paint(dim, "  "+size)
+		}
+		a.line(name, plain, text)
+		if o.Why != "" && o.Stage != drive.Waits {
+			a.line("", yellow, o.Why)
+		}
 	}
 	if !st.Braked.IsZero() {
 		a.line("Deleting", yellow, "off, because too much was deleted at once")
@@ -607,7 +629,7 @@ func (a *app) cache(words []string) error {
 		a.line("Folder", plain, a.places.Short(has.Folder))
 		return nil
 	case len(words) == 1 && words[0] == "clear":
-		had, err := a.clearCopies()
+		had, err := a.clearCopies(false)
 		if err != nil {
 			return err
 		}
@@ -648,9 +670,10 @@ func (a *app) cache(words []string) error {
 	return &problem{code: misused, text: fmt.Sprintf("cache has no %q, only clear and size", words[0]), try: "spoondrive help cache"}
 }
 
-// clearCopies deletes the copies, through the service when it runs.
-func (a *app) clearCopies() (int64, error) {
-	had, err := a.client.ClearCopies()
+// clearCopies deletes the copies, through the service when it runs. What is kept of folders goes with them where nobody is signed in any more, or if all
+// of it should go.
+func (a *app) clearCopies(all bool) (int64, error) {
+	had, err := a.client.ClearCopies(all)
 	if !errors.Is(err, service.ErrDown) {
 		return had, err
 	}
@@ -666,7 +689,13 @@ func (a *app) clearCopies() (int64, error) {
 	for _, l := range c.On {
 		on = append(on, l.ID())
 	}
-	return drive.ClearCopies(copies, on), nil
+	kept, err := service.EmptyKept(a.places, func(id string) bool {
+		return !all && slices.ContainsFunc(c.On, func(l config.Library) bool {
+			_, err := a.sessions().Cookie(l.Host)
+			return l.ID() == id && !errors.Is(err, sharepoint.ErrNoSession)
+		})
+	})
+	return drive.ClearCopies(copies, on) + kept, err
 }
 
 // event is a line of the log, for a program.

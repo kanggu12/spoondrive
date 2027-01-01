@@ -106,7 +106,7 @@ func init() {
 	}
 	operations = []operation{
 		{at: "GET /api/status", own: true, runs: "status", words: none, Tool: mcp.Tool{Name: "get_status", Title: "Status of the drive", Reads: true,
-			About: "Says how everything stands: the folder that the libraries are in, who is signed in, which libraries are on with their paths and states, the files being read, the folders that are open for changes, what is not on SharePoint yet, and the copies on this disk."}},
+			About: "Says how everything stands: the folder that the libraries are in, who is signed in, which libraries are on with their paths and states, the files being read, the folders that are open for changes, those that are kept on this computer as a whole and how far each is, what is not on SharePoint yet, and the copies on this disk."}},
 		{at: "GET /api/libraries", runs: "ls", Tool: mcp.Tool{Name: "list_libraries", Title: "Libraries", Reads: true, Outside: true, Rows: true,
 			About: "Lists the document libraries that the person can open on SharePoint, and which of them are on.",
 			Takes: []mcp.Param{{Name: "words", Kind: mcp.Text, What: "only libraries whose names contain all of these words"},
@@ -142,6 +142,12 @@ func init() {
 		{at: "DELETE /api/write", runs: "write off", words: withNow(optional("folder")), Tool: mcp.Tool{Name: "close_for_changes", Title: "Make a folder read-only again", Repeats: true,
 			About: "Closes a folder that open_for_changes opened. While files that were saved there are not on SharePoint yet, nothing changes and the answer names them.",
 			Takes: []mcp.Param{{Name: "folder", Kind: mcp.Text, What: "the folder; left out, all that are open"}, unsentToo}}},
+		{at: "POST /api/offline", runs: "offline on", words: func(g mcp.Given) []string { return []string{"--", g.Text("folder")} }, Tool: mcp.Tool{Name: "keep_offline", Title: "Keep a folder on this computer", Repeats: true, Outside: true,
+			About: "Downloads a folder of a library with all that is in it, in the background, and keeps it on this computer up to date, so that it opens without a connection too. The answer says how far each such folder is, and so does get_status later. It takes as much room on the disk as the files have: count_files says how much that is.",
+			Takes: []mcp.Param{{Name: "folder", Kind: mcp.Text, Needs: true, What: "a folder, as a path from another answer or by its address. The name of a library stands for all of it"}}}},
+		{at: "DELETE /api/offline", runs: "offline off", words: optional("folder"), Tool: mcp.Tool{Name: "stop_offline", Title: "Keep a folder on this computer no more", Repeats: true,
+			About: "Takes back what keep_offline did, and deletes what was kept of the folder on this disk. Nothing on SharePoint changes, and its files are downloaded again when somebody opens them.",
+			Takes: []mcp.Param{{Name: "folder", Kind: mcp.Text, What: "the folder; left out, all of them"}}}},
 		{at: "POST /api/send", own: true, runs: "send", words: func(g mcp.Given) []string { return []string{"--wait", strconv.Itoa(g.Number("wait_seconds", 50))} }, Tool: mcp.Tool{Name: "send_changes", Title: "Send changes now", Repeats: true, Outside: true,
 			About: "Sends files that programs saved in the folder to SharePoint now, waits until they are there, and returns those that are not, with the reason. They go by themselves a few seconds after a program closes them; ask this to be sure of it.",
 			Takes: []mcp.Param{{Name: "wait_seconds", Kind: mcp.Number, What: "how long to wait, at most 600; 50 if left out"}}}},

@@ -45,10 +45,13 @@ const (
 // foreground keeps the drive up until it is told to stop, and sees to what it was started with. It
 // is what a container runs, and all other commands work beside it.
 func (a *app) foreground(words []string) error {
-	k := &keeper{names: words, file: a.flags["sign-in"], write: a.flags["write"], deletes: a.has("delete")}
+	k := &keeper{names: words, file: a.flags["sign-in"], write: a.flags["write"], deletes: a.has("delete"), whole: a.flags["offline"]}
 	who := mount.Who{Others: a.has("others")}
 	if a.has("write") && strings.Trim(k.write, " /") == "" {
 		return &problem{code: misused, text: "--write is empty", try: "spoondrive help run"}
+	}
+	if a.has("offline") && strings.Trim(k.whole, " /") == "" {
+		return &problem{code: misused, text: "--offline is empty", try: "spoondrive help run"}
 	}
 	if k.deletes && k.write == "" {
 		return &problem{code: misused, text: "--delete needs --write with the folder", try: "spoondrive help run"}
@@ -67,6 +70,9 @@ func (a *app) foreground(words []string) error {
 	}
 	if a.has("none") && k.write != "" {
 		return &problem{code: misused, text: "--write needs the library of the folder, and --none leaves all out", try: "spoondrive help run"}
+	}
+	if a.has("none") && k.whole != "" {
+		return &problem{code: misused, text: "--offline needs the library of the folder, and --none leaves all out", try: "spoondrive help run"}
 	}
 	if len(words) > 0 {
 		if err := filled("run", words); err != nil {
@@ -93,7 +99,7 @@ func (a *app) foreground(words []string) error {
 	// This waits until no other drive runs, which would go by it.
 	settings := func(c *config.Config) error {
 		k.mu.Lock()
-		k.missing, k.closed = words, k.write != ""
+		k.missing, k.closed, k.away = words, k.write != "", k.whole != ""
 		k.mu.Unlock()
 		if size > 0 {
 			c.Copies = size
@@ -107,6 +113,10 @@ func (a *app) foreground(words []string) error {
 				// This line says all that is on, and so also that nothing is open for changes.
 				c.CloseAll()
 			}
+		}
+		if c.OfflineBy != k.whole && (k.whole != "" || a.has("none") || len(words) > 0) {
+			// The line names another folder than the last time. With the same one, what was kept stays, whatever its name is now.
+			c.KeepNothing()
 		}
 		if k.write != "" {
 			for _, l := range c.On {
@@ -299,8 +309,10 @@ type keeper struct {
 	write string
 	// deletes is whether programs can also delete, move and rename in it.
 	deletes bool
+	// whole is the folder that shall be on this computer as a whole, or "" when that is left to the commands.
+	whole string
 
-	signIn, libraries, opening attempt
+	signIn, libraries, opening, staying attempt
 	// noFolder is since when the server says that there is no folder with the name that the command line has.
 	noFolder time.Time
 
@@ -314,6 +326,8 @@ type keeper struct {
 	// closed is whether the folder has still to be opened. After "write on" or "write off" it has not: what somebody chose there
 	// counts, until this starts anew.
 	closed bool
+	// away is whether whole has still to be looked up. What somebody chooses with offline on and offline off after that counts too, until this starts anew.
+	away bool
 }
 
 // attempt is something that is tried until it works.
@@ -352,6 +366,9 @@ func (k *keeper) stillMissing() []string {
 	if k.closed {
 		all = append(all, k.write+" for changes")
 	}
+	if k.away {
+		all = append(all, k.whole+" offline")
+	}
 	return all
 }
 
@@ -386,6 +403,7 @@ func (k *keeper) keep() {
 		k.enter()
 		k.show()
 		k.open()
+		k.stay()
 		select {
 		case <-tick.C:
 		case <-k.ctx.Done():
@@ -524,7 +542,7 @@ func (k *keeper) open() {
 	if !slices.ContainsFunc(c.Accounts, in) || !k.opening.due(of, k.now()) {
 		return
 	}
-	at, err := k.oneFolder(k.write)
+	at, err := k.oneFolder(k.write, "write")
 	gone := false
 	if err != nil {
 		// Nothing is called that any more, and the folder is open under the name that it has now.
@@ -606,6 +624,58 @@ func (k *keeper) open() {
 	}
 	k.mu.Lock()
 	k.in, k.at, k.closed = l, p, false
+	k.mu.Unlock()
+}
+
+// stay has the folder be on this computer as a whole that the drive was started with, once its library is there.
+func (k *keeper) stay() {
+	k.mu.Lock()
+	away := k.away
+	k.mu.Unlock()
+	c, err := config.Load(k.places)
+	if !away || err != nil {
+		return
+	}
+	// After a restart it is there already, also when somebody has given it another name since.
+	done := c.OfflineBy == k.whole && slices.ContainsFunc(c.On, func(l config.Library) bool { return len(c.Kept(l)) > 0 })
+	if !done {
+		// Each library that comes on is a reason to try at once.
+		of := k.whole
+		for _, l := range c.On {
+			of += "\n" + l.ID()
+		}
+		if !slices.ContainsFunc(c.Accounts, func(one config.Account) bool { _, err := k.sessions().Cookie(one.Host); return err == nil }) || !k.staying.due(of, k.now()) {
+			return
+		}
+		at, err := k.oneFolder(k.whole, "offline")
+		if err == nil {
+			_, err = config.Change(k.places, func(c *config.Config) error {
+				l, p, found := inLibrary(c.On, at)
+				if !found {
+					return errors.New("its library is not on")
+				}
+				c.KeepHere(l, p)
+				c.OfflineBy = k.whole
+				return nil
+			})
+		}
+		if err == nil {
+			_, err = k.client.Reload()
+		}
+		if k.ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			if k.staying.failed(oneLine(err), k.now(), latest) {
+				k.log.Say("%s is not offline yet: %s", k.whole, oneLine(err))
+			}
+			return
+		}
+		k.log.Say("%s: offline", at)
+	}
+	// From now on it is for offline on and offline off, until the next start.
+	k.mu.Lock()
+	k.away, k.staying = false, attempt{}
 	k.mu.Unlock()
 }
 

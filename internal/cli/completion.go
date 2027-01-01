@@ -194,6 +194,25 @@ func (a *app) candidates(c *command, before []string, last string) (all []string
 		if len(before) == 0 {
 			from("on", "off")
 		}
+	case "write", "offline":
+		if len(before) == 0 {
+			from("on", "off")
+			break
+		}
+		now, err := config.Load(a.places)
+		if err != nil || before[0] != "off" {
+			return nil
+		}
+		folders, _, _ := openFolders(now)
+		if c.name == "offline" {
+			folders, _, _ = keptFolders(now)
+		}
+		if last != "" {
+			folders = config.Match(folders, last)
+		}
+		for _, k := range folders {
+			all = append(all, k.Name)
+		}
 	case "renew":
 		if len(before) == 0 {
 			from(config.AgainAuto, config.AgainAsk, config.AgainOff)

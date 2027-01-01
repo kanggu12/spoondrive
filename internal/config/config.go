@@ -71,6 +71,10 @@ type Config struct {
 	// Delete are those of them in which programs may also delete, move and rename what is on SharePoint, in the same way. Deletes
 	// says which of them count.
 	Delete map[string][]string `json:"delete,omitempty"`
+	// Offline are the folders that are on this computer as a whole, by the ID of their library.
+	Offline map[string][]drive.Stocked `json:"offline,omitempty"`
+	// OfflineBy is the one that run was started with the last time, as somebody typed it.
+	OfflineBy string `json:"offline_by,omitempty"`
 	// Braked is when so much was deleted that it was stopped. Nothing can be deleted then until a person opens a folder for it again.
 	Braked time.Time `json:"braked,omitzero"`
 	// BrakedIn is the folder in which that was, as a path that begins with the name of its library.
@@ -139,6 +143,72 @@ func (c *Config) Allow(l Library, folder string) {
 	}
 	set(&c.Write, l, with(c.Open(l), folder))
 	c.Link = ""
+}
+
+// Kept are the folders of a library that are on this computer as a whole.
+func (c Config) Kept(l Library) []drive.Stocked { return c.Offline[l.ID()] }
+
+// setKept gives a library other folders to keep. Whoever has a copy of the settings keeps what is in there.
+func (c *Config) setKept(l Library, folders []drive.Stocked) {
+	now := maps.Clone(c.Offline)
+	if now == nil {
+		now = map[string][]drive.Stocked{}
+	}
+	slices.SortFunc(folders, func(a, b drive.Stocked) int { return strings.Compare(a.Path, b.Path) })
+	if now[l.ID()] = folders; len(folders) == 0 {
+		delete(now, l.ID())
+	}
+	c.Offline = now
+}
+
+// KeepHere keeps a folder on this computer. It takes the place of those below it, and in says which one it is a part of already, if there is one.
+func (c *Config) KeepHere(l Library, folder string) (in string, twice bool) {
+	all := c.Kept(l)
+	for _, f := range all {
+		if f.Path == folder || drive.Inside([]string{f.Path}, folder) {
+			return f.Path, true
+		}
+	}
+	all = slices.DeleteFunc(slices.Clone(all), func(f drive.Stocked) bool { return drive.Inside([]string{folder}, f.Path) })
+	c.setKept(l, append(all, drive.Stocked{Path: folder}))
+	return "", false
+}
+
+// KeepNoMore takes that back, and says whether the folder was one of them.
+func (c *Config) KeepNoMore(l Library, folder string) bool {
+	all := slices.DeleteFunc(slices.Clone(c.Kept(l)), func(f drive.Stocked) bool { return f.Path == folder })
+	if len(all) == len(c.Kept(l)) {
+		return false
+	}
+	c.setKept(l, all)
+	return true
+}
+
+// KeepNothing takes it back for all folders of all libraries.
+func (c *Config) KeepNothing() { c.Offline, c.OfflineBy = nil, "" }
+
+// KeepNumbered notes the number of a folder that is kept, and KeepMoved where one with a number is now. Both say whether that is news.
+func (c *Config) KeepNumbered(l Library, folder, id string) bool {
+	return c.changeKept(l, func(f *drive.Stocked) bool { return f.Path == folder && f.ID == "" }, drive.Stocked{Path: folder, ID: id})
+}
+
+func (c *Config) KeepMoved(l Library, id, now string) bool {
+	return c.changeKept(l, func(f *drive.Stocked) bool { return f.ID == id && f.Path != now }, drive.Stocked{Path: now, ID: id})
+}
+
+func (c *Config) changeKept(l Library, which func(*drive.Stocked) bool, to drive.Stocked) bool {
+	all := slices.Clone(c.Kept(l))
+	i := slices.IndexFunc(all, func(f drive.Stocked) bool { return which(&f) })
+	if i < 0 {
+		return false
+	}
+	// It can be in another one now that is kept too, and is there twice otherwise.
+	rest := slices.Delete(all, i, i+1)
+	if !slices.ContainsFunc(rest, func(f drive.Stocked) bool { return f.Path == to.Path || drive.Inside([]string{f.Path}, to.Path) }) {
+		rest = append(slices.DeleteFunc(rest, func(f drive.Stocked) bool { return drive.Inside([]string{to.Path}, f.Path) }), to)
+	}
+	c.setKept(l, rest)
+	return true
 }
 
 // opened are the folders of a library that a person has opened, for changes or for deleting too, by all of their names.

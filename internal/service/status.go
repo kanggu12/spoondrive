@@ -107,11 +107,13 @@ type Library struct {
 	Looking []string `json:"looking,omitempty"`
 	// Changes is what SharePoint does not have yet.
 	Changes []drive.Change `json:"changes"`
+	// Offline are the folders that are on this computer as a whole, as paths that begin with the name of the library, and how far each is.
+	Offline []drive.Stock `json:"offline"`
 }
 
 // NewLibrary is one of the settings, before anything is known of what goes on in it.
 func NewLibrary(c config.Config, l config.Library, folder, state string) Library {
-	one := Library{Name: l.Name, Folder: filepath.Join(folder, l.Name), Host: l.Host, State: state, Files: []drive.Reading{}, Write: []string{}, Delete: []string{}, Changes: []drive.Change{}}
+	one := Library{Name: l.Name, Folder: filepath.Join(folder, l.Name), Host: l.Host, State: state, Files: []drive.Reading{}, Write: []string{}, Delete: []string{}, Changes: []drive.Change{}, Offline: []drive.Stock{}}
 	// A name that nothing has any more is not among them: somebody else has given that folder another one, and it is open under that.
 	paths := func(folders []string) []string {
 		all := []string{}
@@ -123,6 +125,9 @@ func NewLibrary(c config.Config, l config.Library, folder, state string) Library
 		return all
 	}
 	one.Write, one.Delete = paths(c.Open(l)), paths(c.Deletes(l))
+	for _, f := range c.Kept(l) {
+		one.Offline = append(one.Offline, drive.Stock{Path: path.Join(l.Name, f.Path), Stage: drive.Waits, Why: "the drive is down"})
+	}
 	return one
 }
 

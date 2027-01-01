@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -108,29 +111,71 @@ func OpenStock(dir string) (*Copies, error) {
 	return c, err
 }
 
-// Keeps has these folders on this computer as a whole from now on, and no others. copies are only for this library. moved is told where one of
-// them is after somebody else has moved it, and numbered its number when it is known. Without folders it ends, and deletes what was kept.
-func (d *Drive) Keeps(copies *Copies, folders []Stocked, moved func(id, now string), numbered func(p, id string)) {
-	d.keepers.Lock()
-	defer d.keepers.Unlock()
-	s := d.blocks.stock.Load()
-	if len(folders) == 0 || copies == nil {
-		if s != nil {
-			d.blocks.stock.Store(nil)
-			s.end()
-			s.copies.Clear()
-		}
-		return
+// EmptyStock deletes what is in such a folder, and returns how many bytes that were. No drive may have it open.
+func EmptyStock(dir string) (int64, error) {
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
 	}
-	if s != nil {
+	c, err := OpenStock(dir)
+	if err != nil {
+		return 0, err
+	}
+	had := c.Clear()
+	// Only what is empty goes with it: nothing in there is from anybody else, and if it is, it stays.
+	parts, _ := filepath.Glob(filepath.Join(c.dir, "[0-9a-f][0-9a-f]"))
+	for _, p := range append(parts, dir) {
+		_ = os.Remove(p)
+	}
+	return had, nil
+}
+
+// Keeps has these folders on this computer as a whole from now on, and no others. They are in dir, which is only for this library. moved is told
+// where one of them is after somebody else has moved it, and numbered its number when it is known. Without folders it is KeepsNoMore.
+// There is one call at a time, and whoever makes it holds no lock that a listing could need.
+func (d *Drive) Keeps(dir string, folders []Stocked, moved func(id, now string), numbered func(p, id string)) error {
+	if len(folders) == 0 {
+		_, err := d.KeepsNoMore(dir)
+		return err
+	}
+	if s := d.blocks.stock.Load(); s != nil {
 		s.set(folders)
-		return
+		return nil
+	}
+	d.ended()
+	copies, err := OpenStock(dir)
+	if err != nil {
+		return err
 	}
 	ctx, stop := context.WithCancel(Unattended(context.Background()))
-	s = &stock{d: d, copies: copies, moved: moved, numbered: numbered, stop: stop, over: make(chan struct{}), wake: make(chan struct{}, 1), state: map[string]*Stock{}, late: map[string]bool{}}
+	s := &stock{d: d, copies: copies, moved: moved, numbered: numbered, stop: stop, over: make(chan struct{}), wake: make(chan struct{}, 1), state: map[string]*Stock{}, late: map[string]bool{}}
 	s.set(folders)
+	d.keepers.Lock()
+	defer d.keepers.Unlock()
+	if d.blocks.closed.Load() {
+		// Somebody has turned the library off meanwhile.
+		stop()
+		return nil
+	}
 	d.blocks.stock.Store(s)
 	go s.run(ctx)
+	return nil
+}
+
+// KeepsNoMore ends that, and deletes what was kept. It returns how many bytes that were.
+func (d *Drive) KeepsNoMore(dir string) (int64, error) {
+	d.keepsNothing()
+	d.ended()
+	return EmptyStock(dir)
+}
+
+// ended waits for the last one that was told to end: two at once would not know what the other one has written.
+func (d *Drive) ended() {
+	d.keepers.Lock()
+	last := d.halted
+	d.keepers.Unlock()
+	if last != nil {
+		<-last.over
+	}
 }
 
 // Stocks says how far these folders are, in the order of their paths.
@@ -148,12 +193,16 @@ func (d *Drive) Stocks() []Stock {
 	return all
 }
 
-// keepsNothing ends the work, and leaves what is here as it is.
+// Keeping says whether there is anything that this drive keeps.
+func (d *Drive) Keeping() bool { return d.blocks.stock.Load() != nil }
+
+// keepsNothing ends the work, and leaves what is here as it is. It does not wait for the end: whoever closes a drive can hold what a listing waits for.
 func (d *Drive) keepsNothing() {
 	d.keepers.Lock()
 	defer d.keepers.Unlock()
 	if s := d.blocks.stock.Swap(nil); s != nil {
-		s.end()
+		s.stop()
+		d.halted = s
 	}
 }
 
@@ -196,12 +245,6 @@ func (s *stock) soon() {
 	case s.wake <- struct{}{}:
 	default:
 	}
-}
-
-// end stops the work and waits for that.
-func (s *stock) end() {
-	s.stop()
-	<-s.over
 }
 
 // has says whether something is in one of the folders, or is one.

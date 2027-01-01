@@ -150,6 +150,9 @@ func init() {
 		{"Libraries", "write", "[on FOLDER | off [FOLDER]]", "choose the folders that programs can save in",
 			"Everything is for reading only until you open a folder. Then every program can add files and folders in it and change files, and everybody who can open the folder on SharePoint sees them there a few seconds later. With --delete, programs can also rename, move and delete what is in it. What they delete goes to the recycle bin of SharePoint. write on without --delete takes that away again.\n\nFOLDER is a path as find prints it, one on this computer, or an address copied from the browser. The name of a library opens all of it. off without a folder closes all of them.\n\n  spoondrive write on Finance/Documents/Plans\n  spoondrive write on --delete Finance/Documents/Plans\n  spoondrive write off Finance/Documents/Plans\n\nWhen somebody else changed a file at the same time, both versions stay: yours gets a name with (conflict) in it. A file is on this disk before the program that saves it goes on, and stays there until SharePoint has it.",
 			[]flag{{"delete", "", "with on: let programs also rename, move and delete there"}, {asIs, "", ""}, notSent, asJSON}, (*app).write},
+		{"Libraries", "offline", "[on FOLDER | off [FOLDER]]", "choose the folders that open without a connection",
+			"What you open is downloaded at that moment, and copies of it stay for a while. A folder that you turn on here is downloaded as a whole, in the background, and stays on this computer. What others change in it comes too. Without on or off, you see how far each folder is.\n\nFOLDER is a path as find prints it, one on this computer, or an address copied from the browser. The name of a library stands for all of it. off without a folder turns all of them off, and deletes what was kept on this disk.\n\n  spoondrive offline on Finance/Documents/Plans\n  spoondrive offline\n  spoondrive offline off Finance/Documents/Plans",
+			forPrograms, (*app).offline},
 		{"Libraries", "send", "", "send saved files to SharePoint now",
 			"They go by themselves a few seconds after a program closes them. This also tries those again that did not get through, waits until SharePoint has them, and names those that it does not take.",
 			[]flag{{"wait", "SECONDS", "wait so long, and not 10 minutes"}, asJSON}, (*app).send},
@@ -182,6 +185,7 @@ func init() {
 			"For a container, or a system without systemd. The other commands work beside it.\n\nWith names, these libraries are on and no others. Without any, what was on before stays on. With --server and a file, it signs in by itself, and again whenever the file changes. With --write, programs can save in this folder and in no other. With --delete too, they can also rename, move and delete there, until somebody takes that away with write on or write off. With names and without --write, everything is for reading only again.",
 			[]flag{{"server", "ADDRESS", "the server that the file is for"}, {"sign-in", "FILE", "a file with a sign-in, such as login --print writes"},
 				{"cache", "SIZE", "how much the copies may take, as with cache size"}, {"none", "", "begin with no library on"}, {"others", "", "let everybody on this computer read the folder"},
+				{"offline", "FOLDER", "have all of this folder on the disk, as with offline on"},
 				{"write", "FOLDER", "let programs save in this folder, as with write on"},
 				{"delete", "", "let them rename, move and delete in it too"}, {"never-delete", "", "refuse that to everybody as long as this drive runs"}, {"owner", "UID[:GID]", "who can save, and whom the files belong to, when that is not who runs this"}}, (*app).foreground},
 		{"Drive", "folder", "[PATH]", "show or change where the libraries appear", "", forPrograms, (*app).folder},
@@ -404,7 +408,7 @@ func (a *app) parse(c *command, args []string) (words []string, err error) {
 // others are words that people know from elsewhere.
 var others = map[string]string{
 	"mount": "on", "add": "on", "umount": "off", "unmount": "off", "remove": "off", "rm": "off", "list": "ls", "libraries": "ls",
-	"rw": "write", "open-for-changes": "write", "sync": "send", "push": "send", "upload": "send", "start": "up", "stop": "down", "signin": "login", "sign-in": "login", "signout": "logout", "logs": "log", "info": "status", "check": "doctor",
+	"rw": "write", "pin": "offline", "unpin": "offline", "open-for-changes": "write", "sync": "send", "push": "send", "upload": "send", "start": "up", "stop": "down", "signin": "login", "sign-in": "login", "signout": "logout", "logs": "log", "info": "status", "check": "doctor",
 }
 
 // nearest returns the command that somebody meant, or "".
