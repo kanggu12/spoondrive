@@ -992,6 +992,65 @@ func TestANewFileAndAStranger(t *testing.T) {
 	}
 }
 
+// TestACopiedFolderAndAStranger has somebody copy a new folder with many files into the open one. While those go out, the open folder and another one trade
+// their names, and that one has a folder with the same name as the new one. Only what was on its way at that moment can be in there.
+func TestACopiedFolderAndAStranger(t *testing.T) {
+	for _, at := range []string{"plans/work/2026", "plans/work/2026/may", "plans/work/may", "plans/work"} {
+		for _, after := range []time.Duration{5 * time.Second, 40 * time.Second, 70 * time.Second} {
+			t.Run(fmt.Sprintf("%s, after %v", path.Base(at), after), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c, s := aLibrary(), &settings{open: []string{"plans/work"}}
+					c.with(func() {
+						for _, f := range []string{"", "/2026", "/2026/may", "/may"} {
+							c.folders["plans/other"+f] = true
+						}
+					})
+					d := s.opens(t, c, t.TempDir())
+					defer func() { finish(t, d) }()
+					for _, p := range []string{"", "plans", "plans/work", "plans/work/may"} {
+						d.names(t, p)
+					}
+					time.Sleep(2 * time.Minute)
+					c.with(func() { c.slow = 2 * time.Second })
+					for f := range strings.SplitSeq("plans/work/2026 plans/work/2026/may", " ") {
+						if below(f, at) {
+							if _, err := d.Mkdir(By(t.Context(), 8), f); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+					const files = 200
+					for n := range files {
+						if err := saves(t, d, fmt.Sprintf("%s/New %d.txt", at, n), "mine", 0, 8); err != nil {
+							t.Fatal(err)
+						}
+					}
+					time.Sleep(after)
+					c.carry("plans/work", "plans/x")
+					c.carry("plans/other", "plans/work")
+					c.carry("plans/x", "plans/other")
+					time.Sleep(time.Hour)
+					ours, theirs := 0, 0
+					for p, text := range c.texts() {
+						switch {
+						case text != "mine":
+						case below("plans/other", p):
+							ours++
+						default:
+							theirs++
+						}
+					}
+					t.Logf("%d are in the folder of somebody else, and %d wait", theirs, len(d.Changes()))
+					// Four go out at once, and each of them takes that long.
+					if most := 4 * (int(inLine/c.slow) + 2); theirs > most || ours+theirs != files {
+						t.Errorf("%d are where they belong, and %d in the folder of somebody else", ours, theirs)
+					}
+				})
+			})
+		}
+	}
+}
+
 // TestNamesGoRoundWhileFilesWait has files wait in folders that get the names of each other. No place is free for what waits in another one, and still all of
 // it goes to the folder in which it was saved. In each of them somebody has changed a file, and all of those have the same name.
 func TestNamesGoRoundWhileFilesWait(t *testing.T) {

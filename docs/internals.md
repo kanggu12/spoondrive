@@ -275,8 +275,9 @@ takes them along together: one steps aside, the others go one after the other, a
 After a start, and after a time without a network, nothing goes out into such a folder before the drive has asked where it
 is. What waits has the number of the folder in which it was saved, and does not go into another one that has the name by
 now. A new file meets nothing on SharePoint that would tell it from one of the other folder. So the drive asks for the
-number of the folder before it sends one, if the last answer is older than 30 seconds. It also asks for the number of the
-folder that the file is in directly. Before it renames a folder, or deletes an empty one, it compares the number that
+number of the folder before it sends one, if the last answer is older than 30 seconds. For a file that has waited for its
+turn for 5 seconds, as most do when you copy many at once, the answer may be 5 seconds old. It also asks for the number of
+the folder that the file is in directly. Before it renames a folder, or deletes an empty one, it compares the number that
 SharePoint has under that name with the one in its listing. If that is another folder, the program is told that it is in
 use, and the next listing has the new one.
 

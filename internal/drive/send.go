@@ -846,6 +846,10 @@ func (o *outbox) isAway(d *draft, p string) error {
 	return nil
 }
 
+// inLine is for how long it counts where a folder is, for what has waited that long for its turn. When somebody copies a lot at once that is most of it, and
+// by then the folder can be another one. What somebody saves by itself goes out before that.
+const inLine = 5 * time.Second
+
 // fromAnother is strays for something that was saved in another folder than the one that has the name now, as far as that is known here. isNew says that
 // the server does not have it yet. Such a file meets nothing in there that would say so, and what is known has to be new too.
 func (o *outbox) fromAnother(d *draft, p string, isNew bool) error {
@@ -856,10 +860,16 @@ func (o *outbox) fromAnother(d *draft, p string, isNew bool) error {
 	if g := o.grounds[f]; g != nil {
 		number, there, asked = g.number(), g.now == f, g.asked
 	}
+	d.mu.Lock()
+	waited := time.Since(d.touched)
+	d.mu.Unlock()
 	// A program goes by a listing that can be as old as that. What has waited did so for as long as somebody needs to do something about it.
 	most := fresh
-	if d.fails > 0 {
+	switch {
+	case d.fails > 0:
 		most = enough
+	case waited > inLine:
+		most = inLine
 	}
 	o.mu.Unlock()
 	if id != "" && number != "" && !(there && strings.EqualFold(id, number)) {
@@ -868,7 +878,12 @@ func (o *outbox) fromAnother(d *draft, p string, isNew bool) error {
 	if !isNew {
 		return nil
 	}
-	if in := parent(p); in != f || number != "" && time.Since(asked) >= most {
+	in := parent(p)
+	for in != f && d.insideOf(in) == "" {
+		// That one was made here, and nobody has listed it since. It is where the one above it is.
+		in = parent(in)
+	}
+	if in != f || number != "" && time.Since(asked) >= most {
 		return o.isIn(o.sends(d), d, p, in, most)
 	}
 	return nil
