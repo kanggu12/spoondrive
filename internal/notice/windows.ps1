@@ -23,7 +23,8 @@ public static class Notice {
     var lines = d.GetElementsByTagName("text");
     lines.Item(0).AppendChild(d.CreateTextNode(title));
     lines.Item(1).AppendChild(d.CreateTextNode(text));
-    ((XmlElement)d.GetElementsByTagName("action").Item(0)).SetAttribute("content", button);
+    if (string.IsNullOrEmpty(button)) d.DocumentElement.RemoveChild(d.GetElementsByTagName("actions").Item(0));
+    else ((XmlElement)d.GetElementsByTagName("action").Item(0)).SetAttribute("content", button);
     var t = new ToastNotification(d);
     t.Tag = tag.Length > 64 ? tag.Substring(0, 64) : tag;
     t.SuppressPopup = quiet;

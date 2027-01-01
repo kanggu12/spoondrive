@@ -21,8 +21,9 @@ import (
 
 // Notice is what a notification says.
 type Notice struct {
-	Title  string `json:"title"`
-	Text   string `json:"text"`
+	Title string `json:"title"`
+	Text  string `json:"text"`
+	// Button is "" for one that only says something, which is for Windows alone.
 	Button string `json:"button"`
 	// Tag tells two of them apart. One with the same takes the place of the one before.
 	Tag string `json:"tag"`

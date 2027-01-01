@@ -44,9 +44,19 @@ func TestTheMenuLeavesNothing(t *testing.T) {
 		}
 		before := all(top)
 		for range 2 {
-			if err := offer(`S:\`); err != nil {
+			if err := offer(`S:\`, []string{`S:\Finance\Documents\Plans`}); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if now := all(top); !slices.Contains(now, classes+`\Directory\shell\spoondrive.keep\command`) || !slices.Contains(now, classes+`\Directory\shell\spoondrive.stop\command`) {
+			t.Errorf("the menu has %q", now)
+		}
+		// With nothing that is kept, nothing can be kept no more.
+		if err := offer(`S:\`, nil); err != nil {
+			t.Fatal(err)
+		}
+		if now := all(top); slices.Contains(now, classes+`\Directory\shell\spoondrive.stop`) {
+			t.Errorf("the menu has %q", now)
 		}
 		if now := all(top); !slices.Contains(now, classes+`\*\shell\spoondrive\command`) || !slices.Contains(now, classes+`\Directory\shell\spoondrive\command`) {
 			t.Errorf("the menu has %q", now)

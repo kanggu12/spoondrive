@@ -73,6 +73,8 @@ type service struct {
 	stopping atomic.Bool
 	// stocking lets one at a time change which folders are kept on this computer. mu is not held for that.
 	stocking sync.Mutex
+	// offered are the folders that Explorer offers to keep no more, as they were written last. Before the first time it is nil.
+	offered []string
 	// applying lets one change of the settings in at a time, so that the last one read is also the
 	// last one that counts.
 	applying sync.Mutex
@@ -239,15 +241,12 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 	if err != nil {
 		return err
 	}
-	if err := offer(c.Folder); err != nil {
-		// The policy of a company can be in the way, and the drive works without.
-		log.Say("Explorer does not offer \"Open in browser\": %v", err)
-	}
+	s.offers(c)
 	defer func() {
 		if !Installed(p) {
 			// Nobody starts it again. With that, what Explorer offers would only say that there is no drive.
 			if err := withdraw(); err != nil {
-				log.Say("Explorer still offers \"Open in browser\": %v", err)
+				log.Say("Explorer still has the entries of spoondrive in its menu: %v", err)
 			}
 		}
 	}()
@@ -506,6 +505,24 @@ func (s *service) apply(c config.Config) (moved Moved) {
 	return moved
 }
 
+// offers has the menu of Explorer fit to which folders are kept on this computer. Nobody else may be at it.
+func (s *service) offers(c config.Config) {
+	kept := []string{}
+	for _, l := range c.On {
+		for _, f := range c.Kept(l) {
+			kept = append(kept, filepath.Join(c.Folder, filepath.FromSlash(path.Join(l.Name, f.Path))))
+		}
+	}
+	if s.offered != nil && slices.Equal(s.offered, kept) {
+		return
+	}
+	s.offered = kept
+	if err := offer(c.Folder, kept); err != nil {
+		// The policy of a company can be in the way, and the drive works without.
+		s.log.Again("Explorer does not have all entries of spoondrive in its menu: %v", err)
+	}
+}
+
 // stock has the drives keep the folders on this computer that the settings say, and deletes what was kept of others. first is whether the drive has just
 // started. mu is not held, because what goes on in a drive may need it.
 func (s *service) stock(first bool) {
@@ -519,6 +536,7 @@ func (s *service) stock(first bool) {
 		here[l.ID()] = s.signedInto(l.Host)
 	}
 	s.mu.Unlock()
+	s.offers(c)
 	failed := func(name string, err error) {
 		if err != nil {
 			s.log.Again("%s: nothing is kept on this computer: %v", name, err)

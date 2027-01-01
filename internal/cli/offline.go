@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
+	"github.com/kanggu12/spoondrive/internal/notice"
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
 )
@@ -279,4 +281,51 @@ func (a *app) emptyKept() error {
 		return slices.ContainsFunc(c.On, func(l config.Library) bool { return l.ID() == id })
 	})
 	return err
+}
+
+// keepFromMenu is offline on for the menu of Explorer. There is no terminal, so a notification says what came of it.
+func (a *app) keepFromMenu(words []string) error {
+	folder := strings.Join(words, " ")
+	err := a.offlineOn(folder)
+	all, _ := a.answer.([]offliner)
+	i := slices.IndexFunc(all, func(o offliner) bool { return within(o.Folder, folder) })
+	switch {
+	case err != nil:
+		return errors.Join(err, a.announce("It is not kept on this computer", upper(oneLine(err))+"."))
+	case i < 0:
+		return nil
+	}
+	text := "What is missing comes in the background, and what others change there too."
+	switch o := all[i]; {
+	case o.Why != "":
+		text = upper(o.Why) + "."
+	case o.Stage == drive.Here:
+		text = "All of it is here: " + plural(o.Files, "file", "files") + ", " + bytes(o.Bytes) + "."
+	case o.Files > 0:
+		text = plural(o.Files, "file", "files") + " with " + bytes(o.Bytes) + " come in the background, and what others change there too."
+	}
+	return a.announce(filepath.Base(folder)+" stays on this computer", text)
+}
+
+// letGoFromMenu is offline off for the same menu.
+func (a *app) letGoFromMenu(words []string) error {
+	folder := strings.Join(words, " ")
+	// Without a name it would be all of them.
+	if strings.Trim(folder, `/\ `) == "" {
+		return &problem{code: misused, text: "the name of the folder is empty", try: "spoondrive help offline"}
+	}
+	if err := a.offlineOff(folder); err != nil {
+		return errors.Join(err, a.announce("It is still kept on this computer", upper(oneLine(err))+"."))
+	}
+	return a.announce(filepath.Base(folder)+" is not kept on this computer any more", "Its files are downloaded again when somebody opens them. On SharePoint nothing was changed.")
+}
+
+// announce shows a notification that wants nothing from anybody.
+func (a *app) announce(title, text string) error {
+	ctx, stop := context.WithTimeout(a.ctx, 20*time.Second)
+	defer stop()
+	if _, err := notice.Show(ctx, notice.Notice{Title: title, Text: text, Tag: "offline"}); err != nil && ctx.Err() == nil {
+		return err
+	}
+	return nil
 }

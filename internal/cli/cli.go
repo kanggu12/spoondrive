@@ -203,13 +203,15 @@ func init() {
 		{"Help", "version", "", "print the version", "", forPrograms, (*app).version},
 		{"Help", "completion", "SHELL", "print the completion script for a shell", "SHELL is bash, zsh, fish or powershell.", nil, (*app).completion},
 		// Without a group they are not in the help: the first is run by systemd, or by the second on Windows, the third
-		// by a sign-in, the fourth by the drive on Linux, the fifth by the second, the sixth by Explorer, and the others at a press of Tab and when a release is made.
+		// by a sign-in, the fourth by the drive on Linux, the fifth by the second, the next three by Explorer, and the others at a press of Tab and when a release is made.
 		{"", "serve", "", "", "", nil, (*app).serve},
 		{"", "keep", "", "", "", nil, (*app).keep},
 		{"", signin.Holding, "TO FROM", "", "", nil, (*app).hold},
 		{"", "herald", "", "", "", nil, (*app).herald},
 		{"", iconName, "", "", "", nil, (*app).icon},
 		{"", service.FromMenu, "PATH", "", "", nil, (*app).fromMenu},
+		{"", service.KeepFromMenu, "PATH", "", "", nil, (*app).keepFromMenu},
+		{"", service.LetGoFromMenu, "PATH", "", "", nil, (*app).letGoFromMenu},
 		{"", "__complete", "", "", "", nil, (*app).complete},
 		{"", "__man", "", "", "", nil, (*app).man},
 	}
