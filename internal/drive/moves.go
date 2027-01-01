@@ -322,6 +322,9 @@ func (o *outbox) sail(ctx context.Context, v *voyage, have Entry) (err error) {
 		return err
 	}
 	v.ID, v.Tag, v.Label, v.Size, v.At = is.ID, is.Tag, is.Label, is.Size, time.Now()
+	if v.Folder && o.drive.isAnother(v.From, is.ID) {
+		return errAnother
+	}
 	if tag := have.ETag; !v.Folder {
 		if v.backup != nil {
 			tag = v.backup.to.now()

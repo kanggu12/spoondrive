@@ -270,16 +270,16 @@ func TestRecycleFolder(t *testing.T) {
 	}
 	// This person does not see it, and it is there.
 	fake.Hide(docs+"/Open/Full/c.txt", true)
-	if n, err := files.ItemCount(ctx, "Open/Full"); err != nil || n != 1 {
+	if n, _, err := files.ItemCount(ctx, "Open/Full"); err != nil || n != 1 {
 		t.Errorf("%d, %v", n, err)
 	}
 	if _, err := files.RecycleFolder(ctx, "Open/Full"); !errors.Is(err, drive.ErrNotEmpty) {
 		t.Errorf("something is in it that nobody here sees: %v", err)
 	}
-	if n, err := files.ItemCount(ctx, "Open/Empty"); err != nil || n != 0 {
+	if n, _, err := files.ItemCount(ctx, "Open/Empty"); err != nil || n != 0 {
 		t.Errorf("%d, %v", n, err)
 	}
-	if _, err := files.ItemCount(ctx, "Open/Nowhere"); !errors.Is(err, drive.ErrNotFound) {
+	if _, _, err := files.ItemCount(ctx, "Open/Nowhere"); !errors.Is(err, drive.ErrNotFound) {
 		t.Error(err)
 	}
 	bin, err := files.RecycleFolder(ctx, "Open/Empty")
@@ -714,7 +714,7 @@ func TestAnAnswerWithoutTheAnswer(t *testing.T) {
 	real := files.server.http.Transport
 	for _, text := range []string{`{}`, `{"Exists":true}`, `{"Exists":true,"ItemCount":null,"UniqueId":null}`, `[]`, `null`, ``, `<html>`} {
 		files.server.http.Transport = says{real, text}
-		if n, err := files.ItemCount(ctx, "Open/Full"); err == nil {
+		if n, _, err := files.ItemCount(ctx, "Open/Full"); err == nil {
 			t.Errorf("%q: %d are in it", text, n)
 		}
 		if id, _, err := numberOf(ctx, files, "Open/a.txt", false); err == nil {
@@ -810,7 +810,7 @@ func TestDeepFolders(t *testing.T) {
 	if err := files.MoveFolder(ctx, deep+"/Sub", deep+"/Another"); err != nil {
 		t.Error(err)
 	}
-	if n, err := files.ItemCount(ctx, deep+"/Another"); n != 0 || err != nil {
+	if n, _, err := files.ItemCount(ctx, deep+"/Another"); n != 0 || err != nil {
 		t.Error(n, err)
 	}
 	if _, err := files.RecycleFolder(ctx, deep+"/Another"); err != nil {
@@ -850,7 +850,7 @@ func TestOddNames(t *testing.T) {
 		}
 		folder := "Open/" + strings.TrimSuffix(name, ".txt") + " folder"
 		fake.Folder(docs + "/" + folder)
-		if n, err := files.ItemCount(ctx, folder); err != nil || n != 0 {
+		if n, _, err := files.ItemCount(ctx, folder); err != nil || n != 0 {
 			t.Errorf("%s: %d, %v", folder, n, err)
 		}
 		if err := files.MoveFolder(ctx, folder, folder+" 2"); err != nil {

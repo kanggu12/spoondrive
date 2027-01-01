@@ -19,8 +19,8 @@ type Remover interface {
 	Ahead() (by time.Duration, known bool)
 	// Facts says what is there at this moment, or ErrNotFound.
 	Facts(ctx context.Context, p string, folder bool) (Facts, error)
-	// ItemCount says how much is in a folder, with what this person cannot see.
-	ItemCount(ctx context.Context, p string) (int, error)
+	// ItemCount says how much is in a folder, with what this person cannot see, and which folder that is.
+	ItemCount(ctx context.Context, p string) (n int, id string, err error)
 	// Recycle deletes a file that is still in the version etag, and returns the number that it has in the recycle bin, if that is
 	// known. With another version there it fails with ErrConflict.
 	Recycle(ctx context.Context, p, etag string) (bin string, err error)
@@ -57,8 +57,10 @@ type Brake interface {
 
 // The reasons for which something is in use.
 var (
-	errNewer  = fmt.Errorf("%w: somebody else has just saved it", ErrBusy)
-	errUnsent = fmt.Errorf("%w: what was saved here is not on SharePoint yet", ErrBusy)
+	errNewer = fmt.Errorf("%w: somebody else has just saved it", ErrBusy)
+	// errAnother is said of a folder that is not the one which whoever asks has seen under that name.
+	errAnother = fmt.Errorf("%w: another folder has this name now", ErrBusy)
+	errUnsent  = fmt.Errorf("%w: what was saved here is not on SharePoint yet", ErrBusy)
 	// errLate is errUnsent for what is only behind other files, and errSlow for what has failed before and is on its way once more.
 	errLate    = fmt.Errorf("%w", errUnsent)
 	errSlow    = fmt.Errorf("%w", errUnsent)
@@ -1028,9 +1030,12 @@ func (o *outbox) removeFolder(ctx context.Context, until time.Time, p string, on
 		o.mu.Unlock()
 	}()
 
-	n, err := o.itemCount(ctx, p)
+	n, id, err := o.itemCount(ctx, p)
 	if err != nil {
 		return err
+	}
+	if o.drive.isAnother(p, id) {
+		return errAnother
 	}
 	if n > 0 {
 		o.tell("%s was not deleted: there is something in it that you cannot see", p)
@@ -1078,7 +1083,7 @@ func (o *outbox) judged(folder string) bool {
 }
 
 // itemCount asks how much is in a folder. What was just deleted there may still be counted for a moment.
-func (o *outbox) itemCount(ctx context.Context, p string) (n int, err error) {
+func (o *outbox) itemCount(ctx context.Context, p string) (n int, id string, err error) {
 	o.mu.Lock()
 	lately := false
 	for at, t := range o.tombs {
@@ -1086,16 +1091,34 @@ func (o *outbox) itemCount(ctx context.Context, p string) (n int, err error) {
 	}
 	o.mu.Unlock()
 	for range 3 {
-		if n, err = o.remover.ItemCount(ctx, p); err != nil || n == 0 || !lately {
+		if n, id, err = o.remover.ItemCount(ctx, p); err != nil || n == 0 || !lately {
 			break
 		}
 		select {
 		case <-time.After(time.Second):
 		case <-ctx.Done():
-			return n, ctx.Err()
+			return n, id, ctx.Err()
 		}
 	}
-	return n, err
+	return n, id, err
+}
+
+// isAnother says whether a folder on the server is not the one that a listing has under this name. Somebody can have given that one another name since, and
+// have made a new one. Whoever looks again sees that one.
+func (d *Drive) isAnother(p, id string) bool {
+	was := ""
+	d.mu.Lock()
+	if f := d.folders[parent(p)]; f != nil {
+		// One that was made from here has no number yet.
+		was = guid(f.byName[path.Base(p)].ETag)
+	}
+	d.mu.Unlock()
+	if was == "" || id == "" || strings.EqualFold(was, id) {
+		return false
+	}
+	d.forget(path.Join(p, "x"))
+	d.forget(p)
+	return true
 }
 
 // name is where a context has the name of the program that asks for something.

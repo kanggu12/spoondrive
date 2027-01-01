@@ -320,23 +320,24 @@ func (l *Files) Whereabouts(ctx context.Context, id string, folder bool) (string
 	return p, nil
 }
 
-// ItemCount returns how much is in a folder, also what this person does not see.
-func (l *Files) ItemCount(ctx context.Context, p string) (int, error) {
+// ItemCount returns how much is in a folder, also what this person does not see, and the number of the folder.
+func (l *Files) ItemCount(ctx context.Context, p string) (n int, id string, err error) {
 	var is struct {
 		Exists    bool
 		ItemCount *int
+		UniqueId  string
 	}
-	if err := l.facts(ctx, p, true, "ItemCount", &is); err != nil {
-		return 0, err
+	if err := l.facts(ctx, p, true, "ItemCount,UniqueId", &is); err != nil {
+		return 0, "", err
 	}
 	if !is.Exists {
-		return 0, drive.ErrNotFound
+		return 0, "", drive.ErrNotFound
 	}
 	if is.ItemCount == nil {
 		// Nothing is no number, and least of all 0.
-		return 0, errors.New("the server does not say how much is in the folder")
+		return 0, "", errors.New("the server does not say how much is in the folder")
 	}
-	return *is.ItemCount, nil
+	return *is.ItemCount, strings.ToLower(is.UniqueId), nil
 }
 
 // aVersion is an ETag that names one version of one file.

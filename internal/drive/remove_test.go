@@ -172,20 +172,20 @@ func (c *cabinet) Facts(_ context.Context, p string, folder bool) (Facts, error)
 	return Facts{ID: strconv.Itoa(f.id), Name: path.Base(p), Tag: f.etag(), Label: fmt.Sprint(len(f.older)+1, ".0"), Size: int64(len(f.data))}, nil
 }
 
-func (c *cabinet) ItemCount(_ context.Context, p string) (n int, err error) {
+func (c *cabinet) ItemCount(_ context.Context, p string) (n int, id string, err error) {
 	if err := c.trouble("count", p); err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.folders[p] {
-		return 0, ErrNotFound
+		return 0, "", ErrNotFound
 	}
 	if n = c.inside(p); n == 0 && c.slowCount > 0 {
 		c.slowCount--
 		n = 1
 	}
-	return n, nil
+	return n, c.number(p), nil
 }
 
 // inside counts what is in a folder. mu is held.
