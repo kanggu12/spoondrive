@@ -52,7 +52,12 @@ func (s *settings) opens(t *testing.T, c Remote, dir string) *Drive {
 	if tell == nil {
 		tell = t.Logf
 	}
+	// One after the other, as in the service. Otherwise the folders from before a new name can come after those with it. A channel and not a lock, because
+	// pretend time stands still while somebody waits for a lock.
+	turn := make(chan struct{}, 1)
 	apply := func() {
+		turn <- struct{}{}
+		defer func() { <-turn }()
 		s.mu.Lock()
 		open, deletes := slices.Clone(s.open), slices.Clone(s.deletes)
 		s.mu.Unlock()
