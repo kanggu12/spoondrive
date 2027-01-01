@@ -219,6 +219,8 @@ func (a *app) find(words []string) error {
 	}
 	a.answer = got
 	var rows [][]cell
+	// Most files are only on SharePoint, and that is nothing to say of each.
+	some := slices.ContainsFunc(got.Files, func(f service.File) bool { return f.State != "" && f.State != drive.Online })
 	for _, f := range got.Files {
 		size := ""
 		if f.Type == "folder" {
@@ -226,10 +228,18 @@ func (a *app) find(words []string) error {
 		} else {
 			size = bytes(f.Size)
 		}
-		rows = append(rows, []cell{{size, plain}, {a.day(f.Modified), plain}, {f.Path, plain}})
+		row := []cell{{size, plain}, {a.day(f.Modified), plain}, {f.Path, plain}}
+		if some {
+			row = slices.Insert(row, 2, stands(f.State))
+		}
+		rows = append(rows, row)
 	}
 	if len(rows) > 0 {
-		a.table([]column{{title: "SIZE", right: true}, {title: "CHANGED"}, {title: "FILE"}}, rows)
+		columns := []column{{title: "SIZE", right: true}, {title: "CHANGED"}, {title: "FILE"}}
+		if some {
+			columns = slices.Insert(columns, 2, column{title: "STATE"})
+		}
+		a.table(columns, rows)
 	}
 	a.ending(got, 5000)
 	return nil
@@ -446,4 +456,19 @@ func (a *app) read(words []string) error {
 		a.note("%s", part)
 	}
 	return nil
+}
+
+// stands is the state of a file in a list.
+func stands(state string) cell {
+	switch state {
+	case drive.Online:
+		return cell{}
+	case drive.Waiting:
+		return cell{"waits", plain}
+	case drive.Sending:
+		return cell{state, green}
+	case drive.Refused:
+		return cell{"not sent", red}
+	}
+	return cell{state, plain}
 }

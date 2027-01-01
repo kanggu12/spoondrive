@@ -554,9 +554,9 @@ On a computer without a screen it prints the address too.
 
 ```
 $ spoondrive find budget 2026
-   SIZE  CHANGED  FILE
-  88 MB  Dec 19   Finance/Documents/2026 budget.xlsx
-   2 MB  Nov 30   Finance/Documents/2026/Budget travel.xlsx
+   SIZE  CHANGED  STATE  FILE
+  88 MB  Dec 19   part   Finance/Documents/2026 budget.xlsx
+   2 MB  Nov 30   here   Finance/Documents/2026/Budget travel.xlsx
 
 $ spoondrive find --in finance/documents --count-by type
   TYPE  FILES   SIZE
@@ -577,6 +577,16 @@ seconds for a library with 5,000 files. They stay on this disk, and from then on
 something changed. After that, a search through 100,000 names takes 4 ms. If the names of a library are not here yet, or
 may have changed since, a line under the answer says so, and from when they are. Without a network, `find` answers with
 the names from before.
+
+STATE says what is on this computer. Without anything there, a file is only on SharePoint, and if that is so for all of
+them, the column is not there.
+
+| State | What it means |
+|:---|:---|
+| `here` | all of it is on this computer, and it opens without a connection |
+| `part` | a program has read a part of it, and only that is here |
+| `waits`, `sending` | you have saved it, and it goes to SharePoint by itself |
+| `not sent` | SharePoint does not take it. [`spoondrive status`](#files-that-are-not-on-sharepoint-yet) says why |
 
 A script gets the rows on standard output. That there are more of them, or that a library is missing, is on standard
 error: `50 of 120. More with -n 500`.

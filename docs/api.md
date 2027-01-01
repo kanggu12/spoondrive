@@ -156,7 +156,8 @@ $ spoondrive find budget --json -n 1
       "path": "Finance/Documents/2026 budget.xlsx",
       "type": "xlsx",
       "size": 92274688,
-      "modified": "2026-12-19T14:02:00Z"
+      "modified": "2026-12-19T14:02:00Z",
+      "state": "part"
     }
   ],
   "next": 1
@@ -168,6 +169,7 @@ $ spoondrive find budget --json -n 1
 | `folder` | where the libraries are on this computer. A `path` goes on from there, and every command takes it as it is |
 | `total` | how many there are. `offset` is where these begin, if not at the first, and `next` the `offset` for the ones after these, if there are more |
 | `type` | the ending of the name in small letters, or `folder`. An empty file has no `size` |
+| `state` | whether a file is on this computer: `here`, `part` or `online`, or `waiting`, `sending` or `refused` if its last change is not on SharePoint yet. Folders have none, and neither has an answer of `search` |
 | `summary` | with `search`, the places in the file that have the words |
 | `skipped` | with `search`, how many results before this one are left out, as they are not in the place that was asked for. `offset` counts them |
 | `gaps` | the libraries that are missing in the answer, or that may have changed since: `library` and `why`, such as `signed out`. `as_of` says how old their names are, and `done` and `of` how many of them are here while they arrive |

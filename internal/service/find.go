@@ -46,6 +46,8 @@ type File struct {
 	Type     string    `json:"type,omitempty"`
 	Size     int64     `json:"size,omitempty"`
 	Modified time.Time `json:"modified,omitzero"`
+	// State says of a file whether it is on this computer, or how far it is on its way to SharePoint. A search by words leaves it out.
+	State string `json:"state,omitempty"`
 	// Summary has the places with the words, in an answer of the search.
 	Summary string `json:"summary,omitempty"`
 	// Skipped is how many results of the search before this one are left out, as they are somewhere else. The
@@ -595,13 +597,40 @@ func (s *service) find(ctx context.Context, q question) (Files, error) {
 		return Files{}, err
 	}
 	trim()
-	for _, r := range rows[min(q.offset, len(rows)):] {
-		out.Files = append(out.Files, file(have[r.of].name(r.Path), r.Entry))
+	places := map[*drive.Drive][]placed{}
+	for i, r := range rows[min(q.offset, len(rows)):] {
+		x := have[r.of]
+		out.Files = append(out.Files, file(x.name(r.Path), r.Entry))
+		places[x.drive] = append(places[x.drive], placed{i, r.Path})
 	}
+	present(out.Files, places)
 	if end := q.offset + len(out.Files); end < out.Total && len(out.Files) > 0 {
 		out.Next = end
 	}
 	return out, nil
+}
+
+// placed is a file of an answer, by its number there and its path in the library.
+type placed struct {
+	at   int
+	path string
+}
+
+// present says of each file in an answer whether it is on this computer.
+func present(files []File, of map[*drive.Drive][]placed) {
+	for d, some := range of {
+		some = slices.DeleteFunc(some, func(p placed) bool { return files[p.at].Type == "folder" })
+		paths := make([]string, len(some))
+		for i, p := range some {
+			paths[i] = p.path
+		}
+		if d == nil || len(paths) == 0 {
+			continue
+		}
+		for i, state := range d.Present(paths) {
+			files[some[i].at].State = state
+		}
+	}
 }
 
 func file(name string, e drive.Entry) File {
@@ -617,6 +646,8 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 	var files []File
 	var gaps []Gap
 	in := ""
+	// library is where all of them are, when there is one.
+	var library target
 	if len(all) != 1 || strings.TrimSpace(q.in) == "" {
 		// Above the libraries there is nothing but them.
 		for _, t := range all {
@@ -651,7 +682,7 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 			t.path = p
 			return Files{}, isFile(t)
 		}
-		in = t.name(p)
+		in, library = t.name(p), t
 		entries, at, old, err := t.drive.Latest(ctx, p)
 		if err = inside(t, err); err != nil {
 			return Files{}, err
@@ -674,6 +705,13 @@ func (s *service) list(ctx context.Context, q question) (Files, error) {
 	})
 	out := Files{Folder: s.folder.Folder(), In: in, Total: len(files), Offset: q.offset, Gaps: gaps}
 	out.Files = append([]File{}, files[min(q.offset, len(files)):min(q.offset+q.max, len(files))]...)
+	if library.drive != nil {
+		some := make([]placed, len(out.Files))
+		for i, f := range out.Files {
+			some[i] = placed{i, strings.TrimPrefix(f.Path, library.Name+"/")}
+		}
+		present(out.Files, map[*drive.Drive][]placed{library.drive: some})
+	}
 	if end := q.offset + len(out.Files); end < out.Total && len(out.Files) > 0 {
 		out.Next = end
 	}

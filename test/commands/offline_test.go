@@ -219,3 +219,79 @@ func TestAContainerIsOffline(t *testing.T) {
 	p.want(2, "--offline is empty", "run", "--offline", "", "finance/doc")
 	p.want(2, "--offline needs the library", "run", "--none", "--offline", its)
 }
+
+// TestWhatIsHere asks for the state of files while they are read, saved and refused.
+func TestWhatIsHere(t *testing.T) {
+	const its = "Finance/Documents/Plans"
+	p := newPerson(t)
+	day := time.Now().Add(-time.Hour)
+	long := bytes.Repeat([]byte("0123456789abcdef"), 1<<20)
+	for name, data := range map[string][]byte{"/a.txt": []byte("one\n"), "/b.bin": long, "/c.txt": []byte("three\n"), "/Below/d.txt": []byte("four\n")} {
+		p.fake.Put(plans+name, fakepoint.File{Data: data, Modified: day})
+	}
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	states := func(args ...string) string {
+		t.Helper()
+		var got struct {
+			Files []struct{ Path, State string }
+		}
+		p.json(0, &got, append([]string{"find"}, args...)...)
+		var all []string
+		for _, f := range got.Files {
+			all = append(all, strings.TrimPrefix(f.Path, its+"/")+" "+f.State)
+		}
+		return strings.Join(all, "|")
+	}
+	if got := states("--here", "--in", its); got != "Below |a.txt online|b.bin online|c.txt online" {
+		t.Errorf("%s", got)
+	}
+	// With nothing here there is no column for it.
+	if out := p.want(0, "FILE", "find", "--here", "--in", its); strings.Contains(out, "STATE") {
+		t.Errorf("%s", out)
+	}
+	if _, err := os.ReadFile(p.file(its + "/a.txt")); err != nil {
+		t.Error(err)
+	}
+	f, err := os.Open(p.file(its + "/b.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Read(make([]byte, 100)); err != nil {
+		t.Error(err)
+	}
+	f.Close()
+	want := "Below |a.txt here|b.bin part|c.txt online"
+	p.soon("one is here and one in part", func() bool { return states("--here", "--in", its) == want })
+	p.want(0, "STATE", "find", "--here", "--in", its)
+	// After a start it is the same, by the names too, with nobody to ask.
+	p.want(0, "", "down")
+	again := p.unplugged()
+	p.want(0, "", "up")
+	if got := states("--here", "--in", its); got != want {
+		t.Errorf("after a start: %s", got)
+	}
+	again()
+	p.want(0, "", "down")
+	p.want(0, "", "up")
+	if got := states("--in", its, "--sort", "name", "--type", "file"); got != "a.txt here|b.bin part|Below/d.txt online|c.txt online" {
+		t.Errorf("by name: %s", got)
+	}
+	p.want(0, "", "write", "on", its)
+	again = p.unplugged()
+	if err := os.WriteFile(p.file(its+"/new.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.soon("the new one waits", func() bool { return strings.Contains(states("--here", "--in", its), "new.txt waiting") })
+	again()
+	p.want(0, "", "send")
+	p.soon("and is here after that", func() bool { return strings.Contains(states("--here", "--in", its), "new.txt here") })
+	p.want(0, "", "offline", "on", its)
+	// The names of the whole library are from before the new one, and say so.
+	here, named := "", ""
+	defer func() { t.Logf("here: %s, by name: %s, offline: %s", here, named, p.offline()) }()
+	p.soon("all of them are here", func() bool {
+		here, named = states("--here", "--in", its), states("--in", its, "--type", "file", "--sort", "name")
+		return here == "Below |a.txt here|b.bin here|c.txt here|new.txt here" && strings.HasPrefix(named, "a.txt here|b.bin here|Below/d.txt here|c.txt here")
+	})
+}
