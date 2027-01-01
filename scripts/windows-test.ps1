@@ -109,8 +109,10 @@ $big = 'S:\Finance\Documents\2026 budget.xlsx'
 $w = [Diagnostics.Stopwatch]::StartNew()
 $got = try { $f = [IO.File]::OpenRead($big); $n = $f.Read([byte[]]::new(100), 0, 100); $f.Close(); $n } catch { "$_" }
 Check "a file that was opened after the sign-in had ended opens, in $([Math]::Round($w.Elapsed.TotalSeconds, 1)) s" ($got -eq 100) "$got`n$(Run log)"
-# The file does not wait for the browser to close.
-Until 'no browser is left' 10 { -not (Get-CimInstance Win32_Process | Where-Object CommandLine -match 'spoondrive\\profile') }
+# The file does not wait for the browser to close. One that does not answer is ended after 5 seconds, and what it has started ends after it.
+function Left { Get-CimInstance Win32_Process | Where-Object CommandLine -match 'spoondrive\\profile' }
+Until 'no browser is left' 30 { -not (Left) }
+Left | ForEach-Object { "        still there: $($_.ProcessId) of $($_.ParentProcessId) since $($_.CreationDate): $($_.CommandLine)" }
 
 if ($Update) {
   $before = @(Drive)[0].ProcessId
