@@ -22,7 +22,8 @@ const newest = 10
 // where they left off, so it can be stopped and started again at any point.
 func (a *app) welcome(c config.Config) error {
 	// On Windows another program can have the letter, and then all that follows names the one that takes its place.
-	if a.vacant(c.Folder) == nil {
+	taken := a.vacant(c.Folder)
+	if taken == nil {
 		if now, err := config.Load(a.places); err == nil {
 			c = now
 		}
@@ -39,6 +40,13 @@ func (a *app) welcome(c config.Config) error {
 			p.try += " && spoondrive"
 		}
 		return err
+	}
+	if p := (*problem)(nil); errors.As(taken, &p) {
+		// Somebody who signs in and chooses first would hear only after that that nothing of it can be shown.
+		if !signin.OnWindows() {
+			p.try += " && spoondrive"
+		}
+		return p
 	}
 	a.say("")
 	for i, what := range []string{where, "the libraries that you want", a.places.Short(c.Folder)} {

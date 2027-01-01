@@ -139,6 +139,24 @@ func TestTheFirstTime(t *testing.T) {
 	}
 }
 
+// TestTheFirstTimeInAFullFolder has files where the libraries should be. That is said before anybody signs in, and the command that is offered goes on.
+func TestTheFirstTimeInAFullFolder(t *testing.T) {
+	p := newPerson(t)
+	if err := errors.Join(os.MkdirAll(p.home+"/SharePoint", 0o755), os.WriteFile(p.home+"/SharePoint/old.txt", []byte("x"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	x := p.terminal(program)
+	x.sees("~/SharePoint has files in it, and the libraries need an empty folder")
+	x.sees("Try: spoondrive folder ")
+	if !x.ends(10 * time.Second) {
+		t.Fatalf("it goes on: %s", x.said)
+	}
+	p.want(0, "is now ~/SharePoint/Online", "folder", p.home+"/SharePoint/Online")
+	x = p.terminal(program)
+	x.sees("~/SharePoint/Online")
+	x.sees("Press Enter to begin.")
+}
+
 // TestManyLibraries offers what changed last, and finds the others.
 func TestManyLibraries(t *testing.T) {
 	p := newPerson(t)

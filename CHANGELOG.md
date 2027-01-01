@@ -34,6 +34,7 @@ fixes raises the patch number. Each release's section here is its release notes.
   Before, the drive could show the folder as it was before that, until the connection was back. Nothing was lost on SharePoint.
 - A kept folder that you rename, or a folder in it, opens under its new name also if the connection ends right after that. Before,
   that took up to 10 minutes.
+- If the folder for the libraries has files in it, `spoondrive` says so before you sign in and choose, with the command that goes on.
 
 ## [0.17.0] - 2027-01-02
 
