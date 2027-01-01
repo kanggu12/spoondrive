@@ -767,6 +767,15 @@ func (d *Drive) whereabouts(ctx context.Context, finder Finder, id string, folde
 	return is, nil
 }
 
+// Numbered returns the path of what has a number on SharePoint, or ErrNotFound when it is not in this library.
+func (d *Drive) Numbered(ctx context.Context, id string, folder bool) (string, error) {
+	finder, can := d.remote.(Finder)
+	if !can {
+		return "", ErrNotFound
+	}
+	return d.whereabouts(ctx, finder, id, folder)
+}
+
 // lostFolder finds out what became of a folder that the server does not have, if anybody here has something to do with it, and does what
 // follows from that. It returns ErrNotFound when it is not there, and errStill when it is, or when nobody knows.
 func (d *Drive) lostFolder(ctx context.Context, p string) error {

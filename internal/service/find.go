@@ -853,7 +853,25 @@ func (s *service) address(ctx context.Context, place string) (Address, error) {
 		return Address{}, drive.ErrSignedOut
 	}
 	ctx = drive.Outside(ctx)
-	p, e, err := t.drive.Named(ctx, t.path)
+	p, e, err := isNow(ctx, t)
+	switch {
+	case errors.Is(err, drive.ErrNotFound), errors.Is(err, drive.ErrNotFolder):
+		return Address{}, notThere(t)
+	case err != nil:
+		return Address{}, inside(t, err)
+	case t.drive.OnlyWaits(p):
+		// No page is at its address, and the command line knows where it is now.
+		return Address{}, notThere(t)
+	case t.drive.OnlyHere(p):
+		// The page would say that there is nothing.
+		return Address{}, &Refusal{Text: t.name(p) + " is not on SharePoint yet", Kind: "failed", Try: "spoondrive send"}
+	}
+	return Address{t.name(p), sharepoint.Page(t.Host, t.Root, p, e.Folder)}, nil
+}
+
+// isNow finds something under the path that somebody knows, and says under which one it is now.
+func isNow(ctx context.Context, t target) (p string, e drive.Entry, err error) {
+	p, e, err = t.drive.Named(ctx, t.path)
 	if errors.Is(err, drive.ErrNotFound) {
 		// Somebody may have made it a moment ago, and sent the path along.
 		t.drive.MakeSure(ctx, t.path)
@@ -868,19 +886,88 @@ func (s *service) address(ctx context.Context, place string) (Address, error) {
 		// Somebody has moved it, and a program here goes on with it under the old path.
 		p, e, err = t.drive.Named(ctx, now)
 	}
+	return p, e, err
+}
+
+// Spot is where the folder has what an address of SharePoint leads to.
+type Spot struct {
+	Path string `json:"path"`
+	// At is that path on this computer.
+	At     string `json:"at"`
+	Folder bool   `json:"is_folder"`
+}
+
+// spot finds where that is. People copy an address from the browser, or get a link from somebody. No library is turned on for it.
+func (s *service) spot(ctx context.Context, address string) (Spot, error) {
+	if !sharepoint.IsAddress(address) {
+		return Spot{}, usage("%q is no address", strings.TrimSpace(address))
+	}
+	full := sharepoint.Full(address)
+	host, err := sharepoint.ParseHost(full)
+	if err != nil {
+		return Spot{}, usage("%v", err)
+	}
+	on, folder := s.on()
+	ctx = drive.Outside(ctx)
+	if link := sharepoint.SharedLink(full); link != nil && slices.ContainsFunc(on, func(t target) bool { return t.Host == host }) {
+		// Only the server knows what its code stands for.
+		s.mu.Lock()
+		c := s.server(host)
+		s.mu.Unlock()
+		to, err := c.Resolve(ctx, link)
+		if refused(err) || errors.Is(err, drive.ErrNotFound) {
+			return Spot{}, &Refusal{Text: "the link leads to nothing that you can open", Kind: "failed", err: err}
+		} else if err != nil {
+			return Spot{}, err
+		}
+		full = to
+	}
+	var t target
+	if web, id := sharepoint.Document(full); id != "" {
+		if t, err = numbered(ctx, on, host, web, id); err != nil {
+			return Spot{}, err
+		}
+	} else {
+		if all, err := s.targets(full); err != nil {
+			return Spot{}, err
+		} else {
+			t = all[0]
+		}
+		if t.drive == nil {
+			return Spot{}, drive.ErrSignedOut
+		}
+	}
+	p, e := "", drive.Entry{Folder: true}
+	if t.path != "" {
+		p, e, err = isNow(ctx, t)
+	}
 	switch {
 	case errors.Is(err, drive.ErrNotFound), errors.Is(err, drive.ErrNotFolder):
-		return Address{}, notThere(t)
+		return Spot{}, notThere(t)
 	case err != nil:
-		return Address{}, inside(t, err)
-	case t.drive.OnlyWaits(p):
-		// No page is at its address, and the command line knows where it is now.
-		return Address{}, notThere(t)
-	case t.drive.OnlyHere(p):
-		// The page would say that there is nothing.
-		return Address{}, &Refusal{Text: t.name(p) + " is not on SharePoint yet", Kind: "failed", Try: "spoondrive send"}
+		return Spot{}, inside(t, err)
 	}
-	return Address{t.name(p), sharepoint.Page(t.Host, t.Root, p, e.Folder)}, nil
+	return Spot{t.name(p), filepath.Join(folder, filepath.FromSlash(t.name(p))), e.Folder}, nil
+}
+
+// numbered finds a document of which an address has only the number, in the libraries of its site that are on.
+func numbered(ctx context.Context, on []target, host, web, id string) (target, error) {
+	for _, t := range on {
+		if t.Host != host || !strings.EqualFold(t.Web, web) {
+			continue
+		}
+		if t.drive == nil {
+			return target{}, drive.ErrSignedOut
+		}
+		switch p, err := t.drive.Numbered(ctx, id, false); {
+		case err == nil:
+			t.path = p
+			return t, nil
+		case !errors.Is(err, drive.ErrNotFound):
+			return target{}, inside(t, err)
+		}
+	}
+	return target{}, &Refusal{Text: "that document is in no library that is on", Kind: "failed", Try: "spoondrive on"}
 }
 
 const (
@@ -1078,6 +1165,12 @@ func (s *service) answering(m *http.ServeMux) {
 	m.HandleFunc("GET /api/address", func(w http.ResponseWriter, r *http.Request) {
 		if only(w, r, "path") {
 			got, err := s.address(r.Context(), r.Form.Get("path"))
+			send(w, got, err)
+		}
+	})
+	m.HandleFunc("GET /api/path", func(w http.ResponseWriter, r *http.Request) {
+		if only(w, r, "address") {
+			got, err := s.spot(r.Context(), r.Form.Get("address"))
 			send(w, got, err)
 		}
 	})
