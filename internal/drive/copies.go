@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -43,6 +44,8 @@ type Copies struct {
 	limit int64
 	size  int64
 	byID  map[string]*list.Element
+	// firm is whether nothing leaves to make room. Somebody wants all that is in there.
+	firm bool
 	// fresh are those that came lately, and proven those that were read again. What came last is in front.
 	// ofFresh is how many bytes the first have.
 	fresh, proven *list.List
@@ -329,6 +332,24 @@ func (c *Copies) Drop(name string) {
 	}
 }
 
+// Only deletes all that nobody wants any more. wanted gets the name of the file for a part, as ident makes it.
+func (c *Copies) Only(wanted func(id string) bool) {
+	c.mu.Lock()
+	all := slices.Collect(maps.Keys(c.byID))
+	c.mu.Unlock()
+	for _, id := range all {
+		if wanted(id) {
+			continue
+		}
+		// One at a time, so that whoever reads meanwhile does not wait for all of them.
+		c.mu.Lock()
+		if e := c.byID[id]; e != nil {
+			c.drop(e)
+		}
+		c.mu.Unlock()
+	}
+}
+
 // ident is the name of the file for a part.
 func ident(name string) string {
 	sum := sha256.Sum256([]byte(name))
@@ -468,7 +489,7 @@ func (c *Copies) move(from, to string, replace bool) error {
 func (c *Copies) shrink(most int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for c.size > most && len(c.byID) > 0 {
+	for c.size > most && len(c.byID) > 0 && !c.firm {
 		// The line of the new ones is short: a tenth. It is longer only while the others leave room. The newest
 		// one stays, also where it is more than that by itself.
 		if e := c.fresh.Back(); e != nil && (c.ofFresh >= most/10 && c.fresh.Len() > 1 || c.proven.Len() == 0) {

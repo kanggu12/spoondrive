@@ -69,13 +69,18 @@ type Memory struct {
 	mu    sync.Mutex
 	byKey map[blockKey]*list.Element
 	order *list.List
+
+	// reads is how many requests are on their way for what people read. Whoever fetches something for later waits for them, and for turn: one
+	// request at a time does that, for all libraries together.
+	reads atomic.Int32
+	turn  chan struct{}
 }
 
 // NewMemory makes room for so many bytes of what was used last.
 func NewMemory(limit int64) *Memory {
 	// With fewer, one program would find no room for what is read ahead for it.
 	room := max(int(limit/blockSize), 2*(ahead+1))
-	return &Memory{room: room, byKey: map[blockKey]*list.Element{}, order: list.New()}
+	return &Memory{room: room, byKey: map[blockKey]*list.Element{}, order: list.New(), turn: make(chan struct{}, 1)}
 }
 
 // blocks are the parts of one library.
@@ -88,6 +93,8 @@ type blocks struct {
 	id string
 	// closed is set when no more copies are wanted.
 	closed atomic.Bool
+	// stock has the folders that a person keeps on this computer, or is nil.
+	stock atomic.Pointer[stock]
 }
 
 func newBlocks(r Remote, memory *Memory, copies *Copies, id string, a *Activity) *blocks {
@@ -258,7 +265,7 @@ func (b *blocks) name(k blockKey) string {
 func (b *blocks) fetch(all ...*block) {
 	var some []*block
 	for _, n := range all {
-		if data, etag, found := b.copies.Get(b.name(n.key)); found && int64(len(data)) == n.key.room() {
+		if data, etag, found := b.find(n.key); found && int64(len(data)) == n.key.room() {
 			n.data, n.etag = data, etag
 			b.activity.got(n.key, n.key.room(), false)
 			if len(all) > 1 {
@@ -284,7 +291,9 @@ func (b *blocks) ask(some []*block) {
 	for _, n := range some {
 		want += n.key.room()
 	}
+	b.reads.Add(1)
 	data, v, err := b.remote.Read(context.Background(), first.path, first.index*blockSize, want)
+	b.reads.Add(-1)
 	// A size other than the listing's means another version. So does an answer that is too short.
 	if err == nil && (v.Size >= 0 && v.Size != first.size || int64(len(data)) != want) {
 		err = ErrChanged
@@ -314,7 +323,7 @@ func (b *blocks) ask(some []*block) {
 	}
 	for _, n := range some {
 		// After the reader has its data: a slow disk then costs nobody any time.
-		b.copies.Put(b.name(n.key), v.ETag, n.data, func() bool { return !b.closed.Load() })
+		b.shelve(n.key, v.ETag, n.data)
 	}
 }
 

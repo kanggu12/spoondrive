@@ -127,6 +127,8 @@ type Drive struct {
 	Traded  func(one, other string)
 	Unused  func(p string)
 
+	// keepers is held by whoever changes which folders are kept on this computer.
+	keepers sync.Mutex
 	// mu guards what is known of the folders.
 	mu      sync.Mutex
 	folders map[string]*folder
@@ -269,7 +271,7 @@ func (d *Drive) Rest() {
 }
 
 // Close forgets what is known of this library, and keeps no more copies. Files that are open can
-// still be read, and Reopen takes it into use again.
+// still be read, and Reopen takes it into use again. What is kept of folders stays on the disk, and Keeps goes on with it.
 func (d *Drive) Close() {
 	if o := d.out.Load(); o != nil {
 		o.mu.Lock()
@@ -277,6 +279,7 @@ func (d *Drive) Close() {
 		o.mu.Unlock()
 	}
 	d.blocks.closed.Store(true)
+	d.keepsNothing()
 	d.walk.mu.Lock()
 	d.begin()
 	d.walk.mu.Unlock()
@@ -860,7 +863,7 @@ func (d *Drive) fetch(p string, f *folder) {
 		delete(d.forgotten, p)
 		delete(d.absent, p)
 		have := d.folders[p]
-		if have != nil && f.at.Sub(have.kept) < recent/2 && d.blocks.copies.Has(d.listing(p)) && slices.EqualFunc(have.entries, f.entries, same) {
+		if have != nil && f.at.Sub(have.kept) < recent/2 && d.shelf(p).Has(d.listing(p)) && slices.EqualFunc(have.entries, f.entries, same) {
 			// What is on the disk says the same.
 			f.kept = have.kept
 		}
@@ -902,7 +905,7 @@ func (d *Drive) fetch(p string, f *folder) {
 		// The folder above has it still, by what the index says.
 		d.index.doubt(p)
 		d.index.doubt(parent(p))
-		d.blocks.copies.Drop(d.listing(p))
+		d.erase(p)
 	} else if err == nil && f.kept.IsZero() {
 		// What nobody has seen goes first. With the new listing alone on the disk, all in it would look seen after a restart.
 		if !unseen || d.keepUnread() {
@@ -973,12 +976,14 @@ func (d *Drive) copy(p string, f *folder) bool {
 	d.mu.Lock()
 	at := f.at
 	d.mu.Unlock()
+	// Without a connection this is the way to what is kept on this computer.
+	to := d.shelf(p)
 	current := func() bool {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		return d.folders[p] == f
 	}
-	if !d.blocks.copies.Replace(d.listing(p), at.Format(time.RFC3339Nano), all, current) {
+	if !to.Replace(d.listing(p), at.Format(time.RFC3339Nano), all, current) {
 		return false
 	}
 	d.mu.Lock()
@@ -987,9 +992,29 @@ func (d *Drive) copy(p string, f *folder) bool {
 	return true
 }
 
+// shelf is where the listing of a folder is on the disk: beside what is kept of the folders on this computer, or among the other copies.
+func (d *Drive) shelf(p string) *Copies {
+	if s := d.blocks.stock.Load(); s.leads(p) {
+		return s.copies
+	}
+	return d.blocks.copies
+}
+
+// erase deletes the listing of a folder from the disk.
+func (d *Drive) erase(p string) {
+	d.blocks.copies.Drop(d.listing(p))
+	if to := d.shelf(p); to != d.blocks.copies {
+		to.Drop(d.listing(p))
+	}
+}
+
 // copied returns a listing from the disk, or nil.
 func (d *Drive) copied(p string) *folder {
-	data, at, found := d.blocks.copies.Get(d.listing(p))
+	data, at, found := d.shelf(p).Get(d.listing(p))
+	if !found {
+		// It can be from before somebody chose the folder, or from before they gave it up.
+		data, at, found = d.blocks.copies.Get(d.listing(p))
+	}
 	if !found {
 		return nil
 	}
@@ -1071,7 +1096,7 @@ func (d *Drive) forget(p string) {
 	}
 	d.mu.Unlock()
 	d.index.doubt(p)
-	d.blocks.copies.Drop(d.listing(p))
+	d.erase(p)
 }
 
 // aside keeps a listing that counts no more, so that the next one is held against it. mu is held.
@@ -1127,7 +1152,7 @@ func (d *Drive) patch(p string, e Entry, ours bool) {
 	}
 	d.mu.Unlock()
 	// The one on the disk has the version before, and would show that after a restart.
-	d.blocks.copies.Drop(d.listing(above))
+	d.erase(above)
 	d.tell(above, false)
 }
 
@@ -1294,12 +1319,12 @@ func (d *Drive) unlist(p string, isFolder bool) {
 	}
 	d.mu.Unlock()
 	d.tell(above, false)
-	d.blocks.copies.Drop(d.listing(above))
+	d.erase(above)
 	if isFolder {
 		d.index.doubtBelow(p)
 	}
 	for _, at := range gone {
-		d.blocks.copies.Drop(d.listing(at))
+		d.erase(at)
 	}
 }
 

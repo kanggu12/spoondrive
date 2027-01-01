@@ -286,7 +286,7 @@ func (b *blocks) have(k blockKey) []byte {
 			return n.data
 		}
 	}
-	if data, _, found := b.copies.Get(b.name(k)); found && int64(len(data)) == k.room() {
+	if data, _, found := b.find(k); found && int64(len(data)) == k.room() {
 		return data
 	}
 	return nil
