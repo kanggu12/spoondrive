@@ -354,8 +354,9 @@ type draft struct {
 	// origin is the path under which something was saved that the server does not have, after a program gave it a name for itself.
 	origin string
 	// inside are the numbers of the folders above that have one, the nearest first. When the drive starts again nobody has listed those folders,
-	// and they can have another name by then, or not be there any more.
-	inside []numbered
+	// and they can have another name by then, or not be there any more. insideFor is when a program had written to it last by then.
+	inside    []numbered
+	insideFor time.Time
 
 	// The lock of the outbox guards these.
 	//
@@ -616,6 +617,10 @@ type outbox struct {
 	movedOff map[string]movedTo
 	// namesakes are open folders whose name another one has got, while something waited that was saved in the one before.
 	namesakes map[string]bool
+	// behindOf are the folders that could not go along yet.
+	behindOf map[string]laggard
+	// found is when a folder was last seen to be the one in which something was saved, by its path and its number.
+	found map[string]time.Time
 	// full is whether something that somebody waits for has no place to go out, because others are on their way.
 	full atomic.Bool
 	// hurry counts those who want what is whole to go out at once.
@@ -1077,13 +1082,14 @@ func (d *draft) recordAs(ready bool) (r record, needed bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if in == parent(d.path) {
-		was := d.inside
-		d.inside = nil
+		was, again := d.inside, !d.touched.Equal(d.insideFor)
+		d.inside, d.insideFor = nil, d.touched
 		for of := in; of != ""; of = parent(of) {
-			// Nobody can list one that is gone, and what was known of it before still counts.
+			// Nobody can list one that is gone, and what was known of it before still counts. It counts too when another one has the name by now
+			// and no program has written to this since.
 			i := slices.IndexFunc(was, func(n numbered) bool { return n.Of == of })
 			switch {
-			case known[of] != "":
+			case known[of] != "" && (again || i < 0):
 				d.inside = append(d.inside, numbered{of, known[of]})
 			case i >= 0:
 				d.inside = append(d.inside, was[i])
@@ -1350,13 +1356,13 @@ func (o *outbox) revive(key string, r record) (d *draft, changed bool, err error
 		d.key, d.begun = d.key+".json", true
 	}
 	d.made, d.modified, d.touched, d.size, d.ready, d.origin = r.Made, r.Modified, r.Touched, r.Size, r.Ready, r.Origin
-	d.inside = r.Inside
 	for _, at := range []*time.Time{&d.made, &d.touched} {
 		// The clock may have been wrong, and this would wait until it is that late.
 		if now := time.Now(); at.After(now) {
 			*at = now
 		}
 	}
+	d.inside, d.insideFor = r.Inside, d.touched
 	changed = d.begun || r.Half != "" || r.Before != nil
 	if r.Tag == "" {
 		// An empty file has taken the name for a large one.

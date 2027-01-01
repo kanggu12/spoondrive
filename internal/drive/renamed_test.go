@@ -838,14 +838,14 @@ func TestAStrangerGetsTheName(t *testing.T) {
 // or folder does not go into that one, whether the server has refused it before or not.
 func TestANewFileAndAStranger(t *testing.T) {
 	for _, refused := range []bool{false, true} {
-		for _, what := range []string{"a file", "a folder"} {
+		for _, what := range []string{"a file", "a folder", "a file in a folder"} {
 			t.Run(fmt.Sprintf("%s, refused before %v", what, refused), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					c, s := aLibrary(), &settings{open: []string{"plans/work"}}
 					d := s.opens(t, c, t.TempDir())
 					defer func() { finish(t, d) }()
 					time.Sleep(time.Minute)
-					for _, p := range []string{"", "plans", "plans/work", "archive"} {
+					for _, p := range []string{"", "plans", "plans/work", "plans/work/may", "archive"} {
 						_, _ = d.List(By(t.Context(), 9), p)
 					}
 					c.with(func() {
@@ -867,10 +867,15 @@ func TestANewFileAndAStranger(t *testing.T) {
 						// The listing that the program goes by is not older than it can be, and the numbers are.
 						time.Sleep(10 * time.Minute)
 						_, _ = d.List(By(t.Context(), 9), "plans/work")
+						_, _ = d.List(By(t.Context(), 9), "plans/work/may")
 						moves()
 					}
 					at := "plans/work/New.txt"
-					if what == "a folder" {
+					switch what {
+					case "a file in a folder":
+						// The other one has no folder with that name.
+						at = "plans/work/may/New.txt"
+					case "a folder":
 						at = "plans/work/New/In it.txt"
 						if _, err := d.Mkdir(By(t.Context(), 8), "plans/work/New"); err != nil {
 							t.Fatal(err)
@@ -896,7 +901,7 @@ func TestANewFileAndAStranger(t *testing.T) {
 						}
 					}
 					c.with(func() {
-						if c.folders["plans/work/New"] {
+						if c.folders["plans/work/New"] || c.folders["plans/work/may"] {
 							t.Error("the folder is in the other one")
 						}
 					})

@@ -607,6 +607,18 @@ func (d *Drive) numberOf(p string) string {
 	return ""
 }
 
+// listsIt says whether a listing that is not older than that has a folder with this number at a path.
+func (d *Drive) listsIt(p, id string, most time.Duration) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	f := d.last(parent(p))
+	if f == nil || time.Since(f.asked) >= most {
+		return false
+	}
+	e := f.byName[path.Base(p)]
+	return e.Folder && strings.EqualFold(guid(e.ETag), id)
+}
+
 // remembers keeps the numbers of folders that nobody can list any more.
 func (d *Drive) remembers(folders map[string]bool) {
 	numbers := map[string]string{}
@@ -648,6 +660,31 @@ func (d *Drive) numberBefore(p string) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.goneNumbers[p]
+}
+
+// numbersAt are the numbers of the folders that may be meant by a path: the one that a listing has said, and those in which something was saved that
+// waits still. Nobody may have listed that one since the start, or another folder can have the name by now.
+func (d *Drive) numbersAt(p string) (all []string) {
+	if id := d.numberBefore(p); id != "" {
+		all = append(all, strings.ToLower(id))
+	}
+	o := d.out.Load()
+	if o == nil {
+		return all
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for in, some := range o.in {
+		if !below(p, in) {
+			continue
+		}
+		for _, one := range some {
+			if id := strings.ToLower(one.insideOf(p)); id != "" && !slices.Contains(all, id) {
+				all = append(all, id)
+			}
+		}
+	}
+	return all
 }
 
 // viewed are the folders at a path and below it that somebody has in view.
@@ -756,12 +793,9 @@ func (d *Drive) lostFolder(ctx context.Context, p string) error {
 	case err == nil && now == p, err != nil && !errors.Is(err, ErrNotFound):
 		return errStill
 	case err == nil:
-		from, to := d.highest(ctx, p, now)
+		from, to, number := d.highest(ctx, p, now, id)
 		if d.fits(ctx, from, to) {
-			if from != p {
-				id = d.numberBefore(from)
-			}
-			if d.along(ctx, from, to, id, true, moves) != nil {
+			if d.along(ctx, from, to, number, true, moves) != nil {
 				return errStill
 			}
 			if from != p {
@@ -849,13 +883,10 @@ func (d *Drive) onlySeen(ctx context.Context, finder Finder, p, id string) error
 	case err != nil, now == p:
 		return errStill
 	}
-	from, to := d.highest(ctx, p, now)
+	from, to, id := d.highest(ctx, p, now, id)
 	if d.goes(from, false) {
 		// Another listing has said so already.
 		return ErrNotFound
-	}
-	if from != p {
-		id = d.numberOf(from)
 	}
 	d.setOff(1, from, to)
 	d.moved(from, to, movedFolder(to, id), true)
@@ -882,11 +913,8 @@ func (d *Drive) lostFile(ctx context.Context, p, id string, moves int) error {
 	case err != nil, now == p:
 		return errStill
 	}
-	folder := false
-	from, to := d.highest(ctx, p, now)
-	if from != p {
-		id, folder = d.numberOf(from), true
-	}
+	from, to, id := d.highest(ctx, p, now, id)
+	folder := from != p
 	switch {
 	case !d.fits(ctx, from, to):
 		return ErrNotFound
@@ -1027,8 +1055,8 @@ func (o *outbox) lacks(p string, step func(at string) (string, bool), there, gon
 
 // highest finds out whether something is elsewhere because a folder above it is, and returns the uppermost one for which that is so. All that is
 // in there went the same way. When things can be saved only in a part of that in the new place, it is the uppermost one that can follow. If none can,
-// it is the one that a person has to open there.
-func (d *Drive) highest(ctx context.Context, p, now string) (from, to string) {
+// it is the one that a person has to open there. id is the number of what is asked about, and number that of what is returned.
+func (d *Drive) highest(ctx context.Context, p, now, id string) (from, to, number string) {
 	asks, can := d.remote.(interface {
 		Facts(ctx context.Context, p string, folder bool) (Facts, error)
 	})
@@ -1039,8 +1067,8 @@ func (d *Drive) highest(ctx context.Context, p, now string) (from, to string) {
 	o, found := d.out.Load(), false
 	for ; can && same > 0; same-- {
 		up, there := strings.Join(a[:len(a)-same], "/"), strings.Join(b[:len(b)-same], "/")
-		id := d.numberBefore(up)
-		if id == "" || below(up, there) || below(there, up) {
+		numbers := d.numbersAt(up)
+		if len(numbers) == 0 || below(up, there) || below(there, up) {
 			continue
 		}
 		fits := o == nil || d.fits(ctx, up, there)
@@ -1048,18 +1076,19 @@ func (d *Drive) highest(ctx context.Context, p, now string) (from, to string) {
 			continue
 		}
 		// The names alone say too little: somebody can have taken the file out of one folder and put it into another one.
-		if is, err := asks.Facts(ctx, there, true); err != nil || !strings.EqualFold(is.ID, id) {
+		is, err := asks.Facts(ctx, there, true)
+		if err != nil || !slices.Contains(numbers, strings.ToLower(is.ID)) {
 			continue
 		}
 		if fits {
-			return up, there
+			return up, there, is.ID
 		}
-		from, to, found = up, there, true
+		from, to, number, found = up, there, is.ID, true
 	}
 	if found && !d.fits(ctx, p, now) {
-		return from, to
+		return from, to, number
 	}
-	return p, now
+	return p, now, id
 }
 
 // fits says whether what is known here can go where somebody else has moved a file or a folder. What was saved here would be stuck in a
@@ -1788,33 +1817,66 @@ func (o *outbox) sought(ctx context.Context, p, id string, folder bool) error {
 	case now == p:
 		return errAgain
 	}
-	from, to := p, now
-	if from, to = o.drive.highest(ctx, p, now); !o.drive.fits(ctx, from, to) {
+	from, to, id := o.drive.highest(ctx, p, now, id)
+	if !o.drive.fits(ctx, from, to) {
 		return nil
 	}
-	if from != p {
-		id, folder = o.drive.numberBefore(from), true
-	}
+	folder = folder || from != p
 	// That waits until everything on its way there has its answer, and so does this one.
 	go func() {
 		late, stop := context.WithTimeout(context.Background(), awaited)
 		defer stop()
 		err := o.drive.along(late, from, to, id, folder, moves)
-		if err != nil {
-			o.tell("%s is now %s on SharePoint, and what is here could not follow it yet: %v", from, to, err)
-		} else if folder {
+		if err == nil && folder {
 			o.drive.afresh(late, from)
 		}
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		if o.needless(); err != nil {
+			o.staysBehind(from, to, id, err)
 			o.kick()
 			return
 		}
+		delete(o.behindOf, from)
 		// What was refused where nothing is any more has a place again.
 		o.again()
 	}()
 	return errElsewhere
+}
+
+// laggard is a folder that somebody else has moved, and that could not go along yet.
+type laggard struct {
+	id, why string
+	// next is when somebody tries that again, and times how often that was in vain.
+	next  time.Time
+	times int
+}
+
+// staysBehind notes that. Everything that waits in there would ask for it again and again. mu is held.
+func (o *outbox) staysBehind(from, to, id string, err error) {
+	if o.behindOf == nil {
+		o.behindOf = map[string]laggard{}
+	}
+	l := o.behindOf[from]
+	if l.id != id || l.why != err.Error() {
+		o.tell("%s is now %s on SharePoint, and what is here could not follow it yet: %v", from, to, err)
+	}
+	l.id, l.why = id, err.Error()
+	l.next = time.Now().Add(min(time.Second<<min(l.times, 10), occupied))
+	l.times++
+	o.behindOf[from] = l
+}
+
+// isBehind says whether something waits for its folder, and nobody has to ask about that at the moment.
+func (o *outbox) isBehind(d *draft, p string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for from, l := range o.behindOf {
+		if id := d.insideOf(from); below(from, p) && time.Now().Before(l.next) && (id == "" || strings.EqualFold(id, l.id)) {
+			return true
+		}
+	}
+	return false
 }
 
 // goesAfter finds out whether a new file is the next version of one that its program has read, and that somebody else has given another name

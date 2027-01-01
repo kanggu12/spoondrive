@@ -226,7 +226,9 @@ func (o *outbox) send(j job) {
 	d := j.d
 	var e Entry
 	var err error
-	if err = o.isAway(d, j.path); err == nil {
+	if o.isBehind(d, j.path) {
+		err = errElsewhere
+	} else if err = o.isAway(d, j.path); err == nil {
 		err = o.fromAnother(d, j.path, j.to.now() == "")
 	}
 	if err != nil {
@@ -356,7 +358,7 @@ func (o *outbox) make(j job) (Entry, error) {
 	// When it is there already, somebody else made it, or the answer to the last try got lost. A folder is a folder.
 	switch err := o.remote.MakeFolder(o.sends(j.d), j.path); {
 	case errors.Is(err, ErrNotFound):
-		return Entry{}, o.above(o.sends(j.d), j.path)
+		return Entry{}, o.above(o.sends(j.d), j.d, j.path)
 	case err != nil && !errors.Is(err, ErrExists):
 		return Entry{}, err
 	}
@@ -632,7 +634,7 @@ func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *P
 		// It has another path since it went out, and what is under the old one says nothing about it.
 		return "", errElsewhere
 	case errors.Is(err, ErrNotFound) && base == "" && part.Tag == "":
-		return "", o.above(o.sends(j.d), j.path)
+		return "", o.above(o.sends(j.d), j.d, j.path)
 	case errors.Is(err, ErrNotFound):
 		// One that goes out in parts has a number from the first of them on.
 		if err := o.sought(ctx, j.path, guid(cmp.Or(base, part.Tag)), false); err != nil {
@@ -658,8 +660,11 @@ func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *P
 		return "", err
 	}
 	if id := guid(base); id == "" || !strings.EqualFold(id, guid(now.ETag)) {
-		// It is another file, and the whole folder can be another one.
+		// It is another file, and the whole folder can be another one. So can the one in it that the file is in.
 		if err := o.strays(ctx, j.d, j.path); err != nil {
+			return "", err
+		}
+		if err := o.isIn(ctx, j.d, j.path, parent(j.path), 0); err != nil {
 			return "", err
 		}
 	}
@@ -728,7 +733,7 @@ func (o *outbox) disputed(j job, data *os.File, size int64, base string, part *P
 }
 
 // above has a folder be made again that is not there any more, because something from here belongs into it.
-func (o *outbox) above(ctx context.Context, p string) error {
+func (o *outbox) above(ctx context.Context, d *draft, p string) error {
 	up := parent(p)
 	switch e, err := o.remote.Stat(ctx, up); {
 	case up == "" && errors.Is(err, ErrNotFound):
@@ -756,6 +761,10 @@ func (o *outbox) above(ctx context.Context, p string) error {
 		// This is the one that a person has opened for changes. Only that person can open the next one.
 		return o.whatOf(ctx, up)
 	}
+	if err := o.strays(ctx, d, p); err != nil {
+		// Another folder has the name of the one that a person has opened, and is not the place for it.
+		return err
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if d := o.at(up); d != nil {
@@ -769,10 +778,10 @@ func (o *outbox) above(ctx context.Context, p string) error {
 		}
 		o.drop(d)
 	}
-	d := o.newDraft(up)
-	d.folder, d.to, d.remade = true, &target{}, true
-	o.put(d)
-	d.urgent.Store(true)
+	again := o.newDraft(up)
+	again.folder, again.to, again.remade = true, &target{}, true
+	o.put(again)
+	again.urgent.Store(true)
 	return errAgain
 }
 
@@ -842,12 +851,9 @@ func (o *outbox) fromAnother(d *draft, p string, isNew bool) error {
 	o.mu.Lock()
 	f := o.openAbove(p)
 	// It can be known too that this folder itself is somewhere else now, and that place can be open.
-	id, number, there, known := d.insideOf(f), "", false, time.Time{}
+	id, number, there, asked := d.insideOf(f), "", false, time.Time{}
 	if g := o.grounds[f]; g != nil {
-		number, there, known = g.number(), g.now == f, g.asked
-		if g.seen.After(known) {
-			known = g.seen
-		}
+		number, there, asked = g.number(), g.now == f, g.asked
 	}
 	// A program goes by a listing that can be as old as that. What has waited did so for as long as somebody needs to do something about it.
 	most := fresh
@@ -855,10 +861,60 @@ func (o *outbox) fromAnother(d *draft, p string, isNew bool) error {
 		most = enough
 	}
 	o.mu.Unlock()
-	if id == "" || number == "" || there && strings.EqualFold(id, number) && (!isNew || time.Since(known) < most) {
+	if id != "" && number != "" && !(there && strings.EqualFold(id, number)) {
+		return o.strays(o.sends(d), d, p)
+	}
+	if !isNew {
 		return nil
 	}
-	return o.strays(o.sends(d), d, p)
+	if in := parent(p); in != f || number != "" && time.Since(asked) >= most {
+		return o.isIn(o.sends(d), d, p, in, most)
+	}
+	return nil
+}
+
+// isIn asks which folder has the name of the one above something new, if nobody has done that for so long, and has it go along with the one in which it
+// was saved. A folder in the one that is open can have another name too, or be somewhere else.
+func (o *outbox) isIn(ctx context.Context, d *draft, p, in string, most time.Duration) error {
+	id := d.insideOf(in)
+	asks, can := o.remote.(facts)
+	if id == "" || !can {
+		return nil
+	}
+	key := in + "\n" + strings.ToLower(id)
+	o.mu.Lock()
+	known := time.Since(o.found[key]) < most
+	o.mu.Unlock()
+	if known || o.drive.listsIt(in, id, most) {
+		return nil
+	}
+	is, err := asks.Facts(ctx, in, true)
+	if errors.Is(err, ErrNotFound) {
+		// It would be made again for this, and only in the folder that a person has opened.
+		return o.strays(ctx, d, p)
+	} else if err != nil {
+		return err
+	}
+	if !strings.EqualFold(is.ID, id) {
+		if err := o.strays(ctx, d, p); err != nil {
+			return err
+		}
+		if !strings.EqualFold(d.insideOf(in), is.ID) {
+			if err := o.sought(ctx, in, id, true); err != nil {
+				return err
+			}
+			// Nobody can follow it, and what is saved goes to the path that it has.
+			d.isInside(in, is.ID)
+		}
+		key = in + "\n" + strings.ToLower(is.ID)
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.found == nil || len(o.found) > mostGone {
+		o.found = map[string]time.Time{}
+	}
+	o.found[key] = time.Now()
+	return nil
 }
 
 // openAbove returns the nearest folder above a path that a person has opened, or "". mu is held.
@@ -892,7 +948,8 @@ func (o *outbox) strays(ctx context.Context, d *draft, p string) error {
 	if !can || !also || f == "" || id == "" {
 		return nil
 	}
-	switch is, err := asks.Facts(ctx, f, true); {
+	is, err := asks.Facts(ctx, f, true)
+	switch {
 	case errors.Is(err, ErrNotFound):
 		// Whoever sends it finds out more.
 		return nil
@@ -901,14 +958,14 @@ func (o *outbox) strays(ctx context.Context, d *draft, p string) error {
 	case strings.EqualFold(is.ID, id):
 		o.mu.Lock()
 		delete(o.movedOff, f)
-		if g := o.grounds[f]; g != nil && strings.EqualFold(g.number(), id) {
-			g.seen = time.Now()
-		}
 		o.mu.Unlock()
 		return nil
 	}
 	o.mu.Lock()
-	o.isTaken(f)
+	if g := o.grounds[f]; g == nil || !strings.EqualFold(g.number(), is.ID) {
+		// Otherwise it is known already which folder has the name, and has been said.
+		o.isTaken(f)
+	}
 	o.mu.Unlock()
 	if err := o.sought(ctx, f, id, true); err != nil {
 		return err
@@ -916,6 +973,7 @@ func (o *outbox) strays(ctx context.Context, d *draft, p string) error {
 	now, err := o.drive.whereabouts(ctx, finder, id, true)
 	if errors.Is(err, ErrNotFound) {
 		// It was deleted, and this one is in its place.
+		d.isInside(f, is.ID)
 		return nil
 	} else if err != nil {
 		return err
@@ -941,6 +999,17 @@ func (o *outbox) isAt(from, id, to, opened string) movedTo {
 	a := movedTo{id, to, opened, time.Now()}
 	o.movedOff[from] = a
 	return a
+}
+
+// isInside notes that it belongs to another folder from now on, which has the path of the one in which it was saved.
+func (d *draft) isInside(f, id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i := range d.inside {
+		if d.inside[i].Of == f {
+			d.inside[i].ID = id
+		}
+	}
 }
 
 // insideOf returns the number of a folder in which this was saved, or "".
@@ -974,7 +1043,8 @@ func (o *outbox) whatOf(ctx context.Context, p string) error {
 	ctx, stop := context.WithTimeout(ctx, awaited)
 	defer stop()
 	now, err := "", error(nil)
-	if id := o.drive.numberBefore(p); id != "" {
+	id := o.drive.numberBefore(p)
+	if id != "" {
 		now, err = o.drive.whereabouts(ctx, finder, id, true)
 	} else {
 		now, err = o.traced(ctx, finder, p)
@@ -995,9 +1065,9 @@ func (o *outbox) whatOf(ctx context.Context, p string) error {
 		// They have done that, and something there is under way that has to be over first.
 		return unplaced(at + "this goes there soon")
 	}
-	from, to := o.drive.highest(ctx, p, now)
+	from, to, id := o.drive.highest(ctx, p, now, id)
 	if opened := o.openedAt(from, to); opened != "" {
-		return o.drive.cannotFollow(p, from, o.isAt(from, o.drive.numberBefore(from), to, opened))
+		return o.drive.cannotFollow(p, from, o.isAt(from, id, to, opened))
 	}
 	return unplaced(at + "saving is not on there")
 }

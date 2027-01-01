@@ -145,7 +145,7 @@ func (o *outbox) lookFor(ctx context.Context, m *minded) {
 		return o.keepsNow(parent(m.p)) != nil
 	}
 	if err == nil && now != m.p {
-		if from, to := o.drive.highest(ctx, m.p, now); !o.drive.fits(ctx, from, to) {
+		if from, to, _ := o.drive.highest(ctx, m.p, now, m.id); !o.drive.fits(ctx, from, to) {
 			// What is saved here does not follow it there, and is something new under the old name.
 			if m.gone = true; !kept() {
 				o.tell("%s is now %s, where nothing can be saved from here, and somebody here has it open", m.p, now)

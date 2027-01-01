@@ -530,6 +530,10 @@ func (o *outbox) relocates(v *voyage, now Entry, sure bool) (drafts []*draft) {
 	}
 	for in, some := range o.in {
 		for _, d := range some {
+			if id := d.insideOf(v.From); v.theirs && v.Folder && below(v.From, in) && id != "" && v.ID != "" && !strings.EqualFold(id, v.ID) {
+				// It was saved in another one, which has this name now or had it before.
+				continue
+			}
 			if d.path == v.From || below(v.From, in) {
 				drafts = append(drafts, d)
 			}

@@ -24,8 +24,6 @@ type ground struct {
 	// now is where it was when the server was asked last, at asked. It is "" when it was nowhere.
 	now   string
 	asked time.Time
-	// seen is when the server said last that it is there, to somebody who wanted to know only that.
-	seen time.Time
 	// follows is how many are at taking along what waits in it, and seeks whether somebody is finding out where it is.
 	follows int
 	seeks   bool
@@ -76,9 +74,7 @@ func (o *outbox) readGrounds() {
 }
 
 // doubt has what waits in a folder wait until somebody knows whether it is still where it was.
-func (g *ground) doubt() {
-	g.asked, g.seen, g.since, g.unsure = time.Time{}, time.Time{}, time.Now(), true
-}
+func (g *ground) doubt() { g.asked, g.since, g.unsure = time.Time{}, time.Now(), true }
 
 // doubts does that with all of them, after a time in which nobody could ask. mu is held.
 func (o *outbox) doubts() {
@@ -376,6 +372,9 @@ func (o *outbox) trades(one, other string) error {
 	a, b := o.grounds[one], o.grounds[other]
 	o.grounds[one], o.grounds[other] = &ground{IDs: b.IDs, now: one, asked: time.Now(), times: a.times + 1}, &ground{IDs: a.IDs, now: other, asked: time.Now(), times: b.times + 1}
 	numbers := map[string]*ground{one: o.grounds[one], other: o.grounds[other]}
+	// Both names are those of open folders, and neither is that of somebody else's.
+	delete(o.namesakes, one)
+	delete(o.namesakes, other)
 	o.mu.Unlock()
 	for f, g := range numbers {
 		g.numbered(o.drive, f)
