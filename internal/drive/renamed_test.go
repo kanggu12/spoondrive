@@ -1120,7 +1120,14 @@ func TestNamesGoRoundWhileFilesWait(t *testing.T) {
 						}
 						c.carry("plans/x", one.ring[0])
 						asked := 0
-						c.with(func() { c.fail = func(string, string) error { asked++; return nil } })
+						c.with(func() {
+							c.fail = func(what, p string) error {
+								if asked++; strings.Contains(p, "\x00") {
+									t.Errorf("the server was asked for %q: %s", p, what)
+								}
+								return nil
+							}
+						})
 						switch back {
 						case "after a start":
 							d = s.opens(t, c, dir)
@@ -1130,6 +1137,15 @@ func TestNamesGoRoundWhileFilesWait(t *testing.T) {
 						if looks {
 							d.names(t, "plans")
 						}
+						time.Sleep(time.Minute)
+						o := d.out.Load()
+						o.mu.Lock()
+						for p := range o.views {
+							if strings.Contains(p, "\x00") {
+								t.Errorf("somebody would still ask for %q", p)
+							}
+						}
+						o.mu.Unlock()
 						time.Sleep(time.Hour)
 						at := map[string]string{}
 						for _, f := range one.ring {
@@ -1158,6 +1174,10 @@ func TestNamesGoRoundWhileFilesWait(t *testing.T) {
 						if asked > 400 {
 							t.Errorf("%d requests", asked)
 						}
+						for _, p := range append([]string{"", "plans"}, one.ring...) {
+							time.Sleep(time.Minute)
+							d.names(t, p)
+						}
 						// Whoever saves there now means the folder that has this name.
 						for _, f := range one.ring {
 							if err := saves(t, d, f+"/Later.txt", "later "+f, 0, 9); err != nil {
@@ -1174,6 +1194,87 @@ func TestNamesGoRoundWhileFilesWait(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// TestAThirdOneInTheRing has two open folders trade their names while a file waits in each. Under one of the names a file waits for a third folder too, and all
+// of them have the same name. None takes the place of another one, and each goes to its own folder in the end.
+func TestAThirdOneInTheRing(t *testing.T) {
+	for _, start := range []bool{false, true} {
+		t.Run(fmt.Sprintf("start %v", start), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, s, dir := aLibrary(), &settings{open: []string{"plans/a", "plans/b"}}, t.TempDir()
+				c.with(func() { c.folders["plans/a"], c.folders["plans/b"], c.folders["plans/c"] = true, true, true })
+				d := s.opens(t, c, dir)
+				defer func() { finish(t, d) }()
+				looks := func() {
+					for _, p := range []string{"", "plans", "archive", "plans/a", "plans/b"} {
+						_, _ = d.List(By(t.Context(), 9), p)
+					}
+					time.Sleep(2 * time.Minute)
+				}
+				saved := func(p, text string) {
+					if err := saves(t, d, p+"/Same.txt", text, 0, 8); err != nil {
+						t.Fatalf("%s: %v", text, err)
+					}
+					time.Sleep(time.Minute)
+				}
+				looks()
+				c.with(func() {
+					c.fail = func(what, _ string) error {
+						if what == "put" || what == "folder" {
+							return ErrFull
+						}
+						return nil
+					}
+				})
+				saved("plans/a", "of the third")
+				saved("plans/b", "of the second")
+				// The third one goes to where nothing can be saved, and the first one gets its name.
+				c.carry("plans/a", "archive/third")
+				looks()
+				c.carry("plans/c", "plans/a")
+				looks()
+				looks()
+				if err := saves(t, d, "plans/a/Other.txt", "of the first", 0, 9); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Minute)
+				c.carry("plans/a", "plans/x")
+				c.carry("plans/b", "plans/a")
+				c.carry("plans/x", "plans/b")
+				if start {
+					stops(t, d)
+					d = s.opens(t, c, dir)
+				}
+				for range 5 {
+					looks()
+				}
+				if n := len(d.Changes()); n != 3 {
+					t.Errorf("%d wait: %+v", n, d.Changes())
+				}
+				c.with(func() { c.fail = nil })
+				for range 30 {
+					looks()
+				}
+				for _, w := range d.Changes() {
+					if w.Why == "" {
+						t.Errorf("%s waits, and nobody says why", w.Path)
+					}
+				}
+				s.open = append(s.open, "archive/third")
+				if err := d.Allow(s.open, dir, t.Logf); err != nil {
+					t.Fatal(err)
+				}
+				for range 30 {
+					looks()
+				}
+				all := c.texts()
+				if all["archive/third/Same.txt"] != "of the third" || all["plans/a/Same.txt"] != "of the second" || all["plans/b/Other.txt"] != "of the first" {
+					t.Errorf("the server has %q, and these wait: %+v", all, d.Changes())
+				}
+			})
+		})
 	}
 }
 

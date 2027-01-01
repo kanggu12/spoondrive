@@ -1640,13 +1640,12 @@ func (d *Drive) goRound(ctx context.Context, legs []leg, moves int) error {
 			i = -1
 		}
 	}
-	for i, l := range legs {
-		// The one before it in the ring has this name now.
-		now := legs[(i+len(legs)-1)%len(legs)].id
+	for _, l := range legs {
 		for in, some := range o.in {
 			for _, one := range some {
-				if below(l.from, in) && one.to != nil && !one.rested() && strings.EqualFold(one.insideOf(l.from), now) {
-					// This one was saved after the names had changed, and is where it belongs. It goes out first.
+				if id := one.insideOf(l.from); below(l.from, in) && one.to != nil && !one.rested() && id != "" && !strings.EqualFold(id, l.id) {
+					// This one does not go along. It was saved after the names had changed and is where it belongs, or it is from a third folder. What
+					// comes here can have the same name, and would take its place. So it goes out first.
 					return errUnsent
 				}
 			}
@@ -1672,6 +1671,8 @@ func (d *Drive) goRound(ctx context.Context, legs []leg, moves int) error {
 	// Nothing leads to that place any more.
 	delete(o.tombs, aside)
 	o.endWays(func(w *way) bool { return below(aside, w.from) })
+	// What programs have read is known in the new place too, and for this one every listing of the library would ask the server.
+	maps.DeleteFunc(o.views, func(p string, _ []*view) bool { return below(aside, p) })
 	o.mu.Unlock()
 	for _, l := range steps {
 		d.moved(l.from, l.to, movedFolder(l.to, l.id), true)

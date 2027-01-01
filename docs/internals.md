@@ -270,7 +270,8 @@ If a folder above is another one, somebody has moved it, and nothing is opened w
 deleting by itself goes along in the same way.
 
 If folders have traded their names, none of them can go to its new one while another one still has that here. So the drive
-takes them along together: one steps aside, the others go one after the other, and that one goes last.
+takes them along together: one steps aside, the others go one after the other, and that one goes last. If something waits
+under one of the names that is from a folder outside of the ring, all of them wait until that has gone.
 
 After a start, and after a time without a network, nothing goes out into such a folder before the drive has asked where it
 is. What waits has the number of the folder in which it was saved, and does not go into another one that has the name by
