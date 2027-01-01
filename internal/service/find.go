@@ -854,6 +854,11 @@ func (s *service) address(ctx context.Context, place string) (Address, error) {
 	}
 	ctx = drive.Outside(ctx)
 	p, e, err := t.drive.Named(ctx, t.path)
+	if errors.Is(err, drive.ErrNotFound) {
+		// Somebody may have made it a moment ago, and sent the path along.
+		t.drive.MakeSure(ctx, t.path)
+		p, e, err = t.drive.Named(ctx, t.path)
+	}
 	if err == nil && p != "" {
 		// The page is found by its path alone, and somebody may have moved it since its folder was listed.
 		t.drive.MakeSure(ctx, p)
@@ -868,6 +873,9 @@ func (s *service) address(ctx context.Context, place string) (Address, error) {
 		return Address{}, notThere(t)
 	case err != nil:
 		return Address{}, inside(t, err)
+	case t.drive.OnlyWaits(p):
+		// No page is at its address, and the command line knows where it is now.
+		return Address{}, notThere(t)
 	case t.drive.OnlyHere(p):
 		// The page would say that there is nothing.
 		return Address{}, &Refusal{Text: t.name(p) + " is not on SharePoint yet", Kind: "failed", Try: "spoondrive send"}

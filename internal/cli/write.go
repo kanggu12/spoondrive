@@ -149,12 +149,16 @@ func (a *app) writeOn(folder string) error {
 		return &problem{code: failed, text: "deleting is off for good here: the drive was started with --never-delete"}
 	}
 	at, err := a.oneFolder(folder)
-	if now := a.calledNow(folder); err != nil && now != "" {
-		try := "spoondrive write on "
-		if a.has("delete") || deletesAt(st, now) {
-			try += "--delete "
+	n, known := a.newPlace(folder)
+	if known && (err != nil || n.unsent > 0) {
+		// What waits keeps the old one in view on this computer. To open that again would bring nothing.
+		command := "spoondrive write on "
+		if a.has("delete") || n.deletes || deletesAt(st, n.now) {
+			command += "--delete "
 		}
-		return wrong(try+quoted(now), "%s is called %s now, and is open for changes under that name", folder, now)
+		if moved := a.elsewhere(command, folder, true, ", and is open for changes under that name"); moved != nil {
+			return moved
+		}
 	}
 	if err != nil {
 		return err
@@ -239,13 +243,24 @@ func deletesAt(st service.Status, at string) bool {
 	})
 }
 
-// calledNow returns the path that an open folder has now of which somebody still knows only an old name, or that of something in it, or "".
-func (a *app) calledNow(folder string) string {
+// newPlace is where an open folder is by now that somebody else has given another name or moved, for a person who still knows only the path before that.
+type newPlace struct {
+	was, now string
+	// rest is what follows in the path that the person has typed, and begins with a slash.
+	rest string
+	// waits is whether nothing can be saved there before the person opens it, and deletes whether deleting was on where it was.
+	waits, deletes bool
+	// unsent is how much was saved under the old path and goes to the new one after that.
+	unsent int
+}
+
+// newPlace looks for that.
+func (a *app) newPlace(typed string) (at newPlace, known bool) {
 	c, err := config.Load(a.places)
-	if err != nil || sharepoint.IsAddress(folder) {
-		return ""
+	if err != nil || sharepoint.IsAddress(typed) {
+		return at, false
 	}
-	typed := a.inside(c, folder)
+	typed = a.inside(c, typed)
 	for up := typed; up != "." && up != "/"; up = path.Dir(up) {
 		for _, l := range c.On {
 			for _, p := range c.Open(l) {
@@ -254,13 +269,44 @@ func (a *app) calledNow(folder string) string {
 				}
 				for _, now := range c.Same(l, p) {
 					if !c.Hidden(l, now) {
-						return path.Join(l.Name, now) + typed[len(up):]
+						return newPlace{was: up, now: path.Join(l.Name, now), rest: typed[len(up):]}, true
 					}
 				}
 			}
 		}
 	}
-	return ""
+	st, err := a.client.Status()
+	if err != nil {
+		return at, false
+	}
+	for _, one := range writables(st) {
+		if rest, in := strings.CutPrefix(typed+"/", one.Path+"/"); in && one.Now != "" {
+			return newPlace{was: one.Path, now: one.Now, rest: strings.TrimSuffix("/"+rest, "/"), waits: true, deletes: one.Delete, unsent: one.Unsent}, true
+		}
+	}
+	return at, false
+}
+
+// elsewhere is the problem that a person has typed such a path, or nil. command is what takes the new one. With folders it wants a folder, and open is what
+// there is to say about one that can be changed already.
+func (a *app) elsewhere(command, typed string, folders bool, open string) error {
+	n, known := a.newPlace(typed)
+	c, err := config.Load(a.places)
+	if !known || err != nil {
+		return nil
+	}
+	was, now := n.was+n.rest, n.now+n.rest
+	says := func(was, now string) string { return was + " is called " + now + " now" }
+	if n.waits {
+		says, open = func(was, now string) string { return "somebody has moved " + was + " to " + now }, ""
+	}
+	switch is, err := os.Stat(filepath.Join(c.Folder, filepath.FromSlash(now))); {
+	case errors.Is(err, os.ErrNotExist) && n.rest != "":
+		return wrong(command+quoted(n.now), "%s, and there is no %s in it", says(n.was, n.now), n.rest[1:])
+	case folders && err == nil && !is.IsDir():
+		return wrong(command+quoted(path.Dir(now)), "%s, and it is a file", says(was, now))
+	}
+	return wrong(command+quoted(now), "%s%s", says(was, now), open)
 }
 
 // recycleBin is the address of the page with what was deleted in the site of a library.

@@ -159,6 +159,13 @@ func TestTheNextCommandGoesOn(t *testing.T) {
 		t.Errorf("%s", out)
 	}
 	p.want(0, "Next: spoondrive write on --delete "+now+"\n", "status")
+	// Whoever asks for the old place hears of the new one too. What waits is still in view there.
+	const moved = "somebody has moved " + its + " to " + now + "\nTry: spoondrive "
+	p.want(1, moved+"web "+now+"\n", "web", "--print", its)
+	p.want(1, moved+"write on --delete "+now+"\n", "write", "on", its)
+	if got := p.can(); got != its+" delete" {
+		t.Errorf("open are %q", got)
+	}
 	p.want(0, "", "write", "on", "--delete", now)
 	p.want(0, "", "send")
 	if got := p.can(); got != now+" delete" {
@@ -207,6 +214,54 @@ func TestSomebodyKnowsTheOldName(t *testing.T) {
 	// Nobody loses deleting by typing what stands there.
 	p.want(1, "Try: spoondrive write on --delete \""+now+"\"\n", "write", "on", its)
 	p.want(1, "Try: spoondrive write on --delete \""+now+"/Drafts\"\n", "write", "on", its+"/Drafts")
+	// What is not there is not there under the new name either, and a file is no folder.
+	called := its + " is called " + now + " now, and there is no none in it\nTry: spoondrive "
+	p.want(1, called+"open \""+now+"\"\n", "open", its+"/none")
+	p.want(1, called+"web \""+now+"\"\n", "web", "--print", its+"/none")
+	p.want(1, called+"write on --delete \""+now+"\"\n", "write", "on", its+"/none")
+	called = its + "/a.txt is called " + now + "/a.txt now"
+	p.want(1, called+", and it is a file\nTry: spoondrive open \""+now+"\"\n", "open", its+"/a.txt")
+	p.want(1, called+", and it is a file\nTry: spoondrive write on --delete \""+now+"\"\n", "write", "on", its+"/a.txt")
+}
+
+// TestSomebodyKnowsTheOldPlace asks for a folder that a colleague has moved while nothing waited in it.
+func TestSomebodyKnowsTheOldPlace(t *testing.T) {
+	const its, now = "Finance/Documents/Plans", "Finance/Documents/Archive/Plans"
+	p := newWriter(t)
+	p.fake.Folder(docs + "/Archive")
+	p.want(0, "", "write", "on", "--delete", its)
+	// By a program that has ended. What this one has saved there itself it would still find under the old path, and so would all that it starts.
+	if err := p.types("Plans/a.txt", "one\n"); err != nil {
+		t.Fatal(err)
+	}
+	p.want(0, "", "send")
+	p.fake.Move(plans, docs+"/Archive/Plans")
+	// The system remembers a name for a second after the folder has lost it.
+	p.within(time.Minute, "it is gone from its old place", func() bool { return exec.Command("ls", p.file(its)).Run() != nil })
+	for command, words := range map[string][]string{"open ": {"open", its}, "web ": {"web", "--print", its}, "write on --delete ": {"write", "on", its}} {
+		p.want(1, "somebody has moved "+its+" to "+now+"\nTry: spoondrive "+command+now+"\n", words...)
+	}
+}
+
+// TestSomebodyHasJustMadeIt has a colleague make a folder and send its path along. The drive has listed the folder above it a moment before.
+func TestSomebodyHasJustMadeIt(t *testing.T) {
+	p := newWriter(t)
+	for command, name := range map[string]string{"web": "New 1", "open": "New 2"} {
+		at := "Finance/Documents/" + name
+		if p.sees("Finance/Documents", name) {
+			t.Fatal("it is there before")
+		}
+		p.want(1, "there is no", command, at)
+		// Within five seconds of an answer the drive does not ask again for the same folder.
+		time.Sleep(6 * time.Second)
+		p.fake.Folder(docs + "/" + name)
+		if command == "web" {
+			p.want(0, "Shared%20Documents/"+strings.ReplaceAll(name, " ", "%20")+"\n", "web", "--print", at)
+			continue
+		}
+		// There is no screen here, and the folder is what it would have opened.
+		p.want(1, "no screen for a file manager\nTry: cd ", "open", at)
+	}
 }
 
 // TestAContainerKeepsItsFolder starts a drive with --write again after a colleague has given the folder another name. The command line has the old one.

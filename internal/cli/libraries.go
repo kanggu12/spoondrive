@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -712,8 +713,16 @@ func (a *app) open(words []string) error {
 			case err == nil && in:
 				return wrong("spoondrive open "+quoted(path.Dir(at)), "%s is a file", at)
 			case errors.Is(err, os.ErrNotExist) && in:
-				if now := a.calledNow(at); now != "" {
-					return wrong("spoondrive open "+quoted(now), "%s is called %s now", at, now)
+				if moved := a.elsewhere("spoondrive open ", at, true, ""); moved != nil {
+					return moved
+				}
+				// Somebody may have made it a moment ago. For one answer to a person the service has SharePoint say what is there now.
+				missing := a.patiently("Folder", "looking for it", func() error {
+					return a.client.Ask(a.ctx, "address", url.Values{"path": {at}}, new(service.Address))
+				})
+				a.arrived()
+				if is, err := os.Stat(filepath.Join(folder, at)); missing == nil && err == nil && is.IsDir() {
+					return a.opens(c, filepath.Join(folder, at))
 				}
 				return wrong("spoondrive find "+quoted(path.Base(at)), "there is no folder %s", at)
 			}

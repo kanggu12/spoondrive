@@ -44,8 +44,8 @@ func (a *app) web(words []string) error {
 	err := a.patiently("Page", "looking for it", func() error { return a.client.Ask(a.ctx, "address", url.Values{"path": {at}}, &to.Address) })
 	a.arrived()
 	if r := (*service.Refusal)(nil); errors.As(err, &r) {
-		if now := a.calledNow(at); now != "" {
-			return wrong("spoondrive web "+quoted(now), "%s is called %s now", at, now)
+		if moved := a.elsewhere("spoondrive web ", at, false, ""); moved != nil {
+			return moved
 		}
 	}
 	if err != nil {

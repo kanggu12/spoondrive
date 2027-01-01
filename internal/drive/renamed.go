@@ -615,6 +615,29 @@ func (d *Drive) MovedAway() map[string]string {
 	return all
 }
 
+// OnlyWaits says whether something is in view here only for what waits in it: somebody else has moved the open folder, and SharePoint has nothing at
+// this path any more.
+func (d *Drive) OnlyWaits(p string) bool {
+	for f := range d.MovedAway() {
+		if !under(f, p) {
+			continue
+		}
+		// Another folder can have the name by now, and that one has a page. The last listing can also be from before the move.
+		d.mu.Lock()
+		has := ""
+		if l := d.last(parent(f)); l != nil {
+			has = guid(l.byName[path.Base(f)].ETag)
+		}
+		d.mu.Unlock()
+		o := d.out.Load()
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		g := o.grounds[f]
+		return has == "" || g != nil && g.now != f && strings.EqualFold(has, g.number())
+	}
+	return false
+}
+
 // Looking returns the folders that a person has opened, and of which nobody knows yet whether they are where they were. After a start that takes a moment.
 func (d *Drive) Looking() (all []string) {
 	o := d.out.Load()
