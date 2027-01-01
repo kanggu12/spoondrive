@@ -115,12 +115,13 @@ Check 'and only on the drive' ($other.Count -gt 0 -and $other -notcontains 'Open
 # A folder that stays here as a whole, by the same menu. Nobody opens anything in it before there is no network.
 $keep = 'Always keep on this computer'; $stop = 'Stop keeping on this computer'; $whole = 'S:\Finance\Documents\Quarter 3'
 function Press([string]$entry) { $env:SPOONDRIVE_QUIET_NOTICE = '1'; (New-Object -ComObject Shell.Application).NameSpace((Split-Path $whole)).ParseName((Split-Path $whole -Leaf)).Verbs() | Where-Object Name -eq $entry | ForEach-Object { $_.DoIt() } }
-function Offline { @(Run offline --json | ConvertFrom-Json | ForEach-Object { "$($_.path) $($_.state) $($_.files_here)" }) -join ', ' }
+# An empty list is one thing without a name to Windows PowerShell.
+function Offline { (@(Run offline --json | ConvertFrom-Json | ForEach-Object { "$($_.path) $($_.state) $($_.files_here)" }) -join ', ').Trim() }
 $dir = Menu (Split-Path $whole) 'Quarter 3'; Check 'the menu keeps a folder on this computer' ($dir -contains $keep -and $dir -notcontains $stop -and $file -notcontains $keep) "$dir"
-Press $keep; Until 'all of it is here' 30 { (Offline) -eq 'Finance/Documents/Quarter 3 here 2' }
+Press $keep; Until 'all of it is here' 30 { (Offline) -eq 'Finance/Documents/Quarter 3 here 1' }
 $dir = Menu (Split-Path $whole) 'Quarter 3'; $next = Menu (Split-Path $whole) 'Quarter 4'; Check 'and then it can stop that' ($dir -contains $stop -and $dir -notcontains $keep -and $next -contains $keep -and $next -notcontains $stop) "$dir`n$next"
 Press $stop; Until 'it is kept no more' 30 { (Offline) -eq '' }
-$out = Run offline on 'Finance/Documents/Quarter 3'; Until 'it is here again' 30 { (Offline) -eq 'Finance/Documents/Quarter 3 here 2' }
+$out = Run offline on 'Finance/Documents/Quarter 3'; Until 'it is here again' 30 { (Offline) -eq 'Finance/Documents/Quarter 3 here 1' }
 $out = Run web --print 'S:\Finance\Documents\Notes.txt'; Check 'the address of a file' ($code -eq 0 -and $out.Trim() -ceq 'http://127.0.0.1:8900/sites/finance/Shared%20Documents/Notes.txt?web=1') $out
 $size = [IO.DriveInfo]::new('S'); Check 'the drive does not look full' ($size.AvailableFreeSpace -gt 0 -and $size.TotalSize -gt 0) "$($size.AvailableFreeSpace) of $($size.TotalSize)"
 $out = Run renew auto; Check 'renew by itself' ($code -eq 0) $out
@@ -149,8 +150,8 @@ if ($Update) {
 function Cmd([string]$line) { $ErrorActionPreference = 'Continue'; cmd.exe /c $line 2>&1 | Out-String }
 $out = Run renew off
 [void](curl.exe -fsS http://127.0.0.1:8900/fake/signout)
-$quarter = 'S:\Finance\Documents\Quarter 3\[draft] plan #2 100%.docx'
-$out = Cmd "type `"$quarter`" >nul"
+# Most of this one has never been read, and the folder that is kept here is another one.
+$out = Cmd "type `"$big`" >nul"
 Check "a file after the sign-in has ended: $($out.Trim())" ($out -match 'remote system is not available') $out
 $out = Cmd 'del S:\Finance\Documents\Notes.txt'
 Check "deleting: $($out.Trim())" ($out -match 'Access is denied' -and (Test-Path $notes)) $out
@@ -164,7 +165,7 @@ Stop-Process $sharepoint.Id
 $out = Run down; $out += Run up; Check 'it starts without a network' ($code -eq 0) $out
 $out = (Get-ChildItem 'S:\Finance\Documents' -ErrorAction SilentlyContinue | Out-String); Check 'the folder that was seen before is there' ($out -match 'Notes\.txt' -and (Reads)) "$out`n$(Run log)"
 $sizes = @(Get-ChildItem $whole -ErrorAction SilentlyContinue | ForEach-Object { try { [IO.File]::ReadAllBytes($_.FullName).Length } catch { "$_" } } | Sort-Object) -join ' '
-Check 'a folder that is kept here opens without one' ($sizes -eq "$((3 -shl 20) + 17) $((5 -shl 20) + 1)") "$sizes`n$(Run offline)"
+Check 'a folder that is kept here opens without one' ($sizes -eq "$((3 -shl 20) + 17)") "$sizes`n$(Run offline)"
 $sharepoint = Start-Process $Fake 127.0.0.1:8900 -PassThru -WindowStyle Hidden
 Start-Sleep 1
 $cookie = (curl.exe -fsS http://127.0.0.1:8900/fake/cookie) -join ''
@@ -183,7 +184,9 @@ $out = Run folder T:; Check 'another letter' ($code -eq 0 -and (Test-Path 'T:\Fi
 $out = Run folder S:; Check 'and back' (Reads) $out
 $out = Run logout; Check 'sign out at the end' ($code -eq 0) $out
 $out = Run down; Check 'down' ($code -eq 0 -and -not (Test-Path 'S:\')) $out
-Check 'nothing runs any more' (@(Get-Process spoondrive* -ErrorAction SilentlyContinue).Count -eq 0) (Get-Process spoondrive* -ErrorAction SilentlyContinue | Out-String)
+# What the menu of Explorer has started shows its notification for 20 seconds.
+Get-CimInstance Win32_Process -Filter "Name LIKE 'spoondrive%'" | ForEach-Object { "        still there: $($_.ProcessId) of $($_.ParentProcessId) since $($_.CreationDate): $($_.CommandLine)" }
+Until 'nothing runs any more' 25 { @(Get-Process spoondrive* -ErrorAction SilentlyContinue).Count -eq 0 }
 Check 'Windows starts it no more' (-not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').spoondrive) ''
 
 # Away with it, as "Installed apps" does that, from a drive that is up.
