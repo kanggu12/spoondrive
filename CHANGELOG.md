@@ -4,7 +4,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
-## [0.15.0] - 2027-01-01
+## [0.15.0] - 2027-01-02
 
 ### Added
 
