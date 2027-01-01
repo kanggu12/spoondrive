@@ -927,6 +927,263 @@ func TestANewFileAndAStranger(t *testing.T) {
 	}
 }
 
+// TestNamesGoRoundWhileFilesWait has files wait in folders that get the names of each other. No place is free for what waits in another one, and still all of
+// it goes to the folder in which it was saved. In each of them somebody has changed a file, and all of those have the same name.
+func TestNamesGoRoundWhileFilesWait(t *testing.T) {
+	for _, one := range []struct {
+		name string
+		open []string
+		ring []string
+	}{
+		{"two", []string{"plans/a", "plans/b"}, []string{"plans/a", "plans/b"}},
+		{"three", []string{"plans/a", "plans/b", "plans/c"}, []string{"plans/a", "plans/b", "plans/c"}},
+		{"four", []string{"plans/a", "plans/b", "plans/c", "plans/d"}, []string{"plans/a", "plans/b", "plans/c", "plans/d"}},
+		{"two in an open one", []string{"plans"}, []string{"plans/a", "plans/b"}},
+		{"three in an open one", []string{"plans"}, []string{"plans/a", "plans/b", "plans/c"}},
+	} {
+		for _, back := range []string{"after a start", "awake", "nobody says so", "there is room again"} {
+			for _, looks := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, %s, somebody looks %v", one.name, back, looks), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						c, s, dir := aLibrary(), &settings{open: one.open}, t.TempDir()
+						for _, f := range one.ring {
+							c.with(func() { c.folders[f], c.folders[f+"/in"] = true, true })
+							c.save(f+"/Notes.txt", "old "+f)
+							c.save(f+"/in/Deep.txt", "old "+f)
+						}
+						d := s.opens(t, c, dir)
+						defer func() { finish(t, d) }()
+						time.Sleep(time.Minute)
+						for _, p := range []string{"", "plans"} {
+							d.names(t, p)
+						}
+						for _, f := range one.ring {
+							d.names(t, f)
+							d.names(t, f+"/in")
+							readBy(t, d, f+"/Notes.txt", 8)
+							readBy(t, d, f+"/in/Deep.txt", 8)
+						}
+						why := error(ErrOffline)
+						if back == "there is room again" {
+							why = ErrFull
+						}
+						c.with(func() {
+							c.fail = func(what, _ string) error {
+								if why == ErrFull && what != "put" && what != "folder" {
+									return nil
+								}
+								return why
+							}
+						})
+						numbers := map[string]string{}
+						for _, f := range one.ring {
+							c.with(func() { numbers[f] = c.number(f) })
+							for _, name := range []string{"/Notes.txt", "/New.txt", "/in/Deep.txt"} {
+								if err := saves(t, d, f+name, "mine "+f, 0, 8); err != nil {
+									t.Fatalf("%s: %v", f+name, err)
+								}
+							}
+						}
+						time.Sleep(5 * time.Minute)
+						if back == "after a start" {
+							stops(t, d)
+						}
+						// The last one gets the name of the first one, and each of the others that of the next.
+						last := one.ring[len(one.ring)-1]
+						c.carry(last, "plans/x")
+						for i := len(one.ring) - 2; i >= 0; i-- {
+							c.carry(one.ring[i], one.ring[i+1])
+						}
+						c.carry("plans/x", one.ring[0])
+						asked := 0
+						c.with(func() { c.fail = func(string, string) error { asked++; return nil } })
+						switch back {
+						case "after a start":
+							d = s.opens(t, c, dir)
+						case "awake":
+							d.Awake()
+						}
+						if looks {
+							d.names(t, "plans")
+						}
+						time.Sleep(time.Hour)
+						at := map[string]string{}
+						for _, f := range one.ring {
+							for _, now := range one.ring {
+								c.with(func() {
+									if c.number(now) == numbers[f] {
+										at[f] = now
+									}
+								})
+							}
+						}
+						all := c.texts()
+						for _, f := range one.ring {
+							for _, name := range []string{"/Notes.txt", "/New.txt", "/in/Deep.txt"} {
+								if got := all[at[f]+name]; got != "mine "+f {
+									t.Errorf("%s is %s now, and has %q in %s", f, at[f], got, name)
+								}
+							}
+						}
+						if len(all) != 2+3*len(one.ring) {
+							t.Errorf("the server has %q", all)
+						}
+						for _, w := range d.Changes() {
+							t.Errorf("%s waits: %s", w.Path, w.Why)
+						}
+						if asked > 400 {
+							t.Errorf("%d requests", asked)
+						}
+						// Whoever saves there now means the folder that has this name.
+						for _, f := range one.ring {
+							if err := saves(t, d, f+"/Later.txt", "later "+f, 0, 9); err != nil {
+								t.Error(err)
+							}
+						}
+						time.Sleep(10 * time.Minute)
+						for _, f := range one.ring {
+							if got := c.has(f + "/Later.txt"); got != "later "+f {
+								t.Errorf("%s has %q", f, got)
+							}
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// TestOneFolderAfterTheOther has files wait in a folder that somebody else gives another name, and another folder gets the old one. A person here has that one
+// in view and saves in it while the first ones wait still. Each of them goes to its own folder.
+func TestOneFolderAfterTheOther(t *testing.T) {
+	for _, one := range []struct {
+		open []string
+		to   string
+	}{{[]string{"plans"}, "plans/b"}, {[]string{"plans/a"}, "plans/b"}, {[]string{"plans/a", "archive"}, "archive/a"}} {
+		for _, start := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, %s, start %v", one.open, one.to, start), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c, s, dir := aLibrary(), &settings{open: one.open}, t.TempDir()
+					c.with(func() { c.folders["plans/a"], c.folders["plans/a/in"] = true, true })
+					c.save("plans/a/Notes.txt", "old")
+					c.save("plans/a/in/Deep.txt", "old")
+					d := s.opens(t, c, dir)
+					defer func() { finish(t, d) }()
+					time.Sleep(time.Minute)
+					looks := func() {
+						for _, p := range []string{"", "plans", "archive", "plans/a", "plans/a/in"} {
+							_, _ = d.List(By(t.Context(), 9), p)
+						}
+					}
+					looks()
+					readBy(t, d, "plans/a/Notes.txt", 8)
+					readBy(t, d, "plans/a/in/Deep.txt", 8)
+					c.with(func() {
+						c.fail = func(what, _ string) error {
+							if what == "put" || what == "folder" {
+								return ErrFull
+							}
+							return nil
+						}
+					})
+					for _, name := range []string{"Notes.txt", "New.txt", "in/Deep.txt", "in/New.txt"} {
+						if err := saves(t, d, "plans/a/"+name, "first", 0, 8); err != nil {
+							t.Fatal(err)
+						}
+					}
+					time.Sleep(time.Minute)
+					if start {
+						stops(t, d)
+					}
+					c.carry("plans/a", one.to)
+					c.with(func() { c.folders["plans/a"], c.folders["plans/a/in"] = true, true })
+					if start {
+						d = s.opens(t, c, dir)
+					}
+					// It takes a while before anybody finds out by themselves, and a person can be there before that.
+					looks()
+					for _, name := range []string{"Second.txt", "in/Second.txt"} {
+						if err := saves(t, d, "plans/a/"+name, "second", 0, 9); err != nil {
+							t.Error(err)
+						}
+					}
+					time.Sleep(5 * time.Second)
+					c.with(func() { c.fail = nil })
+					time.Sleep(time.Hour)
+					// Both go on with what they have.
+					if err := saves(t, d, "plans/a/in/Second.txt", "third", 0, 9); err != nil {
+						t.Error(err)
+					}
+					time.Sleep(time.Hour)
+					all := c.texts()
+					want := map[string]string{
+						one.to + "/Notes.txt": "first", one.to + "/New.txt": "first", one.to + "/in/Deep.txt": "first", one.to + "/in/New.txt": "first",
+						"plans/a/Second.txt": "second", "plans/a/in/Second.txt": "third", "plans/work/Notes.txt": "one", "plans/work/may/Plan of May.docx": "one",
+					}
+					if !maps.Equal(all, want) {
+						t.Errorf("the server has %q", all)
+					}
+					for _, w := range d.Changes() {
+						t.Errorf("%s waits: %s", w.Path, w.Why)
+					}
+				})
+			})
+		}
+	}
+}
+
+// TestTheFolderOfSomebodyElse has a program rename and delete a folder that it has seen a moment ago. Meanwhile somebody gives that one another name and makes
+// a new one, which nobody here has seen. That stays as it is, and whoever looks again can do the same with it.
+func TestTheFolderOfSomebodyElse(t *testing.T) {
+	for _, what := range []string{"rename", "delete"} {
+		for _, again := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, looks again %v", what, again), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c, s := aLibrary(), &settings{open: []string{"plans"}}
+					c.with(func() { c.folders["plans/a"] = true })
+					d := s.opens(t, c, t.TempDir())
+					defer finish(t, d)
+					for _, p := range []string{"", "plans", "plans/a"} {
+						d.names(t, p)
+					}
+					time.Sleep(5 * time.Second)
+					c.carry("plans/a", "plans/b")
+					theirs := ""
+					c.with(func() { c.folders["plans/a"], theirs = true, c.number("plans/a") })
+					does := func() error {
+						if what == "rename" {
+							return d.Rename(By(t.Context(), 8), "plans/a", "plans/c", false)
+						}
+						return d.Remove(By(t.Context(), 8), "plans/a", nil)
+					}
+					if err := does(); !errors.Is(err, ErrBusy) {
+						t.Errorf("%v", err)
+					}
+					c.with(func() {
+						if c.number("plans/a") != theirs || !c.folders["plans/a"] || c.folders["plans/c"] {
+							t.Errorf("the server has %v", c.folders)
+						}
+					})
+					if !again {
+						return
+					}
+					if got := d.names(t, "plans"); !slices.Contains(got, "a/") || !slices.Contains(got, "b/") {
+						t.Errorf("%q", got)
+					}
+					if err := does(); err != nil {
+						t.Error(err)
+					}
+					c.with(func() {
+						if c.folders["plans/a"] || !c.folders["plans/b"] || c.folders["plans/c"] != (what == "rename") {
+							t.Errorf("the server has %v", c.folders)
+						}
+					})
+				})
+			})
+		}
+	}
+}
+
 // TestLooking has the server give no answer after a start. Until there is one, nobody knows whether an open folder is where it was, and after that they do,
 // also if a file waits there for another reason.
 func TestLooking(t *testing.T) {

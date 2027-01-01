@@ -1372,6 +1372,11 @@ func (o *outbox) regain(finder Finder, w *way) error {
 // along takes everything that is known here of a file or a folder to where somebody else has moved it, as if that had been done here. moves is
 // how many moves there were when somebody found out.
 func (d *Drive) along(ctx context.Context, from, to, id string, folder bool, moves int) error {
+	if folder {
+		if legs := d.ring(ctx, leg{from, to, id}); legs != nil {
+			return d.goRound(ctx, legs, moves)
+		}
+	}
 	o, until := d.out.Load(), time.Now().Add(awaited)
 	o.mu.Lock()
 	if err := o.clears(ctx, until, from, to); err != nil {
@@ -1424,13 +1429,8 @@ func (d *Drive) along(ctx context.Context, from, to, id string, folder bool, mov
 		}
 		return err
 	}
-	for in, some := range o.in {
-		for _, one := range some {
-			if folder && below(from, in) && one.remade && one.to != nil && one.to.now() == "" {
-				// It was to be made again for what waits here. At the new place it is there, with all that is in it, and would look empty.
-				o.drop(one)
-			}
-		}
+	if folder {
+		o.dropRemade(from)
 	}
 	drafts := o.relocates(v, now, sure)
 	o.mu.Unlock()
@@ -1519,34 +1519,201 @@ func (t *trail) since(moves int, from string) bool {
 	return slices.ContainsFunc(t.all[min(moves, len(t.all)):], func(r relocation) bool { return below(r.from, from) })
 }
 
+// quietBelow waits until nothing below a path is on its way to the server or about to be changed, and returns whether that took any time. mu is held, and
+// free meanwhile.
+func (o *outbox) quietBelow(ctx context.Context, until time.Time, from string) (waited bool, err error) {
+	var on <-chan struct{}
+	for _, s := range o.starting {
+		if below(from, s.path) {
+			on = s.done
+		}
+	}
+	for in, some := range o.in {
+		for _, d := range some {
+			if (below(from, in) || d.path == from) && (d.going || d.to != nil && d.to.busy) {
+				on = o.moved
+			}
+		}
+	}
+	if on != nil {
+		return true, o.pause(ctx, until, on, errUnsent)
+	}
+	for p, a := range o.aways {
+		if below(from, p) && (a.backup || a.verdict != nil) {
+			// Somebody finds out at this moment what becomes of it, under the path that it has.
+			return false, errJudged
+		}
+	}
+	return false, nil
+}
+
+// dropRemade forgets folders that were to be made again for what waits in them. At the new place they are there, with all that is in them, and would look
+// empty. mu is held.
+func (o *outbox) dropRemade(from string) {
+	for in, some := range o.in {
+		for _, one := range some {
+			if below(from, in) && one.remade && one.to != nil && one.to.now() == "" {
+				o.drop(one)
+			}
+		}
+	}
+}
+
+// leg is one folder that somebody else has moved, with its number.
+type leg struct{ from, to, id string }
+
+// ring returns the folders that have got the names of each other while something waits in each of them, beginning with this one, or nil. None of them
+// could go first, because what waits in the next one is in its way.
+func (d *Drive) ring(ctx context.Context, first leg) []leg {
+	o, all := d.out.Load(), []leg{first}
+	finder, can := o.remote.(Finder)
+	if !can {
+		return nil
+	}
+	for len(all) < mostInARing {
+		last := all[len(all)-1]
+		o.mu.Lock()
+		id := o.waitsFrom(last.to, last.id)
+		o.mu.Unlock()
+		if id == "" {
+			// That place is free, or it will be without any help.
+			return nil
+		}
+		now, err := d.whereabouts(ctx, finder, id, true)
+		if err != nil || now == last.to || !o.fits(last.to, now) {
+			return nil
+		}
+		if all = append(all, leg{last.to, now, id}); now == first.from {
+			return all
+		}
+	}
+	return nil
+}
+
+// waitsFrom returns the number of another folder than this one if something waits at a path that was saved in that other one, or "". mu is held.
+func (o *outbox) waitsFrom(p, but string) string {
+	for in, some := range o.in {
+		if !below(p, in) {
+			continue
+		}
+		for _, d := range some {
+			if d.to == nil || d.rested() {
+				continue
+			}
+			if id := d.insideOf(p); id != "" && !strings.EqualFold(id, but) {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+// goRound is along for all folders of a ring at once. What is known here does what the server did: one goes to a place that nobody else has, the others
+// follow one after the other, and that one comes last. Windows stay, because each of the paths is still that of a folder.
+func (d *Drive) goRound(ctx context.Context, legs []leg, moves int) error {
+	o, until := d.out.Load(), time.Now().Add(awaited)
+	var paths []string
+	for _, l := range legs {
+		paths = append(paths, l.from)
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err := o.clears(ctx, until, paths...); err != nil {
+		return err
+	}
+	if slices.ContainsFunc(paths, func(p string) bool { return d.trail.since(moves, p) }) {
+		// Somebody else has found out as well, and was faster.
+		return nil
+	}
+	busy := map[string]bool{}
+	for _, p := range paths {
+		busy[p] = o.openWith(p).busy
+	}
+	grip := o.hold(true, paths...)
+	defer func() { o.letGo(grip) }()
+	for i := 0; i < len(paths); i++ {
+		waited, err := o.quietBelow(ctx, until, paths[i])
+		if err != nil {
+			return err
+		} else if waited {
+			// Meanwhile something can have begun in one of the others.
+			i = -1
+		}
+	}
+	for i, l := range legs {
+		// The one before it in the ring has this name now.
+		now := legs[(i+len(legs)-1)%len(legs)].id
+		for in, some := range o.in {
+			for _, one := range some {
+				if below(l.from, in) && one.to != nil && !one.rested() && strings.EqualFold(one.insideOf(l.from), now) {
+					// This one was saved after the names had changed, and is where it belongs. It goes out first.
+					return errUnsent
+				}
+			}
+		}
+	}
+	// No name on SharePoint has this in it.
+	aside := "\x00/" + legs[0].id
+	steps := []leg{{legs[0].from, aside, legs[0].id}}
+	for i := len(legs) - 1; i > 0; i-- {
+		steps = append(steps, legs[i])
+	}
+	steps = append(steps, leg{aside, legs[0].to, legs[0].id})
+	var drafts []*draft
+	for _, l := range steps {
+		o.dropRemade(l.from)
+		v := &voyage{note: note{From: l.from, To: l.to, Folder: true, ID: strings.ToLower(l.id), At: time.Now()}, theirs: true}
+		for _, one := range o.relocates(v, movedFolder(l.to, l.id), true) {
+			if !slices.Contains(drafts, one) {
+				drafts = append(drafts, one)
+			}
+		}
+	}
+	// Nothing leads to that place any more.
+	delete(o.tombs, aside)
+	o.endWays(func(w *way) bool { return below(aside, w.from) })
+	o.mu.Unlock()
+	for _, l := range steps {
+		d.moved(l.from, l.to, movedFolder(l.to, l.id), true)
+	}
+	d.mu.Lock()
+	maps.DeleteFunc(d.goneNumbers, func(p, _ string) bool { return below(aside, p) })
+	d.mu.Unlock()
+	for _, l := range legs {
+		o.meet(l.to)
+	}
+	o.looksInto()
+	for _, one := range drafts {
+		one.io.Lock()
+		if err := one.note(); err != nil {
+			o.tell("%s could not be written down again: %v", one.entry().Name, err)
+		}
+		one.io.Unlock()
+	}
+	for _, l := range legs {
+		o.tell("%s is now %s, because they have traded names on SharePoint", l.from, l.to)
+		if busy[l.from] {
+			o.trouble(Trouble{Path: l.from, To: l.to})
+		}
+		for _, at := range append(d.viewed(l.from), parent(l.from)) {
+			d.tell(at, false)
+		}
+	}
+	for _, l := range legs[1:] {
+		go d.afresh(Unattended(context.Background()), l.from)
+	}
+	o.mu.Lock()
+	return nil
+}
+
 // calmBelow waits until nothing below a path is on its way to the server or about to be changed, and the other place has room for all of it. mu
 // is held, and free meanwhile.
 func (o *outbox) calmBelow(ctx context.Context, until time.Time, from, to string) error {
 	for {
-		var on <-chan struct{}
-		for _, s := range o.starting {
-			if below(from, s.path) {
-				on = s.done
-			}
-		}
-		for in, some := range o.in {
-			for _, d := range some {
-				if (below(from, in) || d.path == from) && (d.going || d.to != nil && d.to.busy) {
-					on = o.moved
-				}
-			}
-		}
-		if on != nil {
-			if err := o.pause(ctx, until, on, errUnsent); err != nil {
-				return err
-			}
+		if waited, err := o.quietBelow(ctx, until, from); err != nil {
+			return err
+		} else if waited {
 			continue
-		}
-		for p, a := range o.aways {
-			if below(from, p) && (a.backup || a.verdict != nil) {
-				// Somebody finds out at this moment what becomes of it, under the path that it has.
-				return errJudged
-			}
 		}
 		if o.waitIn(to, from) {
 			return errUnsent
