@@ -1132,6 +1132,95 @@ func TestOneFolderAfterTheOther(t *testing.T) {
 	}
 }
 
+// TestTheNameIsNobodysAgain has a file wait in a folder that somebody moves away. Another folder gets the name and then loses it too, so that nothing is
+// there any more. The person still hears where the first one is, and what waits goes there once that place is open.
+func TestTheNameIsNobodysAgain(t *testing.T) {
+	for _, then := range []string{"renamed", "deleted", "moved"} {
+		for _, start := range []string{"never", "before", "after"} {
+			for _, looked := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, start %s, looked %v", then, start, looked), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						c, s, dir := aLibrary(), &settings{open: []string{"plans/work"}}, t.TempDir()
+						d := s.opens(t, c, dir)
+						defer func() { finish(t, d) }()
+						looks := func() {
+							for _, p := range []string{"", "plans", "archive", "plans/work"} {
+								_, _ = d.List(By(t.Context(), 9), p)
+							}
+							time.Sleep(time.Minute)
+						}
+						again := func(when string) {
+							if start == when {
+								stops(t, d)
+								d = s.opens(t, c, dir)
+							}
+						}
+						looks()
+						c.with(func() {
+							c.fail = func(what, _ string) error {
+								if what == "put" || what == "folder" {
+									return ErrFull
+								}
+								return nil
+							}
+						})
+						readBy(t, d, "plans/work/Notes.txt", 8)
+						for _, name := range []string{"Notes.txt", "New.txt"} {
+							if err := saves(t, d, "plans/work/"+name, "first", 0, 8); err != nil {
+								t.Fatal(err)
+							}
+						}
+						time.Sleep(time.Minute)
+						c.carry("plans/work", "archive/work")
+						c.with(func() { c.folders["plans/work"] = true })
+						if looked {
+							looks()
+						}
+						again("before")
+						c.with(func() { c.fail = nil })
+						time.Sleep(time.Hour)
+						switch then {
+						case "renamed":
+							c.carry("plans/work", "plans/y")
+						case "deleted":
+							c.discard("plans/work")
+						case "moved":
+							c.carry("plans/work", "open/work")
+						}
+						looks()
+						again("after")
+						for range 3 {
+							looks()
+							time.Sleep(time.Hour)
+						}
+						for _, w := range d.Changes() {
+							if !strings.HasSuffix(w.Why, "archive/work now, and saving is not on there") {
+								t.Errorf("%s waits: %s", w.Path, w.Why)
+							}
+						}
+						if n := len(d.Changes()); n != 2 {
+							t.Errorf("%d wait", n)
+						}
+						if at := d.MovedAway()["plans/work"]; at != "archive/work" {
+							t.Errorf("the folder is at %q", at)
+						}
+						// The person lets it go there.
+						s.open = append(s.open, "archive/work")
+						if err := d.Allow(s.open, dir, t.Logf); err != nil {
+							t.Fatal(err)
+						}
+						time.Sleep(time.Hour)
+						all := c.texts()
+						if all["archive/work/Notes.txt"] != "first" || all["archive/work/New.txt"] != "first" || len(d.Changes()) > 0 {
+							t.Errorf("the server has %q, and %v waits", all, d.Changes())
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
 // TestTheFolderOfSomebodyElse has a program rename and delete a folder that it has seen a moment ago. Meanwhile somebody gives that one another name and makes
 // a new one, which nobody here has seen. That stays as it is, and whoever looks again can do the same with it.
 func TestTheFolderOfSomebodyElse(t *testing.T) {

@@ -744,7 +744,8 @@ func (o *outbox) above(ctx context.Context, d *draft, p string) error {
 	case err != nil && !errors.Is(err, ErrNotFound):
 		return err
 	}
-	at, id := up, o.drive.numberOf(up)
+	// It belongs to the folder in which it was saved. Another one can have had the name after that, and this is the one that a listing knows.
+	at, id := up, cmp.Or(d.insideOf(up), o.drive.numberOf(up))
 	if id == "" {
 		at, id = o.marked(up)
 	}
@@ -759,7 +760,7 @@ func (o *outbox) above(ctx context.Context, d *draft, p string) error {
 	o.mu.Unlock()
 	if closed {
 		// This is the one that a person has opened for changes. Only that person can open the next one.
-		return o.whatOf(ctx, up)
+		return o.whatOf(ctx, d, up)
 	}
 	if err := o.strays(ctx, d, p); err != nil {
 		// Another folder has the name of the one that a person has opened, and is not the place for it.
@@ -1034,8 +1035,8 @@ func (d *Drive) cannotFollow(p, from string, a movedTo) error {
 // noFolder is what there is to say when nobody knows more.
 const noFolder = "the folder is not there any more"
 
-// whatOf says in words what has become of a folder that is not there any more.
-func (o *outbox) whatOf(ctx context.Context, p string) error {
+// whatOf says in words what has become of a folder that is not there any more, for something that was saved in it.
+func (o *outbox) whatOf(ctx context.Context, d *draft, p string) error {
 	finder, can := o.remote.(Finder)
 	if !can {
 		return unplaced(noFolder)
@@ -1043,7 +1044,7 @@ func (o *outbox) whatOf(ctx context.Context, p string) error {
 	ctx, stop := context.WithTimeout(ctx, awaited)
 	defer stop()
 	now, err := "", error(nil)
-	id := o.drive.numberBefore(p)
+	id := cmp.Or(d.insideOf(p), o.drive.numberBefore(p))
 	if id != "" {
 		now, err = o.drive.whereabouts(ctx, finder, id, true)
 	} else {

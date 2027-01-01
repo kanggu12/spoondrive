@@ -604,12 +604,12 @@ func (d *Drive) MovedAway() map[string]string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for _, f := range o.granted() {
-		// apart is set once the numbers of the folders above have been compared. Before that it can have only another name.
-		if g := o.grounds[f]; g != nil && g.now != "" && g.now != f && g.now == g.apart && !o.opensAt(f, g.now) {
-			all[f] = g.now
-		} else if a, is := o.movedOff[f]; is && o.left(f) && !o.opensAt(f, a.to) {
-			// Another one has the name already, and something waits that is from the one before.
+		if a, is := o.movedOff[f]; is && o.left(f) && !o.opensAt(f, a.to) {
+			// Something waits that is from a folder which had the name before. Where the next one is would not help with that.
 			all[f] = a.to
+		} else if g := o.grounds[f]; g != nil && g.now != "" && g.now != f && g.now == g.apart && !o.opensAt(f, g.now) {
+			// apart is set once the numbers of the folders above have been compared. Before that it can have only another name.
+			all[f] = g.now
 		}
 	}
 	return all
