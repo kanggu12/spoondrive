@@ -18,6 +18,8 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 - On Windows and WSL, `spoondrive open` and the notifications open a folder with a comma in its name. Before, Explorer could show
   another folder for one such as `2026,Q1`.
+- `spoondrive logout` while the drive is down deletes the names of the files too that programs had open. Before, these stayed in the
+  folder of the copies.
 
 ## [0.17.0] - 2027-01-02
 

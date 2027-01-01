@@ -684,14 +684,14 @@ func (a *app) clearCopies() (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	var on []string
+	var on, wanted []string
 	for _, l := range c.On {
+		// A sign-in that Windows does not unlock has not ended on purpose. Of somebody who left nothing stays, and that has names of files in it.
+		if _, err := a.sessions().Cookie(l.Host); errors.Is(err, sharepoint.ErrNoSession) && !errors.Is(err, sharepoint.ErrLocked) {
+			continue
+		}
 		on = append(on, l.ID())
-	}
-	var wanted []string
-	for _, l := range c.On {
-		// A sign-in that Windows does not unlock has not ended on purpose.
-		if _, err := a.sessions().Cookie(l.Host); len(c.Kept(l)) > 0 && (!errors.Is(err, sharepoint.ErrNoSession) || errors.Is(err, sharepoint.ErrLocked)) {
+		if len(c.Kept(l)) > 0 {
 			wanted = append(wanted, l.ID())
 		}
 	}
