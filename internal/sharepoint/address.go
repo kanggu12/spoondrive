@@ -23,7 +23,7 @@ type Library struct {
 // ParseLibrary reads an address as people have it: copied from the browser's address bar, with
 // the page that shows the library and the folder that was open, or the plain address.
 func ParseLibrary(raw string) (Library, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
+	u, err := url.Parse(strings.TrimSpace(Unwrapped(raw)))
 	if err != nil {
 		return Library{}, fmt.Errorf("the address cannot be read: %w", err)
 	}
@@ -66,7 +66,7 @@ func ParseLibrary(raw string) (Library, error) {
 
 // ParseHost reads the address of a server: contoso.sharepoint.com, or anything copied from there.
 func ParseHost(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
+	raw = strings.TrimSpace(Unwrapped(raw))
 	// People leave out what a browser fills in.
 	if !strings.Contains(raw, "://") {
 		raw = "https://" + raw
@@ -130,17 +130,33 @@ func IsAddress(text string) bool {
 
 // Full returns an address with the https:// that it may lack.
 func Full(address string) string {
-	address = strings.TrimSpace(address)
+	address = strings.TrimSpace(Unwrapped(address))
 	if !strings.Contains(address, "://") {
 		address = "https://" + address
 	}
 	return address
 }
 
+// guards are the servers that Outlook and Teams put before each link, with the link in their address.
+const guards = ".safelinks.protection.outlook.com"
+
+// Unwrapped returns the link that somebody has sent, when this is what Outlook has made of it: https://eur01.safelinks.protection.outlook.com/?url=https%3A...
+// Every other address comes back as it is.
+func Unwrapped(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.HasSuffix(strings.ToLower(u.Hostname()), guards) {
+		return raw
+	}
+	if to := u.Query().Get("url"); strings.HasPrefix(to, "https://") {
+		return to
+	}
+	return raw
+}
+
 // SharedLink returns the address when it is a link that SharePoint made for sharing, else nil.
 // Such a link has no path in it, only a code: /:f:/s/finance/EhT0c...
 func SharedLink(raw string) *url.URL {
-	u, err := url.Parse(strings.TrimSpace(raw))
+	u, err := url.Parse(strings.TrimSpace(Unwrapped(raw)))
 	if err != nil || !strings.HasPrefix(u.Path, "/:") || unlettered(u.Path) != u.Path {
 		return nil
 	}
@@ -167,7 +183,7 @@ var layouts = regexp.MustCompile(`(?i)/_layouts/`)
 // Document returns the site and the number of a document when that is all that an address says about it, as that of a page in which Word, Excel or PowerPoint
 // has it open: /sites/finance/_layouts/15/Doc.aspx?sourcedoc={...}. For all other addresses, id is "".
 func Document(raw string) (web, id string) {
-	u, err := url.Parse(strings.TrimSpace(raw))
+	u, err := url.Parse(strings.TrimSpace(Unwrapped(raw)))
 	if err != nil {
 		return "", ""
 	}
