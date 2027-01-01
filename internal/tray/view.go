@@ -6,9 +6,13 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kanggu12/spoondrive/internal/drive"
 	"github.com/kanggu12/spoondrive/internal/service"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // Mark is what the icon says at a glance.
@@ -54,14 +58,25 @@ type Act struct {
 	Words []string
 }
 
+// Silent is what the window shows while the drive does not answer, and may come back by itself.
+func Silent() View {
+	return View{Mark: Off, Down: true, Title: "The drive does not answer", Detail: "It is started again if that goes on."}
+}
+
 // Of turns the status of the drive into what the window shows. down is whether nobody answered.
 func Of(st service.Status, down bool) View {
 	if down {
 		return View{Mark: Off, Down: true, Title: "The drive has stopped", Detail: "Your files are on SharePoint, and what was not sent yet is on this computer.", Do: &Act{"Start", []string{"up"}}}
 	}
 	v := View{Title: "All files are on SharePoint", Detail: count(len(st.Libraries), "library", "libraries") + " in " + st.Folder}
-	if len(st.Libraries) == 0 {
+	if len(st.Accounts) == 0 {
+		v.Mark, v.Title, v.Detail, v.Do = Needed, "Nobody is signed in", "", &Act{"Sign in", []string{"login"}}
+	} else if len(st.Libraries) == 0 {
 		v.Title, v.Detail = "No library is on", "spoondrive on adds one."
+	}
+	// Somebody changed the same file at the same time, and a person has to put the two together.
+	if n := len(st.Conflicts); n > 0 {
+		v.Detail = count(n, "file has", "files have") + " a second version beside it. spoondrive status names them."
 	}
 	sending, refused := 0, 0
 	unsent := st.Unsent()
@@ -85,6 +100,9 @@ func Of(st service.Status, down bool) View {
 				}
 			case c.Open:
 				r.State = "open in a program"
+			case c.Why != "" && sending+refused == 0 && len(v.Rows) == 0:
+				// There is no room for it beside the name.
+				v.Detail = path.Base(c.Path) + " waits: " + strings.TrimRight(c.Why, ".") + "."
 			}
 			if len(v.Rows) < mostRows {
 				v.Rows = append(v.Rows, r)
@@ -101,11 +119,24 @@ func Of(st service.Status, down bool) View {
 	}
 	// From here on, what comes later matters more.
 	for _, a := range st.Accounts {
+		server := "SharePoint"
+		if len(st.Accounts) > 1 {
+			server = bare(a.Host)
+		}
 		switch a.State {
 		case service.Resting:
-			v.Mark, v.Title, v.Detail = Busy, "SharePoint asked for a break", "It goes on in "+wait(a.Wait)+"."
+			v.Mark, v.Title, v.Detail = Busy, server+" asked for a break", "It goes on in "+wait(a.Wait)+"."
 		case service.Offline:
-			v.Mark, v.Title, v.Detail = Off, "No connection to SharePoint", "What you have read before still opens, and what you save is sent later."
+			v.Mark, v.Title, v.Detail = Off, "No connection to "+server, "What you have read before still opens, and what you save is sent later."
+		}
+	}
+	for _, l := range st.Libraries {
+		if l.State == service.NoAccess || l.State == service.NotThere {
+			v.Mark, v.Title, v.Detail = Needed, "You cannot open "+l.Name, "It was deleted, or you have no right to it any more."
+			if l.State == service.NotThere {
+				// This one is on by its own address, and can also have another one now.
+				v.Detail = "Somebody has renamed, moved or deleted it, or you have no right to it any more."
+			}
 		}
 	}
 	if refused > 0 {
@@ -117,9 +148,15 @@ func Of(st service.Status, down bool) View {
 			}
 		}
 	}
-	if !st.Braked.IsZero() {
+	// It stays so until a person turns deleting on again, which may be never. So it is news for a day, and a file that waits for them comes first.
+	if !st.Braked.IsZero() && time.Since(st.Braked) < 24*time.Hour && refused == 0 {
 		v.Mark, v.Title, v.Do = Needed, "Deleting was stopped", nil
-		v.Detail = "Much was deleted at once in " + st.BrakedIn + "."
+		// The service does not always know the folder.
+		in, folder := "", "FOLDER"
+		if st.BrakedIn != "" {
+			in, folder = " in "+st.BrakedIn, system.Quoted(st.BrakedIn)
+		}
+		v.Detail = "Much was deleted at once" + in + ". It is in the recycle bin of SharePoint. To go on: spoondrive write on --delete " + folder
 	}
 	for _, a := range st.Accounts {
 		if a.State == service.SignedOut {
@@ -130,8 +167,17 @@ func Of(st service.Status, down bool) View {
 	return v
 }
 
+// Spoken is what a program that reads the screen aloud says when the window opens.
+func (v View) Spoken() string {
+	all := "spoondrive: " + v.Title + ". " + v.Detail
+	for _, r := range v.Rows {
+		all += " " + r.Name + ": " + r.State + "."
+	}
+	return all
+}
+
 // Tip is the text beside the icon when the pointer is on it. Windows shows at most 127 letters of it.
-func (v View) Tip() string { return "spoondrive: " + strings.ToLower(v.Title[:1]) + v.Title[1:] }
+func (v View) Tip() string { return "spoondrive: " + v.Title }
 
 // count is a number with its word.
 func count(n int, one, more string) string {
@@ -155,7 +201,9 @@ func sentence(s string) string {
 	if s == "" {
 		return ""
 	}
-	return strings.ToUpper(s[:1]) + s[1:] + "."
+	// A letter can take more than one byte.
+	first, size := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(first)) + s[size:] + "."
 }
 
 // bare is a server without the https://.

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -138,9 +137,8 @@ func (a *app) keepIcon(ctx context.Context) {
 	for tries := 0; tries < most; {
 		if a.wantsIcon() && !tray.Here() {
 			tries++
-			if err := startIcon(); err != nil {
-				return
-			}
+			// It can fail once, while an update puts another program there.
+			_ = startIcon()
 		} else {
 			tries = 0
 		}
@@ -174,8 +172,14 @@ func (a *app) icon([]string) error {
 	}
 	err = tray.Run(a.ctx, tray.Options{
 		Version: version.Version,
-		Status:  a.client.Status,
-		Wanted:  func() bool { return service.Installed(a.places) && a.wantsIcon() },
+		Status: func() (service.Status, error) {
+			st, err := a.client.Status()
+			if !a.wantsIcon() || err == nil && st.Older() {
+				return st, tray.ErrOver
+			}
+			return st, err
+		},
+		Wanted: func() bool { return service.Installed(a.places) && a.wantsIcon() },
 		// It goes on when the icon ends: to turn the drive off ends both.
 		Do: func(words ...string) error {
 			c := exec.Command(self, append([]string{words[0], "--json"}, words[1:]...)...)
@@ -184,14 +188,7 @@ func (a *app) icon([]string) error {
 			if err == nil {
 				return nil
 			}
-			// What went wrong is in the answer, in words for a person.
-			var said struct {
-				Error string `json:"error"`
-			}
-			if json.Unmarshal(out, &said) == nil && said.Error != "" {
-				return errors.New(said.Error)
-			}
-			return err
+			return whyNot(out, err)
 		},
 		Open: a.reveal,
 	})

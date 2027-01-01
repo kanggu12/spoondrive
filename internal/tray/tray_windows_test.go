@@ -14,6 +14,7 @@ import (
 	"time"
 	"unsafe"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/kanggu12/spoondrive/internal/drive"
@@ -50,7 +51,7 @@ func takePicture(t *testing.T, w uintptr, at rect) *image.RGBA {
 	if bitmap == 0 {
 		t.Fatal(err)
 	}
-	defer deleteObject.Call(bitmap)
+	defer dropObject.Call(bitmap)
 	before, _, _ := selectObject.Call(memory, bitmap)
 	const copies, all = 0xCC0020, 2
 	if w != 0 {
@@ -104,6 +105,26 @@ func promote(t *testing.T) {
 	}
 }
 
+// colours makes Windows light (1) or dark (0), and tells all windows.
+func colours(t *testing.T, light uint32) {
+	t.Helper()
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.SET_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(k.SetDWordValue("AppsUseLightTheme", light), k.SetDWordValue("SystemUsesLightTheme", light), k.Close()); err != nil {
+		t.Fatal(err)
+	}
+	what, err := windows.UTF16PtrFromString("ImmersiveColorSet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const all, notTheStuck = 0xFFFF, 2
+	if ok, _, err := user.NewProc("SendMessageTimeoutW").Call(all, wmSettings, 0, uintptr(unsafe.Pointer(what)), notTheStuck, 5000, 0); ok == 0 {
+		t.Log(err)
+	}
+}
+
 // TestTheWindow shows the icon and its window with all that can be going on, and presses the buttons. It leaves pictures of them where
 // SPOONDRIVE_TEST_PICTURES says.
 func TestTheWindow(t *testing.T) {
@@ -142,7 +163,11 @@ func TestTheWindow(t *testing.T) {
 			return errors.New("spoondrive: nobody is there")
 		},
 		Open: func(folder string) error { mu.Lock(); defer mu.Unlock(); did = append(did, "open "+folder); return nil }}
+	// Nobody waits for a minute here.
+	defer func(a, b time.Duration) { silent, stopped = a, b }(silent, stopped)
+	silent, stopped = time.Second, 2*time.Second
 	pictures := os.Getenv("SPOONDRIVE_TEST_PICTURES")
+	button, setPointer := user.NewProc("GetDlgItem"), user.NewProc("SetCursorPos")
 	windowRect := user.NewProc("GetWindowRect")
 	visible := user.NewProc("IsWindowVisible")
 	for _, c := range []struct {
@@ -150,13 +175,6 @@ func TestTheWindow(t *testing.T) {
 		light uint32
 		scale int32
 	}{{"dark", 0, 96}, {"light", 1, 96}, {"dark-150", 0, 144}} {
-		k, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.SET_VALUE)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := errors.Join(k.SetDWordValue("AppsUseLightTheme", c.light), k.SetDWordValue("SystemUsesLightTheme", c.light), k.Close()); err != nil {
-			t.Fatal(err)
-		}
 		mu.Lock()
 		now, scale = states[0], c.scale
 		mu.Unlock()
@@ -173,6 +191,8 @@ func TestTheWindow(t *testing.T) {
 		}
 		until("the window is made", Here)
 		w := find()
+		// As somebody does it in the settings of Windows, while the icon is there: the taskbar changes its colour, and the icon with it.
+		colours(t, c.light)
 		if pictures != "" {
 			time.Sleep(3 * time.Second)
 			promote(t)
@@ -208,6 +228,52 @@ func TestTheWindow(t *testing.T) {
 			until(s.name+" closes", func() bool { return !seen() })
 			time.Sleep(400 * time.Millisecond)
 		}
+		// Explorer says it twice when somebody presses Enter on the icon, and Enter presses the button that has the keyboard.
+		const byKey, enter = wmUser + 1, 1
+		mu.Lock()
+		now = states[0]
+		mu.Unlock()
+		time.Sleep(3 * time.Second)
+		_, _, _ = post.Call(w, fromIcon, 0, byKey)
+		_, _, _ = post.Call(w, fromIcon, 0, byKey)
+		until("it opens by key", seen)
+		// It stays where it is, wherever the pointer goes.
+		place := func(of uintptr) (at rect) { _, _, _ = windowRect.Call(of, uintptr(unsafe.Pointer(&at))); return at }
+		at := place(w)
+		for _, x := range []uintptr{40, 400} {
+			_, _, _ = setPointer.Call(x, 200)
+			time.Sleep(1200 * time.Millisecond)
+			if now := place(w); now != at || !seen() {
+				t.Errorf("%s: it was at %+v, and is at %+v", c.name, at, now)
+			}
+		}
+		_, _, _ = post.Call(w, wmCommand, enter, 0)
+		until("Enter opens the folder", func() bool { mu.Lock(); defer mu.Unlock(); return slices.Equal(did, []string{`open S:\`}) && !seen() })
+		mu.Lock()
+		did = nil
+		// One of the buttons goes while somebody looks at them, and the others stay where they are.
+		now = states[2]
+		mu.Unlock()
+		time.Sleep(3500 * time.Millisecond)
+		_, _, _ = post.Call(w, fromIcon, 0, wmUser)
+		until("it opens with three buttons", seen)
+		time.Sleep(1200 * time.Millisecond)
+		down, _, _ := button.Call(w, downButton)
+		act, _, _ := button.Call(w, actButton)
+		of := place(down)
+		mu.Lock()
+		now = states[0]
+		mu.Unlock()
+		until("the button that helped is gone", func() bool { is, _, _ := visible.Call(act); return is == 0 })
+		if now := place(down); now.left != of.left || now.right != of.right {
+			t.Errorf("%s: the button that turns it off was at %+v, and is at %+v", c.name, of, now)
+		}
+		_, _, _ = post.Call(w, fromIcon, 0, wmUser)
+		until("it closes", func() bool { return !seen() })
+		mu.Lock()
+		now = states[len(states)-1]
+		mu.Unlock()
+		time.Sleep(3*time.Second + stopped)
 		// The buttons. What went wrong stands in the window after that.
 		_, _, _ = post.Call(w, fromIcon, 0, wmUser)
 		until("it opens", seen)
@@ -223,9 +289,15 @@ func TestTheWindow(t *testing.T) {
 		}
 		did = nil
 		mu.Unlock()
-		if c.scale == 96 {
+		switch c.name {
+		case "dark":
 			stop()
-		} else {
+		case "light":
+			// Somebody has hidden it in another window of a terminal, or the drive is a newer one.
+			mu.Lock()
+			now.err = ErrOver
+			mu.Unlock()
+		default:
 			// It ends also when nobody wants it, which another program says to its window.
 			_, _, _ = post.Call(w, wmClose, 0, 0)
 		}

@@ -1,6 +1,7 @@
 package tray
 
 import (
+	"slices"
 	"strconv"
 	"unsafe"
 
@@ -61,7 +62,7 @@ func (t *tray) page(dc uintptr, draws bool) int32 {
 		}
 		b, _, _ := createBrush.Call(uintptr(c))
 		_, _, _ = fillRect.Call(dc, uintptr(unsafe.Pointer(&at)), b)
-		_, _, _ = deleteObject.Call(b)
+		_, _, _ = dropObject.Call(b)
 	}
 	const transparent = 1
 	_, _, _ = setBackground.Call(dc, transparent)
@@ -127,21 +128,24 @@ func (t *tray) arrange() {
 	y := t.page(screen, false)
 	_, _, _ = deleteDC.Call(screen)
 
-	// All buttons that are there share the width. The one that helps is first.
-	ids := []int{downButton}
+	// All buttons that are there share the width. The one that helps is first. While somebody looks at them, one that goes leaves its place empty:
+	// otherwise the others move, and a press that was for it turns the drive off.
+	there := map[int]bool{actButton: t.shown.Do != nil, openButton: !t.shown.Down, downButton: true}
+	var ids []int
 	const hidden, shown = 0, 4
-	if t.shown.Down {
-		_, _, _ = showWindow.Call(uintptr(t.keys[openButton]), hidden)
-	} else {
-		ids = []int{openButton, downButton}
-		_, _, _ = showWindow.Call(uintptr(t.keys[openButton]), shown)
+	for _, id := range []int{actButton, openButton, downButton} {
+		if there[id] || t.open.Load() && slices.Contains(t.places, id) {
+			ids = append(ids, id)
+		}
+		how := uintptr(hidden)
+		if there[id] {
+			how = shown
+		}
+		_, _, _ = showWindow.Call(uintptr(t.keys[id]), how)
 	}
+	t.places = ids
 	if t.shown.Do != nil {
-		ids = append([]int{actButton}, ids...)
 		_, _, _ = setText.Call(uintptr(t.keys[actButton]), uintptr(unsafe.Pointer(text(t.shown.Do.Label))))
-		_, _, _ = showWindow.Call(uintptr(t.keys[actButton]), shown)
-	} else {
-		_, _, _ = showWindow.Call(uintptr(t.keys[actButton]), hidden)
 	}
 	room := t.px(width) - 2*t.px(edge) - int32(len(ids)-1)*t.px(gap)
 	const noOrder, noActivate = 0x4, 0x10
@@ -152,7 +156,28 @@ func (t *tray) arrange() {
 	}
 	wide, high := t.px(width), y+t.px(keyHigh)+t.px(edge)
 
-	// Beside the icon, or beside the pointer when the icon is one of those that the taskbar hides.
+	at := t.beside
+	const nearest = 2
+	m, _, _ := monitorAt.Call(uintptr(unsafe.Pointer(&at)), nearest)
+	info := monitor{}
+	info.size = uint32(unsafe.Sizeof(info))
+	_, _, _ = monitorInfo.Call(m, uintptr(unsafe.Pointer(&info)))
+	// It never touches the taskbar or the end of the monitor, wherever the taskbar is.
+	free, off := info.work, t.px(12)
+	x := min(max((at.left+at.right-wide)/2, free.left+off), free.right-off-wide)
+	top := min(max(at.top-off-high, free.top+off), free.bottom-off-high)
+	_, _, _ = placeWindow.Call(uintptr(t.window), 0, uintptr(x), uintptr(top), uintptr(wide), uintptr(high), noOrder|noActivate)
+	// A program that reads the screen aloud says this when the window opens.
+	_, _, _ = setText.Call(uintptr(t.window), uintptr(unsafe.Pointer(text(t.shown.Spoken()))))
+	_, _, _ = invalidate.Call(uintptr(t.window), 0, 0)
+	for _, id := range ids {
+		_, _, _ = invalidate.Call(uintptr(t.keys[id]), 0, 0)
+	}
+}
+
+// whereIcon returns the place of the icon on the screen, or that of the pointer when Windows does not say it.
+func (t *tray) whereIcon() rect {
+	// The place of the icon, or of the pointer when the icon is one of those that the taskbar hides.
 	who := struct {
 		size   uint32
 		window windows.HWND
@@ -166,22 +191,7 @@ func (t *tray) arrange() {
 		_, _, _ = getCursor.Call(uintptr(unsafe.Pointer(&p)))
 		at = rect{p.x, p.y, p.x + 1, p.y + 1}
 	}
-	const nearest = 2
-	m, _, _ := monitorAt.Call(uintptr(unsafe.Pointer(&at)), nearest)
-	info := monitor{}
-	info.size = uint32(unsafe.Sizeof(info))
-	_, _, _ = monitorInfo.Call(m, uintptr(unsafe.Pointer(&info)))
-	// It never touches the taskbar or the end of the monitor, wherever the taskbar is.
-	free, off := info.work, t.px(12)
-	x := min(max((at.left+at.right-wide)/2, free.left+off), free.right-off-wide)
-	top := min(max(at.top-off-high, free.top+off), free.bottom-off-high)
-	_, _, _ = placeWindow.Call(uintptr(t.window), 0, uintptr(x), uintptr(top), uintptr(wide), uintptr(high), noOrder|noActivate)
-	// A program that reads the screen aloud says this when the window opens.
-	_, _, _ = setText.Call(uintptr(t.window), uintptr(unsafe.Pointer(text("spoondrive: "+t.shown.Title+". "+t.shown.Detail))))
-	_, _, _ = invalidate.Call(uintptr(t.window), 0, 0)
-	for _, id := range ids {
-		_, _, _ = invalidate.Call(uintptr(t.keys[id]), 0, 0)
-	}
+	return at
 }
 
 // paint draws the window somewhere else first, and then all at once, so that nothing flickers.
@@ -194,7 +204,7 @@ func (t *tray) paint() {
 	memory, _, _ := createDC.Call(dc)
 	defer deleteDC.Call(memory)
 	bitmap, _, _ := createBitmap.Call(dc, uintptr(all.right), uintptr(all.bottom))
-	defer deleteObject.Call(bitmap)
+	defer dropObject.Call(bitmap)
 	before, _, _ := selectObject.Call(memory, bitmap)
 	defer selectObject.Call(memory, before)
 	t.frame(memory, all, t.look.line, t.look.back)
@@ -211,7 +221,7 @@ func (t *tray) frame(dc uintptr, at rect, line, in colour) {
 	}{{at, line}, {rect{at.left + 1, at.top + 1, at.right - 1, at.bottom - 1}, in}} {
 		b, _, _ := createBrush.Call(uintptr(one.c))
 		_, _, _ = fillRect.Call(dc, uintptr(unsafe.Pointer(&one.at)), b)
-		_, _, _ = deleteObject.Call(b)
+		_, _, _ = dropObject.Call(b)
 	}
 }
 

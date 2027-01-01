@@ -37,7 +37,10 @@ Check 'one drive runs' (@(Drive).Count -eq 1) (Drive | Out-String)
 # The icon in the taskbar is a program of its own, which comes and goes with the drive.
 function Icon { @(Get-CimInstance Win32_Process -Filter "Name='spoondrive.exe'" | Where-Object CommandLine -match '__icon"?$') }
 Until 'the icon is in the taskbar' 20 { @(Icon).Count -eq 1 }
-Start-Sleep 5; $own = (Get-Process -Id @(Icon)[0].ProcessId).PrivateMemorySize64 / 1MB; Check "it takes $([Math]::Round($own)) MB" ($own -lt 40) $own
+# What Task Manager shows as its memory. The other count has the 2 MB that Go sets aside for each thread too, most of which nobody uses.
+Start-Sleep 5; $is = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$(@(Icon)[0].ProcessId)"; $own = $is.WorkingSetPrivate / 1MB
+Check "it takes $([Math]::Round($own)) MB" ($own -gt 1 -and $own -lt 25) "$own MB, $($is.ThreadCount) threads, $($is.PrivateBytes / 1MB) MB set aside"
+foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name like 'spoondrive%'")) { $is = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$($p.ProcessId)"; "        {0,5:n1} MB, {1} threads, {2:n1} MB set aside: {3}" -f ($is.WorkingSetPrivate / 1MB), $is.ThreadCount, ($is.PrivateBytes / 1MB), (($p.CommandLine -split '" ?')[-1]) }
 $out = Run tray off; Check 'it can be hidden' ($code -eq 0 -and -not (Icon)) "$out$(Icon | Out-String)"
 $out = Run tray on; Until 'and shown again' 10 { @(Icon).Count -eq 1 }
 Stop-Process -Force @(Icon)[0].ProcessId

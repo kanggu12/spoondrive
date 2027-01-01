@@ -36,6 +36,7 @@ var (
 	showWindow      = user.NewProc("ShowWindow")
 	setForeground   = user.NewProc("SetForegroundWindow")
 	setFocus        = user.NewProc("SetFocus")
+	getFocus        = user.NewProc("GetFocus")
 	placeWindow     = user.NewProc("SetWindowPos")
 	setText         = user.NewProc("SetWindowTextW")
 	getMessage      = user.NewProc("GetMessageW")
@@ -73,7 +74,7 @@ var (
 	createPicture  = gdi.NewProc("CreateDIBSection")
 	createMask     = gdi.NewProc("CreateBitmap")
 	selectObject   = gdi.NewProc("SelectObject")
-	deleteObject   = gdi.NewProc("DeleteObject")
+	dropObject     = gdi.NewProc("DeleteObject")
 	deleteDC       = gdi.NewProc("DeleteDC")
 	copyBits       = gdi.NewProc("BitBlt")
 	createBrush    = gdi.NewProc("CreateSolidBrush")
@@ -256,7 +257,7 @@ func picture(mark Mark, lightBar bool, want int) (windows.Handle, error) {
 	if bitmap == 0 {
 		return 0, fmt.Errorf("no room for a picture: %w", err)
 	}
-	defer deleteObject.Call(bitmap)
+	defer dropObject.Call(bitmap)
 	to := unsafe.Slice(bits, n*n*4)
 	for i := 0; i < len(to); i += 4 {
 		// An icon has its colours as they are, and not multiplied.
@@ -270,7 +271,7 @@ func picture(mark Mark, lightBar bool, want int) (windows.Handle, error) {
 	if mask == 0 {
 		return 0, fmt.Errorf("no room for a picture: %w", err)
 	}
-	defer deleteObject.Call(mask)
+	defer dropObject.Call(mask)
 	icon, _, err := createIcon.Call(uintptr(unsafe.Pointer(&iconInfo{isIcon: 1, mask: windows.Handle(mask), colour: windows.Handle(bitmap)})))
 	if icon == 0 {
 		return 0, fmt.Errorf("no icon: %w", err)

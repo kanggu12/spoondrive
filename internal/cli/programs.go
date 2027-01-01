@@ -3,9 +3,11 @@ package cli
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -337,4 +339,26 @@ func parameters(o operation, r *http.Request) (mcp.Given, error) {
 		}
 	}
 	return mcp.Take(o.at, slices.Concat(o.Takes, o.also), all)
+}
+
+// whyNot is what went wrong with a command that ran with --json, in words for a person. Such an error goes to the errors. A command that did a part has that
+// in its answer, and the status says by itself what is missing. Then there is nothing to add.
+func whyNot(answer []byte, err error) error {
+	left := new(exec.ExitError)
+	var said struct {
+		Error string   `json:"error"`
+		Kind  string   `json:"kind"`
+		More  []string `json:"more"`
+	}
+	if errors.As(err, &left) && json.Unmarshal(left.Stderr, &said) == nil && said.Error != "" {
+		if said.Kind == kinds[service.RunningCode] && len(said.More) > 0 {
+			// Those are the programs. What else can be there is for somebody at a terminal.
+			said.Error += ": " + strings.Join(said.More, ", ")
+		}
+		return errors.New(said.Error)
+	}
+	if len(answer) > 0 {
+		return nil
+	}
+	return err
 }

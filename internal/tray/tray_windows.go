@@ -18,7 +18,7 @@ import (
 // Options is what the icon stands for.
 type Options struct {
 	Version string
-	// Status asks the drive how it is.
+	// Status asks the drive how it is. With ErrOver the icon ends.
 	Status func() (service.Status, error)
 	// Wanted says whether the icon should go on being there. It is asked when the drive does not answer.
 	Wanted func() bool
@@ -31,11 +31,13 @@ type Options struct {
 const (
 	// calm is how long there is between two looks at the drive, and close how long while somebody has the window open.
 	calm, close = 3 * time.Second, time.Second
-	// stopped is how long the drive may say nothing until it counts as one that has stopped. Between an end and a new start are a few seconds.
-	stopped = 15 * time.Second
 	// told is how long the window shows what went wrong with a button.
 	told = 30 * time.Second
 )
+
+// silent is how long the drive may say nothing until the icon says so: between an end and a new start are a few seconds. After stopped it counts as
+// one that has ended for good. Before that it gets a minute to answer and is started again then, which takes up to 80 seconds together.
+var silent, stopped = 15 * time.Second, 90 * time.Second
 
 // className is how others find the window: another icon that would be the second one, and whoever wants it to end.
 const className = "spoondrive.tray"
@@ -74,6 +76,10 @@ type tray struct {
 	shown  View
 	// hidden is when the window went away. A press on the icon takes it away first, and must not bring it back then.
 	hidden time.Time
+	// places are the buttons that have a place in the window, also when one of them is not there at the moment.
+	places []int
+	// beside is where the icon was when the window opened. It stays there while it is open, also when Windows has hidden the icon again by then.
+	beside rect
 
 	// next is what the other goroutines have for the window.
 	next atomic.Pointer[View]
@@ -100,12 +106,21 @@ var the *tray
 // ErrThere means that the icon is there already.
 var ErrThere = errors.New("the icon is there already")
 
+// ErrOver means that this icon is not wanted any more: somebody has hidden it, or the drive has another version by now and brings its own.
+var ErrOver = errors.New("the icon is over")
+
 // Run shows the icon until ctx ends, somebody closes it, or nobody wants it any more.
 func Run(ctx context.Context, o Options) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if at := find(); at != 0 {
+	// Two that start at the same moment do not find the window of each other. Windows lets go of this when the program ends.
+	only, err := windows.CreateMutex(nil, false, text(`Local\spoondrive.tray`))
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		_ = windows.CloseHandle(only)
 		return ErrThere
+	}
+	if err == nil {
+		defer windows.CloseHandle(only)
 	}
 	// Without this, Windows draws everything small and makes it larger, which looks blurred.
 	const eachMonitor = ^uintptr(3)
@@ -174,17 +189,25 @@ func Here() bool { return find() != 0 }
 // watch asks the drive how it is, and ends the icon when nobody wants it any more.
 func (t *tray) watch() {
 	heard := time.Now()
+	// missed is how many looks in a row had no answer. The time alone says little after the computer has slept.
+	missed := 0
 	var last service.Status
 	for {
 		st, err := t.Status()
 		if err == nil {
-			heard, last = time.Now(), st
-		} else if !t.Wanted() {
+			heard, last, missed = time.Now(), st, 0
+		} else if errors.Is(err, ErrOver) || !t.Wanted() {
 			_, _, _ = post.Call(uintptr(t.window), wmClose, 0, 0)
 			return
 		}
-		if err == nil || time.Since(heard) > stopped {
+		if err != nil {
+			missed++
+		}
+		if quiet := time.Since(heard); err == nil || quiet > silent && missed > 2 {
 			v := Of(last, err != nil)
+			if err != nil && quiet < stopped {
+				v = Silent()
+			}
 			if s := t.said.Load(); s != nil && time.Since(s.when) < told {
 				v.Detail = s.text
 			}
@@ -263,7 +286,7 @@ func (t *tray) restyle() {
 	t.dpi = max(96, int32(dpi), scale)
 	for i, f := range []struct{ size, weight int32 }{{13, 400}, {16, 600}, {12, 400}, {13, 600}} {
 		if t.fonts[i] != 0 {
-			_, _, _ = deleteObject.Call(uintptr(t.fonts[i]))
+			_, _, _ = dropObject.Call(uintptr(t.fonts[i]))
 		}
 		const clear, anyPitch = 5, 0
 		h, _, _ := createFont.Call(uintptr(-t.px(f.size)), 0, 0, 0, uintptr(f.weight), 0, 0, 0, 1, 0, 0, clear, anyPitch, uintptr(unsafe.Pointer(text("Segoe UI"))))
@@ -333,8 +356,13 @@ func answer(w windows.HWND, what uint32, wide, long uintptr) uintptr {
 	case fromIcon:
 		const selected, byKey = wmUser, wmUser + 1
 		switch uint32(long & 0xffff) {
-		case selected, byKey, wmContextMenu:
+		case selected, wmContextMenu:
 			t.toggle()
+		case byKey:
+			// Explorer says this twice for Enter, and the second one would close it again.
+			if !t.open.Load() {
+				t.toggle()
+			}
 		}
 		return 0
 	case news:
@@ -411,20 +439,24 @@ func (t *tray) toggle() {
 	if time.Since(t.hidden) < 300*time.Millisecond {
 		return
 	}
+	t.beside, t.places = t.whereIcon(), nil
+	t.arrange()
 	t.open.Store(true)
 	t.soon()
-	t.arrange()
 	const shown = 5
 	_, _, _ = showWindow.Call(uintptr(t.window), shown)
 	_, _, _ = setForeground.Call(uintptr(t.window))
 	// The line around the button that has the keyboard is for somebody who came here with it, and not for the pointer.
 	const changeCues, asLastUsed = 0x127, 3
 	_, _, _ = send.Call(uintptr(t.window), changeCues, asLastUsed, 0)
-	first := openButton
+	first := t.keys[openButton]
 	if t.shown.Do != nil {
-		first = actButton
+		first = t.keys[actButton]
+	} else if t.shown.Down {
+		// Nothing can be opened, and the button for it is not there. Enter does nothing then, and Tab leads to the one that is.
+		first = t.window
 	}
-	_, _, _ = setFocus.Call(uintptr(t.keys[first]))
+	_, _, _ = setFocus.Call(uintptr(first))
 }
 
 func (t *tray) hide() {
@@ -440,6 +472,15 @@ func (t *tray) hide() {
 func (t *tray) press(id int) {
 	const enter, escape = 1, 2
 	switch id {
+	case enter:
+		// Buttons that are drawn here are none that Enter presses by itself. It is for the one that has the keyboard.
+		at, _, _ := getFocus.Call()
+		for id, k := range t.keys {
+			if uintptr(k) == at {
+				t.press(id)
+				return
+			}
+		}
 	case escape:
 		t.hide()
 	case openButton:

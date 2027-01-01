@@ -27,6 +27,22 @@ func TestOf(t *testing.T) {
 	away.Accounts = []service.Account{{State: service.Offline}}
 	rests.Accounts = []service.Account{{State: service.Resting, Wait: 130}}
 	braked.Braked, braked.BrakedIn = time.Now(), "Finance/Documents/May"
+	long := with(bad)
+	long.Braked = time.Now()
+	ago := with()
+	ago.Braked = time.Now().Add(-25 * time.Hour)
+	gone, denied, two, both := with(), with(), with(), with()
+	gone.Libraries[1].State, denied.Libraries[0].State = service.NotThere, service.NoAccess
+	two.Accounts = append(slices.Clone(good), service.Account{Host: "https://contoso-my.sharepoint.com", State: service.Offline})
+	both.Conflicts = []service.Conflict{{}}
+	small := file("May/notes.txt", drive.Waiting)
+	small.Why = "somebody else has it open"
+	nameless := with()
+	nameless.Braked = time.Now()
+	held := file("May/Plan.docx", drive.Waiting)
+	held.Why = "somebody else has it open"
+	korean := file("보고서.docx", drive.Refused)
+	korean.Why = "보고서.docx is checked out"
 	for name, c := range map[string]struct {
 		st            service.Status
 		down          bool
@@ -42,7 +58,18 @@ func TestOf(t *testing.T) {
 		"signed out":        {out, false, Needed, "Signed out of contoso.sharepoint.com", "What you save stays on this computer until then.", "login -- https://contoso.sharepoint.com"},
 		"no network":        {away, false, Off, "No connection to SharePoint", "What you have read before still opens, and what you save is sent later.", ""},
 		"a break":           {rests, false, Busy, "SharePoint asked for a break", "It goes on in 2 minutes.", ""},
-		"deleting stopped":  {braked, false, Needed, "Deleting was stopped", "Much was deleted at once in Finance/Documents/May.", ""},
+		"deleting stopped":  {braked, false, Needed, "Deleting was stopped", "Much was deleted at once in Finance/Documents/May. It is in the recycle bin of SharePoint. To go on: spoondrive write on --delete Finance/Documents/May", ""},
+		"stopped for long":  {ago, false, Fine, "All files are on SharePoint", `2 libraries in S:\`, ""},
+		"both":              {long, false, Needed, "1 file is not on SharePoint", "Somebody has it checked out.", "send"},
+		"a library is gone": {gone, false, Needed, "You cannot open Design/Assets", "Somebody has renamed, moved or deleted it, or you have no right to it any more.", ""},
+		"no right to it":    {denied, false, Needed, "You cannot open Finance/Documents", "It was deleted, or you have no right to it any more.", ""},
+		"one of two":        {two, false, Off, "No connection to contoso-my.sharepoint.com", "What you have read before still opens, and what you save is sent later.", ""},
+		"two versions":      {both, false, Fine, "All files are on SharePoint", "1 file has a second version beside it. spoondrive status names them.", ""},
+		"it waits for them": {with(held), false, Busy, "1 file waits", "Plan.docx waits: somebody else has it open.", ""},
+		"a small letter":    {with(small), false, Busy, "1 file waits", "notes.txt waits: somebody else has it open.", ""},
+		"stopped somewhere": {nameless, false, Needed, "Deleting was stopped", "Much was deleted at once. It is in the recycle bin of SharePoint. To go on: spoondrive write on --delete FOLDER", ""},
+		"another alphabet":  {with(korean), false, Needed, "1 file is not on SharePoint", "보고서.docx is checked out.", "send"},
+		"nobody at all":     {service.Status{Folder: `S:\`}, false, Needed, "Nobody is signed in", "", "login"},
 		"nobody has answer": {with(), true, Off, "The drive has stopped", "Your files are on SharePoint, and what was not sent yet is on this computer.", "up"},
 	} {
 		v := Of(c.st, c.down)
