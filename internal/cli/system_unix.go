@@ -3,14 +3,17 @@
 package cli
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/kanggu12/spoondrive/internal/mount"
+	"github.com/kanggu12/spoondrive/internal/signin"
 )
 
 // driverNotice is for Windows, where the drive needs a driver that is not a part of the system.
@@ -24,6 +27,16 @@ const curl = "curl"
 
 // allowOthers lets people who are not root show their folder to others.
 const allowOthers = "echo user_allow_other | sudo tee -a /etc/fuse.conf"
+
+// picks opens a window of Explorer with a file picked in it, on a Linux that is a part of Windows. What goes from here to a program of Windows gets quotes
+// that Explorer does not read, and PowerShell passes on a line as it is. The path is in it as a number, so that nothing in a name means anything there.
+func picks(at string) *exec.Cmd {
+	return signin.PowerShell(`$at = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('` + base64.StdEncoding.EncodeToString([]byte(at)) + `'))
+Start-Process -FilePath "$env:windir\explorer.exe" -ArgumentList ('/select,"' + $at + '"')`)
+}
+
+// outlive lets a program go on after this one and its terminal have ended.
+func outlive(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 
 // called is how a program is started by its whole path.
 func called(path string) string { return quoted(path) }

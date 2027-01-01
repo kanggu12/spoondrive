@@ -484,13 +484,94 @@ func TestOpenTakesThePathThatFindPrints(t *testing.T) {
 		p.file("Finance/Documents/Quarter 3"): "Opened ~/SharePoint/Finance/Documents/Quarter 3\n",
 		p.file("Finance"):                     "Opened ~/SharePoint/Finance\n",
 		"Finance/Documents":                   "Opened ~/SharePoint/Finance/Documents\n",
-		"Finance/Documents/Notes.txt":         "Finance/Documents/Notes.txt is a file\nTry: spoondrive open Finance/Documents\n",
+		"Finance/Documents/Notes.txt":         "Opened the folder of ~/SharePoint/Finance/Documents/Notes.txt\n",
 		"Finance/Documents/Nothing here":      "there is no folder Finance/Documents/Nothing here\nTry: spoondrive find \"Nothing here\"\n",
 		"nothing":                             "no library is called \"nothing\"",
 	} {
 		if out := open(at); !strings.Contains(out, want) {
 			t.Errorf("%s: %s", at, out)
 		}
+	}
+}
+
+// TestOpenTakesLinks opens what somebody has copied from a browser, or got from somebody. The file manager is a program that only writes down what it is told.
+func TestOpenTakesLinks(t *testing.T) {
+	p := newPerson(t)
+	const docs = "/sites/finance/Shared Documents"
+	p.fake.Put(docs+"/May/Plan, 100% done #2.docx", fakepoint.File{Data: []byte("x"), Modified: time.Now().Add(-time.Hour)})
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	bin, picked, opened := p.home+"/bin", p.home+"/picked", p.home+"/opened"
+	manager := func(ends string) {
+		err := errors.Join(os.MkdirAll(bin, 0o755),
+			os.WriteFile(bin+"/dbus-send", []byte("#!/bin/sh\nfor one; do case $one in array:string:*) printf '%s' \"${one#array:string:}\" > '"+picked+"';; esac; done\nexit "+ends+"\n"), 0o755),
+			os.WriteFile(bin+"/xdg-open", []byte("#!/bin/sh\nprintf '%s' \"$1\" > '"+opened+"'\n"), 0o755))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(words ...string) (said, file, folder string) {
+		os.Remove(picked)
+		os.Remove(opened)
+		run := p.command(append([]string{"open"}, words...)...)
+		run.Env = append(run.Env, "DISPLAY=:9", "PATH="+bin+":"+os.Getenv("PATH"))
+		out, _ := run.CombinedOutput()
+		one, _ := os.ReadFile(picked)
+		other, _ := os.ReadFile(opened)
+		return string(out), string(one), string(other)
+	}
+	manager("0")
+	plan, in := "Finance/Documents/May/Plan, 100% done #2.docx", p.file("Finance/Documents/May")
+	address := p.host + "/sites/finance/Shared%20Documents/May/Plan,%20100%25%20done%20%232.docx"
+	for _, link := range []string{
+		// The address of the file, and what "Copy link" gives to somebody who can open it already.
+		address + "?web=1",
+		p.host + "/:w:/r/sites/finance/Shared%20Documents/May/Plan,%20100%25%20done%20%232.docx?d=w1f0&csf=1&web=1&e=x",
+		// Word has it open.
+		p.host + "/sites/finance/_layouts/15/Doc.aspx?sourcedoc=%7B" + strings.ToUpper(p.fake.ID(docs+"/May/Plan, 100% done #2.docx")) + "%7D&file=Plan.docx&action=default",
+		// The same as a path.
+		plan,
+	} {
+		said, file, folder := open(link)
+		u, err := url.Parse(file)
+		if said != "Opened the folder of ~/SharePoint/"+plan+"\n" || err != nil || u.Path != p.file(plan) || strings.Contains(file, ",") || folder != "" {
+			t.Errorf("%s: %q %q %q", link, said, file, folder)
+		}
+	}
+	// A link with a code, to a file and to a folder.
+	shared := p.host + "/:w:/s/finance/EhT0c?e=abc"
+	p.fake.Share(docs + "/May/Plan, 100% done #2.docx")
+	if said, file, _ := open(shared); said != "Opened the folder of ~/SharePoint/"+plan+"\n" || file == "" {
+		t.Errorf("%q %q", said, file)
+	}
+	p.fake.Share(docs + "/May")
+	if said, file, folder := open(shared); said != "Opened ~/SharePoint/Finance/Documents/May\n" || folder != in || file != "" {
+		t.Errorf("%q %q %q", said, file, folder)
+	}
+	// The page of the library, with a folder open in it.
+	if said, _, folder := open(p.host + "/sites/finance/Shared%20Documents/Forms/AllItems.aspx?id=%2Fsites%2Ffinance%2FShared%20Documents%2FMay&viewid=1"); folder != in {
+		t.Errorf("%q %q", said, folder)
+	}
+	// Not every file manager can pick a file. Then it is the folder.
+	manager("1")
+	if said, _, folder := open(address); folder != in || !strings.HasPrefix(said, "Opened the folder of ") {
+		t.Errorf("%q %q", said, folder)
+	}
+	// What is not there, what is in another library, and what nobody has shared with this person.
+	for link, want := range map[string]string{
+		p.host + "/sites/finance/Shared%20Documents/May/None.docx":                                          "there is no \"May/None.docx\" in Finance/Documents\n",
+		p.host + "/sites/design/Assets/Logo.png":                                                            "that library is not on\nTry: spoondrive on " + p.host + "/sites/design/Assets/Logo.png\n",
+		p.host + "/sites/finance/_layouts/15/Doc.aspx?sourcedoc=%7B0f8fad5b-d9cb-469f-a165-70867728950e%7D": "that document is in no library that is on\n",
+		"https://contoso.sharepoint.com/:w:/s/finance/EhT0c":                                                "that library is not on\n",
+	} {
+		if said, file, folder := open(link); !strings.Contains(said, want) || file+folder != "" {
+			t.Errorf("%s: %q %q %q", link, said, file, folder)
+		}
+	}
+	// A program gets the path, and so does one that asks the service itself.
+	var to struct{ Folder, File string }
+	if said, _, _ := open("--json", address); json.Unmarshal([]byte(said), &to) != nil || to.Folder != in || to.File != p.file(plan) {
+		t.Errorf("%s", said)
 	}
 }
 

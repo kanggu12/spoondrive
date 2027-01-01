@@ -181,8 +181,8 @@ func init() {
 				{Name: "limit", Kind: mcp.Number, What: "at most so many bytes of text; 30000 if left out, and 8000 with about"},
 				{Name: "offset", Kind: mcp.Number, What: "begin at this byte, to read on where an answer ended: its next; not with about"}}}},
 		{runs: "open", words: optional("name"), Tool: mcp.Tool{Name: "open_folder", Title: "Open the file manager", Repeats: true,
-			About: "Opens the folder, or a library in it, in the file manager on the screen of the person.",
-			Takes: []mcp.Param{{Name: "name", Kind: mcp.Text, What: "a library that is on"}}}},
+			About: "Opens the folder in the file manager on the screen of the person, or a library, a folder or a file in it. It also takes an address of SharePoint, and answers with the path on this computer that it leads to.",
+			Takes: []mcp.Param{{Name: "name", Kind: mcp.Text, What: "a library that is on, a path from another answer, or an address or a link of SharePoint"}}}},
 		{runs: "web", words: func(g mcp.Given) (words []string) {
 			if !g.Yes("open") {
 				words = append(words, "--print")
@@ -239,6 +239,9 @@ func init() {
 		// The tool can open the page too, and the drive opens nothing.
 		{at: "GET /api/address", own: true, Tool: mcp.Tool{About: "Returns the address at which a browser shows a file, a folder, a library or a site.",
 			Takes: []mcp.Param{{Name: "path", Kind: mcp.Text, Needs: true, What: "the file or folder, as a path from another answer"}}}},
+		// The tool opens it too.
+		{at: "GET /api/path", own: true, Tool: mcp.Tool{About: "Returns where the folder has what an address of SharePoint leads to, also a link that somebody has shared.",
+			Takes: []mcp.Param{{Name: "address", Kind: mcp.Text, Needs: true, What: "the address, from a browser or from somebody"}}}},
 		// No tool: the commands tell the service by themselves.
 		{at: "POST /api/reload", own: true, Tool: mcp.Tool{About: "Reads the settings again after something else than spoondrive changed them, and answers with the status."}},
 	}

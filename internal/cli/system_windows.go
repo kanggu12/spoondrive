@@ -3,8 +3,10 @@ package cli
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/mount"
@@ -26,6 +28,19 @@ const curl = "curl.exe"
 
 // allowOthers has no answer here, and the option is not there either.
 const allowOthers = ""
+
+// picks opens a window of Explorer with a file picked in it. Explorer does not read its line as other programs do: the quotes have to be around the path
+// alone, because a comma in a name ends the path without them. No name on Windows has a quote in it.
+func picks(at string) *exec.Cmd {
+	c := exec.Command(`C:\Windows\explorer.exe`)
+	c.SysProcAttr = &syscall.SysProcAttr{CmdLine: `explorer.exe /select,"` + at + `"`}
+	return c
+}
+
+// outlive lets a program go on after this one and its terminal have ended, without a window.
+func outlive(c *exec.Cmd) {
+	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP}
+}
 
 // called is how a program is started by its whole path.
 func called(path string) string { return "& " + quoted(path) }

@@ -11,7 +11,7 @@
 | [`spoondrive on`, `off`](#spoondrive-on-and-off) | show libraries in your folder, or take them out |
 | [`spoondrive write`](#spoondrive-write) | choose the folders that programs can save in |
 | [`spoondrive send`](#spoondrive-send) | send saved files to SharePoint now |
-| [`spoondrive open`](#spoondrive-open) | open the folder in the file manager |
+| [`spoondrive open`](#spoondrive-open) | open the folder, or what a link leads to, in the file manager |
 | [`spoondrive web`](#spoondrive-web) | open a file or a folder in the browser |
 | [`spoondrive find`](#spoondrive-find) | find files by name, type, age and size |
 | [`spoondrive search`](#spoondrive-search) | find files by what is in them |
@@ -475,9 +475,18 @@ seconds for it to close the file.
 
 ## spoondrive open
 
+```
+$ spoondrive open 'https://contoso.sharepoint.com/:w:/s/finance/EhT0c?e=abc'
+Opened the folder of ~/SharePoint/Finance/Documents/Plan.docx
+```
+
 Opens the folder in the file manager. With a name, it opens the folder of that library. A path works too, also one as
-[`spoondrive find`](#spoondrive-find) prints it, and `.` is the folder that you are in. On WSL the folder opens in
-Windows Explorer.
+[`spoondrive find`](#spoondrive-find) prints it, and `.` is the folder that you are in. For a file, the folder opens that
+it is in, with the file picked. On WSL all of it opens in Windows Explorer.
+
+**A link works as well:** the address of a page of SharePoint, of a document that is open in Word, Excel or PowerPoint for
+the web, or what "Copy link" gives. The library has to be on. In a shell, a link belongs in quotes, because most have a
+`&` in them.
 
 ## spoondrive web
 

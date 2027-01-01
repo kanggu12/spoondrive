@@ -701,9 +701,12 @@ func (a *app) open(words []string) error {
 			return err
 		}
 		word := strings.Join(words, " ")
+		if sharepoint.IsAddress(word) {
+			return a.openAddress(c, word)
+		}
 		at := a.inside(c, word)
 		if _, rest, in := inLibrary(c.On, at); at != word || in && rest != "" {
-			// A folder of the drive, by its path, by the one that find prints, or from the one that the shell is in.
+			// A file or a folder of the drive, by its path, by the one that find prints, or from the one that the shell is in.
 			if err := a.running(); err != nil {
 				return err
 			}
@@ -711,7 +714,7 @@ func (a *app) open(words []string) error {
 			case err == nil && is.IsDir():
 				return a.opens(c, filepath.Join(folder, at))
 			case err == nil && in:
-				return wrong("spoondrive open "+quoted(path.Dir(at)), "%s is a file", at)
+				return a.shows(filepath.Join(folder, at))
 			case errors.Is(err, os.ErrNotExist) && in:
 				if moved := a.elsewhere("spoondrive open ", at, true, ""); moved != nil {
 					return moved
@@ -734,9 +737,6 @@ func (a *app) open(words []string) error {
 		if len(found) == 0 && len(config.Match(config.LoadFound(a.places).Libraries, word)) > 0 {
 			return wrong("spoondrive on "+quoted(word), "%q is not on", word)
 		}
-		if len(found) == 0 && sharepoint.IsAddress(word) {
-			return wrong("spoondrive on "+quoted(word), "that library is not on")
-		}
 		l, err := one(word, found, "open")
 		if err != nil {
 			return err
@@ -744,6 +744,69 @@ func (a *app) open(words []string) error {
 		folder = filepath.Join(folder, l.Name)
 	}
 	return a.opens(c, folder)
+}
+
+// openAddress shows what an address of SharePoint leads to, in the folder of the libraries.
+func (a *app) openAddress(c config.Config, address string) error {
+	if err := a.running(); err != nil {
+		return err
+	}
+	var to service.Spot
+	err := a.patiently("Link", "looking it up", func() error { return a.client.Ask(a.ctx, "path", url.Values{"address": {address}}, &to) })
+	a.arrived()
+	if r := (*service.Refusal)(nil); errors.As(err, &r) && strings.HasPrefix(r.Try, "spoondrive on ") {
+		// As the person has typed it: a link can have become something much longer.
+		return wrong("spoondrive on "+quoted(address), "%s", r.Text)
+	}
+	if err != nil {
+		return a.answered("open", err)
+	}
+	at := filepath.Join(c.Folder, filepath.FromSlash(to.Path))
+	if to.Folder {
+		return a.opens(c, at)
+	}
+	return a.shows(at)
+}
+
+// shows opens the folder that a file is in, and picks the file there. What the file is for is up to the person.
+func (a *app) shows(file string) error {
+	if err := a.pick(file); err != nil {
+		return err
+	}
+	a.answer = where{Folder: filepath.Dir(file), File: file}
+	a.say("Opened the folder of %s", a.places.Short(file))
+	return nil
+}
+
+// pick shows a file in the file manager.
+func (a *app) pick(file string) error {
+	if signin.OnWindows() {
+		at, err := signin.ToWindows(file)
+		if err != nil {
+			return err
+		}
+		x := picks(at)
+		// Explorer always ends with 1.
+		if err := a.launch(x); err != nil && x.ProcessState == nil {
+			return err
+		}
+		// Nobody waits for that, and the window is there without it too.
+		again := picksAgain(at)
+		outlive(again)
+		if again.Start() == nil {
+			go again.Wait()
+		}
+		return nil
+	}
+	if screen() {
+		// Most file managers on Linux answer to this. A comma would end the address here.
+		address := strings.ReplaceAll((&url.URL{Scheme: "file", Path: file}).String(), ",", "%2C")
+		if a.launch(exec.Command("dbus-send", "--session", "--print-reply", "--reply-timeout=5000", "--dest=org.freedesktop.FileManager1",
+			"/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems", "array:string:"+address, "string:")) == nil {
+			return nil
+		}
+	}
+	return a.reveal(filepath.Dir(file))
 }
 
 // running starts the drive if there is none.
@@ -763,7 +826,7 @@ func (a *app) opens(c config.Config, folder string) error {
 	if err := a.reveal(folder); err != nil {
 		return err
 	}
-	a.answer = where{folder}
+	a.answer = where{Folder: folder}
 	if len(c.On) == 0 {
 		a.say("Opened %s. Nothing is on, so it is empty.", a.places.Short(folder))
 		if len(c.Accounts) == 0 {
@@ -826,6 +889,8 @@ func (a *app) launch(c *exec.Cmd) error {
 // where is a folder, for a program.
 type where struct {
 	Folder string `json:"folder"`
+	// File is the one in it that was asked for, or "".
+	File string `json:"file,omitempty"`
 }
 
 // folder shows where the libraries are, or moves them.
@@ -835,7 +900,7 @@ func (a *app) folder(words []string) error {
 		return err
 	}
 	if len(words) == 0 {
-		a.answer = where{c.Folder}
+		a.answer = where{Folder: c.Folder}
 		a.say("%s", a.places.Seen(c.Folder))
 		return nil
 	}
@@ -847,7 +912,7 @@ func (a *app) folder(words []string) error {
 		return err
 	}
 	if to == c.Folder {
-		a.answer = where{to}
+		a.answer = where{Folder: to}
 		a.say("The folder is %s already.", a.places.Short(to))
 		return nil
 	}
@@ -876,7 +941,7 @@ func (a *app) folder(words []string) error {
 		}
 	}
 	leave(c.Folder)
-	a.answer = where{to}
+	a.answer = where{Folder: to}
 	a.say("The folder is now %s", a.places.Short(to))
 	if !up && len(c.On) > 0 {
 		a.next("spoondrive up")

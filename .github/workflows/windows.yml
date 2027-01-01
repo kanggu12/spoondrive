@@ -50,6 +50,10 @@ jobs:
           powershell.exe -NoProfile -Command 'Get-CimInstance Win32_Process | Out-Null'
           export SPOONDRIVE_TEST_BROWSER='C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
           go test -count=1 -v -run TestWindow ./internal/signin
+      - name: windows with a file picked in them
+        if: always()
+        shell: bash
+        run: SPOONDRIVE_TEST_EXPLORER=1 go test -count=1 -v -run TestExplorerPicks ./internal/cli
       - name: the letter
         if: always()
         timeout-minutes: 25
@@ -93,8 +97,10 @@ jobs:
         run: wsl --install -d Ubuntu-24.04 --no-launch
       - name: the test, for Linux
         shell: bash
-        run: CGO_ENABLED=0 GOOS=linux go test -c -o mount.test ./internal/mount
+        run: for one in mount cli; do CGO_ENABLED=0 GOOS=linux go test -c -o $one.test ./internal/$one; done
       - run: wsl -d Ubuntu-24.04 -u root -- env SPOONDRIVE_THROWAWAY=1 SPOONDRIVE_TEST_EXPLORER=1 ./mount.test '-test.v' '-test.run' 'TestExplorerOfWSL'
+      - if: always()
+        run: wsl -d Ubuntu-24.04 -u root -- env SPOONDRIVE_TEST_EXPLORER=1 ./cli.test '-test.v' '-test.run' 'TestExplorerPicks'
 
   engine:
     name: engine on ${{ matrix.os }}, part ${{ matrix.part }} of 3
