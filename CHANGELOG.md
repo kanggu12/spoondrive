@@ -21,6 +21,8 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 - `spoondrive write off` with the whole path of a folder that is not open ends writing in no other folder any more. Before,
   it could be one whose path has these words in it.
+- On WSL, a window of Explorer always goes along when somebody else moves the folder that it shows, or one above it. Before, it
+  could stay at the old place, where nothing came any more.
 
 ## [0.16.0] - 2027-01-02
 

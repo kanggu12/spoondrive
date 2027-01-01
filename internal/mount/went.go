@@ -24,26 +24,40 @@ func (m *Mount) Went(d *drive.Drive, from, to string) {
 	if !on || t.ending.Load() {
 		return
 	}
+	if m.carries(l, from, to) {
+		t.along(l, from, to)
+		return
+	}
+	// A window of Explorer is on Windows and keeps nothing open here, so what the kernel has of the folder says nothing about it.
+	t.lookers.mu.Lock()
+	goes := t.lookers.inExplorerBelow(l, from, to)
+	t.lookers.mu.Unlock()
+	t.sends(goes)
+}
+
+// carries has the kernel take along what it knows of a folder, and says whether it did.
+func (m *Mount) carries(l Library, from, to string) bool {
+	t, d := m.tree, l.Drive
 	above := m.known(l, parent(from))
 	if above == nil || above.GetChild(path.Base(from)) == nil {
-		// The kernel knows nothing of it, and so nobody is in there.
-		return
+		// The kernel knows nothing of it, and so no program of Linux is in there.
+		return false
 	}
 	e := errand{order: order{Deed: went, Folder: true, In: t.herald.at(l, parent(from)), Name: path.Base(from), To: t.herald.at(l, parent(to)), As: path.Base(to)}, in: above}
 	for range mostTries {
 		err := t.herald.tell(e)
 		if err == nil {
-			t.along(l, from, to)
-			return
+			return true
 		}
 		into := m.known(l, parent(to))
 		if !errors.Is(err, syscall.EEXIST) || into == nil || len(m.Stands(d, to)) > 0 || t.lookers.watches(d, to) {
-			return
+			return false
 		}
 		// A program has seen it under its new name already, as one that lists the folder above all the time. Nobody is in there, and so the kernel
 		// can forget that name.
 		into.NotifyEntry(path.Base(to))
 	}
+	return false
 }
 
 // mostTries is how often the kernel is asked to take a folder along.
@@ -103,11 +117,10 @@ func (m *Mount) Stands(d *drive.Drive, p string) (all []string) {
 func (t *tree) along(l Library, from, to string) {
 	k := &t.lookers
 	var starts []start
-	// goes are the windows of Explorer, by the paths that they have.
-	goes := map[string]string{}
 	k.mu.Lock()
+	goes := k.inExplorerBelow(l, from, to)
 	for ino, one := range k.all {
-		if one.library.Drive != l.Drive || one.path != from && !strings.HasPrefix(one.path, from+"/") {
+		if !one.isIn(l, from) {
 			continue
 		}
 		next := &looked{node: one.node, library: l, path: to + one.path[len(from):], listed: one.listed, person: one.person}
@@ -118,20 +131,45 @@ func (t *tree) along(l Library, from, to string) {
 			starts = append(starts, start{next, ino})
 		}
 		k.all[ino] = next
+	}
+	k.mu.Unlock()
+	t.start(starts)
+	t.sends(goes)
+}
+
+// isIn says whether this is a folder or one below it.
+func (one *looked) isIn(l Library, p string) bool {
+	return one.library.Drive == l.Drive && (one.path == p || strings.HasPrefix(one.path, p+"/"))
+}
+
+// inExplorerBelow returns where the windows of Explorer on a folder that has moved, and on those below it, belong now, by the paths that they
+// have. mu is held.
+func (k *lookers) inExplorerBelow(l Library, from, to string) map[string]string {
+	goes := map[string]string{}
+	for _, one := range k.all {
+		if !one.isIn(l, from) {
+			continue
+		}
+		old, now := inWindowsStyle(l, one.path), inWindowsStyle(l, to+one.path[len(from):])
 		for _, at := range one.windows {
-			old, now := inWindowsStyle(l, one.path), inWindowsStyle(l, next.path)
 			if is, whole := strings.CutSuffix(strings.TrimRight(at, `\`), old); whole {
 				goes[at] = is + now
 			}
 		}
 	}
-	helper := k.windows.helper
-	k.mu.Unlock()
-	t.start(starts)
+	return goes
+}
+
+// sends has Explorer show other folders in some windows.
+func (t *tree) sends(goes map[string]string) {
+	t.lookers.mu.Lock()
+	helper := t.lookers.windows.helper
+	t.lookers.mu.Unlock()
+	if helper == nil {
+		return
+	}
 	for at, now := range goes {
-		if helper != nil {
-			_ = helper.Goes(at, now)
-		}
+		_ = helper.Goes(at, now)
 	}
 }
 

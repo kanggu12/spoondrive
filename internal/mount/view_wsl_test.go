@@ -220,6 +220,61 @@ func TestAWindowOfWindowsGoesAlong(t *testing.T) {
 	}
 }
 
+// TestAWindowGoesAlongFromAFolderThatTheKernelHasForgotten has the folder that Explorer shows move, or the one above it, after the kernel has
+// forgotten it. A window of Windows keeps nothing open on Linux, so this can come at any time.
+func TestAWindowGoesAlongFromAFolderThatTheKernelHasForgotten(t *testing.T) {
+	const in = inWindows + `\Finance\Documents\`
+	for _, c := range []struct{ name, shows, moves, to, now string }{
+		{"the folder", "Quarter 3", "Quarter 3", "Quarter 3 again", "Quarter 3 again"},
+		{"the one above", "Work/Today", "Work", "Works", "Works/Today"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := &desktop{}
+			onWSL(t, w)
+			folder, m, fake, all := setup(t)
+			lib := all[slices.IndexFunc(all, func(l Library) bool { return l.Name == "Finance/Documents" })]
+			put := func(p string) {
+				fake.Put(docs+"/"+p, fakepoint.File{Data: []byte("a"), Modified: time.Now()})
+			}
+			at := func(p string) string { return filepath.Join(folder, "Finance", "Documents", filepath.FromSlash(p)) }
+			windows := func(p string) string { return in + strings.ReplaceAll(p, "/", `\`) }
+			put(c.shows + "/Alpha.txt")
+			went := make(chan string, 10)
+			w.set(func() {
+				w.shows = []string{windows(c.shows)}
+				w.went = func(to string) { went <- to }
+			})
+			windowOn(t, at(c.shows), "init").ends()
+			listensNow(t, m, c.shows, true)
+			// What the kernel does when it needs the memory, or when somebody asks for the name at the wrong moment.
+			above := m.known(lib, "")
+			for until := time.Now().Add(10 * time.Second); above.GetChild(c.moves) != nil; time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(until) {
+					t.Fatal("the kernel keeps it")
+				}
+				above.NotifyEntry(c.moves)
+			}
+			if !fake.Move(docs+"/"+c.moves, docs+"/"+c.to) {
+				t.Fatal("it did not move")
+			}
+			select {
+			case to := <-went:
+				if to != windows(c.now) {
+					t.Fatalf("the window goes to %s", to)
+				}
+			case <-time.After(60 * time.Second):
+				t.Fatal("the window stays where it was")
+			}
+			// It hears of what comes at the new place.
+			windowOn(t, at(c.now), "init").ends()
+			time.Sleep(3 * time.Second)
+			w.set(func() { w.again = nil })
+			put(c.now + "/New.txt")
+			w.until(t, 30*time.Second, windows(c.now))
+		})
+	}
+}
+
 // TestAWindowOpensRightBeforeTheNews has a folder in view on Linux for some time when Explorer opens it too. Something is new in it before the drive
 // has looked who shows it.
 func TestAWindowOpensRightBeforeTheNews(t *testing.T) {
