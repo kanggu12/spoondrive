@@ -1970,7 +1970,8 @@ func (o *outbox) sought(ctx context.Context, p, id string, folder bool) error {
 	finder, can := o.remote.(Finder)
 	o.mu.Lock()
 	t, ours := o.tombs[p]
-	ours = ours && (folder && t.folder || !folder && t.guid == id)
+	// Another folder can have had the name after this one, and that is the one which a program here has moved or deleted.
+	ours = ours && (folder && t.folder && !t.another(id) || !folder && t.guid == id)
 	moves := o.drive.trail.length()
 	o.mu.Unlock()
 	if id == "" || !can || ours {
