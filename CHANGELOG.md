@@ -4,6 +4,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [Unreleased]
+
+### Added
+
+- `spoondrive open` takes a link: the address of a page of SharePoint, that of a document which is open in Word, Excel or
+  PowerPoint for the web, or what "Copy link" gives. It opens the folder in the file manager, with the file picked. Programs
+  get the same from `GET /api/path` and from the MCP tool `open_folder`.
+- `spoondrive open` takes the path of a file too, and picks it in its folder. Before, it said that this is a file.
+
 ## [0.15.0] - 2027-01-02
 
 ### Added

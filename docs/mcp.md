@@ -68,7 +68,7 @@ something away. Clients use this to decide when to ask you first.
 | `open_for_changes` | changes | lets programs save in the `folder`, a whole path or an address, as [`write on`](commands.md#spoondrive-write) does. It never lets them delete. If somebody else renames the folder, it stays open, and `get_status` has its new path |
 | `close_for_changes` | changes | makes the `folder` read-only again, or without it all of them. `now` as for `turn_off` |
 | `send_changes` | changes | sends what was saved to SharePoint now, waits up to `wait_seconds`, and names what is not there |
-| `open_folder` | changes | opens the file manager on your screen, in the folder or in the library `name` |
+| `open_folder` | changes | opens the file manager on your screen, in the folder, or at the library, the path or the link `name`, and answers with where that is on this computer |
 | `get_address` | changes | the address of the file or folder at `path` in the browser. With `open` true, it also opens there on your screen |
 | `sign_in` | changes | opens the browser window and waits for you to [sign in](#signing-in). `address` chooses another SharePoint, `wait_seconds` another wait than 50 |
 | `set_renewal` | changes | chooses what happens when a sign-in ends while a program reads: `how` is `auto`, `ask` or `off`, as for [`spoondrive renew`](commands.md#spoondrive-renew) |

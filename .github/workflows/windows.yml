@@ -50,10 +50,6 @@ jobs:
           powershell.exe -NoProfile -Command 'Get-CimInstance Win32_Process | Out-Null'
           export SPOONDRIVE_TEST_BROWSER='C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
           go test -count=1 -v -run TestWindow ./internal/signin
-      - name: windows with a file picked in them
-        if: always()
-        shell: bash
-        run: SPOONDRIVE_TEST_EXPLORER=1 go test -count=1 -v -run TestExplorerPicks ./internal/cli
       - name: the letter
         if: always()
         timeout-minutes: 25
@@ -79,6 +75,37 @@ jobs:
           wait $pid && code=0 || code=$?
           cat ../../mount.txt
           exit $code
+
+  # What a person sees on the screen: windows of Explorer with a file picked in them, and the icon in the taskbar.
+  screen:
+    name: the screen on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: 0
+      SPOONDRIVE_TEST_EXPLORER: 1
+      SPOONDRIVE_TEST_PICTURES: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+      - run: go test -count=1 -v ./internal/tray
+      - if: always()
+        run: go test -count=1 -v -run TestExplorerPicks ./internal/cli
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screen-${{ matrix.os }}
+          path: "*.png"
+          retention-days: 3
 
   # A folder of Linux in a window of Explorer.
   wsl:
