@@ -20,6 +20,7 @@ fixes raises the patch number. Each release's section here is its release notes.
   another folder for one such as `2026,Q1`.
 - `spoondrive logout` while the drive is down deletes the names of the files too that programs had open. Before, these stayed in the
   folder of the copies.
+- On Linux, the notification about a file comes also if its name begins with a dash.
 
 ## [0.17.0] - 2027-01-02
 

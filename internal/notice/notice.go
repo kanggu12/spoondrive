@@ -56,11 +56,12 @@ func onLinux(ctx context.Context, n Notice) (bool, error) {
 		// By themselves many desktops take it away after some seconds, and the button with it.
 		args = append(args, fmt.Sprintf("--expire-time=%d", time.Until(until).Milliseconds()))
 	}
-	c := exec.Command(program, append(args, n.Title, n.Text)...)
+	// A title can begin with the name of a file, and that one with a dash.
+	c := exec.Command(program, append(args, "--", n.Title, n.Text)...)
 	said, err := heard(ctx, c)
 	if err != nil && ctx.Err() == nil {
 		// Before 0.8 it knows no buttons. Then it says at least what there is to do.
-		_, err := heard(ctx, exec.Command(program, "--app-name=spoondrive", "--icon=folder-remote", n.Title, n.Text+" Type: "+n.Command))
+		_, err := heard(ctx, exec.Command(program, "--app-name=spoondrive", "--icon=folder-remote", "--", n.Title, n.Text+" Type: "+n.Command))
 		if err != nil {
 			return false, err
 		}
