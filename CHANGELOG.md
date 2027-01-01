@@ -4,7 +4,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
-## [Unreleased]
+## [0.17.0] - 2027-01-02
 
 ### Added
 
@@ -13,7 +13,7 @@ fixes raises the patch number. Each release's section here is its release notes.
   copies. `spoondrive offline` shows how far it is, and `offline off` ends it. Programs have `POST /api/offline` and the
   MCP tools `keep_offline` and `stop_offline`, a container has `run --offline FOLDER`, and the Helm chart has `offline`.
 - On Windows, the menu of a folder in Explorer has **Always keep on this computer**, and **Stop keeping on this computer**
-  once it is one of those.
+  once it is one of those. The window of the icon in the taskbar says how much of them is still on its way.
 - `spoondrive find` shows which files are on this computer, and which ones are still on their way to SharePoint. In the
   answers for programs that is the `state` of a file.
 
@@ -708,6 +708,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.17.0]: https://github.com/kanggu12/spoondrive/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/kanggu12/spoondrive/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/kanggu12/spoondrive/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/kanggu12/spoondrive/compare/v0.14.0...v0.14.1
