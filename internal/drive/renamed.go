@@ -443,11 +443,20 @@ func (o *outbox) closesOld(f string) {
 	if still {
 		delete(o.namesakes, f)
 	}
+	// The one that has the name now can be open too, under the one that it had before.
+	var ours []string
+	if g := o.grounds[f]; g != nil {
+		for at, one := range o.grounds {
+			if at != f && strings.EqualFold(one.number(), g.number()) {
+				ours = append(ours, at)
+			}
+		}
+	}
 	o.mu.Unlock()
 	switch {
 	case still && taken && o.drive.Another != nil:
 		// If a person has given this name, it stays open for the folder that has it now.
-		o.outside(func() { o.drive.Another(f, nil) })
+		o.outside(func() { o.drive.Another(f, ours) })
 	case still:
 		o.outside(func() { o.drive.Unused(f) })
 	}
@@ -613,6 +622,18 @@ func (d *Drive) MovedAway() map[string]string {
 		}
 	}
 	return all
+}
+
+// Taken says whether another folder has the name by now of one of those.
+func (d *Drive) Taken(f string) bool {
+	o := d.out.Load()
+	if o == nil {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	a, g := o.movedOff[f], o.grounds[f]
+	return a.id != "" && g != nil && !strings.EqualFold(a.id, g.number())
 }
 
 // OnlyWaits says whether something is in view here only for what waits in it: somebody else has moved the open folder, and SharePoint has nothing at

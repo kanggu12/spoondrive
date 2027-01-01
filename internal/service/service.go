@@ -916,14 +916,19 @@ func (s *service) status() Status {
 			for i := range one.Files {
 				one.Files[i].Last = seconds(one.Files[i].Last)
 			}
-			for p, now := range d.MovedAway() {
-				if p = path.Join(l.Name, p); slices.Contains(one.Write, p) || slices.Contains(one.Delete, p) {
-					if one.Moved == nil {
-						one.Moved = map[string]string{}
-					}
-					one.Moved[p] = path.Join(l.Name, now)
+			for f, now := range d.MovedAway() {
+				p := path.Join(l.Name, f)
+				if !slices.Contains(one.Write, p) && !slices.Contains(one.Delete, p) {
+					continue
+				}
+				if one.Moved == nil {
+					one.Moved = map[string]string{}
+				}
+				if one.Moved[p] = path.Join(l.Name, now); d.Taken(f) {
+					one.Taken = append(one.Taken, p)
 				}
 			}
+			slices.Sort(one.Taken)
 			for _, p := range d.Looking() {
 				if p = path.Join(l.Name, p); slices.Contains(one.Write, p) || slices.Contains(one.Delete, p) {
 					one.Looking = append(one.Looking, p)

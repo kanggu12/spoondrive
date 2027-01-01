@@ -129,6 +129,7 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 | `have`, `received` | how many bytes of the file were read, and how many of them came from the server |
 | `write` | the folders of the library that are [open for changes](commands.md#spoondrive-write), under the names that they have now. If somebody else renames one, its path here is another one from then on |
 | `moved` | the folders in `write` that somebody else has moved, each with the path that it has now. What is saved in them waits until that path is open for changes. If there are none, it is not there |
+| `taken` | the folders in `moved` whose name another folder has by now. That one is open for changes, and something still waits that was saved in the one before. If there are none, it is not there |
 | `looking` | the folders in `write` of which the drive is still asking SharePoint whether they are where they were, as for a moment after a start. If there are none, it is not there |
 | `delete` | those folders, or parts of them, in which programs can also rename, move and delete |
 | `changes` | what is not on SharePoint yet. `state` is `waiting`, `sending`, or `refused` if SharePoint does not take it. `why` says what went wrong the last time, and `open` is `true` while a program still writes to the file |

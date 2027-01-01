@@ -30,6 +30,8 @@ type writable struct {
 	Unsent int `json:"unsent"`
 	// Now is where somebody else has moved it, if nothing can be saved there from here.
 	Now string `json:"now,omitempty"`
+	// taken is whether another folder has its name by now.
+	taken bool
 }
 
 // goesOn is the command that has the first of some folders open for changes where it is now, or "" if all are where they were.
@@ -52,7 +54,7 @@ func writables(st service.Status) []writable {
 		folders := slices.Concat(l.Write, l.Delete)
 		slices.Sort(folders)
 		for _, p := range slices.Compact(folders) {
-			one := writable{Path: p, Folder: filepath.Join(st.Folder, filepath.FromSlash(p)), Delete: slices.Contains(l.Delete, p), Now: l.Moved[p]}
+			one := writable{Path: p, Folder: filepath.Join(st.Folder, filepath.FromSlash(p)), Delete: slices.Contains(l.Delete, p), Now: l.Moved[p], taken: slices.Contains(l.Taken, p)}
 			for _, c := range l.Changes {
 				if strings.HasPrefix(path.Join(l.Name, c.Path), p+"/") {
 					one.Unsent++
@@ -176,9 +178,13 @@ func (a *app) writeOn(folder string) error {
 		its, p, was = l, in, *c
 		saves, deletes := c.Open(l), c.Deletes(l)
 		// If this is where somebody has moved a folder that is open, the two are one from now on, as with the button on the notification.
-		var moved []string
+		var moved, before []string
 		for _, one := range writables(st) {
-			if f, in := strings.CutPrefix(one.Path, l.Name+"/"); in && one.Now == at {
+			switch f, in := strings.CutPrefix(one.Path, l.Name+"/"); {
+			case !in || one.Now != at:
+			case one.taken:
+				before = append(before, f)
+			default:
 				moved = append(moved, f)
 			}
 		}
@@ -188,6 +194,9 @@ func (a *app) writeOn(folder string) error {
 		}
 		for _, f := range moved {
 			c.Follow(l, f, p)
+		}
+		for _, f := range before {
+			c.Beside(l, f, p)
 		}
 		switch {
 		case a.has("delete"):

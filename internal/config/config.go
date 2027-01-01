@@ -148,7 +148,12 @@ func (c Config) opened(l Library) []string {
 
 // Follow lets a folder that is open for changes stay so under the path that it has now, and with it all that can be deleted there. from can also be
 // a folder above it. It says whether there was one.
-func (c *Config) Follow(l Library, from, to string) (found bool) {
+func (c *Config) Follow(l Library, from, to string) (found bool) { return c.follow(l, from, to, true) }
+
+// Beside is Follow for one whose name another folder has by now. Both are open then, and have nothing to do with each other: each is closed by itself.
+func (c *Config) Beside(l Library, from, to string) (found bool) { return c.follow(l, from, to, false) }
+
+func (c *Config) follow(l Library, from, to string, same bool) (found bool) {
 	for _, f := range c.opened(l) {
 		if from == "" || f != from && !drive.Inside([]string{from}, f) {
 			continue
@@ -167,7 +172,9 @@ func (c *Config) Follow(l Library, from, to string) (found bool) {
 			// Also after the brake: these do not count then, whatever they are called.
 			set(&c.Delete, l, with(c.Delete[l.ID()], now))
 		}
-		c.Meet(l, f, now)
+		if same {
+			c.Meet(l, f, now)
+		}
 	}
 	if rest, in := strings.CutPrefix(c.BrakedIn+"/", l.Name+"/"+from+"/"); found && in {
 		// This is where a person is told to turn it on again.

@@ -101,6 +101,8 @@ type Library struct {
 	Delete []string `json:"delete"`
 	// Moved are those of them that somebody else has moved to where nothing can be saved from here, with the paths that they have now.
 	Moved map[string]string `json:"moved,omitempty"`
+	// Taken are those of them whose name another folder has by now. That one is open too.
+	Taken []string `json:"taken,omitempty"`
 	// Looking are those of them of which the drive is still finding out whether they are where they were.
 	Looking []string `json:"looking,omitempty"`
 	// Changes is what SharePoint does not have yet.

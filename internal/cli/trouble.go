@@ -54,11 +54,22 @@ const saveThere = "Save there"
 
 // goAlong has folders open for changes where they are now, for saving and for deleting as before.
 func (a *app) goAlong(all []drive.Trouble) error {
+	// What has happened since the notification came counts too.
+	st, _ := a.client.Status()
+	taken := map[string]bool{}
+	for _, one := range writables(st) {
+		taken[one.Path] = one.taken
+	}
 	var closed []error
 	if _, err := config.Change(a.places, func(c *config.Config) error {
 		closed = nil
 		for _, t := range all {
-			if l, from, in := inLibrary(c.On, t.Path); !in || !c.Follow(l, from, strings.TrimPrefix(t.To, l.Name+"/")) {
+			l, from, in := inLibrary(c.On, t.Path)
+			goes := c.Follow
+			if taken[t.Path] {
+				goes = c.Beside
+			}
+			if !in || !goes(l, from, strings.TrimPrefix(t.To, l.Name+"/")) {
 				closed = append(closed, errors.New(t.Path+" is not open for changes any more"))
 			}
 		}

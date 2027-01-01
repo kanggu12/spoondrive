@@ -4,6 +4,7 @@ package commands
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -429,6 +430,61 @@ func TestTwoAreMovedAtOnce(t *testing.T) {
 	time.Sleep(5 * time.Second)
 	if said := told(folder, "notices"); strings.Count(said, "--app-name") != 1 {
 		t.Errorf("there was more than one: %s", said)
+	}
+}
+
+// TestTheNextOneHasItsName has two folders open. A colleague moves one of them into another folder and gives its name to the other one. Once the person has
+// opened the new place both are open, each for itself, and what waited for the first one is there.
+func TestTheNextOneHasItsName(t *testing.T) {
+	const its, work, now = "Finance/Documents/Plans", "Finance/Documents/Work", "Finance/Documents/Quarter 3/Work"
+	for _, button := range []bool{false, true} {
+		t.Run(fmt.Sprintf("with the button %v", button), func(t *testing.T) {
+			p := newWriter(t)
+			p.fake.Folder(docs + "/Work")
+			p.want(0, "", "down")
+			folder := p.desk()
+			p.want(0, "", "up")
+			p.within(time.Minute, "the other one can be opened", func() bool { _, code := p.run("write", "on", work); return code == 0 })
+			if err := errors.Join(p.types("Plans/a.txt", "one\n"), p.types("Work/a.txt", "one\n")); err != nil {
+				t.Fatal(err)
+			}
+			p.want(0, "", "send")
+			p.fake.Move(docs+"/Work", docs+"/Quarter 3/Work")
+			if err := p.types("Work/b.txt", "two\n"); err != nil {
+				t.Fatal(err)
+			}
+			p.soon("a notification", func() bool { return strings.Contains(told(folder, "notices"), "--action=yes=Save there") })
+			p.fake.Move(plans, docs+"/Work")
+			p.within(time.Minute, "the drive knows both", func() bool {
+				// Somebody looks, and the next listing has the new name.
+				p.sees("Finance/Documents", "Work")
+				out, _ := p.run("status", "--json")
+				return strings.Contains(out, `"taken"`)
+			})
+			if button {
+				if err := os.WriteFile(filepath.Join(folder, "press"), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				p.want(0, "", "write", "on", now)
+			}
+			p.within(time.Minute, "both are open", func() bool { return p.can() == now+" save|"+work+" save" })
+			p.want(0, "", "send")
+			if got, _ := p.fake.Has(docs + "/Quarter 3/Work/b.txt"); string(got) != "two\n" {
+				t.Errorf("the first one has %q", got)
+			}
+			p.soon("the other one takes what is saved", func() bool { return p.types("Work/c.txt", "three\n") == nil })
+			p.want(0, "", "send")
+			if got, _ := p.fake.Has(docs + "/Work/c.txt"); string(got) != "three\n" {
+				t.Errorf("the other one has %q", got)
+			}
+			time.Sleep(5 * time.Second)
+			if can := p.can(); can != now+" save|"+work+" save" {
+				t.Errorf("a moment later it is %s", can)
+			}
+			p.want(0, "", "write", "off", now)
+			p.soon("only that one is closed", func() bool { return p.can() == work+" save" })
+		})
 	}
 }
 
