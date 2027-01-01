@@ -14,6 +14,11 @@ fixes raises the patch number. Each release's section here is its release notes.
 - `spoondrive on --whole` turns on the library that a folder is in, when all you have is the address of that folder.
 - Every command that takes a link reads those too that Outlook has changed to go through `safelinks.protection.outlook.com`.
 
+### Fixed
+
+- On Windows and WSL, `spoondrive open` and the notifications open a folder with a comma in its name. Before, Explorer could show
+  another folder for one such as `2026,Q1`.
+
 ## [0.17.0] - 2027-01-02
 
 ### Added

@@ -893,7 +893,7 @@ func (a *app) reveal(folder string) error {
 		if err != nil {
 			return err
 		}
-		x := exec.Command(signin.InWindows(`C:\Windows\explorer.exe`), at)
+		x := unfolds(at)
 		if err := a.launch(x); err != nil && x.ProcessState == nil {
 			return err
 		}

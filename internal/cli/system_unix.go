@@ -35,6 +35,15 @@ func picks(at string) *exec.Cmd {
 Start-Process -FilePath "$env:windir\explorer.exe" -ArgumentList ('/select,"' + $at + '"')`)
 }
 
+// unfolds opens a window of Explorer with what is in a folder. Explorer ends a path at a comma, unless there are quotes that it reads.
+func unfolds(at string) *exec.Cmd {
+	if !strings.Contains(at, ",") {
+		return exec.Command(signin.InWindows(`C:\Windows\explorer.exe`), at)
+	}
+	return signin.PowerShell(`$at = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('` + base64.StdEncoding.EncodeToString([]byte(at)) + `'))
+Start-Process -FilePath "$env:windir\explorer.exe" -ArgumentList ('"' + $at + '"')`)
+}
+
 // outlive lets a program go on after this one and its terminal have ended.
 func outlive(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 

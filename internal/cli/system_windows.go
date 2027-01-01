@@ -43,6 +43,15 @@ func picks(at string) *exec.Cmd {
 	return c
 }
 
+// unfolds opens a window of Explorer with what is in a folder. Go puts no quotes around a path without a space, and Explorer ends one at a comma then.
+func unfolds(at string) *exec.Cmd {
+	c := exec.Command(`C:\Windows\explorer.exe`, at)
+	if strings.Contains(at, ",") {
+		c.SysProcAttr = &syscall.SysProcAttr{CmdLine: `explorer.exe "` + at + `"`}
+	}
+	return c
+}
+
 // outlive lets a program go on after this one and its terminal have ended, without a window.
 func outlive(c *exec.Cmd) {
 	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP}
