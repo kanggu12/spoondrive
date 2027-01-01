@@ -135,6 +135,12 @@ func TestTheWindow(t *testing.T) {
 	libraries := func(changes ...drive.Change) service.Status {
 		return service.Status{Folder: `S:\`, Accounts: good, Libraries: []service.Library{{Name: "Finance/Documents", Changes: changes}, {Name: "Design/Assets"}, {Name: "Operations/Handbook"}}}
 	}
+	coming := libraries()
+	coming.Libraries[0].Offline = []drive.Stock{
+		{Path: "Finance/Documents/Plans for the new office", Stage: drive.Coming, Files: 120, Bytes: 1000, FilesHere: 64, BytesHere: 620},
+		{Path: "Finance/Documents/Maps", Stage: drive.Counting},
+		{Path: "Finance/Documents/Films", Stage: drive.Full, Why: "it needs 41 GB more, and 12 GB are free"},
+	}
 	out := libraries(drive.Change{Path: "May/Q2 forecast and headcount plan for the board.xlsx", State: drive.Waiting, Open: true})
 	out.Accounts = []service.Account{{Host: "https://contoso.sharepoint.com", State: service.SignedOut}}
 	states := []struct {
@@ -146,6 +152,7 @@ func TestTheWindow(t *testing.T) {
 		{"sending", libraries(drive.Change{Path: "May/Launch film, final cut.mp4", State: drive.Sending, Size: 1000, Sent: 430}, drive.Change{Path: "Budget 2027.xlsx", State: drive.Waiting, Open: true},
 			drive.Change{Path: "a/Notes.txt", State: drive.Waiting}, drive.Change{Path: "b/Offer.docx", State: drive.Waiting}, drive.Change{Path: "c/Photo 1.jpg", State: drive.Waiting},
 			drive.Change{Path: "c/Photo 2.jpg", State: drive.Waiting}, drive.Change{Path: "c/Photo 3.jpg", State: drive.Waiting}), nil},
+		{"coming", coming, nil},
 		{"refused", libraries(drive.Change{Path: "May/Contract.docx", State: drive.Refused, Why: "somebody has it checked out on SharePoint, and it goes there when they check it in"}), nil},
 		{"signed-out", out, nil},
 		{"stopped", service.Status{}, errors.New("nobody answers")},

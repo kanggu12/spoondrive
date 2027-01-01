@@ -747,13 +747,13 @@ On Windows, an icon in the corner of the taskbar says how the drive is doing:
 | Icon | What it means |
 |:---|:---|
 | a folder | everything that you saved is on SharePoint |
-| with an arrow | files are on their way |
-| with a red mark | you are needed: you are signed out, SharePoint does not take a file, you cannot open a library any more, or deleting was stopped in the last day |
+| with an arrow | files are on their way, or a folder that is [kept here](#spoondrive-offline) comes |
+| with a red mark | you are needed: you are signed out, SharePoint does not take a file, you cannot open a library any more, a folder that is kept here has no room, or deleting was stopped in the last day |
 | pale | the drive does not answer, or there is no connection |
 
-A press on it opens a small window with the files that wait. It has a button for what you can do, such as **Sign in**, one
-that opens the folder, and one that turns the drive off. Windows 11 puts new icons behind the **^** in the taskbar, and you
-can drag it out from there.
+A press on it opens a small window with the files that wait and the folders that come. It has a button for what you can do,
+such as **Sign in**, one that opens the folder, and one that turns the drive off. Windows 11 puts new icons behind the **^**
+in the taskbar, and you can drag it out from there.
 
 `spoondrive tray off` hides the icon, and `spoondrive tray on` brings it back. It comes with the
 drive that Windows starts, and goes when you take that down.

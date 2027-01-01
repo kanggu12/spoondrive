@@ -43,6 +43,17 @@ func TestOf(t *testing.T) {
 	held.Why = "somebody else has it open"
 	korean := file("보고서.docx", drive.Refused)
 	korean.Why = "보고서.docx is checked out"
+	keeps := func(st service.Status, all ...drive.Stock) service.Status {
+		st.Libraries = slices.Clone(st.Libraries)
+		st.Libraries[0].Offline = all
+		return st
+	}
+	plans := drive.Stock{Path: "Finance/Documents/Plans", Stage: drive.Coming, Files: 4, Bytes: 200, FilesHere: 1, BytesHere: 75}
+	maps := drive.Stock{Path: "Finance/Documents/Maps", Stage: drive.Counting}
+	here := drive.Stock{Path: "Finance/Documents/Here", Stage: drive.Here, Files: 1, Bytes: 9, FilesHere: 1, BytesHere: 9}
+	waits := drive.Stock{Path: "Finance/Documents/Later", Stage: drive.Waits, Why: "no connection"}
+	films := drive.Stock{Path: "Finance/Documents/films", Stage: drive.Full, Why: "it needs 9 GB more, and 2 GB are free"}
+	old := drive.Stock{Path: "Finance/Documents/Old", Stage: drive.Lost}
 	for name, c := range map[string]struct {
 		st            service.Status
 		down          bool
@@ -69,6 +80,12 @@ func TestOf(t *testing.T) {
 		"a small letter":    {with(small), false, Busy, "1 file waits", "notes.txt waits: somebody else has it open.", ""},
 		"stopped somewhere": {nameless, false, Needed, "Deleting was stopped", "Much was deleted at once. It is in the recycle bin of SharePoint. To go on: spoondrive write on --delete FOLDER", ""},
 		"another alphabet":  {with(korean), false, Needed, "1 file is not on SharePoint", "보고서.docx is checked out.", "send"},
+		"a folder comes":    {keeps(with(), here, plans), false, Busy, "Getting Plans", `2 libraries in S:\`, ""},
+		"two folders come":  {keeps(with(), plans, maps), false, Busy, "Getting 2 folders", `2 libraries in S:\`, ""},
+		"all are here":      {keeps(with(), here, waits), false, Fine, "All files are on SharePoint", `2 libraries in S:\`, ""},
+		"it does not fit":   {keeps(with(), plans, films), false, Needed, "No room on this computer", "films does not fit: it needs 9 GB more, and 2 GB are free.", ""},
+		"it is gone":        {keeps(with(), old), false, Fine, "All files are on SharePoint", "Old is not on SharePoint any more, or you have no right to it. spoondrive offline off takes it from the list.", ""},
+		"in both ways":      {keeps(with(half), plans, films), false, Busy, "Sending 1 file", `2 libraries in S:\`, ""},
 		"nobody at all":     {service.Status{Folder: `S:\`}, false, Needed, "Nobody is signed in", "", "login"},
 		"nobody has answer": {with(), true, Off, "The drive has stopped", "Your files are on SharePoint, and what was not sent yet is on this computer.", "up"},
 	} {
@@ -97,5 +114,25 @@ func TestOf(t *testing.T) {
 	}
 	if want := []string{"Locked.docx: not sent", "Plan.docx: 40%", "Budget.xlsx: open in a program", "1: waiting", "2: waiting"}; !slices.Equal(rows, want) || v.More != 2 || !v.Rows[0].Bad || v.Rows[1].Part != 0.4 {
 		t.Errorf("%q and %d more", rows, v.More)
+	}
+}
+
+// TestComing looks at the rows of the folders that come here. They are after the files that go out.
+func TestComing(t *testing.T) {
+	st := service.Status{Folder: `S:\`, Accounts: []service.Account{{State: service.Good}}, Libraries: []service.Library{{
+		Name:    "Finance/Documents",
+		Changes: []drive.Change{{Path: "Report.docx", State: drive.Sending, Size: 100, Sent: 40}},
+		Offline: []drive.Stock{
+			{Path: "Finance/Documents/Here", Stage: drive.Here},
+			{Path: "Finance/Documents/Plans", Stage: drive.Coming, Bytes: 200, BytesHere: 75},
+			{Path: "Finance/Documents/Empty so far", Stage: drive.Coming, Bytes: 200},
+			{Path: "Finance/Documents/Maps", Stage: drive.Counting},
+			{Path: "Finance/Documents/Films", Stage: drive.Full},
+			{Path: "Finance/Documents/Old", Stage: drive.Lost},
+		},
+	}}}
+	want := []Row{{"Report.docx", "40%", 0.4, false}, {"Plans", "37% here", 0.375, false}, {"Empty so far", "coming", 0, false}, {"Maps", "counting", 0, false}, {"Films", "no room", 0, true}}
+	if v := Of(st, false); !slices.Equal(v.Rows, want) || v.More != 1 {
+		t.Errorf("%+v and %d more", v.Rows, v.More)
 	}
 }

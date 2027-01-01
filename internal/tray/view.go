@@ -34,7 +34,7 @@ type View struct {
 	Mark Mark
 	// Title says how things stand, and Detail what follows from that.
 	Title, Detail string
-	// Rows are the files that are on their way or wait, and More is how many others there are.
+	// Rows are the files and folders that are on their way or wait, and More is how many others there are.
 	Rows []Row
 	More int
 	// Do is what a person can do about it, if there is something.
@@ -43,10 +43,10 @@ type View struct {
 	Down bool
 }
 
-// Row is a file in the window.
+// Row is a file in the window, or a folder that is kept on this computer.
 type Row struct {
 	Name, State string
-	// Part is how much of it has gone out, from 0 to 1.
+	// Part is how much of it has gone out or come in, from 0 to 1.
 	Part float64
 	// Bad is whether it does not get there by itself.
 	Bad bool
@@ -117,6 +117,7 @@ func Of(st service.Status, down bool) View {
 	case len(unsent) > refused:
 		v.Mark, v.Title = Busy, count(len(unsent)-refused, "file waits", "files wait")
 	}
+	v.coming(st, len(unsent) == 0)
 	// From here on, what comes later matters more.
 	for _, a := range st.Accounts {
 		server := "SharePoint"
@@ -165,6 +166,54 @@ func Of(st service.Status, down bool) View {
 		}
 	}
 	return v
+}
+
+// coming adds the folders that are kept on this computer and that are not here as a whole. They have the title only when nothing else has it: what is not on
+// SharePoint yet matters more than what is there. One that waits for the server needs no words of its own, because those of the server say it.
+func (v *View) coming(st service.Status, alone bool) {
+	on, last, full, lost := 0, "", "", ""
+	for _, l := range st.Libraries {
+		for _, k := range l.Offline {
+			r := Row{Name: path.Base(k.Path)}
+			switch k.Stage {
+			case drive.Counting:
+				r.State = "counting"
+			case drive.Coming:
+				r.State = "coming"
+				if k.Bytes > 0 && k.BytesHere > 0 {
+					r.Part = min(1, float64(k.BytesHere)/float64(k.Bytes))
+					r.State = fmt.Sprintf("%d%% here", int(r.Part*100))
+				}
+			case drive.Full:
+				r.State, r.Bad = "no room", true
+				full = r.Name + " does not fit: " + k.Why + "."
+			case drive.Lost:
+				r.State, r.Bad = "not there", true
+				lost = r.Name + " is not on SharePoint any more, or you have no right to it. spoondrive offline off takes it from the list."
+			default:
+				continue
+			}
+			if !r.Bad {
+				on, last = on+1, r.Name
+			}
+			if len(v.Rows) < mostRows {
+				v.Rows = append(v.Rows, r)
+			} else {
+				v.More++
+			}
+		}
+	}
+	switch {
+	case !alone:
+	case full != "":
+		v.Mark, v.Title, v.Detail = Needed, "No room on this computer", full
+	case on == 1:
+		v.Mark, v.Title = Busy, "Getting "+last
+	case on > 1:
+		v.Mark, v.Title = Busy, fmt.Sprintf("Getting %d folders", on)
+	case lost != "":
+		v.Detail = lost
+	}
 }
 
 // Spoken is what a program that reads the screen aloud says when the window opens.
