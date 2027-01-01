@@ -15,6 +15,45 @@ import (
 	"github.com/kanggu12/spoondrive/internal/drive"
 )
 
+// TestAmple has somebody who downloads what nobody waits for, and asks before each request whether there is room. Half of what may go out at once is
+// left for people all the time, and the whole of it comes back after a while.
+func TestAmple(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := &Server{pace: newPace()}
+		files := &Files{server: c}
+		began, sent := time.Now(), 0
+		for time.Since(began) < 10*time.Minute {
+			if !files.Ample() {
+				time.Sleep(200 * time.Millisecond)
+				continue
+			}
+			if err := c.turn(t.Context(), true); err != nil {
+				t.Fatal(err)
+			}
+			sent++
+		}
+		// The first half goes at once, and then as many as come back.
+		if most := burst/2 + 600*steady + 2; sent < most-10 || sent > most {
+			t.Errorf("%d went out in 10 minutes", sent)
+		}
+		for range burst/2 - 2 {
+			at := time.Now()
+			if err := c.turn(t.Context(), false); err != nil || time.Since(at) > 0 {
+				t.Fatalf("a person waits for %v, %v", time.Since(at), err)
+			}
+		}
+		// After a pause that the server asked for, it takes longer.
+		c.pace.rest(time.Now().Add(time.Minute))
+		if files.Ample() {
+			t.Error("there is room in a pause")
+		}
+		time.Sleep(time.Hour)
+		if !files.Ample() {
+			t.Error("there is no room after an hour of rest")
+		}
+	})
+}
+
 // TestSeveralDrives has one person with several drives that read as much as they may, for two hours. The server counts all of them
 // together, and asks for a pause as soon as they go over the limit. Nobody tells one drive of the others.
 func TestSeveralDrives(t *testing.T) {

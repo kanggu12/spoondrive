@@ -79,6 +79,15 @@ func (p *pace) rest(until time.Time) {
 	}
 }
 
+// ample says whether at least half of what goes out at once is left. Whoever fetches things that nobody waits for asks this before each request, and so
+// leaves the other half to people.
+func (p *pace) ample() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.fill(time.Now())
+	return p.left >= p.most*p.share/2
+}
+
 // slept is told for how long the clock of this program stood still. The server counted that time, too.
 func (p *pace) slept(stood time.Duration) {
 	p.mu.Lock()

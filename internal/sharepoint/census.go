@@ -52,6 +52,9 @@ func (l *Files) about(ctx context.Context, what string, into any) (time.Time, er
 	return at, err
 }
 
+// Ample says whether there is room for requests that nobody waits for.
+func (l *Files) Ample() bool { return l.server.pace.ample() }
+
 // Mark says how the library stands.
 func (l *Files) Mark(ctx context.Context) (drive.Mark, error) {
 	var is struct {

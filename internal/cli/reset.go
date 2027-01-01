@@ -91,7 +91,7 @@ func (a *app) reset([]string) error {
 			filepath.Join(a.places.State, "libraries.lock"), filepath.Join(a.places.State, "config.lock"))
 		// The copies are in folders of their own, by the first two letters of their names.
 		folders, _ := filepath.Glob(filepath.Join(a.places.Copies, "[0-9a-f][0-9a-f]"))
-		folders = append(folders, a.places.Browser(), filepath.Dir(a.places.Socket), a.places.State, a.places.Copies, filepath.Dir(a.places.Copies), filepath.Dir(a.places.Config))
+		folders = append(folders, a.places.Browser(), filepath.Dir(a.places.Socket), a.places.State, a.places.Copies, a.places.AllKept(), filepath.Dir(a.places.Copies), filepath.Dir(a.places.Config))
 		// Another folder than the usual one was there before, or somebody made it.
 		if fresh, err := config.Load(a.places); err == nil && fresh.Folder == c.Folder {
 			folders = append(folders, c.Folder)

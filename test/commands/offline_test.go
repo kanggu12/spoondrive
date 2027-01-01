@@ -166,6 +166,9 @@ func TestOfflineAndTheSignIn(t *testing.T) {
 			p := start(t)
 			do(p)
 			p.soon("nothing of it is left on the disk", func() bool { return p.kept() == 0 })
+			if _, err := os.Stat(filepath.Join(p.home, ".cache/spoondrive")); name == "reset" && !os.IsNotExist(err) {
+				t.Errorf("the folder of the copies is still there: %v", err)
+			}
 			if name != "logout" {
 				return
 			}
