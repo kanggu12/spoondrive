@@ -117,6 +117,12 @@ func (o *outbox) opensAt(f, now string) bool {
 // forgets drops the numbers of folders that a person has closed. mu is held.
 func (o *outbox) forgets() {
 	all, before := o.granted(), len(o.grounds)
+	maps.DeleteFunc(o.grounds, func(f string, g *ground) bool {
+		// A person has closed the folder under the name that it has now. An older one of its names can still be open, and is not about this folder any more:
+		// it would be followed there, and be open again.
+		now := o.grounds[g.now]
+		return g.now != f && now != nil && !slices.Contains(all, g.now) && strings.EqualFold(now.number(), g.number())
+	})
 	maps.DeleteFunc(o.namesakes, func(f string, _ bool) bool { return !slices.Contains(all, f) })
 	maps.DeleteFunc(o.grounds, func(f string, _ *ground) bool { return !slices.Contains(all, f) })
 	if len(o.grounds) < before && len(all) > 0 {
@@ -444,7 +450,8 @@ func (o *outbox) closesOld(f string) {
 	if still {
 		delete(o.namesakes, f)
 	}
-	// The one that has the name now can be open too, under the one that it had before.
+	// The one that has the name now can be open too, under the one that it had before. What is known here can also still be about the one that had the name
+	// first, and what waits for that one has to have an open folder.
 	var ours []string
 	if g := o.grounds[f]; g != nil {
 		for at, one := range o.grounds {

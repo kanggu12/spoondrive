@@ -1316,6 +1316,148 @@ func TestNamesGoRoundWhileFilesWait(t *testing.T) {
 	}
 }
 
+// TestAClosedFolderStaysClosed has a file wait for a folder that was moved. Another folder gets the name and then a third one, and is open under that. A person
+// lets the file go and closes the other folder. That one stays closed, also as long as the name is open that it had for some time.
+func TestAClosedFolderStaysClosed(t *testing.T) {
+	for _, looked := range []bool{true, false} {
+		for _, later := range []time.Duration{time.Minute, time.Hour} {
+			t.Run(fmt.Sprintf("looked %v, closed %v later", looked, later), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c, s, dir := aLibrary(), &settings{open: []string{"plans/work"}}, t.TempDir()
+					c.with(func() { c.folders["plans/other"] = true })
+					d := s.opens(t, c, dir)
+					defer func() { finish(t, d) }()
+					looks := func() {
+						for _, p := range []string{"", "plans", "archive", "plans/work", "plans/y"} {
+							_, _ = d.List(By(t.Context(), 9), p)
+						}
+						time.Sleep(time.Minute)
+					}
+					allow := func(open []string) {
+						t.Helper()
+						s.mu.Lock()
+						s.open = open
+						s.mu.Unlock()
+						if err := d.Allow(open, dir, t.Logf); err != nil {
+							t.Fatal(err)
+						}
+						d.AllowDeleting(open)
+					}
+					looks()
+					c.with(func() {
+						c.fail = func(what, _ string) error {
+							if what == "put" {
+								return ErrFull
+							}
+							return nil
+						}
+					})
+					if err := saves(t, d, "plans/work/New.txt", "first", 0, 8); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(time.Minute)
+					c.carry("plans/work", "archive/work")
+					c.carry("plans/other", "plans/work")
+					c.with(func() { c.fail = nil })
+					time.Sleep(20 * time.Minute)
+					if looked {
+						looks()
+					}
+					c.carry("plans/work", "plans/y")
+					looks()
+					looks()
+					if s.are() != "plans/work, plans/y" {
+						t.Errorf("open are %s", s.are())
+					}
+					allow([]string{"plans/work", "plans/y", "archive/work"})
+					time.Sleep(later)
+					if got := c.texts()["archive/work/New.txt"]; got != "first" {
+						t.Errorf("the server has %q, and these wait: %v", got, d.Changes())
+					}
+					allow([]string{"plans/work", "archive/work"})
+					for range 24 {
+						looks()
+						time.Sleep(4 * time.Minute)
+						if s.are() != "archive/work, plans/work" {
+							t.Fatalf("open are %s", s.are())
+						}
+					}
+					if err := saves(t, d, "plans/y/Mine.txt", "mine", 0, 10); err == nil {
+						t.Error("something can be saved there")
+					}
+				})
+			})
+		}
+	}
+}
+
+// TestTheFileStillGoes has a file wait in a folder that a colleague has given another name and then moved. Another folder gets that name, and nobody looks. Once
+// the person lets the file go, it goes to where its folder is.
+func TestTheFileStillGoes(t *testing.T) {
+	for _, taker := range []string{"plans/other", "plans/theirs"} {
+		for _, called := range []string{"plans/work", "plans/x"} {
+			t.Run(fmt.Sprintf("%s, taken by %s", path.Base(called), path.Base(taker)), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c, s := aLibrary(), &settings{open: []string{"plans/work", "plans/other"}}
+					c.with(func() { c.folders["plans/other"], c.folders["plans/theirs"] = true, true })
+					d := s.opens(t, c, t.TempDir())
+					defer func() { finish(t, d) }()
+					waits := func() {
+						// As the service does it.
+						for range 120 {
+							time.Sleep(10 * time.Second)
+							d.Rest()
+						}
+					}
+					looks := func() {
+						for range 3 {
+							waits()
+							for _, p := range []string{"", "plans", "archive", called} {
+								_, _ = d.List(By(t.Context(), 9), p)
+							}
+						}
+					}
+					looks()
+					if called != "plans/work" {
+						c.carry("plans/work", called)
+						looks()
+					}
+					c.with(func() {
+						c.fail = func(what, _ string) error {
+							if what == "put" {
+								return ErrFull
+							}
+							return nil
+						}
+					})
+					if err := saves(t, d, called+"/New.txt", "first", 0, 8); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(time.Minute)
+					c.carry(called, "archive/work")
+					looks()
+					c.carry(taker, called)
+					waits()
+					s.mu.Lock()
+					s.open = append(slices.Clone(s.open), "archive/work")
+					open := s.open
+					s.mu.Unlock()
+					if err := d.Allow(open, t.TempDir(), t.Logf); err != nil {
+						t.Fatal(err)
+					}
+					d.AllowDeleting(open)
+					c.with(func() { c.fail = nil })
+					looks()
+					// Whatever is put aside because no folder is open for it is an error of those settings.
+					if got := c.texts()["archive/work/New.txt"]; got != "first" {
+						t.Errorf("the server has %q, and these wait: %v", got, d.Changes())
+					}
+				})
+			})
+		}
+	}
+}
+
 // TestOneAsksForAll copies files into many folders that are there already, and the server needs a moment for each answer. Those that go out side by side
 // ask once for each folder.
 func TestOneAsksForAll(t *testing.T) {
