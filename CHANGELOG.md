@@ -4,14 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
-## [0.16.0] - 2027-01-02
+## [Unreleased]
 
 ### Added
 
-- `spoondrive open` takes a link: the address of a page of SharePoint, that of a document which is open in Word, Excel or
-  PowerPoint for the web, or what "Copy link" gives. It opens the folder in the file manager, with the file picked. Programs
-  get the same from `GET /api/path` and from the MCP tool `open_folder`.
-- `spoondrive open` takes the path of a file too, and picks it in its folder. Before, it said that this is a file.
 - `spoondrive offline on FOLDER` keeps all of a folder on this computer, with the folders below it. It opens without a
   connection, and what others change there is downloaded before anybody opens it. That does not count towards the limit of the
   copies. `spoondrive offline` shows how far it is, and `offline off` ends it. Programs have `POST /api/offline` and the
@@ -20,6 +16,20 @@ fixes raises the patch number. Each release's section here is its release notes.
   once it is one of those.
 - `spoondrive find` shows which files are on this computer, and which ones are still on their way to SharePoint. In the
   answers for programs that is the `state` of a file.
+
+### Fixed
+
+- `spoondrive write off` with the whole path of a folder that is not open ends writing in no other folder any more. Before,
+  it could be one whose path has these words in it.
+
+## [0.16.0] - 2027-01-02
+
+### Added
+
+- `spoondrive open` takes a link: the address of a page of SharePoint, that of a document which is open in Word, Excel or
+  PowerPoint for the web, or what "Copy link" gives. It opens the folder in the file manager, with the file picked. Programs
+  get the same from `GET /api/path` and from the MCP tool `open_folder`.
+- `spoondrive open` takes the path of a file too, and picks it in its folder. Before, it said that this is a file.
 - On Windows, an icon in the taskbar says how the drive is doing: all is on SharePoint, files are on their way, you are
   needed, or there is no connection. A press on it opens a small window with the files that wait, why one of them was not
   taken, and buttons to sign in, to try again, to open the folder and to turn the drive off. `spoondrive tray off` hides it.
