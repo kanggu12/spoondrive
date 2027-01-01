@@ -28,6 +28,8 @@ type settings struct {
 	given []string
 	news  []Trouble
 	asked int
+	// finds is called when a folder was found under a new name, before it is open there, or it is nil.
+	finds func(*Drive)
 	// tell hears what the log would say, or it is nil.
 	tell func(format string, args ...any)
 	// disk has the copies and what programs have read, or it is "" and the next start knows nothing of that.
@@ -78,6 +80,9 @@ func (s *settings) opens(t *testing.T, c Remote, dir string) *Drive {
 	d.Renames = func(was []string, to string, open bool) {
 		if open {
 			return
+		}
+		if s.finds != nil {
+			s.finds(d)
 		}
 		s.mu.Lock()
 		s.asked++

@@ -886,7 +886,9 @@ func (o *outbox) fromAnother(d *draft, p string, isNew bool) error {
 		// That one was made here, and nobody has listed it since. It is where the one above it is.
 		in = parent(in)
 	}
-	if in != f || number != "" && time.Since(asked) >= most {
+	if in != f || (number != "" || o.drive.Renames != nil) && time.Since(asked) >= most {
+		// Nobody may know yet which folder the open one is, and then this finds it out for itself. Without anybody who opens a folder under its new name all
+		// goes by the names.
 		return o.isIn(o.sends(d), d, p, in, most)
 	}
 	return nil

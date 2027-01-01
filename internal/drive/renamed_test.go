@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -730,6 +731,66 @@ func TestSavedTwiceUnderTheOldName(t *testing.T) {
 					})
 				})
 			}
+		}
+	}
+}
+
+// TestTheSettingsChangeMeanwhile applies the settings once more in the moment between finding the new name of a folder and opening it there, while somebody
+// else has made one with the old name. The service does that at each start, and when a person opens something else. That closes nothing, and what was saved
+// in the first folder does not go to the other one.
+func TestTheSettingsChangeMeanwhile(t *testing.T) {
+	for _, start := range []bool{true, false} {
+		for what, change := range map[string]func(*testing.T, *Drive, string){
+			"the same": func(_ *testing.T, d *Drive, _ string) { d.AllowDeleting([]string{"plans/work"}) },
+			"one more": func(t *testing.T, d *Drive, dir string) {
+				open := []string{"archive", "plans/work"}
+				if err := d.Allow(open, dir, t.Logf); err != nil {
+					t.Error(err)
+				}
+				d.AllowDeleting(open)
+			},
+		} {
+			t.Run(fmt.Sprintf("%s, start %v", what, start), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c, s, dir := aLibrary(), &settings{open: []string{"plans/work"}}, t.TempDir()
+					c.with(func() { c.folders["archive"] = true })
+					d := s.opens(t, c, dir)
+					defer func() { finish(t, d) }()
+					time.Sleep(time.Minute)
+					for _, p := range []string{"", "plans", "plans/work"} {
+						_, _ = d.List(By(t.Context(), 9), p)
+					}
+					c.with(func() { c.fail = func(string, string) error { return ErrOffline } })
+					if err := saves(t, d, "plans/work/New.txt", "mine", 0, 8); err != nil {
+						t.Error(err)
+					}
+					time.Sleep(time.Minute)
+					if start {
+						stops(t, d)
+					}
+					c.carry("plans/work", "plans/2026")
+					c.with(func() { c.folders["plans/work"] = true })
+					found := 0
+					s.finds = func(d *Drive) {
+						found++
+						change(t, d, dir)
+						// What waits has its chance to go out. Somebody waits for a lock here, and so no time passes.
+						for n := 0; n < 20000 && c.texts()["plans/work/New.txt"] == ""; n++ {
+							runtime.Gosched()
+						}
+					}
+					c.with(func() { c.fail = nil })
+					if start {
+						d = s.opens(t, c, dir)
+					} else {
+						d.Awake()
+					}
+					time.Sleep(time.Hour)
+					if all := c.texts(); all["plans/2026/New.txt"] != "mine" || all["plans/work/New.txt"] != "" || found == 0 {
+						t.Errorf("the server has %q, and the new name was found %d times", all, found)
+					}
+				})
+			})
 		}
 	}
 }

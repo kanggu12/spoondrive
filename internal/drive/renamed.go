@@ -37,6 +37,8 @@ type ground struct {
 	apart string
 	// other is the number of another folder that a listing had in its place, or in that of one above it.
 	other string
+	// early is whether somebody has just found it under this name, and it is not open there yet. That says nothing about what a person has closed.
+	early bool
 }
 
 // groundOf is what somebody finds out about a folder that is open for changes.
@@ -117,11 +119,16 @@ func (o *outbox) opensAt(f, now string) bool {
 // forgets drops the numbers of folders that a person has closed. mu is held.
 func (o *outbox) forgets() {
 	all, before := o.granted(), len(o.grounds)
+	for _, f := range all {
+		if g := o.grounds[f]; g != nil {
+			g.early = false
+		}
+	}
 	maps.DeleteFunc(o.grounds, func(f string, g *ground) bool {
 		// A person has closed the folder under the name that it has now. An older one of its names can still be open, and is not about this folder any more:
 		// it would be followed there, and be open again.
 		now := o.grounds[g.now]
-		return g.now != f && now != nil && !slices.Contains(all, g.now) && strings.EqualFold(now.number(), g.number())
+		return g.now != f && now != nil && !now.early && !slices.Contains(all, g.now) && strings.EqualFold(now.number(), g.number())
 	})
 	maps.DeleteFunc(o.namesakes, func(f string, _ bool) bool { return !slices.Contains(all, f) })
 	maps.DeleteFunc(o.grounds, func(f string, _ *ground) bool { return !slices.Contains(all, f) })
@@ -333,7 +340,7 @@ func (o *outbox) traces(ctx context.Context, f string, g *ground) error {
 				was = append(was, at)
 			}
 		}
-		o.grounds[now] = &ground{IDs: slices.Clone(g.IDs), now: now, asked: g.asked}
+		o.grounds[now] = &ground{IDs: slices.Clone(g.IDs), now: now, asked: g.asked, early: true}
 	}
 	o.mu.Unlock()
 	if another && len(ours) > 0 && now != "" && (only || open) && o.drive.Another != nil {
