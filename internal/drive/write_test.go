@@ -419,9 +419,24 @@ func finish(t *testing.T, d *Drive) {
 	if o == nil {
 		return
 	}
+	// On Windows another program can have a file for a moment, and the drive tries again to delete it, for two seconds.
+	for end := time.Now().Add(3 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		all := strays(t, o)
+		if len(all) > 0 && time.Now().Before(end) {
+			continue
+		}
+		for _, name := range all {
+			t.Errorf("%s is left, and nobody knows of it", name)
+		}
+		return
+	}
+}
+
+// strays are the contents on the disk that belong to nothing any more.
+func strays(t *testing.T, o *outbox) (all []string) {
+	t.Helper()
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	// Contents that belong to nothing any more stay on the disk until the next start, and Windows cannot delete them while they are open.
 	known := map[string]bool{}
 	for _, all := range o.in {
 		for _, one := range all {
@@ -437,9 +452,10 @@ func finish(t *testing.T, d *Drive) {
 	}
 	for _, at := range left(t, o.dir) {
 		if name := filepath.Base(at); strings.HasSuffix(name, ".data") && !known[name] {
-			t.Errorf("%s is left, and nobody knows of it", name)
+			all = append(all, name)
 		}
 	}
+	return all
 }
 
 func create(t *testing.T, d *Drive, p, data string) *File {
