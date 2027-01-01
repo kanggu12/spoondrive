@@ -186,6 +186,7 @@ jobs:
           for arch in amd64 arm64; do
             GOOS=windows GOARCH=$arch CGO_ENABLED=0 go build -o "site/fakepoint-$arch.exe" ./internal/fakepoint/run
             GOOS=windows GOARCH=$arch CGO_ENABLED=0 go test -c -o "site/setup-$arch.test.exe" ./internal/setup
+            GOOS=windows GOARCH=$arch CGO_ENABLED=0 go test -c -o "site/signin-$arch.test.exe" ./internal/signin
           done
           ls -l site "site/v$v"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -248,7 +249,7 @@ jobs:
           & $install
           # What a new terminal gets. A program cannot change the variables of the window that it was started from.
           $env:Path += ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-          ./scripts/windows-test.ps1 -Bin "$env:LOCALAPPDATA\Programs\spoondrive" -Fake site/fakepoint-${{ matrix.arch }}.exe -Update $install
+          ./scripts/windows-test.ps1 -Bin "$env:LOCALAPPDATA\Programs\spoondrive" -Fake site/fakepoint-${{ matrix.arch }}.exe -Button site/signin-${{ matrix.arch }}.test.exe -Update $install
       - name: the script, and the whole way
         if: matrix.with != 'setup file'
         run: |
@@ -257,5 +258,12 @@ jobs:
           Start-Sleep 3
           $install = { Invoke-Expression (Get-Content -Raw site/windows-installer.ps1) }
           & $install
-          ./scripts/windows-test.ps1 -Bin "$env:LOCALAPPDATA\Programs\spoondrive" -Fake site/fakepoint-${{ matrix.arch }}.exe -Update $install
+          ./scripts/windows-test.ps1 -Bin "$env:LOCALAPPDATA\Programs\spoondrive" -Fake site/fakepoint-${{ matrix.arch }}.exe -Button site/signin-${{ matrix.arch }}.test.exe -Update $install
           Stop-Process $server.Id
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: button-${{ matrix.os }}-${{ matrix.with }}
+          path: "button-*.png"
+          if-no-files-found: ignore
+          retention-days: 3

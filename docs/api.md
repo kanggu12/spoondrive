@@ -207,7 +207,8 @@ $ spoondrive on doc --json
 | `sign-in` | 3 | 401 | somebody has to sign in first |
 | `running` | 4 | | `run` found that the drive is already up |
 
-`more` has details, such as the names that match. `try` is a command that helps. `notes` is there if something has to be
+`more` has details, such as the names that match. `addresses` has those of the libraries in `more`, when the address of a site was
+given that has several. `try` is a command that helps. `notes` is there if something has to be
 said beside it, mostly that the list of libraries is an old one because SharePoint did not answer. If the command worked
 all the same, standard error has `{"notes": [...]}`.
 

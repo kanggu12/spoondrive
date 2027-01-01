@@ -13,6 +13,7 @@
 | [`spoondrive send`](#spoondrive-send) | send saved files to SharePoint now |
 | [`spoondrive offline`](#spoondrive-offline) | keep whole folders on this computer |
 | [`spoondrive open`](#spoondrive-open) | open the folder, or what a link leads to, in the file manager |
+| [`spoondrive extension`](#spoondrive-extension) | add a button to Chrome and Edge that opens what you see on SharePoint |
 | [`spoondrive web`](#spoondrive-web) | open a file or a folder in the browser |
 | [`spoondrive find`](#spoondrive-find) | find files by name, type, age and size |
 | [`spoondrive search`](#spoondrive-search) | find files by what is in them |
@@ -241,7 +242,7 @@ Next: spoondrive
 
 Takes spoondrive back to how it was after the installation, also when its settings are damaged. If programs use the
 folder, or files that you saved are not on SharePoint yet, it names them and changes nothing. Files that are not from spoondrive stay where they are, and so does a folder
-that you chose with [`spoondrive folder`](#spoondrive-folder).
+that you chose with [`spoondrive folder`](#spoondrive-folder). The [button](#spoondrive-extension) leaves the browsers too.
 
 A drive that was started with [`spoondrive run`](#spoondrive-run), as in a container, stays up with nothing in it, and
 the log stays. If `run` was given a sign-in or libraries, it takes them again. Programs outside of the container are not
@@ -534,6 +535,46 @@ it is in, with the file picked if your file manager can do that. On WSL all of i
 **A link works as well:** the address of a page of SharePoint, of a document that is open in Word, Excel or PowerPoint for
 the web, or what "Copy link" gives. The library has to be on. In a shell, a link belongs in quotes, because most have a
 `&` in them. Without a screen, as over SSH, it prints the path that the link leads to.
+
+## spoondrive extension
+
+```
+$ spoondrive extension
+
+  A button in Chrome, Edge or Chromium opens what you see on SharePoint in the file manager. The browser gets it once:
+
+  1  Open      chrome://extensions
+  2  Turn on   Developer mode, which stays on
+  3  Press     Load unpacked
+  4  Choose    ~/.local/state/spoondrive/extension
+
+  The path of that folder is on the clipboard. In the window that asks for it, press Home and then Ctrl+L.
+
+  ✓ Google Chrome has the button.
+```
+
+Puts a button into Chrome, Edge and Chromium. With a press on it, the folder that the page shows opens in the file manager.
+For a document it is the folder that the document is in. **Open in the folder** is in the menu of each link to SharePoint
+too, in any page.
+
+Without the developer mode the browser turns the button off. In a browser that is a Snap or a Flatpak the button does not
+work.
+
+The command waits until a browser has the button. Ctrl-C ends only the command, and the browser can get it later.
+
+| What the button finds | What it offers |
+|:---|:---|
+| the library is not on | **Turn it on**, which opens the folder after that |
+| a site with several libraries | the names of them, to choose one |
+| you are signed out | **Sign in**, which opens the folder after that |
+| the drive is stopped | nothing: it starts by itself |
+
+The extension reads no page. It sees the address of a tab only when you press the button there, and that of a link only when
+you choose **Open in the folder**. It gives them to spoondrive on this computer and to nobody else. A new version of
+spoondrive brings its own version of the extension, and the browser takes that after the next press or at its next start.
+
+`spoondrive extension off` takes it away. It leaves a browser when that starts the next time, and until then a press shows
+that the file is not there. On WSL the browser is on Windows, and the button needs [spoondrive for Windows](install.md).
 
 ## spoondrive web
 

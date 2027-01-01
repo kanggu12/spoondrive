@@ -40,7 +40,7 @@ func pipe(theyRead bool) (ours *os.File, theirs windows.Handle, err error) {
 
 // openOnWindows opens the window. When this program ends, whatever the reason, its pipe does too, and the browser closes.
 func openOnWindows(ctx context.Context, b Browser, _ string, hidden bool) (*Window, error) {
-	profiles, err := windowsProfiles()
+	profiles, err := where()
 	if err != nil {
 		return nil, err
 	}
@@ -82,6 +82,9 @@ func openOnWindows(ctx context.Context, b Browser, _ string, hidden bool) (*Wind
 	}
 	return run(ctx, c, to, from, said, hidden)
 }
+
+// where is windowsProfiles. A test has another place.
+var where = windowsProfiles
 
 // windowsProfiles returns the folder of the profiles. A spoondrive on WSL has another one.
 func windowsProfiles() (string, error) {

@@ -4,13 +4,17 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kanggu12/spoondrive/internal/config"
 	"github.com/kanggu12/spoondrive/internal/drive"
@@ -159,6 +163,8 @@ func init() {
 			[]flag{{"wait", "SECONDS", "wait so long, and not 10 minutes"}, asJSON}, (*app).send},
 		{"Libraries", "open", "[NAME | LINK]", "open the folder, or what a link leads to, in the file manager",
 			"NAME is a library, or a path as find prints it. LINK is an address from the browser, or a link that somebody gave you. For a file, the folder opens that it is in. The library has to be on.\n\n  spoondrive open Finance/Documents\n  spoondrive open 'https://contoso.sharepoint.com/:w:/s/finance/EhT0c?e=abc'", forPrograms, (*app).open},
+		{"Libraries", "extension", "[on | off]", "add a button to Chrome and Edge that opens what you see on SharePoint",
+			"With a press on it, the folder of the page in front opens in the file manager, or the one that a document is in. The menu of a link to SharePoint has it too, in any page. If a library is not on, or you are signed out, the button offers that.\n\nThis command says how the browser gets it. off takes it away from all browsers on this computer.", forPrograms, (*app).extension},
 		{"Files", "web", "[PATH]", "open a file or a folder in the browser",
 			"Several people can write in a Word, Excel or PowerPoint file there at the same time. Other files open in the viewer of SharePoint, and so do folders in their library. PATH is one as find prints it, or one on this computer. Without it, the folder opens that you are in.\n\n  spoondrive web Finance/Documents/Plan.docx\n  spoondrive web --print Finance/Documents/Plan.docx",
 			[]flag{{"print", "", "only print the address"}, asJSON}, (*app).web},
@@ -204,13 +210,14 @@ func init() {
 		{"Help", "version", "", "print the version", "", forPrograms, (*app).version},
 		{"Help", "completion", "SHELL", "print the completion script for a shell", "SHELL is bash, zsh, fish or powershell.", nil, (*app).completion},
 		// Without a group they are not in the help: the first is run by systemd, or by the second on Windows, the third
-		// by a sign-in, the fourth by the drive on Linux, the fifth by the second, the next three by Explorer, and the others at a press of Tab and when a release is made.
+		// by a sign-in, the fourth by the drive on Linux, the fifth by the second, the next three by Explorer, the one among them by the button of a browser, and the others at a press of Tab and when a release is made.
 		{"", "serve", "", "", "", nil, (*app).serve},
 		{"", "keep", "", "", "", nil, (*app).keep},
 		{"", signin.Holding, "TO FROM", "", "", nil, (*app).hold},
 		{"", "herald", "", "", "", nil, (*app).herald},
 		{"", iconName, "", "", "", nil, (*app).icon},
 		{"", service.FromMenu, "PATH", "", "", nil, (*app).fromMenu},
+		{"", pressed, "DO ADDRESS NAME", "", "", nil, (*app).press},
 		{"", service.KeepFromMenu, "PATH", "", "", nil, (*app).keepFromMenu},
 		{"", service.LetGoFromMenu, "PATH", "", "", nil, (*app).letGoFromMenu},
 		{"", "__complete", "", "", "", nil, (*app).complete},
@@ -243,6 +250,19 @@ func Main(ctx context.Context, args []string, stdin, stdout, stderr *os.File) in
 		// After a double-click the window would close before anybody has read it. With a command it may be a task of
 		// Windows, and nobody is there to press a key.
 		defer a.linger()
+	}
+	if len(args) > 0 && strings.HasPrefix(args[0], "chrome-extension://") {
+		// A browser says who asks, and no command.
+		return a.button(args[0])
+	}
+	if more := os.Getenv(rest); more != "" {
+		// The programs that this one starts are not meant.
+		_ = os.Unsetenv(rest)
+		var words []string
+		if json.Unmarshal([]byte(more), &words) != nil {
+			return misused
+		}
+		args = append(args, words...)
 	}
 	err = a.dispatch(args)
 	u.finish()
@@ -308,6 +328,8 @@ type told struct {
 	Kind  string `json:"kind"`
 	// More are lines under it, such as the names that were meant.
 	More []string `json:"more,omitempty"`
+	// Addresses are those of the libraries in More, where it has the ones of a site. The list need not know their names.
+	Addresses []string `json:"addresses,omitempty"`
 	// Try is a command that helps, and Tool the tool that does the same.
 	Try  string `json:"try,omitempty"`
 	Tool string `json:"tool,omitempty"`
@@ -318,7 +340,11 @@ type told struct {
 
 // Told is the problem for a program.
 func (p *problem) Told() any {
-	return told{Error: p.text, Kind: kinds[p.code], More: p.more, Try: p.try, Notes: p.notes, Answer: p.answer}
+	t := told{Error: p.text, Kind: kinds[p.code], More: p.more, Try: p.try, Notes: p.notes, Answer: p.answer}
+	for _, k := range p.found {
+		t.Addresses = append(t.Addresses, k.Host+(&url.URL{Path: k.Root}).EscapedPath())
+	}
+	return t
 }
 
 // report writes an error: what is wrong, and what to type.
@@ -593,7 +619,9 @@ func upper(s string) string {
 	if s == "" {
 		return s
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+	// A name can be at the beginning, and its first letter can be longer than one byte.
+	first, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(first)) + s[n:]
 }
 
 func (a *app) version([]string) error {
@@ -614,6 +642,7 @@ func (a *app) version([]string) error {
 }
 
 func (a *app) serve([]string) error {
+	a.reintroduces()
 	err := service.Run(a.ctx, a.places, service.Options{Routes: a.routes, Warn: a.warn, Again: &service.Again{SignIn: a.anew, Able: a.able, Notify: a.notify}})
 	if a.showed.Load() && os.Getenv("INVOCATION_ID") != "" {
 		// systemd kills all that the drive has started. A window that is still open saves its profile first.

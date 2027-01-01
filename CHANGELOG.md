@@ -4,6 +4,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [Unreleased]
+
+### Added
+
+- `spoondrive extension` adds a button to Chrome, Edge and Chromium. It opens the folder that a page of SharePoint shows in the
+  file manager, or picks the document in it. The menu of a link to SharePoint has the same in any page. If the library is not on,
+  or you are signed out, the button does that first after a press.
+- `spoondrive on --whole` turns on the library that a folder is in, when all you have is the address of that folder.
+- Every command that takes a link reads those too that Outlook has changed to go through `safelinks.protection.outlook.com`.
+
 ## [0.17.0] - 2027-01-02
 
 ### Added

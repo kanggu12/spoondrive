@@ -572,6 +572,8 @@ fail if the broken mount were the volume itself.
 | `~/.config/systemd/user/spoondrive.service` | the unit for systemd, while the drive is up |
 | `~/.local/state/spoondrive/sessions.json` | the cookies, on Windows encrypted |
 | `~/.local/state/spoondrive/browser` | the browser profile. On WSL it is `%LOCALAPPDATA%\spoondrive\browser` on Windows, and for the Chromium snap of Ubuntu `~/snap/chromium/common/spoondrive` |
+| `~/.local/state/spoondrive/extension` | the files of the [button for browsers](commands.md#spoondrive-extension), and beside it `extension.browsers`, which has the names of those that have it |
+| `~/.config/google-chrome/NativeMessagingHosts/` | a file that tells the browser where spoondrive is, and the same for Edge and Chromium in theirs. On Windows that file is `%LOCALAPPDATA%\spoondrive\extension.json`, and the browsers find it in the registry, below `HKCU\Software\Google\Chrome`, `Microsoft\Edge` and `Chromium` |
 | `~/.local/state/spoondrive/libraries.json` | the last list of libraries |
 | `~/.local/state/spoondrive/renewal.json` | when the drive signed in by itself, and when it asked somebody, so that the limits hold after a restart. The sign-in is in it as a checksum only |
 | `~/.local/state/spoondrive/requests.json` | how many requests may go to a server at once, so that the limit holds after a restart |

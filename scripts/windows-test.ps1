@@ -1,7 +1,7 @@
 # The whole way on Windows, with a fake SharePoint: sign in, a library on a letter, reading, a drive that is killed or
 # hangs, and the end. Only for a computer that is thrown away. $Bin has the two programs, $Fake is the fake SharePoint, and
-# $Update installs the program once more while the drive is up.
-param([Parameter(Mandatory)][string]$Bin, [Parameter(Mandatory)][string]$Fake, [scriptblock]$Update)
+# $Update installs the program once more while the drive is up. $Button presses the button of the extension in a browser.
+param([Parameter(Mandatory)][string]$Bin, [Parameter(Mandatory)][string]$Fake, [scriptblock]$Update, [string]$Button)
 $ErrorActionPreference = 'Stop'
 if (-not $env:SPOONDRIVE_THROWAWAY) { throw 'this runs only on a computer that is thrown away' }
 $s = Join-Path $Bin 'spoondrive.exe'
@@ -107,6 +107,18 @@ $out = Run login http://127.0.0.1:8900; $n = @(Browser).Count; $out += Run logou
 Check 'signing out closes it and deletes what it knew' ($n -eq 1 -and $code -eq 0 -and -not (Browser) -and -not (Test-Path "$env:LOCALAPPDATA\spoondrive\profile")) "$n $out"
 $out = Run login http://127.0.0.1:8900; Check 'sign in again' ($code -eq 0 -and $out -match 'Minji Kim' -and @(Browser).Count -eq 1) $out
 $out = Run on finance/doc; Check 'the library is on again' (Reads) $out
+# The button of each browser that is here. It opens windows of Explorer, which would keep the drive in use later.
+if ($Button) {
+  foreach ($b in "$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe") {
+    if (-not (Test-Path $b)) { "        not here: $b"; continue }
+    $env:SPOONDRIVE_TEST_BUTTON = $b; $env:SPOONDRIVE_TEST_PROGRAM = $s; $env:SPOONDRIVE_TEST_PICTURES = "$PWD"
+    $env:SPOONDRIVE_TEST_LINK = 'http://127.0.0.1:8900/sites/finance/Shared%20Documents/Forms/AllItems.aspx?id=%2Fsites%2Ffinance%2FShared%20Documents%2FQuarter%203'
+    $out = & { $ErrorActionPreference = 'Continue'; & $Button '-test.v' '-test.timeout' '5m' '-test.run' 'TestButton' 2>&1 | Out-String }; $good = $LASTEXITCODE -eq 0 -and $out -match '--- PASS: TestButton'
+    Check "the button in $(Split-Path $b -Leaf)" $good $out
+    if ($good) { ($out -split "`n" | Where-Object { $_ -match 'Chrome/|Edg/' }) }
+    foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) { if ($w) { $w.Quit() } }
+  }
+}
 # What the menu of Explorer has for something. It is the same list that the window makes.
 function Menu([string]$dir, [string]$name) { @((New-Object -ComObject Shell.Application).NameSpace($dir).ParseName($name).Verbs() | ForEach-Object Name) }
 $file = Menu 'S:\Finance\Documents' 'Notes.txt'; $dir = Menu 'S:\Finance' 'Documents'; $other = (Menu 'C:\Windows' 'win.ini') + (Menu 'C:\' 'Windows')
@@ -194,6 +206,8 @@ if ($Update) {
   $cookie = (curl.exe -fsS http://127.0.0.1:8900/fake/cookie) -join ''
   $out = $cookie | & $s login http://127.0.0.1:8900 --stdin 2>&1 | Out-String
   $out = Run on finance/doc; Check 'on before it is removed' (Reads) $out
+  $hosts = 'Google\Chrome', 'Microsoft\Edge', 'Chromium' | ForEach-Object { "HKCU:\Software\$_\NativeMessagingHosts\io.github.kanggu12.spoondrive" }
+  $out = Run extension --json; Check 'the browsers know it before' (@($hosts | Where-Object { Test-Path $_ }).Count -eq 3) $out
   $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\spoondrive'
   $run = (Get-ItemProperty $entry).UninstallString
   # An agent that has it running does not keep it on the computer.
@@ -202,7 +216,7 @@ if ($Update) {
   $agent = [Diagnostics.Process]::Start($agent)
   $out = & { $ErrorActionPreference = 'Continue'; 'no' | cmd.exe /c $run 2>&1 | Out-String }
   Check 'it is removed' ($out -match 'is removed') $out
-  $left = @(foreach ($p in $Bin, "$env:LOCALAPPDATA\spoondrive", $entry, 'S:\', "$([Environment]::GetFolderPath('Programs'))\spoondrive.lnk", 'HKCU:\Software\Classes\AppUserModelId\spoondrive', 'HKCU:\Software\Classes\Directory\shell\spoondrive', 'HKCU:\Software\Classes\Directory\shell\spoondrive.keep', 'HKCU:\Software\Classes\Directory\shell\spoondrive.stop') { if (Test-Path $p) { $p; Get-ChildItem -Recurse -Force $p -ErrorAction SilentlyContinue | Select-Object -First 20 | ForEach-Object FullName } })
+  $left = @(foreach ($p in $hosts + $Bin, "$env:LOCALAPPDATA\spoondrive", $entry, 'S:\', "$([Environment]::GetFolderPath('Programs'))\spoondrive.lnk", 'HKCU:\Software\Classes\AppUserModelId\spoondrive', 'HKCU:\Software\Classes\Directory\shell\spoondrive', 'HKCU:\Software\Classes\Directory\shell\spoondrive.keep', 'HKCU:\Software\Classes\Directory\shell\spoondrive.stop') { if (Test-Path $p) { $p; Get-ChildItem -Recurse -Force $p -ErrorAction SilentlyContinue | Select-Object -First 20 | ForEach-Object FullName } })
   if ([Environment]::GetEnvironmentVariable('Path', 'User') -match 'spoondrive') { $left += 'Path' }
   # In a path the star would mean all of them.
   if (Test-Path -LiteralPath 'HKCU:\Software\Classes\*\shell\spoondrive') { $left += 'the menu of files' }

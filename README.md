@@ -117,6 +117,8 @@ spoondrive reset             # start over, as after the installation
   what you save is not lost: it brings the folder back.
 - **One press to the browser.** `spoondrive web`, the menu of Explorer and the notifications open a document where several
   people can write in it at the same time.
+- **One press back from it.** A button for Chrome and Edge opens the folder that a page of SharePoint shows, and the menu of
+  a link opens what somebody has sent you. `spoondrive extension` adds it, and `spoondrive open` takes such links too.
 - **Fetches ahead.** `grep -r`, `find` and `cp -r` open thousands of small files one after another. spoondrive sees the
   order and has the next ones ready.
 - **Renews your sign-in.** When it ends while you work, the browser signs in again without a window. If Microsoft wants

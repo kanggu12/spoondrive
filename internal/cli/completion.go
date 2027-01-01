@@ -190,7 +190,7 @@ func (a *app) candidates(c *command, before []string, last string) (all []string
 		if len(before) == 0 {
 			from("clear", "size")
 		}
-	case "tray":
+	case "tray", "extension":
 		if len(before) == 0 {
 			from("on", "off")
 		}

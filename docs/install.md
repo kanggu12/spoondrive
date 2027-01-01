@@ -88,6 +88,12 @@ The drive belongs to the session that starts it. Windows gives a window that run
 which Explorer does not show, so spoondrive starts none there and says so. Only `spoondrive run`, which is for service
 managers, starts one anywhere.
 
+### The button for Chrome and Edge
+
+[`spoondrive extension`](commands.md#spoondrive-extension) adds a button to the browser that opens what you see on SharePoint
+in Explorer. It is the same command on Linux, for Chrome, Edge and Chromium. The extension comes with the program and not from
+a store, so the browser asks for its developer mode. A browser that a company looks after can refuse that.
+
 ## The install script for Linux
 
 ```sh
@@ -319,8 +325,8 @@ On Linux:
 spoondrive reset
 ```
 
-[`reset`](commands.md#spoondrive-reset) stops the drive, removes it from systemd, signs out, and deletes the settings,
-the copies, the log and the folder `~/SharePoint` if it is empty. Then remove the package, or the files of the script:
+[`reset`](commands.md#spoondrive-reset) stops the drive, removes it from systemd, signs out, takes the button away from the
+browsers, and deletes the settings, the copies, the log and the folder `~/SharePoint` if it is empty. Then remove the package, or the files of the script:
 
 ```sh
 rm ~/.local/bin/spoondrive ~/.local/share/man/man1/spoondrive.1.gz \

@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "spoondrive",
+  "description": "Opens what you see on SharePoint in the file manager of this computer.",
+  "version": "0.0.0",
+  "minimum_chrome_version": "127",
+  "homepage_url": "https://github.com/kanggu12/spoondrive",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAltXhU0QOOyTcrTA1+kdntf1+O8Vb1/RVGW5B/iTpvMdUFLfZkQfV4PU4mqHkqEW4Viwr26TAgSXiq0MY93UdqVoviQBPIlvwTws4ctbSMZr4FcOG2i046rbQN2BWAXTZqMxnfmZqITtqtnMb7f7cZMhoLNzdjwXpXUpvdQVRy9tC5LopUHBGVDWVpqCL9wdy6njxDFRmq35s6pQEQ3QA6OcJdTJSb9oGyBDlcsF3BsjvG61HyG3xMiDCcY1uuKVB5SQTAZoVegw6o+g542f5b+O7BldPRZkZ82zxMl8zl286EomMQDh+eFG6oc22jKluqnN8cKZEF+4MhXXjD2E+3wIDAQAB",
+  "permissions": ["activeTab", "contextMenus", "nativeMessaging"],
+  "action": {
+    "default_title": "Open in the folder",
+    "default_popup": "popup.html"
+  },
+  "background": { "service_worker": "worker.js" },
+  "icons": { "16": "16.png", "32": "32.png", "48": "48.png", "128": "128.png" }
+}

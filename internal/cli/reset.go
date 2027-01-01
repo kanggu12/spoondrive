@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kanggu12/spoondrive/internal/config"
+	"github.com/kanggu12/spoondrive/internal/extension"
 	"github.com/kanggu12/spoondrive/internal/mount"
 	"github.com/kanggu12/spoondrive/internal/service"
 )
@@ -43,6 +44,9 @@ func (a *app) reset([]string) error {
 			what = "the settings and the copies"
 		}
 		does = append(does, "takes the libraries out of "+a.places.Short(c.Folder), "deletes "+what+" on this computer")
+		if !stays && extension.Introduced(introduced(a.places)) {
+			does = append(does, "takes the button away from the browsers")
+		}
 		a.say("\n  %s\n", a.paint(bold, "Starting over does this:"))
 		for _, one := range does {
 			a.say("    %s %s", a.paint(dim, a.either("•", "-")), a.fit(one, 6, 0))
@@ -80,6 +84,9 @@ func (a *app) reset([]string) error {
 	// The settings go first, because a drive that is up cannot do anything with damaged ones.
 	remove(a.places.Config, a.places.Config+".damaged")
 	errs = append(errs, a.logout(nil))
+	if !stays {
+		errs = append(errs, a.withdrawn())
+	}
 	if !stays {
 		moved, err := service.Rescue(a.places, c, config.Config{})
 		a.moved, errs = append(a.moved, moved...), append(errs, err)

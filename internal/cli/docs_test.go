@@ -51,8 +51,8 @@ func TestTheGuideHasEveryCommand(t *testing.T) {
 
 // TestEveryCommandIsForProgramsToo looks for commands that only a person at a terminal could use.
 func TestEveryCommandIsForProgramsToo(t *testing.T) {
-	// The first two print something else than an answer, and the last is what programs start.
-	alone := []string{"run", "completion", "mcp"}
+	// The first two print something else than an answer, and the third is what programs start. The last is for somebody at a browser, who has to press there.
+	alone := []string{"run", "completion", "mcp", "extension"}
 	// These tell a program about spoondrive itself. A tool list and a status have that already.
 	about := []string{"help", "version"}
 	for _, c := range commands {
