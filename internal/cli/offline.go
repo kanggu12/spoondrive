@@ -221,9 +221,13 @@ func exactly(all []config.Known, at string) (found []config.Known, above string)
 	return found, above
 }
 
-// wholePath says whether this begins with a library that is on, and is no part of a name.
-func wholePath(c config.Config, at string) bool {
-	at = strings.ToLower(strings.TrimSpace(at))
+// wholePath says whether somebody has typed a whole path and no part of a name: one in the folder of the drive, a library that is on, or something in it.
+// at is what inside makes of it.
+func wholePath(c config.Config, typed, at string) bool {
+	if at != filepath.ToSlash(typed) {
+		return true
+	}
+	at = strings.ToLower(strings.TrimSpace(at)) + "/"
 	return slices.ContainsFunc(c.On, func(l config.Library) bool { return strings.HasPrefix(at, strings.ToLower(l.Name)+"/") })
 }
 
@@ -257,7 +261,7 @@ func (a *app) offlineOff(folder string, whole bool) error {
 			at := a.inside(c, folder)
 			found, above = exactly(all, at)
 			// Who gives a path that begins with a library means this folder. The words of it can be in the name of another one, and that one stays.
-			if len(found) == 0 && above == "" && !whole && !wholePath(c, at) {
+			if len(found) == 0 && above == "" && !whole && !wholePath(c, folder, at) {
 				found = config.Match(all, at)
 			}
 		}

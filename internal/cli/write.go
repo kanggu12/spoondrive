@@ -500,7 +500,7 @@ func (a *app) writeOff(folder string) error {
 		default:
 			at := a.inside(c, folder)
 			// Who gives a path that begins with a library means this folder. The words of it can be in the name of another one, and that one stays open.
-			if found, _ = exactly(open, at); len(found) == 0 && !wholePath(c, at) {
+			if found, _ = exactly(open, at); len(found) == 0 && !wholePath(c, folder, at) {
 				found = config.Match(open, at)
 			}
 		}
