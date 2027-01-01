@@ -841,6 +841,12 @@ func (s *service) address(ctx context.Context, place string) (Address, error) {
 	}
 	t := all[0]
 	if t.path == "" {
+		if t.drive != nil && t.Single() {
+			// No page is at the address of a folder that somebody has moved.
+			if t.drive.Check(drive.Unattended(ctx)); t.drive.Missing() {
+				return Address{}, notThere(t)
+			}
+		}
 		return Address{t.Name, sharepoint.Page(t.Host, t.Root, "", true)}, nil
 	}
 	if t.drive == nil {

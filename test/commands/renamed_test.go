@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/fakepoint"
-	"github.com/kanggu12/spoondrive/internal/service"
 )
 
 // docs is the library of the tests, as the server calls it.
@@ -465,7 +464,9 @@ func TestWhatIsOnIsSomewhereElse(t *testing.T) {
 	p.want(0, "", "write", "off", "--now")
 	p.want(0, "", "down")
 	p.want(0, "", "up")
-	p.soon("the status says that nothing is there", func() bool { return p.status().Libraries[0].State == service.NotThere })
 	p.want(0, "not there", "status")
+	p.want(1, "Finance/Plans: not there", "status", "--ready")
+	p.want(0, "not there", "ls", "Plans")
+	p.want(1, "you cannot open Finance/Plans", "web", "--print", "Finance/Plans")
 	p.want(1, "you cannot open Finance/Plans. Somebody has renamed, moved or deleted it, or you have no right to it any more", "doctor")
 }

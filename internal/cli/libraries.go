@@ -144,6 +144,16 @@ func (a *app) ls(words []string) error {
 	if err != nil {
 		return err
 	}
+	// The search brings no folder that is on by its own address. A library that it does not bring can be one that only somebody else may open.
+	withAll := func(all []config.Known) []config.Known {
+		for _, l := range c.On {
+			if l.Single() && !slices.ContainsFunc(all, func(k config.Known) bool { return k.ID() == l.ID() }) {
+				all = append(all, config.Known{Library: l})
+			}
+		}
+		return all
+	}
+	all = withAll(all)
 	total := len(all)
 	if len(words) > 0 {
 		some := containing(all, words)
@@ -152,6 +162,7 @@ func (a *app) ls(words []string) error {
 			if all, err = a.known(true); err != nil {
 				return err
 			}
+			all = withAll(all)
 			total, some = len(all), containing(all, words)
 		}
 		all = some

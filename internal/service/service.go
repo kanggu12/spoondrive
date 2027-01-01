@@ -945,9 +945,6 @@ func (s *service) status() Status {
 				}
 				// Whoever asks once more hears whether that has changed.
 				go d.Knock(s.ctx)
-			} else if d != nil && l.Single() {
-				// No listing above it says that it has gone, and a program may not have looked into it for long.
-				go d.Check(drive.Unattended(s.ctx))
 			}
 		}
 		st.Libraries = append(st.Libraries, one)
@@ -960,6 +957,34 @@ func (s *service) status() Status {
 	}
 	st.Stuck = append(st.Stuck, Stuck(s.places, s.config, s.outboxes())...)
 	return st
+}
+
+// look finds out whether folders are still there that are on by their own address, for somebody who asks how things are. No listing above them says that
+// one has gone, and a program may not have looked into it for long.
+func (s *service) look(ctx context.Context) {
+	s.mu.Lock()
+	var all []*drive.Drive
+	for _, l := range s.config.On {
+		if d := s.drives[l.ID()]; d != nil && l.Single() && !d.Barred() {
+			all = append(all, d)
+		}
+	}
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wait sync.WaitGroup
+		for _, d := range all {
+			// It goes on when nobody waits any more, and the next one who asks hears of it.
+			wait.Go(func() { d.Check(drive.Unattended(s.ctx)) })
+		}
+		wait.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+	case <-ctx.Done():
+	}
 }
 
 // outboxes are those that a drive has open. mu is held.
@@ -1059,6 +1084,7 @@ func (s *service) handler() http.Handler {
 	s.answering(m)
 	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := yes(w, r, ""); ok {
+			s.look(r.Context())
 			send(w, http.StatusOK, s.status())
 		}
 	})

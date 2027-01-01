@@ -105,6 +105,11 @@ func (a *app) check(ready bool) error {
 	if len(st.Missing) > 0 {
 		return &problem{code: failed, text: "not on yet: " + strings.Join(st.Missing, ", ")}
 	}
+	for _, l := range st.Libraries {
+		if l.State == service.NotThere {
+			return &problem{code: failed, text: l.Name + ": " + l.State}
+		}
+	}
 	return nil
 }
 
