@@ -793,6 +793,9 @@ func (u unplaced) Error() string { return string(u) }
 
 func (u unplaced) Is(target error) bool { return target == ErrRefused }
 
+// underWay is why something is not there yet whose folder can be followed: something else there has to be over first.
+type underWay struct{ unplaced }
+
 // unreachable is why something has no place, when the folder that a person has opened for changes is somewhere else now.
 type unreachable struct {
 	unplaced
@@ -1122,7 +1125,7 @@ func (o *outbox) whatOf(ctx context.Context, d *draft, p string) error {
 	at := "the folder is " + path.Join(o.drive.Name, now) + " now, and "
 	if o.drive.May(path.Join(now, "x")) {
 		// They have done that, and something there is under way that has to be over first.
-		return unplaced(at + "this goes there soon")
+		return underWay{unplaced(at + "this goes there soon")}
 	}
 	from, to, id := o.drive.highest(ctx, p, now, id)
 	if opened := o.openedAt(from, to); opened != "" {
@@ -1239,6 +1242,9 @@ func (d *Drive) Settle(ctx context.Context) int {
 			}
 		}
 	}
+	began := time.Now()
+	soon := time.NewTimer(awaited)
+	defer soon.Stop()
 	for {
 		o.mu.Lock()
 		moved, left, stuck := o.moved, 0, o.stuckBehind()
@@ -1269,6 +1275,9 @@ func (d *Drive) Settle(ctx context.Context) int {
 					left++
 				case d.why == nil && (d.ready || d.folder) && !o.unmade(d.path):
 					waits = true
+				case errors.As(d.why, new(underWay)):
+					// Whoever takes it there needs no longer than that.
+					waits = time.Since(began) < awaited
 				}
 				d.mu.Unlock()
 				if waits && o.behindWhat(stuck, d, d.path) == "" {
@@ -1282,6 +1291,8 @@ func (d *Drive) Settle(ctx context.Context) int {
 		}
 		select {
 		case <-moved:
+			continue
+		case <-soon.C:
 			continue
 		case <-ctx.Done():
 		}
