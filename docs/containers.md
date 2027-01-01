@@ -189,7 +189,7 @@ run --others --server contoso.sharepoint.com --sign-in /etc/spoondrive/cookie \
 
 It comes on top of what `--cache` allows. The container is healthy before all of it is there, and
 `docker exec spoondrive spoondrive offline` shows how far it is. For more than one folder, use `offline on` with
-`docker exec`. That lasts until the command names another folder after `--offline`, or none any more.
+`docker exec`. That lasts until the command names another folder after `--offline`, or libraries without `--offline`.
 
 ## Other containers
 

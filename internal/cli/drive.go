@@ -228,7 +228,7 @@ func (a *app) tell(st service.Status) (next string) {
 		}
 		a.line(name, plain, text)
 		if o.Why != "" && o.Stage != drive.Waits {
-			a.line("", yellow, o.Why)
+			a.line("", yellow, oneLine(errors.New(o.Why)))
 		}
 	}
 	if !st.Braked.IsZero() {
@@ -629,7 +629,7 @@ func (a *app) cache(words []string) error {
 		a.line("Folder", plain, a.places.Short(has.Folder))
 		return nil
 	case len(words) == 1 && words[0] == "clear":
-		had, err := a.clearCopies(false)
+		had, err := a.clearCopies()
 		if err != nil {
 			return err
 		}
@@ -670,10 +670,9 @@ func (a *app) cache(words []string) error {
 	return &problem{code: misused, text: fmt.Sprintf("cache has no %q, only clear and size", words[0]), try: "spoondrive help cache"}
 }
 
-// clearCopies deletes the copies, through the service when it runs. What is kept of folders goes with them where nobody is signed in any more, or if all
-// of it should go.
-func (a *app) clearCopies(all bool) (int64, error) {
-	had, err := a.client.ClearCopies(all)
+// clearCopies deletes the copies, through the service when it runs. What is kept of folders goes with them where nobody is signed in any more.
+func (a *app) clearCopies() (int64, error) {
+	had, err := a.client.ClearCopies()
 	if !errors.Is(err, service.ErrDown) {
 		return had, err
 	}
@@ -690,7 +689,7 @@ func (a *app) clearCopies(all bool) (int64, error) {
 		on = append(on, l.ID())
 	}
 	kept, err := service.EmptyKept(a.places, func(id string) bool {
-		return !all && slices.ContainsFunc(c.On, func(l config.Library) bool {
+		return slices.ContainsFunc(c.On, func(l config.Library) bool {
 			_, err := a.sessions().Cookie(l.Host)
 			return l.ID() == id && !errors.Is(err, sharepoint.ErrNoSession)
 		})

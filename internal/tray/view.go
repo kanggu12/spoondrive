@@ -189,7 +189,7 @@ func (v *View) coming(st service.Status, alone bool) {
 				full = r.Name + " does not fit: " + k.Why + "."
 			case drive.Lost:
 				r.State, r.Bad = "not there", true
-				lost = r.Name + " is not on SharePoint any more, or you have no right to it. spoondrive offline off takes it from the list."
+				lost = r.Name + " is not on SharePoint any more, or you have no right to it. To take it from the list: spoondrive offline off " + system.Quoted(k.Path)
 			default:
 				continue
 			}

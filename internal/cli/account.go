@@ -601,8 +601,9 @@ func (a *app) settle(host, cookie string, who sharepoint.Person) error {
 			c.Left(before)
 			return nil
 		})
-		// The drive gets what stays on this computer again, as far as the new one can read it.
-		_, cleared := a.clearCopies(true)
+		// Nobody is signed in there now, and with the copies goes what was kept of its libraries. The drive gets that again, as far as the new one can
+		// read it. What is kept of other companies stays.
+		_, cleared := a.clearCopies()
 		if err := errors.Join(err, cleared, a.unlist(host)); err != nil {
 			return err
 		}
@@ -718,7 +719,7 @@ func (a *app) logout(words []string) error {
 	// The list names all sites that this account can open.
 	errs = append(errs, config.ChangeFound(a.places, func(f *config.Found) { *f = config.Found{} }), a.leftOnPurpose())
 	// Other people's documents do not stay on the disk of somebody who left.
-	had, err := a.clearCopies(false)
+	had, err := a.clearCopies()
 	errs = append(errs, err)
 	if err := errors.Join(errs...); err != nil {
 		return err
@@ -767,7 +768,7 @@ func (a *app) leave(was config.Config, host string) error {
 	}))
 	errs = append(errs, a.leftOnPurpose(), a.unlist(host))
 	// Nothing on a copy says which server it came from, so all of them go.
-	had, err := a.clearCopies(false)
+	had, err := a.clearCopies()
 	if err := errors.Join(append(errs, err)...); err != nil {
 		return err
 	}

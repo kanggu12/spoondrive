@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path"
@@ -497,7 +498,11 @@ func (a *app) writeOff(folder string) error {
 			}
 			found = slices.DeleteFunc(slices.Clone(open), func(k config.Known) bool { return k.Host != l.Host || !strings.EqualFold(k.Root, l.Root) })
 		default:
-			found = config.Match(open, a.inside(c, folder))
+			at := a.inside(c, folder)
+			// Who gives a path that begins with a library means this folder. The words of it can be in the name of another one, and that one stays open.
+			if found, _ = exactly(open, at); len(found) == 0 && !wholePath(c, at) {
+				found = config.Match(open, at)
+			}
 		}
 		if len(found) > 1 {
 			// A folder that somebody else has given another name is open under both, and it is one.
@@ -602,6 +607,12 @@ func (a *app) close(was config.Config, f func(*config.Config) error) error {
 		if moved.Files, err = service.Rescue(a.places, was, now); err != nil {
 			moved.Failed, err = strings.ReplaceAll(err.Error(), "\n", ". "), nil
 		}
+		// What was kept of libraries that are off now goes at once too. The next start can be a long way off.
+		if left := a.emptyKept(); moved.Failed == "" {
+			err = left
+		}
+	} else if err == nil && !maps.EqualFunc(was.Offline, now.Offline, slices.Equal) {
+		err = a.client.LetGo()
 	}
 	a.moved = append(a.moved, moved.Files...)
 	if err == nil && moved.Failed != "" {

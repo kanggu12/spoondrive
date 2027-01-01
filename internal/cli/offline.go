@@ -86,7 +86,7 @@ func (a *app) offline(words []string) error {
 		return &problem{code: misused, text: "the name of the folder is empty", try: "spoondrive help offline"}
 	}
 	if words[0] == "off" {
-		return a.offlineOff(folder)
+		return a.offlineOff(folder, false)
 	}
 	if len(words) == 1 {
 		return &problem{code: misused, text: "offline on needs a folder, such as Finance/Documents/Plans", try: "spoondrive find --type folder"}
@@ -117,7 +117,7 @@ func (a *app) showOffline(st service.Status) error {
 	a.table([]column{{title: "FOLDER", shrink: true}, {title: "STATE"}, {title: "FILES", right: true, drop: 1}, {title: "HERE", right: true}}, rows)
 	for _, o := range all {
 		if o.Why != "" {
-			a.say("  %s", a.paint(yellow, a.fit(o.Path+": "+o.Why, 2, 0)))
+			a.say("  %s", a.paint(yellow, a.fit(o.Path+": "+oneLine(errors.New(o.Why)), 2, 0)))
 		}
 	}
 	return nil
@@ -203,8 +203,29 @@ func keptFolders(c config.Config) (all []config.Known, of map[string]config.Libr
 	return all, of, in
 }
 
-// offlineOff takes back that one folder is on this computer as a whole, or that all of them are when none is named.
-func (a *app) offlineOff(folder string) error {
+// exactly finds the one of these folders that has this path, and the one that it is in. Letters count as one, large or small.
+func exactly(all []config.Known, at string) (found []config.Known, above string) {
+	at = strings.ToLower(strings.Trim(path.Clean("/"+strings.TrimSpace(at)), "/"))
+	for _, k := range all {
+		switch name := strings.ToLower(k.Name); {
+		case name == at:
+			found = append(found, k)
+		case strings.HasPrefix(at, name+"/"):
+			above = k.Name
+		}
+	}
+	return found, above
+}
+
+// wholePath says whether this begins with a library that is on, and is no part of a name.
+func wholePath(c config.Config, at string) bool {
+	at = strings.ToLower(strings.TrimSpace(at))
+	return slices.ContainsFunc(c.On, func(l config.Library) bool { return strings.HasPrefix(at, strings.ToLower(l.Name)+"/") })
+}
+
+// offlineOff takes back that one folder is on this computer as a whole, or that all of them are when none is named. whole is whether the name is a path
+// and no part of one.
+func (a *app) offlineOff(folder string, whole bool) error {
 	c, err := config.Load(a.places)
 	if err != nil {
 		return err
@@ -212,6 +233,7 @@ func (a *app) offlineOff(folder string) error {
 	all, of, in := keptFolders(c)
 	if folder != "" {
 		var found []config.Known
+		above := ""
 		if sharepoint.IsAddress(folder) {
 			to, err := a.led(folder)
 			if err != nil {
@@ -222,10 +244,22 @@ func (a *app) offlineOff(folder string) error {
 				return &problem{code: misused, text: err.Error(), try: "spoondrive offline"}
 			}
 			found = slices.DeleteFunc(slices.Clone(all), func(k config.Known) bool { return k.Host != l.Host || !strings.EqualFold(k.Root, l.Root) })
+			for _, k := range all {
+				if k.Host == l.Host && strings.HasPrefix(strings.ToLower(l.Root), strings.ToLower(k.Root)+"/") {
+					above = k.Name
+				}
+			}
 		} else {
-			found = config.Match(all, a.inside(c, folder))
+			at := a.inside(c, folder)
+			found, above = exactly(all, at)
+			// Who gives a path that begins with a library means this folder. The words of it can be in the name of another one, and that one stays.
+			if len(found) == 0 && above == "" && !whole && !wholePath(c, at) {
+				found = config.Match(all, at)
+			}
 		}
 		switch {
+		case len(found) == 0 && above != "":
+			return wrong("spoondrive offline off "+quoted(above), "%q is in %s, which is on this computer as a whole", folder, above)
 		case len(found) == 0:
 			return wrong("spoondrive offline", "no folder that is on this computer as a whole is called %q", folder)
 		case len(found) > 1:
@@ -250,13 +284,13 @@ func (a *app) offlineOff(folder string) error {
 	}); err != nil {
 		return err
 	}
-	if _, err := a.client.Reload(); errors.Is(err, service.ErrDown) {
+	a.wait("Disk", "deleting what was kept")
+	err = a.client.LetGo()
+	if errors.Is(err, service.ErrDown) {
 		// The drive would do that with its next start, and the room on the disk can be needed now.
 		err = a.emptyKept()
-		if err != nil {
-			return err
-		}
-	} else if err != nil {
+	}
+	if a.erase(); err != nil {
 		return err
 	}
 	st, err := a.standing()
@@ -286,7 +320,16 @@ func (a *app) emptyKept() error {
 // keepFromMenu is offline on for the menu of Explorer. There is no terminal, so a notification says what came of it.
 func (a *app) keepFromMenu(words []string) error {
 	folder := strings.Join(words, " ")
-	err := a.offlineOn(folder)
+	c, err := config.Load(a.places)
+	if err == nil {
+		if at := a.inside(c, folder); at != "" && !strings.Contains(at, "/") {
+			// Explorer has the line for the folder of a site too, in which there are only libraries.
+			err = &problem{code: failed, text: filepath.Base(folder) + " is a site. Its libraries can be kept, and the folders in them"}
+		}
+	}
+	if err == nil {
+		err = a.offlineOn(folder)
+	}
 	all, _ := a.answer.([]offliner)
 	i := slices.IndexFunc(all, func(o offliner) bool { return within(o.Folder, folder) })
 	switch {
@@ -314,8 +357,16 @@ func (a *app) letGoFromMenu(words []string) error {
 	if strings.Trim(folder, `/\ `) == "" {
 		return &problem{code: misused, text: "the name of the folder is empty", try: "spoondrive help offline"}
 	}
-	if err := a.offlineOff(folder); err != nil {
-		return errors.Join(err, a.announce("It is still kept on this computer", upper(oneLine(err))+"."))
+	title := "It is still kept on this computer"
+	if c, err := config.Load(a.places); err == nil {
+		all, _, _ := keptFolders(c)
+		if found, above := exactly(all, a.inside(c, folder)); len(found) == 0 && above == "" {
+			// With many of them Explorer has the line for every folder.
+			title = filepath.Base(folder) + " is not kept on this computer"
+		}
+	}
+	if err := a.offlineOff(folder, true); err != nil {
+		return errors.Join(err, a.announce(title, upper(oneLine(err))+"."))
 	}
 	return a.announce(filepath.Base(folder)+" is not kept on this computer any more", "Its files are downloaded again when somebody opens them. On SharePoint nothing was changed.")
 }

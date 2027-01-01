@@ -241,7 +241,7 @@ func TestKeepsFolders(t *testing.T) {
 		}
 		// Without a connection, and after another start that finds only this on the disk.
 		k.broken(ErrOffline)
-		k.open(Stocked{"Work/2027", number})
+		k.open(Stocked{Path: "Work/2027", ID: number})
 		for p := range maps.Clone(k.items) {
 			if !strings.Contains(p, ".") {
 				continue
@@ -328,7 +328,7 @@ func TestKeepsARenamedFolder(t *testing.T) {
 		id := fmt.Sprint(k.items["Work/2027"].ID)
 		k.moves = nil
 		k.mu.Unlock()
-		k.keep(Stocked{"Work/2027", id})
+		k.keep(Stocked{Path: "Work/2027", ID: id})
 		k.until(Here, time.Minute)
 		k.took()
 		k.rename("Work/2027", "Old/2027, done")
@@ -344,7 +344,7 @@ func TestKeepsARenamedFolder(t *testing.T) {
 				if m != id+" Old/2027, done" {
 					k.Errorf("%q", m)
 				}
-				k.keep(Stocked{"Old/2027, done", id})
+				k.keep(Stocked{Path: "Old/2027, done", ID: id})
 			}
 		}
 		if is := k.until(Here, time.Minute); is.Path != "Old/2027, done" || is.Files != 5 {

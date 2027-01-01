@@ -508,7 +508,7 @@ towards that limit, and `cache clear` leaves it there. FOLDER is what [`write on
 | `counting` | the drive is finding out how much is in the folder |
 | `coming` | files are being downloaded. HERE shows how much there is already |
 | `here` | all of it is on this computer |
-| `waiting` | SharePoint does not answer, or the sign-in has ended. What is here opens all the same |
+| `waiting` | SharePoint does not answer, the sign-in has ended, or this account may not see the folder. The line below says which. What is here opens all the same |
 | `disk full` | there is not enough room |
 | `not there` | somebody has deleted the folder, or moved it to another library |
 
@@ -725,7 +725,7 @@ shows what you chose with `on` and `off`.
 | `--write FOLDER` | let programs save in this folder and in no other, like [`spoondrive write on`](#spoondrive-write). Its library has to be on. The drive opens the folder again after a new sign-in, unless you closed it with `write off`. What else you open with `write on` counts until the next `run` or a new sign-in. An address from **Share** works too: nothing is open until the drive has found out where it leads |
 | `--delete` | with `--write`: let programs also rename, move and delete there, like `spoondrive write on --delete`. If you take that away with `write on` or `write off`, it stays away after a restart too, until you type `write on --delete` |
 | `--never-delete` | nobody can turn deleting on while this drive runs, not with `write on --delete` either |
-| `--offline FOLDER` | keep this folder on this computer as a whole, like [`spoondrive offline on`](#spoondrive-offline). Its library has to be on. If the next `run` names another folder or none, what was kept is deleted |
+| `--offline FOLDER` | keep this folder on this computer as a whole, like [`spoondrive offline on`](#spoondrive-offline). Its library has to be on. If the next `run` names another folder, or libraries and no folder, what was kept is deleted. A `run` without any names leaves it |
 | `--owner UID[:GID]` | who can save, and whom the files belong to, as `1000` or `1000:100`. Without it, that is the user who runs the drive. For a container that runs as root. Linux only |
 | `--others` | let every user of this computer read the folder. Unless you are root, `/etc/fuse.conf` has to contain the line `user_allow_other`. Linux only |
 

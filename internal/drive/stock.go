@@ -40,9 +40,11 @@ var space = system.Space
 
 // Stocked is a folder that a person wants to have on this computer with all that is in it, so that it opens without a connection too. ID is its
 // number on SharePoint, by which it is found again when somebody else gives it another name. It is "" as long as nobody knows it, and for a library.
+// By is the name after --offline of the command that started the drive, if that has asked for it.
 type Stocked struct {
 	Path string `json:"path"`
 	ID   string `json:"id,omitempty"`
+	By   string `json:"by,omitempty"`
 }
 
 // Stage is how far one of them is.

@@ -174,6 +174,29 @@ func (c *Config) KeepHere(l Library, folder string) (in string, twice bool) {
 	return "", false
 }
 
+// KeepBy is KeepHere for the folder that run was started with. by is how somebody typed it there.
+func (c *Config) KeepBy(l Library, folder, by string) {
+	in, twice := c.KeepHere(l, folder)
+	if !twice {
+		in = folder
+	}
+	all := slices.Clone(c.Kept(l))
+	for i := range all {
+		if all[i].Path == in {
+			all[i].By = by
+		}
+	}
+	c.setKept(l, all)
+	c.OfflineBy = by
+}
+
+// KeptBy says whether the folder that run was started with is still kept, whatever its name is now.
+func (c Config) KeptBy(by string) bool {
+	return c.OfflineBy == by && slices.ContainsFunc(c.On, func(l Library) bool {
+		return slices.ContainsFunc(c.Kept(l), func(f drive.Stocked) bool { return f.By == by })
+	})
+}
+
 // KeepNoMore takes that back, and says whether the folder was one of them.
 func (c *Config) KeepNoMore(l Library, folder string) bool {
 	all := slices.DeleteFunc(slices.Clone(c.Kept(l)), func(f drive.Stocked) bool { return f.Path == folder })
@@ -184,8 +207,13 @@ func (c *Config) KeepNoMore(l Library, folder string) bool {
 	return true
 }
 
-// KeepNothing takes it back for all folders of all libraries.
-func (c *Config) KeepNothing() { c.Offline, c.OfflineBy = nil, "" }
+// KeepOnly takes it back for all folders of all libraries but these.
+func (c *Config) KeepOnly(stays func(l Library, folder string) bool) {
+	c.OfflineBy = ""
+	for _, l := range c.On {
+		c.setKept(l, slices.DeleteFunc(slices.Clone(c.Kept(l)), func(f drive.Stocked) bool { return !stays(l, f.Path) }))
+	}
+}
 
 // KeepNumbered notes the number of a folder that is kept, and KeepMoved where one with a number is now. Both say whether that is news.
 func (c *Config) KeepNumbered(l Library, folder, id string) bool {
@@ -203,8 +231,11 @@ func (c *Config) changeKept(l Library, which func(*drive.Stocked) bool, to drive
 		return false
 	}
 	// It can be in another one now that is kept too, and is there twice otherwise.
+	to.By = all[i].By
 	rest := slices.Delete(all, i, i+1)
-	if !slices.ContainsFunc(rest, func(f drive.Stocked) bool { return f.Path == to.Path || drive.Inside([]string{f.Path}, to.Path) }) {
+	if in := slices.IndexFunc(rest, func(f drive.Stocked) bool { return f.Path == to.Path || drive.Inside([]string{f.Path}, to.Path) }); in >= 0 {
+		rest[in].By = cmp.Or(rest[in].By, to.By)
+	} else {
 		rest = append(slices.DeleteFunc(rest, func(f drive.Stocked) bool { return drive.Inside([]string{to.Path}, f.Path) }), to)
 	}
 	c.setKept(l, rest)
@@ -664,6 +695,10 @@ func Change(p place.Places, f func(*Config) error) (Config, error) {
 		// A library that comes back some day comes back for reading.
 		maps.DeleteFunc(c.Write, func(id string, open []string) bool {
 			return len(open) == 0 || !slices.ContainsFunc(c.On, func(l Library) bool { return l.ID() == id })
+		})
+		// And nobody waits for gigabytes then that they have not asked for.
+		maps.DeleteFunc(c.Offline, func(id string, _ []drive.Stocked) bool {
+			return !slices.ContainsFunc(c.On, func(l Library) bool { return l.ID() == id })
 		})
 		c.trim()
 		data, err := json.MarshalIndent(c, "", "  ")

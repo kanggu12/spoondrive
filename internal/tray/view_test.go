@@ -84,7 +84,7 @@ func TestOf(t *testing.T) {
 		"two folders come":  {keeps(with(), plans, maps), false, Busy, "Getting 2 folders", `2 libraries in S:\`, ""},
 		"all are here":      {keeps(with(), here, waits), false, Fine, "All files are on SharePoint", `2 libraries in S:\`, ""},
 		"it does not fit":   {keeps(with(), plans, films), false, Needed, "No room on this computer", "films does not fit: it needs 9 GB more, and 2 GB are free.", ""},
-		"it is gone":        {keeps(with(), old), false, Fine, "All files are on SharePoint", "Old is not on SharePoint any more, or you have no right to it. spoondrive offline off takes it from the list.", ""},
+		"it is gone":        {keeps(with(), old), false, Fine, "All files are on SharePoint", "Old is not on SharePoint any more, or you have no right to it. To take it from the list: spoondrive offline off Finance/Documents/Old", ""},
 		"in both ways":      {keeps(with(half), plans, films), false, Busy, "Sending 1 file", `2 libraries in S:\`, ""},
 		"nobody at all":     {service.Status{Folder: `S:\`}, false, Needed, "Nobody is signed in", "", "login"},
 		"nobody has answer": {with(), true, Off, "The drive has stopped", "Your files are on SharePoint, and what was not sent yet is on this computer.", "up"},

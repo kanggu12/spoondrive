@@ -73,6 +73,10 @@ type service struct {
 	stopping atomic.Bool
 	// stocking lets one at a time change which folders are kept on this computer. mu is not held for that.
 	stocking sync.Mutex
+	// stocked is closed when what is kept is as the settings say. Deleting a large folder takes a while. mu guards it.
+	stocked chan struct{}
+	// unkept says of a library why nothing can be kept of it. mu guards it.
+	unkept map[string]error
 	// offered are the folders that Explorer offers to keep no more, as they were written last. Before the first time it is nil.
 	offered []string
 	// applying lets one change of the settings in at a time, so that the last one read is also the
@@ -414,8 +418,14 @@ func (s *service) apply(c config.Config) (moved Moved) {
 	var after []func() ([]string, error)
 	first := false
 	defer func() {
+		// Nobody waits for that here: others change their settings meanwhile.
+		done := make(chan struct{})
+		s.stocked = done
 		s.mu.Unlock()
-		s.stock(first)
+		go func() {
+			defer close(done)
+			s.stock(first)
+		}()
 		var errs []error
 		for _, f := range after {
 			saved, err := f()
@@ -523,6 +533,26 @@ func (s *service) offers(c config.Config) {
 	}
 }
 
+// settle waits until what is kept on this computer is as the settings say, so that the answer to a command has it too. Who is not patient goes on
+// when that takes long.
+func (s *service) settle(ctx context.Context, patient bool) {
+	s.mu.Lock()
+	done := s.stocked
+	s.mu.Unlock()
+	if done == nil {
+		return
+	}
+	if !patient {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, moment)
+		defer stop()
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
 // stock has the drives keep the folders on this computer that the settings say, and deletes what was kept of others. first is whether the drive has just
 // started. mu is not held, because what goes on in a drive may need it.
 func (s *service) stock(first bool) {
@@ -542,12 +572,19 @@ func (s *service) stock(first bool) {
 			s.log.Again("%s: nothing is kept on this computer: %v", name, err)
 		}
 	}
+	unkept := map[string]error{}
 	for _, l := range c.On {
 		// Whoever signs out deletes what was kept, and says how much it was.
 		if d := drives[l.ID()]; d != nil && here[l.ID()] {
-			failed(l.Name, s.keeps(l, d, c.Kept(l)))
+			err := s.keeps(l, d, c.Kept(l))
+			if failed(l.Name, err); err != nil {
+				unkept[l.ID()] = err
+			}
 		}
 	}
+	s.mu.Lock()
+	s.unkept = unkept
+	s.mu.Unlock()
 	for id, d := range drives {
 		if _, on := here[id]; !on {
 			failed(d.Name, d.Keeps(s.places.Kept(id), nil, nil, nil))
@@ -574,15 +611,14 @@ func (s *service) keeps(l config.Library, d *drive.Drive, folders []drive.Stocke
 	}, func(p, id string) { note(func(c *config.Config) bool { return c.KeepNumbered(l, p, id) }) })
 }
 
-// dropKept deletes what was kept on this computer, and returns how many bytes that were: of the libraries that are off or in which nobody is signed
-// in, or of all. What is still wanted comes again with the next look at the settings.
-func (s *service) dropKept(all bool) (int64, error) {
+// dropKept deletes what was kept on this computer of the libraries that are off or in which nobody is signed in, and returns how many bytes that were.
+func (s *service) dropKept() (int64, error) {
 	s.stocking.Lock()
 	defer s.stocking.Unlock()
 	s.mu.Lock()
 	stays, drives := map[string]bool{}, maps.Clone(s.drives)
 	for _, l := range s.config.On {
-		stays[l.ID()] = !all && s.signedInto(l.Host)
+		stays[l.ID()] = s.signedInto(l.Host)
 	}
 	s.mu.Unlock()
 	var errs []error
@@ -1043,14 +1079,21 @@ func (s *service) status() Status {
 			for i := range one.Changes {
 				one.Changes[i].Since = seconds(one.Changes[i].Since)
 			}
-			if all := d.Stocks(); len(all) > 0 || len(one.Offline) == 0 {
-				one.Offline = append([]drive.Stock{}, all...)
-			}
-			for i := range one.Offline {
-				if k := &one.Offline[i]; d.Keeping() {
+			have := d.Stocks()
+			for i, f := range s.config.Kept(l) {
+				// The settings say which there are, and the drive how far each is. It can be a moment behind.
+				k, why := &one.Offline[i], s.unkept[l.ID()]
+				switch j := slices.IndexFunc(have, func(one drive.Stock) bool { return one.Path == f.Path }); {
+				case j >= 0:
+					*k = have[j]
 					k.Path, k.Checked = path.Join(l.Name, k.Path), seconds(k.Checked)
-				} else {
-					k.Why = "the folder for it on this disk cannot be used"
+				case !s.signedInto(l.Host):
+					k.Why = "nobody is signed in"
+				case why != nil:
+					k.Why = "the folder for it on this disk cannot be used: " + why.Error()
+				default:
+					// It is about to begin.
+					k.Stage, k.Why = drive.Counting, ""
 				}
 			}
 			one.Pace, one.Files = d.Pace(), append(one.Files, d.Readings()...)
@@ -1243,9 +1286,18 @@ func (s *service) handler() http.Handler {
 		}
 	})
 	// The settings changed, or with ?signed-in=SERVER somebody signed in there.
+	// With ?kept=true the answer comes when nothing is left on the disk of folders that nobody keeps any more.
 	m.HandleFunc("POST /api/reload", func(w http.ResponseWriter, r *http.Request) {
-		if !only(w, r, "signed-in") {
+		if !only(w, r, "signed-in", "kept") {
 			return
+		}
+		patient := false
+		if text := r.Form.Get("kept"); text != "" {
+			var err error
+			if patient, err = strconv.ParseBool(text); err != nil {
+				refuse(w, "kept has to be true or false")
+				return
+			}
 		}
 		s.mu.Lock()
 		at := r.Form.Get("signed-in")
@@ -1262,6 +1314,7 @@ func (s *service) handler() http.Handler {
 			fault(w, err)
 			return
 		}
+		s.settle(r.Context(), patient)
 		s.signedIn()
 		// Somebody can have signed out, and then nothing is remembered.
 		s.keep()
@@ -1272,8 +1325,7 @@ func (s *service) handler() http.Handler {
 		send(w, http.StatusOK, st)
 	})
 	m.HandleFunc("DELETE /api/copies", func(w http.ResponseWriter, r *http.Request) {
-		all, ok := yes(w, r, "kept")
-		if !ok {
+		if !only(w, r) {
 			return
 		}
 		had := int64(0)
@@ -1281,7 +1333,7 @@ func (s *service) handler() http.Handler {
 			had = s.copies.Clear()
 		}
 		// What is kept of folders is not among them, as long as somebody is signed in there.
-		kept, err := s.dropKept(all)
+		kept, err := s.dropKept()
 		if err != nil {
 			s.log.Again("What was kept on this computer could not be deleted: %v", err)
 		}
@@ -1357,6 +1409,9 @@ type Client struct {
 // answers is how long the service has for an answer. All of them come out of memory, apart from
 // deleting the copies, for which a slow disk with 100,000 of them takes a while, and moving what was not sent.
 const answers, deletes, moves = 10 * time.Second, 5 * time.Minute, 30 * time.Minute
+
+// moment is how long the service itself waits for what nobody needs for an answer. It is less than answers, by enough for the rest.
+const moment = 3 * time.Second
 
 // Dial makes the way to the service of a person.
 func Dial(p place.Places) *Client {
@@ -1477,6 +1532,16 @@ func (c *Client) Closed() (Moved, error) {
 	return *st.Moved, err
 }
 
+// LetGo is Reload after folders are no longer kept on this computer. Deleting what was there can take a while.
+func (c *Client) LetGo() error {
+	// Only a service that answers gets so much time.
+	if _, err := c.Status(); err != nil {
+		return err
+	}
+	patient := &Client{places: c.places, http: &http.Client{Timeout: deletes, Transport: c.http.Transport}}
+	return patient.ask(http.MethodPost, "/api/reload?kept=true", new(Status))
+}
+
 // SignedIn tells the service that somebody signed in to a server.
 func (c *Client) SignedIn(host string) (Status, error) {
 	var s Status
@@ -1488,19 +1553,15 @@ func (c *Client) SignedIn(host string) (Status, error) {
 	return s, err
 }
 
-// ClearCopies deletes the copies and returns how many bytes they had. What is kept of folders is not among them, unless all of it should go.
-func (c *Client) ClearCopies(all bool) (int64, error) {
+// ClearCopies deletes the copies and returns how many bytes they had. What is kept of folders is among them only where nobody is signed in any more.
+func (c *Client) ClearCopies() (int64, error) {
 	// Only a service that answers gets so much time.
 	if _, err := c.Status(); err != nil {
 		return 0, err
 	}
 	patient := &Client{places: c.places, http: &http.Client{Timeout: deletes, Transport: c.http.Transport}}
 	var had struct{ Bytes int64 }
-	at := "/api/copies"
-	if all {
-		at += "?kept=true"
-	}
-	err := patient.ask(http.MethodDelete, at, &had)
+	err := patient.ask(http.MethodDelete, "/api/copies", &had)
 	return had.Bytes, err
 }
 

@@ -115,8 +115,11 @@ func (a *app) foreground(words []string) error {
 			}
 		}
 		if c.OfflineBy != k.whole && (k.whole != "" || a.has("none") || len(words) > 0) {
-			// The line names another folder than the last time. With the same one, what was kept stays, whatever its name is now.
-			c.KeepNothing()
+			// The line names another folder than the last time. With the same one, what was kept stays, whatever its name is now. It can also be one that
+			// somebody has chosen with offline on before, or the same with other letters, and that does not have to come again.
+			c.KeepOnly(func(l config.Library, folder string) bool {
+				return k.whole != "" && mayOpen(a.inside(*c, k.whole), l, folder)
+			})
 		}
 		if k.write != "" {
 			for _, l := range c.On {
@@ -637,8 +640,7 @@ func (k *keeper) stay() {
 		return
 	}
 	// After a restart it is there already, also when somebody has given it another name since.
-	done := c.OfflineBy == k.whole && slices.ContainsFunc(c.On, func(l config.Library) bool { return len(c.Kept(l)) > 0 })
-	if !done {
+	if !c.KeptBy(k.whole) {
 		// Each library that comes on is a reason to try at once.
 		of := k.whole
 		for _, l := range c.On {
@@ -654,8 +656,7 @@ func (k *keeper) stay() {
 				if !found {
 					return errors.New("its library is not on")
 				}
-				c.KeepHere(l, p)
-				c.OfflineBy = k.whole
+				c.KeepBy(l, p, k.whole)
 				return nil
 			})
 		}
