@@ -207,13 +207,14 @@ func (o *outbox) survey(ctx context.Context, f string) error {
 	defer o.tracing.Unlock()
 	o.mu.Lock()
 	g, open := o.grounds[f], slices.Contains(o.granted(), f)
+	asked := g != nil && !g.asked.IsZero()
 	o.mu.Unlock()
 	switch {
 	case !open:
 		return nil
 	case g == nil:
 		return o.learns(ctx, f)
-	case g.asked.IsZero():
+	case !asked:
 		return o.traces(ctx, f, g)
 	}
 	return nil
