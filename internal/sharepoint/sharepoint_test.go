@@ -429,6 +429,34 @@ func TestSharedLink(t *testing.T) {
 	}
 }
 
+// TestDocuments reads the addresses that say which document it is only by its number, and leaves those alone that say where it is, or that have a code.
+func TestDocuments(t *testing.T) {
+	const number = "0f8fad5b-d9cb-469f-a165-70867728950e"
+	for raw, want := range map[string]string{
+		"https://contoso.sharepoint.com/sites/a/_layouts/15/Doc.aspx?sourcedoc=%7B0F8FAD5B-D9CB-469F-A165-70867728950E%7D&file=Plan.docx&action=default": "/sites/a " + number,
+		"https://contoso.sharepoint.com/:w:/r/sites/a/_layouts/15/Doc.aspx?sourcedoc=%7B" + number + "%7D&file=100%&mobileredirect=true":                 "/sites/a " + number,
+		"https://contoso.sharepoint.com/_layouts/15/WopiFrame.aspx?SourceDoc=" + number:                                                                  " " + number,
+		"https://contoso.sharepoint.com/sites/a/_layouts/15/Doc.aspx?sourcedoc=%2Fsites%2Fa%2FDocs%2FPlan.docx":                                          " ",
+		"https://contoso.sharepoint.com/sites/a/_layouts/15/Doc.aspx?sourcedoc='or'":                                                                     " ",
+		"https://contoso.sharepoint.com/sites/a/Docs/Plan.docx?sourcedoc=" + number:                                                                      " ",
+		"https://contoso.sharepoint.com/:w:/s/a/EhT0c?e=abc":                                                                                             " ",
+	} {
+		if web, id := Document(raw); web+" "+id != want {
+			t.Errorf("%s: %q %q", raw, web, id)
+		}
+	}
+	for raw, want := range map[string]bool{
+		"https://contoso.sharepoint.com/:w:/s/a/EhT0c?e=abc":                true,
+		"https://contoso-my.sharepoint.com/:x:/g/personal/minji/EhT0c?e=ab": true,
+		"https://contoso.sharepoint.com/:w:/r/sites/a/Docs/Plan.docx":       false,
+		"https://contoso.sharepoint.com/sites/a/Docs/:w:/r/x":               false,
+	} {
+		if got := SharedLink(raw) != nil; got != want {
+			t.Errorf("%s has a code: %v", raw, got)
+		}
+	}
+}
+
 func TestAddresses(t *testing.T) {
 	for raw, want := range map[string]string{
 		"contoso":                              "https://contoso.sharepoint.com",
@@ -466,8 +494,11 @@ func TestAddresses(t *testing.T) {
 		"https://contoso-my.sharepoint.com/my?id=" + id:                                                        "/sites/finance/Shared Documents/Quarter 3",
 		"https://contoso-my.sharepoint.com/personal/minji/_layouts/15/onedrive.aspx?id=" + id:                  "/sites/finance/Shared Documents/Quarter 3",
 		"https://contoso.sharepoint.com/sites/a/../b/Docs":                                                     "/sites/b/Docs",
-		"https://contoso.sharepoint.com/":                                                                      "",
-		"https://contoso.sharepoint.com’;calc;’/sites/a/Docs":                                                  "",
+		// What "Copy link" gives for those who can open it already.
+		"https://contoso.sharepoint.com/:w:/r/sites/a/Docs/Plan.docx?d=w1f0&csf=1&web=1&e=x": "/sites/a/Docs/Plan.docx",
+		"https://contoso.sharepoint.com/:f:/r/sites/a/Docs/Quarter%203?csf=1&web=1&e=x":      "/sites/a/Docs/Quarter 3",
+		"https://contoso.sharepoint.com/":                                                    "",
+		"https://contoso.sharepoint.com’;calc;’/sites/a/Docs":                                "",
 		// Without its folder, this would mean the whole library.
 		"https://contoso.sharepoint.com/sites/a/Docs/Forms/AllItems.aspx?id=/sites/a/Docs/100% done":   "",
 		"https://contoso.sharepoint.com/sites/a/Docs/Forms/AllItems.aspx?id=/sites/a/Docs/old;%20new":  "",

@@ -34,7 +34,7 @@ func ParseLibrary(raw string) (Library, error) {
 	if !isServer(u.Host) {
 		return Library{}, errors.New("the address names no server")
 	}
-	root := u.Path
+	root := unlettered(u.Path)
 	isPage := strings.HasSuffix(strings.ToLower(root), ".aspx")
 	// The browser shows a library as .../Shared Documents/Forms/AllItems.aspx.
 	if at := strings.Index(root, "/Forms/"); at > 0 && isPage {
@@ -137,10 +137,45 @@ func Full(address string) string {
 // Such a link has no path in it, only a code: /:f:/s/finance/EhT0c...
 func SharedLink(raw string) *url.URL {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || !strings.HasPrefix(u.Path, "/:") {
+	if err != nil || !strings.HasPrefix(u.Path, "/:") || unlettered(u.Path) != u.Path {
 		return nil
 	}
 	return u
+}
+
+// unlettered takes off what SharePoint puts before the path of a file or a folder when somebody copies its link: /:w:/r/sites/finance/... The letter is for the
+// kind of file, and the r says that the path follows. Links with another letter there have a code instead, and stay as they are.
+func unlettered(p string) string {
+	kind, rest, found := strings.Cut(strings.TrimPrefix(p, "/:"), ":/r/")
+	if !strings.HasPrefix(p, "/:") || !found || len(kind) != 1 {
+		return p
+	}
+	return "/" + rest
+}
+
+// Document returns the site and the number of a document when that is all that an address says about it, as that of a page in which Word, Excel or PowerPoint
+// has it open: /sites/finance/_layouts/15/Doc.aspx?sourcedoc={...}. For all other addresses, id is "".
+func Document(raw string) (web, id string) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", ""
+	}
+	p := unlettered(u.Path)
+	at := strings.Index(strings.ToLower(p), "/_layouts/")
+	if at < 0 {
+		return "", ""
+	}
+	// What is damaged in the rest of it does not matter here.
+	query, _ := url.ParseQuery(u.RawQuery)
+	for name, values := range query {
+		if !strings.EqualFold(name, "sourcedoc") {
+			continue
+		}
+		if id = strings.ToLower(strings.Trim(values[0], "{}")); aNumber.MatchString(id) {
+			return p[:at], id
+		}
+	}
+	return "", ""
 }
 
 // isServer says whether a text can be the name of a server, with its port. The standard library
