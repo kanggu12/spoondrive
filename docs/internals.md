@@ -269,10 +269,16 @@ takes along what waits here and what programs have in hand. It can stop at any m
 If a folder above is another one, somebody has moved it, and nothing is opened without you. A folder in it that is open for
 deleting by itself goes along in the same way.
 
+If folders have traded their names, none of them can go to its new one while another one still has that here. So the drive
+takes them along together: one steps aside, the others go one after the other, and that one goes last.
+
 After a start, and after a time without a network, nothing goes out into such a folder before the drive has asked where it
 is. What waits has the number of the folder in which it was saved, and does not go into another one that has the name by
 now. A new file meets nothing on SharePoint that would tell it from one of the other folder. So the drive asks for the
-number of the folder before it sends one, if the last answer is older than 30 seconds.
+number of the folder before it sends one, if the last answer is older than 30 seconds. It also asks for the number of the
+folder that the file is in directly. Before it renames a folder, or deletes an empty one, it compares the number that
+SharePoint has under that name with the one in its listing. If that is another folder, the program is told that it is in
+use, and the next listing has the new one.
 
 The name that you gave stays open. As long as nothing has it, no list shows it. Once another folder has it, the two have
 nothing to do with each other any more: both are open, and each is closed by itself. If two open folders get the names

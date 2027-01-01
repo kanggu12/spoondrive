@@ -12,7 +12,8 @@ fixes raises the patch number. Each release's section here is its release notes.
   its new name, and so does deleting. What you save goes there without anything that you have to do, also when the drive
   was down while the name changed. Before, all of it waited until you typed `write on` with the new name. In a container
   with `--write`, the old name in the command goes on meaning that folder. If somebody makes a new folder with the old
-  name, both are open, and `write off` closes the one that you name.
+  name, both are open, and `write off` closes the one that you name. If folders trade their names, what waits in each goes
+  along with its own.
 - If somebody else moves that folder into another one, where other people may see it, what you save waits for you as
   before. Now the notification has a button for it: **Save there**. It is one notification, however many files or
   folders it is about. `spoondrive status` and `spoondrive write` say where the folder is now, and end with the command
@@ -29,6 +30,8 @@ fixes raises the patch number. Each release's section here is its release notes.
 - In a narrow terminal, `spoondrive status` shows the names of the files that wait, with the reason on a line below.
   Before, a long reason left no room for the names. If several files wait for the same reason, it is there once, and so
   it is in the answer of `spoondrive send`.
+- `spoondrive ls` also lists the folders that you turned on by their address.
+- `spoondrive status --ready` fails if a folder that you turned on by its address is not there any more.
 - `spoondrive cache clear` while the drive is down keeps the notes on what programs have read. An editor that is still
   open then cannot save over the newer version of somebody else.
 
@@ -41,12 +44,15 @@ fixes raises the patch number. Each release's section here is its release notes.
   file of that name was given the old name. The next save of the program went over the file in there, which it had never
   seen. Now that file stays, and what was saved goes beside it. SharePoint has the older version in the version history
   of the file.
-- If somebody moved the folder that you opened and made another one with the old name, what waited went into that one. Now
-  it waits for the folder that you saved it in.
+- If somebody moved the folder that you opened and made another one with the old name, what waited went into that one, and
+  so did a new file that you saved a moment later. Now it waits for the folder that you saved it in.
+- For up to half a minute after somebody had put another folder in the place of one in the folder that you opened, a program
+  here could rename that one, or delete it if it was empty. Now the program is told that it is in use.
 - If you turned on a single folder by its address and somebody renames that one, it is `not there` in `spoondrive status`,
   and `spoondrive doctor` says why. Before, it was `on` or `no access`, and the reason for files that wait was that the
   folder had been deleted, or that something had their name.
-- `spoondrive open` and `spoondrive web` with the name that a folder had when you opened it say what it is called now.
+- `spoondrive open` and `spoondrive web` with the path that a folder had when you opened it say where it is now. They also
+  find a folder that somebody has made in the last half minute.
 - `spoondrive write on` with a folder that somebody had just made or moved could say for up to half a minute that there is
   no such folder, and a container with `--write` was not ready for up to a minute.
 - If somebody changes only small and capital letters in the name of the folder that you opened, it stays open. Before,

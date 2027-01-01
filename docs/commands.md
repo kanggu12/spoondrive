@@ -260,7 +260,7 @@ $ spoondrive ls finance
 ```
 
 With one or more words, only libraries whose names contain all of them are listed. CHANGED is the day of the last change
-in the library, by anybody. It is empty if that was long ago.
+in the library, by anybody. It is empty if that was long ago, and for a folder that you turned on by its address.
 
 The list comes from the search of SharePoint, with the sites that are in other sites, and is kept for a day. If no name
 in it has your words, `ls` and `on` get a new one, which takes a few seconds in a company with thousands of libraries.

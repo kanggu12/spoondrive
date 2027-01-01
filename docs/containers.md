@@ -159,8 +159,8 @@ If somebody gives the folder another name on SharePoint, it stays open under tha
 in the command. If somebody moves it into another folder, what is saved waits until the command has the new place, and goes
 there then. `docker exec spoondrive spoondrive status` says which place that is.
 
-If the command names another folder than before, the drive tries once more to send what still waits in the old one, and
-puts aside what SharePoint does not take, as [below](#files-that-are-not-on-sharepoint).
+If the command names another folder than before, the drive tries once more to send what still waits in the old one, for up
+to 20 seconds. What SharePoint does not take it puts aside, as [below](#files-that-are-not-on-sharepoint).
 
 `write on` and `write off` with `docker exec` count until the next restart. If you used one of them after the folder had got
 another name or place, put that into the command too. Otherwise the drive is not ready then, and `status` says what is
