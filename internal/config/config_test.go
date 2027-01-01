@@ -443,6 +443,36 @@ func TestSettingsOfOlderVersions(t *testing.T) {
 	}
 }
 
+// TestTheOneBefore opens the new place of a folder whose name another one has by now. Both are open then, and each is closed by itself. What programs can do
+// under a name that a person gave goes along. Under one that nobody gave that is about the folder that has it now.
+func TestTheOneBefore(t *testing.T) {
+	for _, given := range []bool{true, false} {
+		var c Config
+		c.On = []Library{finance}
+		c.AllowDeleting(finance, "Plans")
+		if !given {
+			// Plans has another name, and the first one that had it was for saving only.
+			c.Allow(finance, "Work")
+			c.Follow(finance, "Work", "Next")
+			c.Hand(finance, "Next", []string{"Plans"})
+		}
+		name := map[bool]string{true: "Plans", false: "Next"}[given]
+		if !slices.Contains(c.Deletes(finance), name) {
+			t.Fatalf("%s is not open for deleting: %q", name, c.Deletes(finance))
+		}
+		if !c.Beside(finance, name, "Archive/"+name) {
+			t.Error("nothing was open there")
+		}
+		if !slices.Contains(c.Open(finance), "Archive/"+name) || slices.Contains(c.Deletes(finance), "Archive/"+name) != given {
+			t.Errorf("given %v: open are %q, and for deleting %q", given, c.Open(finance), c.Deletes(finance))
+		}
+		c.Close(finance, "Archive/"+name)
+		if !slices.Contains(c.Open(finance), name) {
+			t.Errorf("given %v: %s was closed with the other one: %q", given, name, c.Open(finance))
+		}
+	}
+}
+
 // TestAFolderUnderItsNextName has somebody else give a folder another name that a person has opened.
 func TestAFolderUnderItsNextName(t *testing.T) {
 	p := places(t)

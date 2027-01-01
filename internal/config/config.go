@@ -163,6 +163,8 @@ func (c *Config) follow(l Library, from, to string, same bool) (found bool) {
 			continue
 		}
 		now, deletes := to+strings.TrimPrefix(f, from), slices.Contains(c.Delete[l.ID()], f)
+		// Under a name that nobody has given programs can do what they can in the folder that has it now. That says nothing about the one before.
+		deletes = deletes && (same || c.Called[l.ID()][f] == "")
 		if slices.Contains(c.Open(l), f) {
 			// A person can have opened that one themselves meanwhile, and says then what programs can do there.
 			deletes = deletes && !slices.Contains(c.Open(l), now)
