@@ -354,7 +354,8 @@ func (s *stock) turns(p string, now *Entry) {
 		return
 	}
 	named := func(e Entry) bool { return e.Name == path.Base(p) }
-	is := ledger{All: slices.DeleteFunc(slices.Clone(was.All), named), Before: slices.DeleteFunc(slices.Clone(was.Before), named)}
+	is := was
+	is.All, is.Before = slices.DeleteFunc(slices.Clone(was.All), named), slices.DeleteFunc(slices.Clone(was.Before), named)
 	if now != nil {
 		is.All = append(is.All, *now)
 	}
@@ -606,7 +607,9 @@ func (s *stock) recount(folders []Stocked) {
 			p := line[len(line)-1]
 			line = line[:len(line)-1]
 			var is ledger
-			if is, whole = s.holds(p); !whole {
+			if is, whole = s.holds(p); !whole || is.Way {
+				// Somebody can have chosen the folder above one that was kept before, and nobody has looked into that since.
+				whole = false
 				break
 			}
 			// Of one that is closed there is nothing to count.
@@ -928,6 +931,8 @@ type ledger struct {
 	Before []Entry `json:",omitempty"`
 	// Closed is for a folder that this account may not see. Nothing of it is here, and nothing is missing.
 	Closed bool `json:",omitempty"`
+	// Way is for a folder above one that is kept. All has what leads there and nothing else, so nobody can count by it what is in the folder.
+	Way bool `json:",omitempty"`
 }
 
 // held is the name of the record of a folder.
@@ -951,7 +956,7 @@ func (s *stock) holdsNow(p string, was, is ledger, found bool) {
 	byName := func(a, b Entry) int { return strings.Compare(a.Name, b.Name) }
 	slices.SortFunc(is.All, byName)
 	slices.SortFunc(is.Before, byName)
-	if found && was.Closed == is.Closed && slices.EqualFunc(was.All, is.All, same) && slices.EqualFunc(was.Before, is.Before, same) {
+	if found && was.Closed == is.Closed && was.Way == is.Way && slices.EqualFunc(was.All, is.All, same) && slices.EqualFunc(was.Before, is.Before, same) {
 		return
 	}
 	if !s.leads(p) {
@@ -1053,7 +1058,7 @@ func (s *stock) ways(folders []Stocked, listed map[string]map[string]Entry, want
 	for p, names := range above {
 		wanted[ident(s.d.listing(p))], wanted[ident(s.held(p))] = true, true
 		old, found := s.holds(p)
-		var now ledger
+		now := ledger{Way: true}
 		for name := range names {
 			if e, there := listed[p][name]; there {
 				now.All = append(now.All, e)

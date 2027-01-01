@@ -117,3 +117,28 @@ func TestKeepsKnowsWithoutAConnection(t *testing.T) {
 		}
 	})
 }
+
+// TestKeepsMoreWithoutAConnection chooses the folder above one that is here already, while the server does not answer. What else is in it is not here.
+func TestKeepsMoreWithoutAConnection(t *testing.T) {
+	keepingIn(t, func(k *keeping) {
+		k.put("Work/Plans/a.txt", 1000)
+		k.put("Work/film.mp4", 9<<20)
+		time.Sleep(time.Minute)
+		k.open(Stocked{Path: "Work/Plans"})
+		k.until(Here, time.Minute)
+		for _, why := range []error{ErrOffline, ErrSignedOut} {
+			k.broken(why)
+			k.keep(Stocked{Path: "Work"})
+			if is := k.until(Waits, time.Minute); is.Why != why.Error() {
+				k.Errorf("%+v", is)
+			}
+			k.keep(Stocked{Path: "Work/Plans"})
+			time.Sleep(time.Minute)
+		}
+		k.keep(Stocked{Path: "Work"})
+		k.broken(nil)
+		if is := k.until(Here, 2*time.Minute); is.Files != 2 {
+			k.Errorf("%+v", is)
+		}
+	})
+}

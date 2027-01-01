@@ -23,6 +23,8 @@ fixes raises the patch number. Each release's section here is its release notes.
 - On Linux, the notification about a file comes also if its name begins with a dash.
 - `install.ps1` keeps the installer of WinFsp from being changed by another program while Windows asks for permission, as the setup
   file does.
+- Without a connection, `spoondrive offline on` for a folder that has a kept one in it says what is still missing. Before, it
+  said that all of it is here.
 
 ## [0.17.0] - 2027-01-02
 
