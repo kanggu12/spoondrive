@@ -21,6 +21,8 @@ fixes raises the patch number. Each release's section here is its release notes.
 - `spoondrive logout` while the drive is down deletes the names of the files too that programs had open. Before, these stayed in the
   folder of the copies.
 - On Linux, the notification about a file comes also if its name begins with a dash.
+- `install.ps1` keeps the installer of WinFsp from being changed by another program while Windows asks for permission, as the setup
+  file does.
 
 ## [0.17.0] - 2027-01-02
 

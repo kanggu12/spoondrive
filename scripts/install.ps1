@@ -81,7 +81,7 @@
   $exe = Join-Path $dir 'spoondrive.exe'
   $programs = 'spoondrive.exe', 'spoondrivew.exe'
   $work = Join-Path ([IO.Path]::GetTempPath()) "spoondrive-install-$([Guid]::NewGuid().ToString('N'))"
-  $up = $false
+  $up = $false; $file = $null; $held = $null
   # Windows renames the file of a program that runs, but does not replace it. What earlier runs left goes when it can.
   $sweep = { foreach ($f in [IO.Directory]::GetFiles($dir, 'spoondrive*')) { if ($f -match '\\spoondrivew?\.exe\.\d+\.(old|new)$') { try { [IO.File]::Delete($f) } catch { } } } }
   # Runs the program and gives what it says. In Windows PowerShell a word on the other output would be an error.
@@ -94,9 +94,10 @@
     $sums = & $get "$base/v$version/spoondrive-$version-checksums.txt"
     # Refuse a download whose checksum does not match the release's list.
     $want = ($sums -split "`n" | Where-Object { $_ -match " $([regex]::Escape("$name.zip"))\s*$" }) -split ' ' | Select-Object -First 1
-    $sha = [Security.Cryptography.SHA256]::Create()
+    $sum = { param($of) $sha = [Security.Cryptography.SHA256]::Create(); try { -join ($sha.ComputeHash($of) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() } }
+    # Nobody can write to it as long as it is open here.
     $file = [IO.File]::OpenRead($zip)
-    try { $have = -join ($sha.ComputeHash($file) | ForEach-Object { $_.ToString('x2') }) } finally { $file.Dispose(); $sha.Dispose() }
+    $have = & $sum $file
     if (-not $want -or $have -ne $want) { throw "spoondrive install: checksum mismatch for $name.zip" }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory($zip, $work)
@@ -109,6 +110,11 @@
     if (-not $dll -or -not [IO.File]::Exists($dll) -or [Diagnostics.FileVersionInfo]::GetVersionInfo($dll).FileMajorPart -lt 2) {
       Write-Host "${in}Installing WinFsp, the driver that gives the drive its letter. Windows asks you to allow it."
       $msi = Get-ChildItem -LiteralPath $from -Filter 'winfsp-*.msi' | Select-Object -First 1
+      # What an administrator is about to run stays what it was in the download: nobody can write to it either.
+      $held = [IO.File]::OpenRead($msi.FullName)
+      $pack = [IO.Compression.ZipFile]::OpenRead($zip)
+      try { $same = (& $sum $held) -eq (& $sum (($pack.Entries | Where-Object Name -eq $msi.Name).Open())) } finally { $pack.Dispose() }
+      if (-not $same) { throw 'spoondrive install: another program has changed the installer of WinFsp, and nothing was installed' }
       try { $p = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart" -Verb RunAs -Wait -PassThru }
       catch { throw 'spoondrive install: Windows was not allowed to install WinFsp, and nothing was installed. Run this again and choose Yes' }
       if ($p.ExitCode -notin 0, 3010) { throw "spoondrive install: the installation of WinFsp failed with $($p.ExitCode), and nothing was installed" }
@@ -155,6 +161,7 @@
     & $sweep
   } finally {
     $web.Dispose()
+    foreach ($f in $file, $held) { if ($f) { $f.Dispose() } }
     if ($up) { [void](& $run @('up')) }
     # What looks for viruses may still read in there, and Windows cleans that folder up itself.
     try { [IO.Directory]::Delete($work, $true) } catch { }
