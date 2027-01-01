@@ -4,14 +4,11 @@ package commands
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -112,58 +109,6 @@ func TestOfflineOffWithoutAConnection(t *testing.T) {
 	t.Logf("after a restart: %d of %d", p.kept(), before)
 }
 
-// TestOfflineOffOfALargeFolder has so much there that deleting it takes longer than a command waits for other answers.
-func TestOfflineOffOfALargeFolder(t *testing.T) {
-	p := stocked(t, "Finance/Documents/Plans")
-	all, _ := filepath.Glob(p.home + "/.cache/spoondrive/kept/*")
-	if len(all) != 1 {
-		t.Fatalf("%q", all)
-	}
-	p.want(0, "", "down")
-	const n = 500_000
-	var wait sync.WaitGroup
-	for w := range 16 {
-		wait.Go(func() {
-			for i := w; i < n; i += 16 {
-				sum := sha256.Sum256([]byte(fmt.Sprint(i)))
-				id := hex.EncodeToString(sum[:])
-				_ = os.MkdirAll(all[0]+"/"+id[:2], 0o700)
-				if err := os.WriteFile(all[0]+"/"+id[:2]+"/"+id, []byte("x"), 0o600); err != nil {
-					t.Error(err)
-					return
-				}
-			}
-		})
-	}
-	wait.Wait()
-	// So that nothing looks through it before the command does.
-	p.fake.SignOut()
-	p.run("up")
-	began := time.Now()
-	slow := make(chan string, 2)
-	go func() {
-		time.Sleep(2 * time.Second)
-		at := time.Now()
-		if _, code := p.run("status"); code != 0 || time.Since(at) > 5*time.Second {
-			slow <- fmt.Sprintf("status meanwhile took %v and ended with %d", time.Since(at), code)
-		}
-		close(slow)
-	}()
-	out, code := p.run("offline", "off", "Finance/Documents/Plans")
-	t.Logf("it took %v: %d %s", time.Since(began), code, out)
-	if code != 0 {
-		t.Errorf("it ended with %d", code)
-	}
-	for said := range slow {
-		t.Error(said)
-	}
-	if code == 0 && p.kept() > 0 {
-		t.Errorf("it says that all is deleted, and there are %d bytes", p.kept())
-	}
-	p.within(3*time.Minute, "all is gone", func() bool { return p.kept() == 0 })
-	t.Logf("gone after %v", time.Since(began))
-}
-
 // reading starts the drive in the foreground with this line, and returns what ends it.
 func (p *person) reading(file string, words ...string) func() {
 	p.Helper()
@@ -246,30 +191,12 @@ func TestKeptForNobodyElse(t *testing.T) {
 	}
 }
 
-// TestOnWhileALargeFolderGoes turns another library on while a large folder is deleted.
+// TestOnWhileALargeFolderGoes has so much there that deleting it takes longer than a command waits for other answers. Somebody asks for the
+// status meanwhile, and turns another library on.
 func TestOnWhileALargeFolderGoes(t *testing.T) {
 	p := stocked(t, "Finance/Documents/Plans")
-	all, _ := filepath.Glob(p.home + "/.cache/spoondrive/kept/*")
-	if len(all) != 1 {
-		t.Fatalf("%q", all)
-	}
 	p.want(0, "", "down")
-	const n = 500_000
-	var wait sync.WaitGroup
-	for w := range 16 {
-		wait.Go(func() {
-			for i := w; i < n; i += 16 {
-				sum := sha256.Sum256([]byte(fmt.Sprint(i)))
-				id := hex.EncodeToString(sum[:])
-				_ = os.MkdirAll(all[0]+"/"+id[:2], 0o700)
-				if err := os.WriteFile(all[0]+"/"+id[:2]+"/"+id, []byte("x"), 0o600); err != nil {
-					t.Error(err)
-					return
-				}
-			}
-		})
-	}
-	wait.Wait()
+	p.crowded(250_000)
 	// So that nothing looks through it before the command does.
 	p.fake.SignOut()
 	p.run("up")

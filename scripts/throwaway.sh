@@ -14,8 +14,8 @@ set -eu
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^toolchain go//p' go.mod)
 image=${IMAGE:-spoondrive-test:$version}
-# Those of the commands wait for real drives. With four processors they need about ten minutes, which is where go test gives up.
-[ $# -gt 0 ] || set -- go test -race -count=1 -timeout 20m ./...
+# Those of the commands wait for real drives. With four processors they need about 15 minutes, and go test gives up after ten by itself.
+[ $# -gt 0 ] || set -- go test -race -count=1 -timeout 35m ./...
 if [ -z "${IMAGE-}" ]; then
   # Built once, and found again after that.
   docker build -q -t "$image" - >/dev/null <<EOF

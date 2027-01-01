@@ -20,7 +20,8 @@ import (
 	"github.com/kanggu12/spoondrive/internal/fakepoint"
 )
 
-// crowded puts so many parts beside what is kept, as a large folder has them. The drive has to be down.
+// crowded puts so many parts beside what is kept, as a large folder has them. The drive has to be down. Each takes a block of the disk and a
+// number of its own, and tests beside this one do the same: a runner has room for some hundred thousand of them.
 func (p *person) crowded(n int) {
 	p.Helper()
 	all, _ := filepath.Glob(p.home + "/.cache/spoondrive/kept/*")
@@ -170,7 +171,7 @@ func TestSomebodyElseAtOneCompany(t *testing.T) {
 func going(t *testing.T) (p *person, said func() string) {
 	p = stocked(t, "Finance/Documents/Plans")
 	p.want(0, "", "down")
-	p.crowded(100_000)
+	p.crowded(60_000)
 	p.want(0, "", "up")
 	done := make(chan string, 1)
 	go func() {
