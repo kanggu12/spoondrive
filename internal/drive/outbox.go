@@ -1076,25 +1076,38 @@ func (d *draft) record() (r record, needed bool) {
 func (d *draft) recordAs(ready bool) (r record, needed bool) {
 	d.mu.Lock()
 	in := parent(d.path)
+	was, again := slices.Clone(d.inside), !d.touched.Equal(d.insideFor)
 	d.mu.Unlock()
-	known := map[string]string{}
+	var above []string
 	for of := in; of != ""; of = parent(of) {
-		known[of] = d.out.drive.numberBefore(of)
+		above = append(above, of)
+	}
+	known := map[string]string{}
+	// From the uppermost one down.
+	for _, of := range slices.Backward(above) {
+		i := slices.IndexFunc(was, func(n numbered) bool { return n.Of == of })
+		switch up := parent(of); {
+		case i >= 0 && !again:
+			// It counts too when another one has the name by now, and no program has written to this since.
+			known[of] = was[i].ID
+		case again || len(was) == 0 || up == "":
+			if known[of] = d.out.drive.numberBefore(of); known[of] == "" && i >= 0 {
+				// Nobody can list one that is gone, and what was known of it before still counts.
+				known[of] = was[i].ID
+			}
+		default:
+			// It had none when this was saved, because it was made here. Somebody can have listed the one of another folder at this path since. Only the
+			// listing of the very folder above it says which one this is in, and both numbers are from one answer there.
+			known[of] = d.out.drive.numberIn(of, known[up])
+		}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if in == parent(d.path) {
-		was, again := d.inside, !d.touched.Equal(d.insideFor)
+	if in == parent(d.path) && slices.Equal(d.inside, was) {
 		d.inside, d.insideFor = nil, d.touched
-		for of := in; of != ""; of = parent(of) {
-			// Nobody can list one that is gone, and what was known of it before still counts. It counts too when another one has the name by now
-			// and no program has written to this since.
-			i := slices.IndexFunc(was, func(n numbered) bool { return n.Of == of })
-			switch {
-			case known[of] != "" && (again || i < 0):
+		for _, of := range above {
+			if known[of] != "" {
 				d.inside = append(d.inside, numbered{of, known[of]})
-			case i >= 0:
-				d.inside = append(d.inside, was[i])
 			}
 		}
 	}

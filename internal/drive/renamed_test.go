@@ -1008,8 +1008,11 @@ func TestANewFileAndAStranger(t *testing.T) {
 // their names, and that one has a folder with the same name as the new one. Only what was on its way at that moment can be in there.
 func TestACopiedFolderAndAStranger(t *testing.T) {
 	for _, at := range []string{"plans/work/2026", "plans/work/2026/may", "plans/work/may", "plans/work"} {
-		for _, after := range []time.Duration{5 * time.Second, 40 * time.Second, 70 * time.Second} {
-			t.Run(fmt.Sprintf("%s, after %v", path.Base(at), after), func(t *testing.T) {
+		for _, one := range []struct {
+			after  time.Duration
+			inView bool
+		}{{5 * time.Second, false}, {20 * time.Second, true}, {40 * time.Second, false}, {70 * time.Second, true}} {
+			t.Run(fmt.Sprintf("%s, after %v, in view %v", path.Base(at), one.after, one.inView), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					c, s := aLibrary(), &settings{open: []string{"plans/work"}}
 					c.with(func() {
@@ -1037,11 +1040,17 @@ func TestACopiedFolderAndAStranger(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					time.Sleep(after)
+					time.Sleep(one.after)
 					c.carry("plans/work", "plans/x")
 					c.carry("plans/other", "plans/work")
 					c.carry("plans/x", "plans/other")
-					time.Sleep(time.Hour)
+					for range 1200 {
+						time.Sleep(3 * time.Second)
+						if one.inView {
+							// A window shows the copy all the time, and by now that is the folder of somebody else.
+							_, _ = d.List(By(t.Context(), 9), at)
+						}
+					}
 					ours, theirs := 0, 0
 					for p, text := range c.texts() {
 						switch {

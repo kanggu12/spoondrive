@@ -607,6 +607,20 @@ func (d *Drive) numberOf(p string) string {
 	return ""
 }
 
+// numberIn returns the number that the listing of the folder with the number above has for the one in it at a path, or "".
+func (d *Drive) numberIn(p, above string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	f := d.last(parent(p))
+	if f == nil || above == "" || !strings.EqualFold(f.self, above) {
+		return ""
+	}
+	if e := f.byName[path.Base(p)]; e.Folder {
+		return guid(e.ETag)
+	}
+	return ""
+}
+
 // listsIt says whether a listing that is not older than that has a folder with this number at a path.
 func (d *Drive) listsIt(p, id string, most time.Duration) bool {
 	d.mu.Lock()
