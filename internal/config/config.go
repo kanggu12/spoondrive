@@ -238,7 +238,10 @@ func (c *Config) changeKept(l Library, which func(*drive.Stocked) bool, to drive
 	if in := slices.IndexFunc(rest, func(f drive.Stocked) bool { return same(f) || drive.Inside([]string{f.Path}, to.Path) }); in >= 0 {
 		rest[in].By = cmp.Or(rest[in].By, to.By)
 	} else {
-		rest = append(slices.DeleteFunc(rest, func(f drive.Stocked) bool { return drive.Inside([]string{to.Path}, f.Path) }), to)
+		// So can one with a number that seems to be in this one: the folder above it had this name until now. Where it is instead is told in a moment.
+		rest = append(slices.DeleteFunc(rest, func(f drive.Stocked) bool {
+			return drive.Inside([]string{to.Path}, f.Path) && (f.ID == "" || to.ID == "")
+		}), to)
 	}
 	c.setKept(l, rest)
 	return true
