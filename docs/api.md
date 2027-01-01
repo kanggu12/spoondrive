@@ -242,7 +242,7 @@ curl.exe --unix-socket $socket http://localhost/api/status
 | `GET /api/text` | `path`, `about`, `limit`, `offset` | the text of a document |
 | `GET /api/address` | `path` | where a browser shows a file, a folder, a library or a site: its `path` and `address`, as with [`web`](commands.md#spoondrive-web). It opens nothing. A file that is not on SharePoint yet is an error |
 | `GET /api/path` | `address` | where the folder has what an address of SharePoint leads to, also a link that somebody has shared: its `path`, the same on this computer as `at`, and `is_folder` |
-| `POST /api/on` | `names` | show libraries in the folder |
+| `POST /api/on` | `names`, `whole` | show libraries in the folder. With `whole` the address of a folder stands for its library |
 | `POST /api/off` | `names`, `now` | take libraries out |
 | `POST /api/write` | `folder`, `delete` | open a folder [for changes](commands.md#spoondrive-write). With `delete=true`, programs can also rename, move and delete there. `false` takes that away. Without it, that stays as it is. For a folder that is open and has another name by now, the error says which |
 | `DELETE /api/write` | `folder`, `now` | close a folder again, or without `folder` all of them. The name with which it was opened works too, as long as no other folder has that |

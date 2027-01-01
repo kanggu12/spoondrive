@@ -583,6 +583,12 @@ func (a *app) address(raw string) (config.Library, error) {
 		}
 		return in[0].Library, nil
 	}
+	if a.has("whole") {
+		if k := a.holding(host, web, l.Root); k != nil {
+			return *k, nil
+		}
+		// Somebody can be allowed to open a folder and not the library around it. Then it is the folder.
+	}
 	for {
 		// The list has the name that people see on the web, which the address does not.
 		for _, k := range config.LoadFound(a.places).Libraries {
@@ -607,6 +613,27 @@ func (a *app) address(raw string) (config.Library, error) {
 		}
 		return a.listed(host, []sharepoint.Found{found})[0].Library, nil
 	}
+}
+
+// holding returns the library that something is in: from the list if that has it, else from its site. It is nil if there is none that can be opened.
+func (a *app) holding(host, web, p string) *config.Library {
+	in := func(all []config.Known) (k *config.Library) {
+		for _, one := range all {
+			n := len(one.Root)
+			if one.Host == host && len(p) >= n && strings.EqualFold(p[:n], one.Root) && (len(p) == n || p[n] == '/') && (k == nil || n > len(k.Root)) {
+				k = &one.Library
+			}
+		}
+		return k
+	}
+	if k := in(config.LoadFound(a.places).Libraries); k != nil || web == "" {
+		return k
+	}
+	found, err := a.server(host).In(a.ctx, web)
+	if err != nil {
+		return nil
+	}
+	return in(a.listed(host, found))
 }
 
 // listed gives libraries that a site has told about the names that they have in the list, if they are in there.

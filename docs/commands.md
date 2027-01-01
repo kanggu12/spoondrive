@@ -287,6 +287,12 @@ changes.
 
 If files that you saved in a library are not on SharePoint yet, `off` names them and changes nothing.
 
+The address of a folder turns on that folder alone, which then is a library of its own in `~/SharePoint`.
+
+| Option of `on` | What it does |
+|:---|:---|
+| `--whole` | with the address of a folder, turn on the library that it is in |
+
 | Option of `off` | What it does |
 |:---|:---|
 | `--now` | go on all the same. The files [stay on this computer](#files-that-are-not-on-sharepoint-yet) |

@@ -120,9 +120,15 @@ func init() {
 				}
 				return words
 			}},
-		{at: "POST /api/on", runs: "on", words: names, Tool: mcp.Tool{Name: "turn_on", Title: "Turn libraries on", Repeats: true, Outside: true,
+		{at: "POST /api/on", runs: "on", words: func(g mcp.Given) []string {
+			if g.Yes("whole") {
+				return append([]string{"--whole"}, names(g)...)
+			}
+			return names(g)
+		}, Tool: mcp.Tool{Name: "turn_on", Title: "Turn libraries on", Repeats: true, Outside: true,
 			About: "Shows libraries in the folder, starts the drive if it is down, and says at which path each library is. If one of the names is not found or fits several libraries, nothing changes.",
-			Takes: []mcp.Param{{Name: "names", Kind: mcp.Texts, Needs: true, What: "libraries by name, such as Finance/Documents or a part of it that fits only one, or by an address: of a library, of a folder in one, or a sharing link"}}}},
+			Takes: []mcp.Param{{Name: "names", Kind: mcp.Texts, Needs: true, What: "libraries by name, such as Finance/Documents or a part of it that fits only one, or by an address: of a library, of a folder in one, or a sharing link"},
+				{Name: "whole", Kind: mcp.Yes, What: "for the address of a folder, turn on the library that it is in, and not that folder alone"}}}},
 		{at: "POST /api/off", runs: "off", words: withNow(names), Tool: mcp.Tool{Name: "turn_off", Title: "Turn libraries off", Repeats: true,
 			About: "Takes libraries out of the folder. Nothing on SharePoint changes, and files that are open can be read to their end. While files that were saved there are not on SharePoint yet, nothing changes and the answer names them.",
 			Takes: []mcp.Param{{Name: "names", Kind: mcp.Texts, Needs: true, What: "libraries that are on, by name or address"}, unsentToo}}},

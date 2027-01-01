@@ -63,7 +63,7 @@ something away. Clients use this to decide when to ask you first.
 | `count_files` | reads | how many files there are and how large, `by` type, folder, month or year: all of them, or those that the other parameters of `find_files` leave: `words`, `in`, `types`, `newer`, `older`, `larger`, `smaller`, `wait_seconds` |
 | `search_text` | reads | finds files by what is in them, and shows the places that have the `words`. `in` and `types` narrow it down, and `limit` and `offset` read on |
 | `read_file` | reads | the text of the document at `path`. With `about`, only the passages that say the most about something. `limit` and `offset` take a long one in parts |
-| `turn_on` | changes | shows libraries in the folder, and starts the drive if it is down. `names` takes [names, parts of names and addresses](commands.md#names-and-addresses) |
+| `turn_on` | changes | shows libraries in the folder, and starts the drive if it is down. `names` takes [names, parts of names and addresses](commands.md#names-and-addresses), and with `whole` the address of a folder stands for its library |
 | `turn_off` | changes | takes the libraries in `names` out of the folder. If files are [not on SharePoint yet](commands.md#files-that-are-not-on-sharepoint-yet), it names them and changes nothing, unless `now` is true |
 | `open_for_changes` | changes | lets programs save in the `folder`, a whole path or an address, as [`write on`](commands.md#spoondrive-write) does. It never lets them delete. If somebody else renames the folder, it stays open, and `get_status` has its new path |
 | `close_for_changes` | changes | makes the `folder` read-only again, or without it all of them. `now` as for `turn_off` |
