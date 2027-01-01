@@ -102,6 +102,22 @@ type tale struct {
 	log               []string
 	n                 int
 	full              atomic.Bool
+	// mine is what was saved here: where, and the text.
+	mine [][2]string
+}
+
+// arrived looks whether the server has got all that was saved here. What somebody has saved over at once did not have to go.
+func (s *tale) arrived() {
+	s.Helper()
+	for i, one := range s.mine {
+		later := slices.ContainsFunc(s.mine[i+1:], func(o [2]string) bool { return o[0] == one[0] })
+		got := false
+		s.l.with(func() { got = s.l.sent[one[1]] })
+		if !got && !later {
+			s.wrong("%q was saved at %s and never went out. What waits: %+v", one[1], one[0], s.d.Changes())
+		}
+	}
+	s.mine = nil
 }
 
 func (s *tale) note(format string, args ...any) {
@@ -304,6 +320,7 @@ func (s *tale) quiet() {
 		time.Sleep(time.Minute)
 		s.hears()
 	}
+	s.arrived()
 	is := s.d.Stocks()[0]
 	if is.Stage != Here {
 		s.wrong("after a quiet hour: %+v", is)
@@ -407,6 +424,9 @@ func (s *tale) goes() {
 		s.n++
 		text := fmt.Sprintf("mine %d", s.n)
 		err := saves(s.T, s.d, p, text, 0, saver)
+		if err == nil {
+			s.mine = append(s.mine, [2]string{p, text})
+		}
 		s.note("%s is saved here: %s, %v", p, text, err)
 	case what < 15:
 		why := []error{ErrOffline, ErrSignedOut}[s.r.IntN(2)]
