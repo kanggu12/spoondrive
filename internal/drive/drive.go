@@ -1217,7 +1217,15 @@ func (d *Drive) moved(from, to string, now Entry, sure bool) {
 		maps.Copy(d.unread, apart)
 		d.mu.Unlock()
 	}
+	if now.Folder {
+		// What is kept of it opens without a connection from now on too.
+		d.blocks.stock.Load().moves(from, to)
+	}
 	d.patch(to, now, sure)
+	if now.Folder {
+		// What is in it has no listing under the new path, and without a connection nobody gets to the files then, although they are here.
+		d.blocks.stock.Load().renamed(from, to)
+	}
 	if now.Folder || !sure || !noted || !n.counts() {
 		return
 	}

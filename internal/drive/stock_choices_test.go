@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -141,4 +143,45 @@ func TestKeepsMoreWithoutAConnection(t *testing.T) {
 			k.Errorf("%+v", is)
 		}
 	})
+}
+
+// TestKeepsWhatIsRenamedHere gives a kept folder another name from here, and then one that is in it. A minute later the connection is gone.
+func TestKeepsWhatIsRenamedHere(t *testing.T) {
+	for _, c := range []struct{ from, to, kept string }{{"Work", "Work 2027", "Work 2027"}, {"Work/Below", "Work/Done", "Work"}} {
+		keepingIn(t, func(k *keeping) {
+			k.put("Work/Below/a.txt", 1000)
+			time.Sleep(time.Minute)
+			k.open(Stocked{Path: "Work"})
+			k.until(Here, time.Minute)
+			k.mu.Lock()
+			id, moving := fmt.Sprint(k.items["Work"].ID), fmt.Sprint(k.items[c.from].ID)
+			k.mu.Unlock()
+			k.keep(Stocked{Path: "Work", ID: id})
+			// Long after the last round, and long before the next one.
+			time.Sleep(3 * time.Minute)
+			k.rename(c.from, c.to)
+			k.d.moved(c.from, c.to, movedFolder(c.to, moving), true)
+			for range 20 {
+				time.Sleep(time.Second)
+				k.mu.Lock()
+				heard := slices.Contains(k.moves, id+" "+c.kept)
+				k.mu.Unlock()
+				if heard {
+					k.keep(Stocked{Path: c.kept, ID: id})
+				}
+			}
+			time.Sleep(40 * time.Second)
+			k.took()
+			k.broken(ErrOffline)
+			if err := k.whole(c.to + "/" + strings.TrimPrefix("Work/Below/a.txt", c.from+"/")); err != nil {
+				k.Errorf("%s is %s: %v", c.from, c.to, err)
+			}
+			if is := k.d.Stocks()[0]; is.Path != c.kept || is.Stage != Here {
+				k.Errorf("%+v", is)
+			}
+			// What is on its way ends before the made-up time does.
+			k.d.Close()
+			time.Sleep(time.Minute)
+		})
+	}
 }

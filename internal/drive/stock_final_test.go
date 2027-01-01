@@ -96,3 +96,58 @@ func TestStockSavedWhileOthersCome(t *testing.T) {
 		}
 	}
 }
+
+// TestStockRenamedHereThenOffline has a person give a folder another name that is kept on this computer, or that is in one, and go away right after that.
+func TestStockRenamedHereThenOffline(t *testing.T) {
+	for _, what := range []string{"a folder", "a file"} {
+		for _, later := range []time.Duration{time.Second, 10 * time.Second, time.Minute, 3 * time.Minute, 10 * time.Minute} {
+			for _, again := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, %v later, another start %v", what, later, again), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						n := &newsroom{T: t, cabinet: newCabinet(), disk: t.TempDir(), state: t.TempDir()}
+						dir := t.TempDir()
+						n.folders["open/in"], n.folders["open/in/Draft"] = true, true
+						n.save("open/in/Draft/a.txt", "what is in it")
+						n.save("open/in/b.txt", "what is in it")
+						n.starts()
+						n.keeps(dir, "open/in")
+						time.Sleep(time.Minute)
+						from, to, at := "open/in/Draft", "open/in/Final", "open/in/Final/a.txt"
+						if what == "a file" {
+							from, to, at = "open/in/b.txt", "open/in/c.txt", "open/in/c.txt"
+						}
+						n.d.names(t, "open/in")
+						n.d.names(t, "open/in/Draft")
+						if err := n.d.Rename(By(t.Context(), saver), from, to, true); err != nil {
+							t.Fatal(err)
+						}
+						time.Sleep(later)
+						n.with(func() { n.fail = func(string, string) error { return ErrOffline } })
+						if again {
+							n.d.Keep()
+							n.d.Close()
+							finish(t, n.d)
+							n.starts()
+							n.keeps(dir, "open/in")
+						}
+						time.Sleep(time.Minute)
+						f, err := n.d.Open(t.Context(), at)
+						got := ""
+						if err == nil {
+							buf := make([]byte, 100)
+							size, _ := f.ReadAt(t.Context(), buf, 0)
+							got = string(buf[:size])
+							f.Done()
+						}
+						if got != "what is in it" {
+							t.Errorf("without a connection %s opens with %q: %v. %+v", at, got, err, n.d.Stocks())
+						}
+						n.with(func() { n.fail = nil })
+						n.d.Close()
+						finish(t, n.d)
+					})
+				})
+			}
+		}
+	}
+}

@@ -242,6 +242,8 @@ func (s *stock) set(folders []Stocked) {
 	// One that only has another name is the same one.
 	before := s.state
 	s.state = map[Stocked]*Stock{}
+	// named are those with another name, each with the one before.
+	named := map[string]string{}
 	for _, f := range folders {
 		is := Stock{Stage: Counting}
 		i := slices.IndexFunc(s.folders, func(o Stocked) bool { return o.ID != "" && o.ID == f.ID })
@@ -252,6 +254,9 @@ func (s *stock) set(folders []Stocked) {
 		if i >= 0 {
 			// Each has its own: two folders can have traded their names.
 			is = *before[s.folders[i]]
+			if old := s.folders[i].Path; old != f.Path && !slices.ContainsFunc(s.folders, func(o Stocked) bool { return o.Path == f.Path }) {
+				named[f.Path] = old
+			}
 		}
 		is.Path = f.Path
 		s.state[f] = &is
@@ -277,6 +282,10 @@ func (s *stock) set(folders []Stocked) {
 	// What the last round knew is not about these.
 	s.walked, s.whole, s.futile = time.Time{}, false, 0
 	s.mu.Unlock()
+	for to, from := range named {
+		// It opens under this one without a connection too, also when that ends before the next round.
+		s.moves(from, to)
+	}
 	for _, p := range gone {
 		s.release(p)
 	}
@@ -360,6 +369,40 @@ func (s *stock) turns(p string, now *Entry) {
 		is.All = append(is.All, *now)
 	}
 	s.holdsNow(parent(p), was, is, true)
+}
+
+// renamed is told that a folder has another path now. It is looked through under that one at once: the next round can be ten minutes away, and somebody
+// may take the computer along before that.
+func (s *stock) renamed(from, to string) {
+	if s.leads(from) || s.leads(to) {
+		s.soon()
+	}
+}
+
+// moves takes the records of a folder along to the name that somebody here has given it, or to the place that it has now, and those of all folders in it.
+// What is here of the files has no path in its name. Without the records none of them opens without a connection until the next round has been there.
+func (s *stock) moves(from, to string) {
+	if !s.has(to) {
+		return
+	}
+	s.notes.Lock()
+	defer s.notes.Unlock()
+	for line := []string{""}; len(line) > 0; {
+		in := line[len(line)-1]
+		line = line[:len(line)-1]
+		is, found := s.holds(from + in)
+		if !found || is.Way {
+			// It was not kept before, or not as a whole. The next round makes one.
+			continue
+		}
+		was, there := s.holds(to + in)
+		s.holdsNow(to+in, was, is, there)
+		for _, e := range is.All {
+			if e.Folder {
+				line = append(line, in+"/"+e.Name)
+			}
+		}
+	}
 }
 
 // has says whether something is in one of the folders, or is one.
