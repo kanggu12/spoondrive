@@ -689,7 +689,8 @@ func TestStockSavedHere(t *testing.T) {
 				if err := saves(t, n.d, changed, "mine", 0, saver); err != nil {
 					t.Fatal(err)
 				}
-				time.Sleep(5 * time.Minute)
+				// Who saves and takes the computer along a minute later has it.
+				time.Sleep(time.Minute)
 				if soon {
 					// The round after the last save has not begun then.
 					if err := saves(t, n.d, changed, "mine too", 0, saver); err != nil {
@@ -740,7 +741,7 @@ func TestStockSavedHere(t *testing.T) {
 				if err := saves(t, n.d, changed, "mine", 0, saver); err != nil {
 					t.Fatal(err)
 				}
-				time.Sleep(5 * time.Minute)
+				time.Sleep(time.Minute)
 				if n.has(changed) != "mine" {
 					t.Fatalf("it has %q", n.has(changed))
 				}

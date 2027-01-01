@@ -27,8 +27,10 @@ const (
 	pause = 30 * time.Second
 	// sure is how long nobody goes through the folders again while the server says that nothing has changed. Not everything may show in that.
 	sure = time.Hour
-	// afterSaves is how long after the last save here somebody looks for what is new.
-	afterSaves = 2 * time.Minute
+	// afterSaves is how long after the last save here somebody looks for what is new. Until then that version does not open without a connection.
+	// Whoever saves a large file every minute does not download each version, so after one of those it is afterLarge.
+	afterSaves, afterLarge = 20 * time.Second, 2 * time.Minute
+	heavy                  = 10 << 20
 	// few is how many folders are listed one by one. With more of them the names of the whole library take fewer requests.
 	few = 10
 	// reserve is what stays free on the disk.
@@ -341,13 +343,17 @@ func (s *stock) saved(p string, e Entry) {
 	}
 	// The version before is not offered any more, also not without a connection: who saved this one would believe that it is lost.
 	s.turns(p, &e)
+	after := afterSaves
+	if e.Size >= heavy {
+		after = afterLarge
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.quiet == nil {
-		s.quiet = time.AfterFunc(afterSaves, s.soon)
+		s.quiet = time.AfterFunc(after, s.soon)
 		return
 	}
-	s.quiet.Reset(afterSaves)
+	s.quiet.Reset(after)
 }
 
 // turns writes into the record of a folder what something in it is now, because of what somebody does here. It is nil when that is not there any more.
