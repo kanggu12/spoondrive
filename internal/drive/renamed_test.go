@@ -834,6 +834,71 @@ func TestAStrangerGetsTheName(t *testing.T) {
 	}
 }
 
+// TestSomethingWaitsInTheNewPlace has somebody move one open folder away and give its name to another one, while a file waits in each. The first can only
+// go once a person has opened the new place, and the list says so of the other one too. After that both go.
+func TestSomethingWaitsInTheNewPlace(t *testing.T) {
+	for _, in := range []string{"", "/may"} {
+		t.Run("in"+in, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, s, dir := aLibrary(), &settings{open: []string{"plans/work", "plans/other"}}, t.TempDir()
+				c.with(func() { c.folders["plans/other"], c.folders["plans/other"+in] = true, true })
+				d := s.opens(t, c, dir)
+				defer func() { finish(t, d) }()
+				looks := func() {
+					for _, p := range []string{"", "plans", "archive", "plans/work", "plans/other", "plans/work/may", "plans/other/may"} {
+						_, _ = d.List(By(t.Context(), 9), p)
+					}
+				}
+				looks()
+				time.Sleep(time.Minute)
+				c.with(func() {
+					c.fail = func(what, _ string) error {
+						if what == "put" || what == "folder" {
+							return ErrFull
+						}
+						return nil
+					}
+				})
+				for _, of := range []string{"work", "other"} {
+					if err := saves(t, d, "plans/"+of+in+"/New.txt", "of "+of, 0, 8); err != nil {
+						t.Fatal(err)
+					}
+				}
+				time.Sleep(time.Minute)
+				c.carry("plans/other", "archive/x")
+				c.carry("plans/work", "plans/other")
+				c.with(func() { c.fail = nil })
+				for range 30 {
+					looks()
+					time.Sleep(time.Minute)
+				}
+				want := map[string]string{
+					"plans/work" + in + "/New.txt":  "the folder is plans/other" + in + " now, and what waits there has to go first",
+					"plans/other" + in + "/New.txt": "the folder is archive/x" + in + " now, and saving is not on there",
+				}
+				for _, w := range d.Changes() {
+					if want[w.Path] != w.Why {
+						t.Errorf("%s waits: %q", w.Path, w.Why)
+					}
+					delete(want, w.Path)
+				}
+				if len(want) > 0 {
+					t.Errorf("%q waits no more", want)
+				}
+				s.open = append(s.open, "archive/x")
+				if err := d.Allow(s.open, dir, t.Logf); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Hour)
+				all := c.texts()
+				if all["archive/x"+in+"/New.txt"] != "of other" || all["plans/other"+in+"/New.txt"] != "of work" || len(d.Changes()) > 0 {
+					t.Errorf("the server has %q, and %v waits", all, d.Changes())
+				}
+			})
+		})
+	}
+}
+
 // TestANewFileAndAStranger: nothing tells the drive that another folder has got the name of the open one, and the network is there all the time. A new file
 // or folder does not go into that one, whether the server has refused it before or not.
 func TestANewFileAndAStranger(t *testing.T) {

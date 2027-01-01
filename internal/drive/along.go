@@ -2013,7 +2013,9 @@ func (o *outbox) sought(ctx context.Context, p, id string, folder bool) error {
 
 // laggard is a folder that somebody else has moved, and that could not go along yet.
 type laggard struct {
-	id, why string
+	id, to, why string
+	// full is when something waits in the new place that is from another folder. It can need a person before it goes.
+	full bool
 	// next is when somebody tries that again, and times how often that was in vain.
 	next  time.Time
 	times int
@@ -2028,7 +2030,7 @@ func (o *outbox) staysBehind(from, to, id string, err error) {
 	if l.id != id || l.why != err.Error() {
 		o.tell("%s is now %s on SharePoint, and what is here could not follow it yet: %v", from, to, err)
 	}
-	l.id, l.why = id, err.Error()
+	l.id, l.to, l.why, l.full = id, to, err.Error(), errors.Is(err, errUnsent)
 	l.next = time.Now().Add(min(time.Second<<min(l.times, 10), occupied))
 	l.times++
 	o.behindOf[from] = l
@@ -2044,6 +2046,16 @@ func (o *outbox) isBehind(d *draft, p string) bool {
 		}
 	}
 	return false
+}
+
+// behindWhat says in words what something waits for that cannot follow its folder for so long that nobody can take it for a moment. mu is held.
+func (o *outbox) behindWhat(d *draft, p string) string {
+	for from, l := range o.behindOf {
+		if id := d.insideOf(from); l.full && l.times > mostAgain && below(from, p) && (id == "" || strings.EqualFold(id, l.id)) {
+			return "the folder is " + path.Join(o.drive.Name, l.to+parent(p)[len(from):]) + " now, and what waits there has to go first"
+		}
+	}
+	return ""
 }
 
 // goesAfter finds out whether a new file is the next version of one that its program has read, and that somebody else has given another name

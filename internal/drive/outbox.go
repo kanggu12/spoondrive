@@ -1715,6 +1715,7 @@ func (d *Drive) Changes() []Change {
 						break
 					}
 				}
+				c.Why = cmp.Or(c.Why, o.behindWhat(d, c.Path))
 			}
 			all = append(all, c)
 		}

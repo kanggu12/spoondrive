@@ -145,6 +145,9 @@ Programs show an error of the system when they cannot read a file. The line in `
   run [`spoondrive write on`](commands.md#spoondrive-write) with the new place, and what you saved goes there. After that it
   can say "this goes there soon" for some time, for example while somebody has a document open that you have just saved
   there too.
+- **"the folder is Finance/Documents/Work now, and what waits there has to go first"**: two folders changed their names, and
+  something from the one that was called Work before waits for a place too. `spoondrive` says what that needs, and after that
+  this goes out by itself.
 - **`spoondrive write` shows a folder that you did not open**: it is the one that you opened, and somebody else has given it
   another name, or a folder above it. `spoondrive log` says when.
 - **"the folder is not there any more"**: somebody else has moved or deleted it, and SharePoint does not say where it is. If
