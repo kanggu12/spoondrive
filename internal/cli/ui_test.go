@@ -172,7 +172,9 @@ func TestWhatFollowsAnOption(t *testing.T) {
 }
 
 func TestQuoted(t *testing.T) {
-	all := map[string]string{"Finance/Documents": "Finance/Documents", "서울/문서": "서울/문서", "People & Culture/x": `"People & Culture/x"`, "a$b `c`": "\"a\\$b \\`c\\`\"", "": `""`}
+	all := map[string]string{"Finance/Documents": "Finance/Documents", "서울/문서": "서울/문서", "People & Culture/x": `"People & Culture/x"`, "a$b `c`": "\"a\\$b \\`c\\`\"", "": `""`,
+		// The same address, without a sign that a shell takes for its own.
+		"https://contoso.sharepoint.com/sites/x?a=$&calc.exe&`b`\"’": `"https://contoso.sharepoint.com/sites/x?a=%24&calc.exe&%60b%60%22%E2%80%99"`}
 	if runtime.GOOS == "windows" {
 		all["a$b `c`"] = "'a$b `c`'"
 		all["$5, Men’s"] = "'$5, Men’’s'"

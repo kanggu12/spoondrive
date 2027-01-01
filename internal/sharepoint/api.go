@@ -354,6 +354,16 @@ func (c *Server) bySite(ctx context.Context, progress func(done, of int)) ([]Fou
 
 // Resolve turns a link that SharePoint made for sharing into the address of what it opens.
 func (c *Server) Resolve(ctx context.Context, link *url.URL) (string, error) {
+	to, err := c.resolve(ctx, link)
+	// A person waits for this, as for the search.
+	if errors.Is(err, drive.ErrSignedOut) && c.helped(ctx) {
+		return c.resolve(ctx, link)
+	}
+	return to, err
+}
+
+// resolve is Resolve without the help.
+func (c *Server) resolve(ctx context.Context, link *url.URL) (string, error) {
 	got, err := c.ask(ctx, request{method: http.MethodGet, target: link.RequestURI()})
 	if err != nil {
 		return "", err
@@ -366,6 +376,15 @@ func (c *Server) Resolve(ctx context.Context, link *url.URL) (string, error) {
 	u, err := link.Parse(to)
 	if err != nil {
 		return "", err
+	}
+	// Without a sign-in it leads to the page for that, and without the right to one that says no. Neither is a place in a library.
+	l, err := ParseLibrary(u.String())
+	page := strings.HasSuffix(strings.ToLower(l.Root), ".aspx")
+	if _, id := Document(u.String()); id == "" && (err != nil || page || u.Host != link.Host || WebOf(l.Root) == "") {
+		// A page that somebody wrote in a site can be shared too. It is none of those below /_layouts/, and is open to this person.
+		if err := c.failure(ctx, got, ""); layouts.MatchString(l.Root) || !errors.Is(err, drive.ErrDenied) {
+			return "", err
+		}
 	}
 	return u.String(), nil
 }

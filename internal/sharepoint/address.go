@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -41,12 +42,12 @@ func ParseLibrary(raw string) (Library, error) {
 		root = root[:at]
 	}
 	// The folder that was open is in the query, as a path from the server's root. Newer pages call it
-	// id and older ones RootFolder, and the own OneDrive is at /my.
+	// id and older ones RootFolder, and the own OneDrive is at /my. Some that show a document call its path sourcedoc.
 	if isPage || strings.TrimSuffix(root, "/") == "/my" {
 		query, err := url.ParseQuery(u.RawQuery)
 		found := false
 		for name, values := range query {
-			if name = strings.ToLower(name); (name == "id" || name == "rootfolder") && strings.HasPrefix(values[0], "/") {
+			if name = strings.ToLower(name); (name == "id" || name == "rootfolder" || name == "sourcedoc") && strings.HasPrefix(values[0], "/") {
 				root, found = values[0], true
 			}
 		}
@@ -73,6 +74,9 @@ func ParseHost(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	// What people type for a sign-in elsewhere. As an address it would be a name for the server
 	// contoso.com, and the window would open there.
+	if err == nil && u.User != nil && strings.Trim(u.Path, "/") != "" {
+		return "", errors.New("the address has a name in front of the server")
+	}
 	if err == nil && u.User != nil {
 		return "", fmt.Errorf("%s is an e-mail address. You type it in the window", strings.TrimPrefix(raw, "https://"))
 	}
@@ -140,6 +144,10 @@ func SharedLink(raw string) *url.URL {
 	if err != nil || !strings.HasPrefix(u.Path, "/:") || unlettered(u.Path) != u.Path {
 		return nil
 	}
+	// The request goes out as it is, with the sign-in. One with ".." in it would ask for any page of the server.
+	if strings.Contains(strings.ReplaceAll(u.Path, `\`, "/")+"/", "/../") {
+		return nil
+	}
 	return u
 }
 
@@ -153,6 +161,9 @@ func unlettered(p string) string {
 	return "/" + rest
 }
 
+// layouts is where the pages of a site begin that belong to no library.
+var layouts = regexp.MustCompile(`(?i)/_layouts/`)
+
 // Document returns the site and the number of a document when that is all that an address says about it, as that of a page in which Word, Excel or PowerPoint
 // has it open: /sites/finance/_layouts/15/Doc.aspx?sourcedoc={...}. For all other addresses, id is "".
 func Document(raw string) (web, id string) {
@@ -161,8 +172,9 @@ func Document(raw string) (web, id string) {
 		return "", ""
 	}
 	p := unlettered(u.Path)
-	at := strings.Index(strings.ToLower(p), "/_layouts/")
-	if at < 0 {
+	// Not by the text in small letters: some of them take more room than the large ones.
+	at := layouts.FindStringIndex(p)
+	if at == nil {
 		return "", ""
 	}
 	// What is damaged in the rest of it does not matter here.
@@ -172,7 +184,7 @@ func Document(raw string) (web, id string) {
 			continue
 		}
 		if id = strings.ToLower(strings.Trim(values[0], "{}")); aNumber.MatchString(id) {
-			return p[:at], id
+			return p[:at[0]], id
 		}
 	}
 	return "", ""

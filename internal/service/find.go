@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -229,7 +230,7 @@ func (s *service) targets(place string) ([]target, error) {
 				return []target{t}, nil
 			}
 		}
-		return nil, &Refusal{Text: "that library is not on", Kind: "failed", Try: "spoondrive on '" + place + "'"}
+		return nil, &Refusal{Text: "that library is not on", Kind: "failed", Try: "spoondrive on " + system.Quoted(place)}
 	}
 	clean := s.within(folder, place)
 	if clean == "" {
@@ -929,6 +930,9 @@ func (s *service) spot(ctx context.Context, address string) (Spot, error) {
 		}
 	} else {
 		if all, err := s.targets(full); err != nil {
+			if site := siteAt(on, full); site != "" {
+				return Spot{site, filepath.Join(folder, filepath.FromSlash(site)), true}, nil
+			}
 			return Spot{}, err
 		} else {
 			t = all[0]
@@ -950,6 +954,33 @@ func (s *service) spot(ctx context.Context, address string) (Spot, error) {
 	return Spot{t.name(p), filepath.Join(folder, filepath.FromSlash(t.name(p))), e.Folder}, nil
 }
 
+// ownPage is a page of a site itself, by the rest of its address: its first one, one that somebody wrote, and the two that list what it has. Any other one
+// belongs to a site in it, or is about one document, and what is on says nothing about that.
+var ownPage = regexp.MustCompile(`(?i)^([^/]+|sitepages/.+|_layouts/15/(onedrive|viewlsts))\.aspx$`)
+
+// siteAt returns what is on of the site that an address leads to, or of the own OneDrive: the only library, or the folder with all of them. It is ""
+// when nothing is, and when the address is that of something else.
+func siteAt(on []target, address string) (name string) {
+	l, err := sharepoint.ParseLibrary(address)
+	if err != nil {
+		return ""
+	}
+	longest := 0
+	for _, t := range on {
+		rest, in := below(l.Root, t.Web)
+		own := strings.EqualFold(l.Root, "/my") && strings.HasPrefix(strings.ToLower(t.Web), "/personal/")
+		if t.Host != l.Host || t.Web == "" || !own && (!in || rest != "" && !ownPage.MatchString(rest)) || len(t.Web) < longest {
+			continue
+		}
+		if name == "" || len(t.Web) > longest {
+			name, longest = t.Name, len(t.Web)
+		} else {
+			name = path.Dir(t.Name)
+		}
+	}
+	return name
+}
+
 // numbered finds a document of which an address has only the number, in the libraries of its site that are on.
 func numbered(ctx context.Context, on []target, host, web, id string) (target, error) {
 	for _, t := range on {
@@ -959,7 +990,12 @@ func numbered(ctx context.Context, on []target, host, web, id string) (target, e
 		if t.drive == nil {
 			return target{}, drive.ErrSignedOut
 		}
-		switch p, err := t.drive.Numbered(ctx, id, false); {
+		p, err := t.drive.Numbered(ctx, id, false)
+		if errors.Is(err, drive.ErrNotFound) {
+			// A notebook of OneNote is a folder.
+			p, err = t.drive.Numbered(ctx, id, true)
+		}
+		switch {
 		case err == nil:
 			t.path = p
 			return t, nil

@@ -483,11 +483,11 @@ Opened the folder of ~/SharePoint/Finance/Documents/Plan.docx
 
 Opens the folder in the file manager. With a name, it opens the folder of that library. A path works too, also one as
 [`spoondrive find`](#spoondrive-find) prints it, and `.` is the folder that you are in. For a file, the folder opens that
-it is in, with the file picked. On WSL all of it opens in Windows Explorer.
+it is in, with the file picked if your file manager can do that. On WSL all of it opens in Windows Explorer.
 
 **A link works as well:** the address of a page of SharePoint, of a document that is open in Word, Excel or PowerPoint for
 the web, or what "Copy link" gives. The library has to be on. In a shell, a link belongs in quotes, because most have a
-`&` in them.
+`&` in them. Without a screen, as over SSH, it prints the path that the link leads to.
 
 ## spoondrive web
 
@@ -695,14 +695,15 @@ On Windows, an icon in the corner of the taskbar says how the drive is doing:
 |:---|:---|
 | a folder | everything that you saved is on SharePoint |
 | with an arrow | files are on their way |
-| with a red mark | you are needed: you are signed out, or SharePoint does not take a file |
-| pale | the drive has stopped, or there is no connection |
+| with a red mark | you are needed: you are signed out, SharePoint does not take a file, you cannot open a library any more, or deleting was stopped in the last day |
+| pale | the drive does not answer, or there is no connection |
 
 A press on it opens a small window with the files that wait. It has a button for what you can do, such as **Sign in**, one
 that opens the folder, and one that turns the drive off. Windows 11 puts new icons behind the **^** in the taskbar, and you
 can drag it out from there.
 
-`spoondrive tray off` hides the icon, and `spoondrive tray on` brings it back. It is there while the drive is up.
+`spoondrive tray off` hides the icon, and `spoondrive tray on` brings it back. It comes with the
+drive that Windows starts, and goes when you take that down.
 
 ## spoondrive cache
 

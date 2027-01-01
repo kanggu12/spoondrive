@@ -1,6 +1,7 @@
 package system
 
 import (
+	"net/url"
 	"runtime"
 	"strings"
 	"unicode"
@@ -8,6 +9,12 @@ import (
 
 // Quoted writes a name the way it can be typed into a shell.
 func Quoted(name string) string {
+	if strings.HasPrefix(name, "https://") || strings.HasPrefix(name, "http://") {
+		// Somebody else can have written an address. It stays the same one without the signs that a shell reads inside of quotes.
+		for _, r := range "$`\"“”„‘’‚‛" {
+			name = strings.ReplaceAll(name, string(r), url.QueryEscape(string(r)))
+		}
+	}
 	plain := "/._-+,:@%="
 	if runtime.GOOS == "windows" {
 		plain = `/\._-+:%=`

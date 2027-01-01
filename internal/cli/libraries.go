@@ -762,6 +762,16 @@ func (a *app) openAddress(c config.Config, address string) error {
 		return a.answered("open", err)
 	}
 	at := filepath.Join(c.Folder, filepath.FromSlash(to.Path))
+	if !signin.OnWindows() && !screen() {
+		// Where it is helps here too, as over SSH.
+		one := shown{where: where{Folder: at}}
+		if !to.Folder {
+			one.where = where{Folder: filepath.Dir(at), File: at}
+		}
+		a.answer = one
+		a.say("%s", a.places.Seen(at))
+		return nil
+	}
 	if to.Folder {
 		return a.opens(c, at)
 	}
@@ -773,7 +783,7 @@ func (a *app) shows(file string) error {
 	if err := a.pick(file); err != nil {
 		return err
 	}
-	a.answer = where{Folder: filepath.Dir(file), File: file}
+	a.answer = shown{where{Folder: filepath.Dir(file), File: file}, true}
 	a.say("Opened the folder of %s", a.places.Short(file))
 	return nil
 }
@@ -801,7 +811,7 @@ func (a *app) pick(file string) error {
 	if screen() {
 		// Most file managers on Linux answer to this. A comma would end the address here.
 		address := strings.ReplaceAll((&url.URL{Scheme: "file", Path: file}).String(), ",", "%2C")
-		if a.launch(exec.Command("dbus-send", "--session", "--print-reply", "--reply-timeout=5000", "--dest=org.freedesktop.FileManager1",
+		if a.launch(exec.Command("dbus-send", "--session", "--print-reply", "--reply-timeout=4000", "--dest=org.freedesktop.FileManager1",
 			"/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems", "array:string:"+address, "string:")) == nil {
 			return nil
 		}
@@ -826,7 +836,7 @@ func (a *app) opens(c config.Config, folder string) error {
 	if err := a.reveal(folder); err != nil {
 		return err
 	}
-	a.answer = where{Folder: folder}
+	a.answer = shown{where{Folder: folder}, true}
 	if len(c.On) == 0 {
 		a.say("Opened %s. Nothing is on, so it is empty.", a.places.Short(folder))
 		if len(c.Accounts) == 0 {
@@ -894,6 +904,13 @@ type where struct {
 	Folder string `json:"folder"`
 	// File is the one in it that was asked for, or "".
 	File string `json:"file,omitempty"`
+}
+
+// shown is a folder that somebody wants to see.
+type shown struct {
+	where
+	// Opened is whether a file manager shows it. Without a screen there is none.
+	Opened bool `json:"opened"`
 }
 
 // folder shows where the libraries are, or moves them.

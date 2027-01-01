@@ -14,8 +14,11 @@ func picksAgain(at string) *exec.Cmd {
 	// The path is in it as a number, so that nothing in a name means anything to PowerShell.
 	return signin.PowerShell(`$at = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('` + base64.StdEncoding.EncodeToString([]byte(at)) + `'))
 $folder = [IO.Path]::GetDirectoryName($at); $name = [IO.Path]::GetFileName($at); $shell = New-Object -ComObject Shell.Application
+# A window says the long name of its folder, also when it was asked for one such as C:\Users\RUNNER~1.
+$long = $shell.NameSpace($folder); if ($long) { $folder = $long.Self.Path }
 $calm = 0
-for ($n = 0; $n -lt 40 -and $calm -lt 3; $n++) {
+# A computer that has just started can take half a minute for its first window.
+for ($n = 0; $n -lt 160 -and $calm -lt 3; $n++) {
   Start-Sleep -Milliseconds 250
   $there = $false; $empty = $false
   foreach ($w in @($shell.Windows())) {
