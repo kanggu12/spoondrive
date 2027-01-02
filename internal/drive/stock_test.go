@@ -25,10 +25,18 @@ type cellar struct {
 	// bad are files that the server does not hand out, and slow is how long it takes for a part of one.
 	bad  map[string]error
 	slow time.Duration
-	last struct {
+	// beside is how many items the library has that nobody lists here.
+	beside int
+	last   struct {
 		of string
 		is []byte
 	}
+}
+
+func (c *cellar) Mark(ctx context.Context) (Mark, error) {
+	m, err := c.town.Mark(ctx)
+	m.Items += c.beside
+	return m, err
 }
 
 func newCellar() *cellar { return &cellar{town: newTown(), bad: map[string]error{}} }

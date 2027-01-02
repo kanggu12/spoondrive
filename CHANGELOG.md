@@ -17,7 +17,7 @@ fixes raises the patch number. Each release's section here is its release notes.
 ### Changed
 
 - What you save in a kept folder is fetched for the time without a connection 20 seconds after the last save, if it is smaller than
-  10 MB. Before, each file waited two minutes.
+  10 MB and the library has fewer than 20,000 items. Before, each file waited two minutes.
 
 ### Fixed
 

@@ -216,3 +216,76 @@ func TestStockFoldersGoAround(t *testing.T) {
 		t.Errorf("something is not as it is on the server")
 	}
 }
+
+// savedHere does what the drive does when a file has gone to the server from here.
+func (k *keeping) savedHere(p string, size int64) {
+	k.put(p, size)
+	k.mu.Lock()
+	i := k.items[p]
+	e := Entry{Name: path.Base(p), Size: i.Size, Modified: i.Modified, ETag: k.tag(i)}
+	k.mu.Unlock()
+	k.d.patch(p, e, true)
+}
+
+// TestStockALargeFileAndASmallOne has somebody save a large file every minute, with and without a small one beside it, and counts what comes down again.
+func TestStockALargeFileAndASmallOne(t *testing.T) {
+	for _, small := range []bool{false, true} {
+		keepingIn(t, func(k *keeping) {
+			k.put("Work/film.mp4", 20<<20)
+			k.put("Work/notes.txt", 100)
+			time.Sleep(time.Minute)
+			k.open(Stocked{Path: "Work"})
+			k.until(Here, time.Hour)
+			time.Sleep(5 * time.Minute)
+			k.took()
+			for range 30 {
+				k.savedHere("Work/film.mp4", 20<<20)
+				time.Sleep(5 * time.Second)
+				if small {
+					k.savedHere("Work/notes.txt", 100)
+				}
+				time.Sleep(55 * time.Second)
+			}
+			_, bytes := k.took()
+			k.Logf("a film of 20 MB saved 30 times in 30 minutes, a small file after each: %v. Downloaded again: %d MB", small, bytes>>20)
+			if bytes > 100<<20 {
+				k.Errorf("each version of the film came down again because of the small file")
+			}
+			k.d.Close()
+			time.Sleep(5 * time.Minute)
+		})
+	}
+}
+
+// TestStockSavesInAVeryLargeLibrary has somebody save a small file every minute for an hour. Looking for it each time would take many requests there.
+func TestStockSavesInAVeryLargeLibrary(t *testing.T) {
+	for _, beside := range []int{0, 200_000} {
+		keepingIn(t, func(k *keeping) {
+			k.beside = beside
+			k.put("Work/notes.txt", 100)
+			time.Sleep(time.Minute)
+			k.open(Stocked{Path: "Work"})
+			k.until(Here, time.Hour)
+			time.Sleep(5 * time.Minute)
+			k.counts()
+			for range 60 {
+				k.savedHere("Work/notes.txt", 100)
+				time.Sleep(time.Minute)
+			}
+			rounds := k.counts()[1]
+			k.Logf("with %d others: %d rounds in an hour", beside, rounds)
+			if beside == 0 && rounds < 50 || beside > 0 && rounds > 15 {
+				k.Errorf("with %d others: %d rounds in an hour", beside, rounds)
+			}
+			// It comes all the same, once nobody saves any more.
+			time.Sleep(3 * time.Minute)
+			k.until(Here, 0)
+			k.broken(ErrOffline)
+			if err := k.whole("Work/notes.txt"); err != nil {
+				k.Errorf("with %d others, without a connection: %v", beside, err)
+			}
+			k.d.Close()
+			time.Sleep(5 * time.Minute)
+		})
+	}
+}

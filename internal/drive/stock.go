@@ -31,6 +31,9 @@ const (
 	// Whoever saves a large file every minute does not download each version, so after one of those it is afterLarge.
 	afterSaves, afterLarge = 20 * time.Second, 2 * time.Minute
 	heavy                  = 10 << 20
+	// vast is how large a library is in which it is afterLarge for each file: all names of it can be asked for after a save, and that takes a request for
+	// every 5,000.
+	vast = 20_000
 	// few is how many folders are listed one by one. With more of them the names of the whole library take fewer requests.
 	few = 10
 	// reserve is what stays free on the disk.
@@ -99,6 +102,8 @@ type stock struct {
 	wake chan struct{}
 	// quiet wakes it some time after the last save here, and is nil before the first one.
 	quiet *time.Timer
+	// due is when quiet ends.
+	due time.Time
 
 	// notes is held from reading a record on the disk until it is written. It comes before mu, and no lock of the drive is taken while it is held.
 	notes sync.Mutex
@@ -106,7 +111,9 @@ type stock struct {
 	// mu guards what is below. No other lock is taken while it is held.
 	mu      sync.Mutex
 	folders []Stocked
-	state   map[Stocked]*Stock
+	// items is how many files and folders the library has, as of the last round that went through the folders.
+	items int
+	state map[Stocked]*Stock
 	// missing is since when the server has said of a folder that it is not there, or that it is closed.
 	missing map[Stocked]time.Time
 	// went is where a folder with some number is by now, as long as the settings do not have that yet.
@@ -344,15 +351,21 @@ func (s *stock) saved(p string, e Entry) {
 	// The version before is not offered any more, also not without a connection: who saved this one would believe that it is lost.
 	s.turns(p, &e)
 	after := afterSaves
-	if e.Size >= heavy {
-		after = afterLarge
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if e.Size >= heavy || s.items >= vast {
+		after = afterLarge
+	}
+	due := time.Now().Add(after)
 	if s.quiet == nil {
-		s.quiet = time.AfterFunc(after, s.soon)
+		s.quiet, s.due = time.AfterFunc(after, s.soon), due
 		return
 	}
+	if due.Before(s.due) {
+		// A large one was saved a moment ago. A small one after it does not have that come down sooner.
+		return
+	}
+	s.due = due
 	s.quiet.Reset(after)
 }
 
@@ -549,6 +562,9 @@ func (s *stock) round(ctx context.Context) time.Duration {
 				return rounds
 			}
 			look.mark = &now
+			s.mu.Lock()
+			s.items = now.Items
+			s.mu.Unlock()
 		}
 	}
 	s.mu.Lock()
