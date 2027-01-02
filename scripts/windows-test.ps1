@@ -81,6 +81,19 @@ Check 'two start it at the same time' (@($two | Where-Object ExitCode -ne 0).Cou
 # The one that came second ends by itself. Its command does not wait for that, and it takes some seconds on a busy computer.
 Until 'and only one stays' 20 { @(Drive).Count -eq 1 }
 
+# One that is wanted while the last one still ends. That one has a file to send, and SharePoint takes its time.
+$out = Run write on 'finance/documents/quarter 4'; Check 'a folder is open for changes' ($code -eq 0) $out
+[void](curl.exe -fsS http://127.0.0.1:8900/fake/slow)
+'late' | Set-Content 'S:\Finance\Documents\Quarter 4\late.txt'
+$down = Start-Process $s down -PassThru -WindowStyle Hidden -RedirectStandardError "$env:PUBLIC\down.txt"; [void]$down.Handle
+$w = [Diagnostics.Stopwatch]::StartNew(); while ((Test-Path 'S:\') -and $w.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 20 }
+$ended = $down.HasExited; $out = Run up; $up = $code
+[void](curl.exe -fsS http://127.0.0.1:8900/fake/usual)
+$down | Wait-Process -Timeout 60
+Start-Sleep 8
+Check 'it is up when it was wanted while the last one still ended' (-not $ended -and $up -eq 0 -and $down.ExitCode -eq 0 -and @(Drive).Count -eq 1 -and (Reads)) "down was over before: $ended, up $up, down $($down.ExitCode), $(@(Drive).Count) drives, reads $(Reads)`n$out$(Get-Content "$env:PUBLIC\down.txt")`n$(Run log)"
+$out = Run write off; Check 'and closed again' ($code -eq 0) $out
+
 # In a terminal of an administrator it says why Explorer would not see the drive, and starts none.
 [void](net.exe localgroup administrators somebody /add)
 $install = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("`$ProgressPreference = 'SilentlyContinue'; $Update"))
