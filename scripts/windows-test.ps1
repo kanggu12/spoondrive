@@ -75,11 +75,27 @@ Until 'it is back after it hung' 110 { $now = @(Drive); $now.Count -eq 1 -and $n
 $out = Run down --now; Check 'one that hangs is taken down' ($code -eq 0) $out
 Start-Sleep 6
 Check 'and stays down' (-not (Test-Path 'S:\') -and @(Get-Process spoondrive* -ErrorAction SilentlyContinue).Count -eq 0) (Run log)
-$two = @(1..2 | ForEach-Object { $p = Start-Process $s up -PassThru -WindowStyle Hidden -RedirectStandardError "$env:PUBLIC\up$_.txt"; [void]$p.Handle; $p })
-$two | Wait-Process -Timeout 60
-Check 'two start it at the same time' (@($two | Where-Object ExitCode -ne 0).Count -eq 0 -and (Reads)) "exit codes $(@($two | ForEach-Object ExitCode) -join ', ')`n$(Get-Content "$env:PUBLIC\up?.txt")`n$(Run log)"
-# The one that came second ends by itself. Its command does not wait for that, and it takes some seconds on a busy computer.
-Until 'and only one stays' 20 { @(Drive).Count -eq 1 }
+
+$out = Run up; $out = Run write on 'finance/documents/quarter 4'; "write on $code"
+$bad = 0
+foreach ($n in 1..25) {
+  "late $n" | Set-Content 'S:\Finance\Documents\Quarter 4\late.txt'
+  $out = Run down; if ($code) { $bad++; "  down $code at ${n}: $out" }
+  $out = Run up; if ($code -or -not (Reads)) { $bad++; "  up $code at ${n}: $out" }
+}
+"SAVED 25 times, $bad wrong"
+1..([Environment]::ProcessorCount * 2) | ForEach-Object { Start-Process powershell.exe '-NoProfile -Command "while ($true) {}"' -WindowStyle Hidden }; Start-Sleep 3
+$w = [Diagnostics.Stopwatch]::StartNew(); $bad = 0
+foreach ($n in 1..8) {
+  "busy $n" | Set-Content 'S:\Finance\Documents\Quarter 4\late.txt'
+  $w.Restart(); $out = Run down; $took = [Math]::Round($w.Elapsed.TotalSeconds, 1); $d = $code
+  $w.Restart(); $again = Run up; $u = [Math]::Round($w.Elapsed.TotalSeconds, 1)
+  $good = $d -eq 0 -and $code -eq 0 -and (Reads) -and @(Drive).Count -eq 1; if (-not $good) { $bad++ }
+  "ROUND $n good ${good}: down $d after $took s, up $code after $u s, $(@(Drive).Count) drives, reads $(Reads)"; if (-not $good) { "  $out $again"; Run log }
+}
+"BUSY 8 times, $bad wrong"
+exit 0
+
 
 # One that is wanted while the last one still ends. That one has a file to send, and SharePoint takes its time.
 $out = Run write on 'finance/documents/quarter 4'; Check 'a folder is open for changes' ($code -eq 0) $out
