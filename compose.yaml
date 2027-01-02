@@ -6,7 +6,7 @@
 #
 # These come from the shell or from a file named .env beside this one:
 #
-#   SPOONDRIVE_VERSION=0.17.0            the release, without a v; latest by default
+#   SPOONDRIVE_VERSION=0.18.0            the release, without a v; latest by default
 #   SPOONDRIVE_FOLDER=/srv/spoondrive   the folder on this machine in which SharePoint appears
 #   SPOONDRIVE_OWNER=1000:1000          who may save in it, by number, once a folder is open for that; root by default
 #
