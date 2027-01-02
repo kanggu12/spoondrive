@@ -279,6 +279,9 @@ func (m *Mount) Close(now bool) error {
 	// A read that waits for the server would hold it up.
 	m.letters.end()
 	m.letters.leaveViews()
+	// WinFsp ends its threads one after the other. While other programs keep all processors busy, each of them waits for its turn, and
+	// all of them together for 10 seconds and more.
+	defer ahead()()
 	if !m.host.Unmount() {
 		return errors.New("the letter was not given back")
 	}
@@ -286,6 +289,17 @@ func (m *Mount) Close(now bool) error {
 	// Windows does not close what programs still have open when it is taken away from them.
 	m.letters.leave()
 	return nil
+}
+
+// ahead has this process come before most others, until what it returns is called.
+func ahead() (back func()) {
+	self := windows.CurrentProcess()
+	was, err := windows.GetPriorityClass(self)
+	if err != nil || windows.SetPriorityClass(self, windows.ABOVE_NORMAL_PRIORITY_CLASS) != nil {
+		// It takes longer then, and nothing else.
+		return func() {}
+	}
+	return func() { _ = windows.SetPriorityClass(self, was) }
 }
 
 // Letter reads a letter as people write it: s, S: or S:\.
