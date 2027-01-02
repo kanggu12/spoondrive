@@ -972,7 +972,7 @@ func (a *app) folder(words []string) error {
 		}
 		return wrong("spoondrive help folder", "the libraries cannot be in %s: %s", a.places.Short(to), because(err))
 	}
-	_, err = a.client.Status()
+	was, err := a.client.Status()
 	up := err == nil
 	if up {
 		if err := seen(); err != nil {
@@ -986,7 +986,14 @@ func (a *app) folder(words []string) error {
 		return err
 	}
 	if up {
-		if _, err := service.Start(a.places); err != nil {
+		st, err := service.Start(a.places)
+		if err == nil && st.Folder == was.Folder && st.Folder != to {
+			// Another command wanted the drive too, and was faster than the settings above. That one is still in the old folder.
+			if err = a.takeDown(false, "up"); err == nil {
+				_, err = service.Start(a.places)
+			}
+		}
+		if err != nil {
 			return wrong("spoondrive doctor", "the drive did not start again: %v", err)
 		}
 	}

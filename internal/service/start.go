@@ -16,7 +16,8 @@ import (
 // after the computer was started again.
 func Start(p place.Places) (Status, error) {
 	c := Dial(p)
-	if st, err := c.Wanted(); err == nil {
+	// Whoever calls this has waited for the end of the last one.
+	if st, err := c.Status(); err == nil && !st.Ending {
 		return st, nil
 	}
 	self, err := os.Executable()

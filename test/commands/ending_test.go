@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kanggu12/spoondrive/internal/fakepoint"
+	"github.com/kanggu12/spoondrive/internal/system"
 )
 
 // TestUpWhileItGoesDown wants the drive again while another command still takes it down. The folder is off by then, and the service goes on
@@ -45,5 +46,34 @@ func TestUpWhileItGoesDown(t *testing.T) {
 			}
 			p.want(0, "", "status", "--up")
 		})
+	}
+}
+
+// TestAnotherFolderWhileItIsWanted moves the folder while another command wants the drive, which is faster and starts it in the old one.
+func TestAnotherFolderWhileItIsWanted(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	// Nobody can change the settings for a moment.
+	lock, err := os.OpenFile(p.home+"/.local/state/spoondrive/config.lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := system.Lock(lock); err != nil {
+		t.Fatal(err)
+	}
+	folder := p.command("folder", p.home+"/Work")
+	if err := folder.Start(); err != nil {
+		t.Fatal(err)
+	}
+	p.soon("the drive is down", func() bool { return len(p.services()) == 0 })
+	p.want(0, "~/SharePoint", "up")
+	lock.Close()
+	if err := folder.Wait(); err != nil {
+		t.Errorf("folder: %v", err)
+	}
+	if st := p.status(); !st.Running || st.Folder != p.home+"/Work" {
+		t.Errorf("the drive is in %s, and up: %v", st.Folder, st.Running)
 	}
 }
