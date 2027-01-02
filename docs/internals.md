@@ -462,7 +462,8 @@ nothing. Before each request it waits up to 10 seconds for programs that are rea
 of the requests are left that may go out at once. It never asks anybody to sign in. A file that does not come is tried
 again after half a minute, and then less and less often, up to every 10 minutes. Until a new version is here as a whole,
 the one before stays, and opens when there is no connection. What was saved here comes 20 seconds after the last save, and
-a file of 10 MB or more two minutes after it. In a library with 20,000 items or more it is two minutes for all files.
+a file of 10 MB or more two minutes after it. What is saved within those two minutes comes together with the large file. In
+a library with 20,000 items or more it is two minutes for all files. Somebody who goes on saving gets all of it every 10 minutes.
 
 If SharePoint says twice in a row that such a folder is not there, or for an hour that your account may not see it while
 the library itself answers, what was kept of it is deleted. A folder in it gets the same hour.
