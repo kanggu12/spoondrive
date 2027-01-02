@@ -17,6 +17,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
 	"github.com/kanggu12/spoondrive/internal/signin"
+	"github.com/kanggu12/spoondrive/internal/system"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
 
@@ -440,8 +441,13 @@ func (a *app) up([]string) error {
 	// What a program started long ago can itself be the old one, and would take the new one down.
 	if was && st.Older() && !a.alone {
 		// Another version was installed, and the one before it still runs.
+		last := a.client.Process()
 		if err := a.takeDown(false, "up"); err != nil {
 			return err
+		}
+		if last != nil {
+			// Before 0.18.2 it closes a sign-in window after that, and systemd starts none while its process is there.
+			system.Ended(last, 15*time.Second)
 		}
 		was = false
 	}

@@ -1750,6 +1750,19 @@ func (c *Client) Finish() error {
 	return system.Kill(pid)
 }
 
+// Process returns the service that answers now, for somebody who waits until it is gone altogether. Without one it is nil.
+func (c *Client) Process() *os.Process {
+	pid, err := c.process()
+	if err != nil {
+		return nil
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return nil
+	}
+	return p
+}
+
 // process returns the number of the process that listens on the socket. The system knows it, also
 // when that process does nothing any more.
 func (c *Client) process() (int, error) {
