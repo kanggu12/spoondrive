@@ -16,8 +16,8 @@ fixes raises the patch number. Each release's section here is its release notes.
 - On Linux with systemd, the drive also comes up again if the page of its last sign-in is still open when it goes down. Before,
   `spoondrive up` right after `spoondrive down`, or after an update, could say that the drive does not answer, and there was none.
 - `spoondrive login` no longer says that your libraries are back while another program takes the drive down.
-- On Windows, the drive goes down at once also while other programs keep all processors busy. Before, that took 10 seconds and more, and
-  `spoondrive down` could give up before.
+- On Windows, `spoondrive down` no longer fails while other programs keep all processors busy. Windows then needs from some seconds to more
+  than 2 minutes to take the letter back, and `spoondrive down` waited for that and gave up.
 - On Windows, `spoondrive down` works right after a file was saved. Before, it mostly said that programs still use the folder, because
   Windows says only a moment later that the file is closed.
 

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/winfsp/cgofuse/fuse"
@@ -44,6 +45,8 @@ type Mount struct {
 	host    *fuse.FileSystemHost
 	// over is closed when the letter is gone, whoever took it.
 	over chan struct{}
+	// left is set when Close has not waited for that.
+	left atomic.Bool
 }
 
 // kind is the name of the file system under which Windows lists the drive. WinFsp puts its part in front.
@@ -281,8 +284,21 @@ func (m *Mount) Settle() {
 	}
 }
 
+// patience is how long Close waits for the threads of WinFsp. The test has less.
+var patience = 3 * time.Second
+
+// lingering is set while the letter of this process is on its way off and nobody waits for that any more.
+var lingering atomic.Bool
+
+// Lingers says whether Close has come back before the letter was off. It goes with this process then, and no other drive can have it before.
+func Lingers() bool { return lingering.Load() }
+
 // Close takes the letter back. Without now it does so only when no program has a file open.
 func (m *Mount) Close(now bool) error {
+	if m.left.Load() {
+		// It is on its way off.
+		return nil
+	}
 	if !now && m.letters.busy() {
 		return ErrBusy
 	}
@@ -296,7 +312,15 @@ func (m *Mount) Close(now bool) error {
 	if !m.host.Unmount() {
 		return errors.New("the letter was not given back")
 	}
-	<-m.over
+	select {
+	case <-m.over:
+	case <-time.After(patience):
+		// Nothing gets to the drive any more, and what was changed last still has to go to SharePoint. The rest goes with this process.
+		m.left.Store(true)
+		lingering.Store(true)
+		undress(m.letter, share())
+		go func() { <-m.over; lingering.Store(false) }()
+	}
 	// Windows does not close what programs still have open when it is taken away from them.
 	m.letters.leave()
 	return nil

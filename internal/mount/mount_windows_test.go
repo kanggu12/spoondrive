@@ -254,6 +254,31 @@ func TestClosedAMomentLater(t *testing.T) {
 	}
 }
 
+// TestLeftBehind does not wait for the threads of WinFsp, which take minutes on a computer that is busy enough. The letter still goes, and until
+// then nobody else may have it.
+func TestLeftBehind(t *testing.T) {
+	defer func(was time.Duration) { patience = was }(patience)
+	patience = 0
+	m, _ := lettered(t)
+	if err := m.Close(true); err != nil {
+		t.Fatal(err)
+	}
+	// With nothing else to do they can be as fast as this.
+	if m.left.Load() {
+		if err := m.Close(false); err != nil {
+			t.Errorf("once more: %v", err)
+		}
+	} else {
+		t.Log("it did not come to that")
+	}
+	m.Wait()
+	for end := time.Now().Add(10 * time.Second); Lingers() || !slices.Contains(Free(), m.letter); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("lingers: %v, free: %v", Lingers(), Free())
+		}
+	}
+}
+
 // TestInUse asks for the letter while a program has a file open, and then takes it while a read waits for the server.
 func TestInUse(t *testing.T) {
 	m, fake := lettered(t)

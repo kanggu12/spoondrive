@@ -152,7 +152,14 @@ func Run(ctx context.Context, p place.Places, o Options) error {
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() {
+		if mount.Lingers() {
+			// The next service would find the letter taken. Both go with this process, which ends now.
+			held.Store(lock)
+			return
+		}
+		lock.Close()
+	}()
 	if err := system.TryLock(lock, false); err != nil {
 		if errors.Is(err, system.ErrLocked) {
 			return ErrRunning
@@ -187,6 +194,9 @@ func Run(ctx context.Context, p place.Places, o Options) error {
 	}
 	return nil
 }
+
+// held keeps the lock to the very end of the process. A file that nobody has any more is closed.
+var held atomic.Pointer[os.File]
 
 // Gone says whether no service runs any more. One that ends takes no more questions some moments before that.
 func Gone(p place.Places) bool {
@@ -1699,7 +1709,8 @@ func (c *Client) Stop(now bool) (int, error) {
 	if now {
 		path += "?now=1"
 	}
-	patient := &Client{places: c.places, http: &http.Client{Timeout: answers + atTheEnd, Transport: c.http.Transport}}
+	// It takes the folder off, sends what was changed last and writes down the rest, and each of them can take some seconds.
+	patient := &Client{places: c.places, http: &http.Client{Timeout: 2 * answers, Transport: c.http.Transport}}
 	var said Stopped
 	// Another command took it down at the same time, which is what was wanted.
 	if err := patient.ask(http.MethodPost, path, &said); !errors.Is(err, errLeft) {
