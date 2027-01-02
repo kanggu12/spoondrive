@@ -3,6 +3,7 @@ package mount
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -258,27 +259,61 @@ func TestSavingInSteps(t *testing.T) {
 	}
 }
 
-// TestThroughMemory writes to a file as programs do that have it in their memory.
-func TestThroughMemory(t *testing.T) {
-	d := newDesk(t)
-	const size = 3<<20 + 5
-	f, err := os.OpenFile(d.in("mapped.bin"), os.O_RDWR|os.O_CREATE, 0o644)
-	if err != nil {
-		t.Fatal(err)
+// TestMain is also the program that writes through its memory.
+func TestMain(m *testing.M) {
+	if file := os.Getenv("SPOONDRIVE_TEST_MAP"); file != "" {
+		if err := throughMemory(file); err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		os.Exit(0)
 	}
-	want := bytes.Repeat([]byte("spoon"), size/5+1)[:size]
-	h, err := windows.CreateFileMapping(windows.Handle(f.Fd()), nil, windows.PAGE_READWRITE, 0, size, nil)
+	os.Exit(m.Run())
+}
+
+// mapped is what a program writes through its memory.
+func mapped() []byte {
+	const size = 3<<20 + 5
+	return bytes.Repeat([]byte("spoon"), size/5+1)[:size]
+}
+
+// throughMemory makes a file as programs do that have it in their memory. It is always a program of its own: a thread that touches such memory waits for
+// the drive and cannot be stopped. If the drive is in the same process, a collection of garbage waits for that thread, and the drive for the collection.
+// Nothing goes on then, and the process does not even end.
+func throughMemory(file string) error {
+	want := mapped()
+	f, err := os.OpenFile(file, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
-		t.Fatal(err)
+		return err
+	}
+	size := uintptr(len(want))
+	h, err := windows.CreateFileMapping(windows.Handle(f.Fd()), nil, windows.PAGE_READWRITE, 0, uint32(size), nil)
+	if err != nil {
+		return errors.Join(err, f.Close())
 	}
 	at, err := windows.MapViewOfFile(h, windows.FILE_MAP_WRITE, 0, 0, size)
 	if err != nil {
-		t.Fatal(err)
+		return errors.Join(err, windows.CloseHandle(h), f.Close())
 	}
 	copy(unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Pointer(&at))), size), want)
-	if err := errors.Join(windows.FlushViewOfFile(at, size), windows.UnmapViewOfFile(at), windows.CloseHandle(h), f.Close()); err != nil {
-		t.Error(err)
+	return errors.Join(windows.FlushViewOfFile(at, size), windows.UnmapViewOfFile(at), windows.CloseHandle(h), f.Close())
+}
+
+// TestThroughMemory writes to a file as programs do that have it in their memory.
+func TestThroughMemory(t *testing.T) {
+	d := newDesk(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
+	ctx, stop := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer stop()
+	program := exec.CommandContext(ctx, self)
+	program.Env = append(os.Environ(), "SPOONDRIVE_TEST_MAP="+d.in("mapped.bin"))
+	if out, err := program.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	want := mapped()
 	if got, err := os.ReadFile(d.in("mapped.bin")); err != nil || !bytes.Equal(got, want) {
 		t.Errorf("%d bytes, %v", len(got), err)
 	}
