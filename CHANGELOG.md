@@ -4,6 +4,18 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [Unreleased]
+
+### Fixed
+
+- If one program takes the drive down and another wants it at the same moment, as with `spoondrive up`, `on` or `write on`, the drive is up
+  after that. Before, the second command said that it is up, and some seconds later it was down. This could happen for as long as the drive
+  still sent what was changed last, which takes up to 5 seconds, and longer on a very busy computer.
+
+### Added
+
+- `spoondrive status` says that the drive is stopping while somebody takes it down. For programs that is `ending`.
+
 ## [0.18.1] - 2027-01-02
 
 ### Fixed

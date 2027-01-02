@@ -345,7 +345,10 @@ func (a *app) show(want []config.Library) (config.Config, error) {
 	if err != nil {
 		return c, err
 	}
-	st, err := a.client.Reload()
+	st, err := a.client.Wanted()
+	if err == nil {
+		st, err = a.client.Reload()
+	}
 	if errors.Is(err, service.ErrDown) {
 		if st, err = a.start(); err == nil {
 			// The start can choose another letter, when somebody else has this one.
@@ -848,7 +851,7 @@ func (a *app) pick(file string) error {
 
 // running starts the drive if there is none.
 func (a *app) running() error {
-	_, err := a.client.Status()
+	_, err := a.client.Wanted()
 	if errors.Is(err, service.ErrDown) {
 		_, err = a.start()
 	}

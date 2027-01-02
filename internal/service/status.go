@@ -42,6 +42,8 @@ type Status struct {
 	Renew string `json:"renew"`
 	// Foreground is whether it runs under whatever started it, as in a container.
 	Foreground bool `json:"foreground,omitempty"`
+	// Ending is whether somebody takes it down at this moment. It still answers, and its folder can be off already.
+	Ending bool `json:"ending,omitempty"`
 	// NeverDelete is whether it was started so that nobody can turn deleting on.
 	NeverDelete bool `json:"never_delete,omitempty"`
 	// Braked is when so much was deleted that it was stopped. Nothing can be deleted until a person turns it on again.

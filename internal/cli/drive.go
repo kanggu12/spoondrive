@@ -176,7 +176,10 @@ func (a *app) tell(st service.Status) (next string) {
 		next = "spoondrive login"
 	}
 	// Without a library the drive has nothing to do, and that it is down is no fault.
-	if st.Running || len(st.Libraries) == 0 {
+	if st.Ending {
+		// Whoever asked for that knows, and others should not take the folder for one that stays.
+		a.line("Folder", plain, a.places.Short(st.Folder)+a.paint(yellow, "  the drive is stopping"))
+	} else if st.Running || len(st.Libraries) == 0 {
 		a.line("Folder", plain, a.places.Short(st.Folder))
 	} else {
 		a.line("Folder", plain, a.places.Short(st.Folder)+a.paint(red, "  the drive is down"))
@@ -415,7 +418,7 @@ func (a *app) showConflicts(st service.Status) {
 }
 
 func (a *app) up([]string) error {
-	st, err := a.client.Status()
+	st, err := a.client.Wanted()
 	if err != nil || st.Older() {
 		// Before the one that runs is taken down.
 		if err := seen(); err != nil {
@@ -581,7 +584,11 @@ func (a *app) inUse(programs []string, command string) *problem {
 func (a *app) takeDown(now bool, command string) error {
 	// This program would itself be in the way when it was typed in the folder.
 	_ = os.Chdir("/")
+	was, no := a.client.Status()
 	_, err := a.client.Stop(now)
+	// The service took itself from what starts it. Whoever wants the drive back puts it there again as soon as this one is gone, and that
+	// has to stay.
+	registered := err != nil || service.Installed(a.places)
 	if err != nil && !errors.Is(err, service.ErrDown) {
 		// Versions before 0.14.1 could wait for ever with the folder off already. No program is in the way then.
 		if c, bad := config.Load(a.places); bad == nil && mount.On(c.Folder) == "" {
@@ -606,8 +613,16 @@ func (a *app) takeDown(now bool, command string) error {
 	}
 	// A sign-in window that is open closes first.
 	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(30 * time.Millisecond) {
-		if _, err := a.client.Status(); errors.Is(err, service.ErrDown) && service.Gone(a.places) {
-			return service.Uninstall(a.places)
+		st, err := a.client.Status()
+		if no == nil && err == nil && !st.Since.Equal(was.Since) {
+			// Another command has started the next one already.
+			return nil
+		}
+		if errors.Is(err, service.ErrDown) && service.Gone(a.places) {
+			if registered {
+				return service.Uninstall(a.places)
+			}
+			return nil
 		}
 	}
 	return errors.New("the drive does not stop")

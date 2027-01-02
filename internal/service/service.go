@@ -71,6 +71,8 @@ type service struct {
 	// stop ends the service, and stopping is set when a command wants that.
 	stop     context.CancelFunc
 	stopping atomic.Bool
+	// ending is set when the folder is off for good, and only the rest is still to be done.
+	ending atomic.Bool
 	// stocking lets one at a time change which folders are kept on this computer. mu is not held for that.
 	stocking sync.Mutex
 	// stocked is closed when what is kept is as the settings say. Deleting a large folder takes a while. mu guards it.
@@ -319,6 +321,7 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 	for {
 		select {
 		case <-ctx.Done():
+			s.ending.Store(true)
 			close(leaving)
 			// The system shuts down or a command asked for it, and the programs were told before.
 			if mount.On(c.Folder) != "" {
@@ -341,6 +344,7 @@ func run(ctx context.Context, p place.Places, log *Log, before config.Config, o 
 				gone = nil
 				continue
 			}
+			s.ending.Store(true)
 			close(leaving)
 			// Somebody took it off with another tool. The service has nothing left to do.
 			s.remember()
@@ -1087,6 +1091,7 @@ func (s *service) status() Status {
 	st := Status{Version: version.Version, Commit: version.Commit, Running: true, Since: seconds(s.since), Folder: folder,
 		Socket: s.places.Socket, Renew: s.config.Again(),
 		Copies: Copies{Folder: s.places.Copies, Bytes: has, Limit: limit}, Accounts: []Account{}, Libraries: []Library{}}
+	st.Ending = s.stopping.Load() || s.ending.Load()
 	st.NeverDelete, st.Braked, st.BrakedIn = s.neverDelete, s.config.Braked, s.config.BrakedIn
 	if s.missing != nil {
 		st.Foreground, st.Missing = true, s.missing()
@@ -1408,7 +1413,8 @@ func (s *service) handler() http.Handler {
 			return
 		}
 		s.stopping.Store(true)
-		if err := s.folder.Close(now); err != nil {
+		// Another command can have taken it off already, and a second try would find nothing and call that a fault.
+		if err := s.off(now); err != nil {
 			s.stopping.Store(false)
 			if errors.Is(err, mount.ErrBusy) {
 				send(w, http.StatusConflict, map[string]any{"error": err.Error(), "kind": "failed", "programs": mount.Users(s.folder.Folder())})
@@ -1417,6 +1423,7 @@ func (s *service) handler() http.Handler {
 			}
 			return
 		}
+		s.ending.Store(true)
 		left := s.last()
 		// Stopped by somebody, it does not come up again by itself.
 		if err := forget(s.places); err != nil {
@@ -1427,6 +1434,14 @@ func (s *service) handler() http.Handler {
 		go func() { time.Sleep(50 * time.Millisecond); s.stop() }()
 	})
 	return m
+}
+
+// off takes the folder off, unless that is done.
+func (s *service) off(now bool) error {
+	if s.ending.Load() {
+		return nil
+	}
+	return s.folder.Close(now)
 }
 
 // Client talks to the running service.
@@ -1543,6 +1558,39 @@ func (c *Client) Status() (Status, error) {
 	var s Status
 	return s, c.ask(http.MethodGet, "/api/status", &s)
 }
+
+// Wanted is Status for a command that needs the drive. A service that somebody stops still answers until its end, and a command that took
+// this for a drive would leave nothing behind. So this waits for that end, and then the answer is ErrDown.
+func (c *Client) Wanted() (Status, error) {
+	for end := time.Now().Add(untilItEnds); ; time.Sleep(50 * time.Millisecond) {
+		st, err := c.Status()
+		switch {
+		case err == nil && !st.Ending:
+			// Also when it could not be stopped, because a program uses the folder.
+			return st, nil
+		case err != nil && !errors.Is(err, ErrDown):
+			return st, err
+		case err != nil && Gone(c.places):
+			return Status{}, ErrDown
+		case time.Now().Before(end):
+			// It is ending, or another command has just started it.
+			continue
+		case err != nil:
+			return Status{}, ErrDown
+		}
+		// Its folder is off, and whoever wants a drive does not want one that hangs at its end.
+		if err := c.Finish(); err != nil {
+			return Status{}, err
+		}
+		if _, err := mount.Clean(st.Folder); err != nil {
+			return Status{}, err
+		}
+		return Status{}, ErrDown
+	}
+}
+
+// untilItEnds is how long a service has for its end, when somebody wants the next one. It sends for atTheEnd and writes for mostKeeping.
+const untilItEnds = 20 * time.Second
 
 // Reload tells the service that the settings changed.
 func (c *Client) Reload() (Status, error) {

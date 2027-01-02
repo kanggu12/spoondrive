@@ -134,7 +134,7 @@ const asIs = "as-is"
 
 // ready is a drive that is up, for a command that changes what it does. It starts one if there is none.
 func (a *app) ready() (service.Status, error) {
-	st, err := a.client.Status()
+	st, err := a.client.Wanted()
 	if err == nil && st.Older() {
 		return st, wrong("spoondrive up", "version %s of the drive still runs, and %s is installed", st.Version, version.Version)
 	}
