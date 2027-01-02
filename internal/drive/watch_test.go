@@ -198,9 +198,13 @@ func TestWatchBusy(t *testing.T) {
 			t.Errorf("in five busy minutes it asked %v", got)
 		}
 		w.put("a/two", 1)
-		time.Sleep(time.Minute)
-		if got := shownIn(t, d, "a"); !slices.Equal(got, []string{"one", "two"}) {
-			t.Errorf("there is %q", got)
+		// A folder in which nothing was new for long waits up to 80 seconds for its turn, and nobody has touched this one for ten minutes: then
+		// there are 30 more between two questions.
+		for began := time.Now(); !slices.Equal(shownIn(t, d, "a"), []string{"one", "two"}); time.Sleep(time.Second) {
+			if time.Since(began) > 2*time.Minute {
+				t.Errorf("after two minutes there is %q", shownIn(t, d, "a"))
+				break
+			}
 		}
 		// The one in front does not wait for its turn.
 		w.put("a/three", 1)
