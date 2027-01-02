@@ -3,6 +3,7 @@
 package commands
 
 import (
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -75,6 +76,35 @@ func TestAnotherFolderWhileItIsWanted(t *testing.T) {
 	}
 	if st := p.status(); !st.Running || st.Folder != p.home+"/Work" {
 		t.Errorf("the drive is in %s, and up: %v", st.Folder, st.Running)
+	}
+}
+
+// TestSignInWhileItGoesDown signs in again while another command takes the drive down. The libraries are not back then.
+func TestSignInWhileItGoesDown(t *testing.T) {
+	p := newWriter(t)
+	// The server takes its time for the file alone, and the service tries to send it until its own is over.
+	sent := make(chan struct{})
+	p.way.Store(new(func(_ http.ResponseWriter, r *http.Request) bool {
+		if strings.Contains(r.URL.String(), "late.txt") {
+			<-sent
+		}
+		return false
+	}))
+	defer close(sent)
+	p.save("late.txt", "late\n")
+	down := p.command("down")
+	if err := down.Start(); err != nil {
+		t.Fatal(err)
+	}
+	p.within(20*time.Second, "the folder is off", func() bool { return !p.mounted() })
+	c := p.command("login", p.host, "--stdin")
+	c.Stdin = strings.NewReader("Cookie: FedAuth=" + p.fake.SignIn() + "\n")
+	out, err := c.CombinedOutput()
+	if err != nil || strings.Contains(string(out), "back") || !strings.Contains(string(out), "spoondrive up") {
+		t.Errorf("%v: %s", err, out)
+	}
+	if err := down.Wait(); err != nil {
+		t.Errorf("down: %v", err)
 	}
 }
 

@@ -114,7 +114,7 @@ func (a *app) login(words []string) error {
 			in.Libraries = new(len(all))
 		}
 		// Signed in again. What was on goes on, and nobody waits for the list of all that there is.
-		if _, err := a.client.Status(); errors.Is(err, service.ErrDown) {
+		if _, err := a.client.Wanted(); errors.Is(err, service.ErrDown) {
 			a.next("spoondrive up")
 		} else {
 			a.line("Folder", plain, a.places.Short(c.Folder)+", and "+plural(n, "library is", "libraries are")+" back")

@@ -15,6 +15,7 @@ fixes raises the patch number. Each release's section here is its release notes.
   just before it was up.
 - On Linux with systemd, the drive also comes up again if the page of its last sign-in is still open when it goes down. Before,
   `spoondrive up` right after `spoondrive down`, or after an update, could say that the drive does not answer, and there was none.
+- `spoondrive login` no longer says that your libraries are back while another program takes the drive down.
 
 ### Added
 
