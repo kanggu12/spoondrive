@@ -138,6 +138,8 @@ type Options struct {
 	Warn func(ctx context.Context, all []drive.Trouble) error
 	// Again gets a new sign-in when one has ended, or is nil where nobody sits in front of the computer.
 	Again *Again
+	// Last is what takes a while at the end and has nothing to do with the folder, or nil.
+	Last func()
 }
 
 // Run keeps the drive up until ctx ends or a command stops it.
@@ -174,7 +176,12 @@ func Run(ctx context.Context, p place.Places, o Options) error {
 			return err
 		}
 	}
-	if err := run(ctx, p, log, before, o); err != nil {
+	err = run(ctx, p, log, before, o)
+	if o.Last != nil {
+		// Before the lock goes: whoever wants the next service starts it at that moment, and systemd starts none while this process is there.
+		o.Last()
+	}
+	if err != nil {
 		log.Say("The drive did not start: %v", err)
 		return err
 	}

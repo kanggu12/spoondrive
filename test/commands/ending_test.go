@@ -77,3 +77,22 @@ func TestAnotherFolderWhileItIsWanted(t *testing.T) {
 		t.Errorf("the drive is in %s, and up: %v", st.Folder, st.Running)
 	}
 }
+
+// TestDownClosesItsWindowFirst has the page still open that says that a sign-in is done, and a browser that takes its time to close. down waits for
+// that: systemd starts no new drive while the process of the old one is there.
+func TestDownClosesItsWindowFirst(t *testing.T) {
+	p := newPerson(t)
+	desk := p.desk()
+	p.more = append(p.more, "INVOCATION_ID=1")
+	p.ended("ask")
+	put(t, desk+"/slow")
+	put(t, desk+"/press")
+	if _, err := os.ReadDir(p.file("Finance/Documents/Quarter 3")); err != nil {
+		t.Error(err)
+	}
+	p.soon("the window stays", func() bool { return strings.Contains(told(desk, "browser"), "shows You can close this window") })
+	p.want(0, "", "down")
+	if did := told(desk, "browser"); !strings.Contains(did, "closed") {
+		t.Errorf("down did not wait for the window: %s", did)
+	}
+}

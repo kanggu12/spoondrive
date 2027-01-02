@@ -643,12 +643,13 @@ func (a *app) version([]string) error {
 
 func (a *app) serve([]string) error {
 	a.reintroduces()
-	err := service.Run(a.ctx, a.places, service.Options{Routes: a.routes, Warn: a.warn, Again: &service.Again{SignIn: a.anew, Able: a.able, Notify: a.notify}})
-	if a.showed.Load() && os.Getenv("INVOCATION_ID") != "" {
-		// systemd kills all that the drive has started. A window that is still open saves its profile first.
-		signin.Dismiss(a.places.Left())
+	last := func() {
+		if a.showed.Load() && os.Getenv("INVOCATION_ID") != "" {
+			// systemd kills all that the drive has started. A window that is still open saves its profile first.
+			signin.Dismiss(a.places.Left())
+		}
 	}
-	return taken(err)
+	return taken(service.Run(a.ctx, a.places, service.Options{Routes: a.routes, Warn: a.warn, Again: &service.Again{SignIn: a.anew, Able: a.able, Notify: a.notify}, Last: last}))
 }
 
 // taken has whoever started this for the drive see that another one runs.

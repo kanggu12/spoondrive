@@ -13,6 +13,8 @@ fixes raises the patch number. Each release's section here is its release notes.
   still sent what was changed last, which takes up to 5 seconds, and longer on a very busy computer.
 - On a very busy computer, `spoondrive up` waits 30 seconds for the drive and not 15. Before, it could say that the drive does not answer
   just before it was up.
+- On Linux with systemd, the drive also comes up again if the page of its last sign-in is still open when it goes down. Before,
+  `spoondrive up` right after `spoondrive down`, or after an update, could say that the drive does not answer, and there was none.
 
 ### Added
 
