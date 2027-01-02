@@ -61,7 +61,7 @@ Sizes are in bytes, and times are in the form `2026-12-19T14:02:00Z`.
 
 ```json
 {
-  "version": "0.18.0",
+  "version": "0.18.1",
   "commit": "cc50b07",
   "running": true,
   "since": "2026-12-27T08:51:08Z",

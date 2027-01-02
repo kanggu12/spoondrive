@@ -4,7 +4,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
-## [Unreleased]
+## [0.18.1] - 2027-01-02
 
 ### Fixed
 
@@ -755,6 +755,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.18.1]: https://github.com/kanggu12/spoondrive/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/kanggu12/spoondrive/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/kanggu12/spoondrive/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/kanggu12/spoondrive/compare/v0.15.0...v0.16.0
