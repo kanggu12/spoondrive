@@ -10,6 +10,8 @@ fixes raises the patch number. Each release's section here is its release notes.
 
 - If somebody else renames a folder in a kept folder and begins a new one with the same file names in its place, the files in both open
   without a connection. Before, those in the renamed one could be missing for up to an hour although the folder said `here`.
+- If `spoondrive up` or `spoondrive folder` cannot go on because other programs use the folder, it offers both commands that are needed.
+  Before, it offered `down --now` alone, and the drive was down after that.
 
 ## [0.18.0] - 2027-01-02
 

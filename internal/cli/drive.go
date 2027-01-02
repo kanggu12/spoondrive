@@ -16,6 +16,7 @@ import (
 	"github.com/kanggu12/spoondrive/internal/mount"
 	"github.com/kanggu12/spoondrive/internal/service"
 	"github.com/kanggu12/spoondrive/internal/sharepoint"
+	"github.com/kanggu12/spoondrive/internal/signin"
 	"github.com/kanggu12/spoondrive/internal/version"
 )
 
@@ -590,9 +591,13 @@ func (a *app) takeDown(now bool, command string) error {
 	var busy *service.BusyError
 	if errors.As(err, &busy) {
 		p := a.inUse(busy.Programs, "down")
-		if strings.HasPrefix(p.try, "cd ") {
+		switch {
+		case strings.HasPrefix(p.try, "cd "):
 			// Once the shell has left the folder nothing is in the way, and down would leave somebody without a drive who wants the new one.
 			p.try = "cd && spoondrive " + command
+		case command != "down" && !signin.OnWindows():
+			// The same goes for somebody who has other programs in it. The PowerShell of Windows does not know &&.
+			p.try += " && spoondrive " + command
 		}
 		return p
 	}

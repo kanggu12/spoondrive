@@ -934,6 +934,24 @@ func TestFolderInItsOwnFolder(t *testing.T) {
 	p.want(0, "is now ~/Work", "folder", p.home+"/Work")
 }
 
+// TestFolderWithAnotherProgramInIt has a program of somebody in the folder. What is offered ends with the folder in its new place, and not with a drive that
+// is down.
+func TestFolderWithAnotherProgramInIt(t *testing.T) {
+	p := newPerson(t)
+	p.signIn()
+	p.want(0, "is on", "on", "finance/doc")
+	other := exec.Command("sleep", "60")
+	other.Dir = p.file("Finance/Documents")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = other.Process.Kill(), other.Wait() }()
+	p.want(1, "Try: spoondrive down --now && spoondrive folder "+p.home+"/Work\n", "folder", p.home+"/Work")
+	p.want(1, "Try: spoondrive down --now\n", "down")
+	p.want(0, "is down", "down", "--now")
+	p.want(0, "is now ~/Work", "folder", p.home+"/Work")
+}
+
 // TestInTheForeground is what a container does: everything comes from the command and a file.
 func TestInTheForeground(t *testing.T) {
 	p := newPerson(t)
