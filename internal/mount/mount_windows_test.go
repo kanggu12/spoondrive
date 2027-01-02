@@ -239,6 +239,21 @@ func TestManyFiles(t *testing.T) {
 	t.Logf("200 names that are not there: %s", time.Since(began).Round(time.Millisecond))
 }
 
+// TestClosedAMomentLater asks for the letter when a program is just about to be done with its file. Windows passes on that a file was closed
+// after the program goes on, and nobody can tell the two apart.
+func TestClosedAMomentLater(t *testing.T) {
+	m, _ := lettered(t)
+	f, err := os.Open(filepath.Join(m.Folder(), "Finance", "Documents", "Recording.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(300*time.Millisecond, func() { f.Close() })
+	m.Settle()
+	if err := m.Close(false); err != nil {
+		t.Errorf("with a file that was closed a moment later: %v", err)
+	}
+}
+
 // TestInUse asks for the letter while a program has a file open, and then takes it while a read waits for the server.
 func TestInUse(t *testing.T) {
 	m, fake := lettered(t)

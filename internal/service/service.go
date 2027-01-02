@@ -1448,6 +1448,9 @@ func (s *service) off(now bool) error {
 	if s.ending.Load() {
 		return nil
 	}
+	if !now {
+		s.folder.Settle()
+	}
 	return s.folder.Close(now)
 }
 

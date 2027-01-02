@@ -197,6 +197,9 @@ func (m *Mount) Set(all []Library) {
 	}
 }
 
+// Settle is for Windows, which says only some time later that a program has closed a file.
+func (m *Mount) Settle() {}
+
 // Close takes the folder off the system. With now it also does so under programs that use it.
 func (m *Mount) Close(now bool) error {
 	// A read that nobody waits for any more would hold it up.

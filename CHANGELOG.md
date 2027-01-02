@@ -18,6 +18,8 @@ fixes raises the patch number. Each release's section here is its release notes.
 - `spoondrive login` no longer says that your libraries are back while another program takes the drive down.
 - On Windows, the drive goes down at once also while other programs keep all processors busy. Before, that took 10 seconds and more, and
   `spoondrive down` could give up before.
+- On Windows, `spoondrive down` works right after a file was saved. Before, it mostly said that programs still use the folder, because
+  Windows says only a moment later that the file is closed.
 
 ### Added
 

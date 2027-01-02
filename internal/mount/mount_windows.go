@@ -270,6 +270,17 @@ func (m *Mount) Set(all []Library) {
 // Wait returns when the letter is gone, whoever took it.
 func (m *Mount) Wait() { <-m.over }
 
+// closes is how long after a program has closed a file Windows can take to say so. Nearly always it is a few hundredths of a second.
+const closes = 3 * time.Second
+
+// Settle waits until no program has a file open, for as long as that can be news that is still on its way. Somebody who saves a file and takes the
+// drive down at once has closed it, and Close would still find it open.
+func (m *Mount) Settle() {
+	for end := time.Now().Add(closes); m.letters.busy() && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // Close takes the letter back. Without now it does so only when no program has a file open.
 func (m *Mount) Close(now bool) error {
 	if !now && m.letters.busy() {
