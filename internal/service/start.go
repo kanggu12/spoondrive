@@ -28,7 +28,7 @@ func Start(p place.Places) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(toStart); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if st, err := c.Status(); err == nil {
 			return st, nil
 		}
@@ -53,6 +53,9 @@ func Start(p place.Places) (Status, error) {
 	}
 	return Status{}, errors.New("the drive does not answer")
 }
+
+// toStart is how long a start can take on a computer that is busy with other things.
+const toStart = 30 * time.Second
 
 // background starts the service as a process of its own, which outlives the terminal.
 func background(self, command string) (<-chan error, error) {

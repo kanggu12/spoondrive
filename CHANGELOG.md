@@ -11,6 +11,8 @@ fixes raises the patch number. Each release's section here is its release notes.
 - If one program takes the drive down and another wants it at the same moment, as with `spoondrive up`, `on` or `write on`, the drive is up
   after that. Before, the second command said that it is up, and some seconds later it was down. This could happen for as long as the drive
   still sent what was changed last, which takes up to 5 seconds, and longer on a very busy computer.
+- On a very busy computer, `spoondrive up` waits 30 seconds for the drive and not 15. Before, it could say that the drive does not answer
+  just before it was up.
 
 ### Added
 
