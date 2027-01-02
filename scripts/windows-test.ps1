@@ -77,7 +77,9 @@ Start-Sleep 6
 Check 'and stays down' (-not (Test-Path 'S:\') -and @(Get-Process spoondrive* -ErrorAction SilentlyContinue).Count -eq 0) (Run log)
 $two = @(1..2 | ForEach-Object { $p = Start-Process $s up -PassThru -WindowStyle Hidden -RedirectStandardError "$env:PUBLIC\up$_.txt"; [void]$p.Handle; $p })
 $two | Wait-Process -Timeout 60
-Check 'two start it at the same time' (@($two | Where-Object ExitCode -ne 0).Count -eq 0 -and @(Drive).Count -eq 1 -and (Reads)) "$(Get-Content "$env:PUBLIC\up?.txt")`n$(Run log)"
+Check 'two start it at the same time' (@($two | Where-Object ExitCode -ne 0).Count -eq 0 -and (Reads)) "exit codes $(@($two | ForEach-Object ExitCode) -join ', ')`n$(Get-Content "$env:PUBLIC\up?.txt")`n$(Run log)"
+# The one that came second ends by itself. Its command does not wait for that, and it takes some seconds on a busy computer.
+Until 'and only one stays' 20 { @(Drive).Count -eq 1 }
 
 # In a terminal of an administrator it says why Explorer would not see the drive, and starts none.
 [void](net.exe localgroup administrators somebody /add)
