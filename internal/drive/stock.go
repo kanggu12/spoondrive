@@ -548,7 +548,7 @@ func (s *stock) round(ctx context.Context) time.Duration {
 	folders, mark, walked, whole := slices.Clone(s.folders), s.mark, s.walked, s.whole
 	s.mu.Unlock()
 	// What a listing from before this says can be older than the change that the mark is about.
-	look := &looker{s: s, since: time.Now(), listed: map[string]map[string]Entry{}, failed: map[string]error{}, closed: map[string]bool{}}
+	look := &looker{s: s, since: time.Now(), listed: map[string]map[string]Entry{}, failed: map[string]error{}, closed: map[string]bool{}, tags: map[string]bool{}}
 	if census, can := s.d.remote.(Census); can {
 		now, err := census.Mark(ctx)
 		switch {
@@ -848,6 +848,8 @@ type looker struct {
 	failed map[string]error
 	// closed are those in them that this account may not see.
 	closed map[string]bool
+	// tags are those of all files that the folders have by now.
+	tags map[string]bool
 }
 
 // list returns what is in a folder.
@@ -939,6 +941,7 @@ func (s *stock) count(ctx context.Context, f Stocked, at string, look *looker, w
 			if e.Folder {
 				continue
 			}
+			look.tags[e.ETag] = true
 			now.Files++
 			now.Bytes += e.Size
 			if missing := s.lacks(path.Join(p, e.Name), e, wanted); missing == 0 {
@@ -1064,21 +1067,21 @@ func (s *stock) note(p string, all []Entry, wanted map[string]bool) {
 	s.notes.Lock()
 	defer s.notes.Unlock()
 	old, found := s.holds(p)
-	s.settles(p, old, found, all, wanted)
+	s.settles(p, old, found, all, wanted, nil)
 }
 
 // came writes the record of a folder after some of its files have come. What is in the folder it knows by itself: that took a while, and what somebody has
-// saved, renamed or deleted here meanwhile is in the record, and not in the listing from before.
-func (s *stock) came(p string) {
+// saved, renamed or deleted here meanwhile is in the record, and not in the listing from before. tags are those of all files that are kept.
+func (s *stock) came(p string, tags map[string]bool) {
 	s.notes.Lock()
 	defer s.notes.Unlock()
 	if old, found := s.holds(p); found && !old.Way {
-		s.settles(p, old, true, old.All, nil)
+		s.settles(p, old, true, old.All, nil, tags)
 	}
 }
 
-// settles makes the record of a folder from the one before and what is in the folder now. notes is held.
-func (s *stock) settles(p string, old ledger, found bool, all []Entry, wanted map[string]bool) {
+// settles makes the record of a folder from the one before and what is in the folder now. What is replaced stays as long as one of tags has it. notes is held.
+func (s *stock) settles(p string, old ledger, found bool, all []Entry, wanted, tags map[string]bool) {
 	last, before := map[string]Entry{}, map[string]Entry{}
 	for _, e := range old.All {
 		last[e.Name] = e
@@ -1110,8 +1113,10 @@ func (s *stock) settles(p string, old ledger, found bool, all []Entry, wanted ma
 		switch {
 		case !there || was.Folder:
 		case s.lacks(at, e, nil) == 0:
-			if slices.ContainsFunc(all, func(o Entry) bool { return o.Name != e.Name && o.ETag != "" && o.ETag == was.ETag }) {
-				// Somebody has given that one another name and has put a new one in its place. Both are wanted, and its parts are the same under any name.
+			other := func(o Entry) bool { return o.Name != e.Name && o.ETag != "" && o.ETag == was.ETag }
+			if was.ETag != e.ETag && tags[was.ETag] || slices.ContainsFunc(all, other) || slices.ContainsFunc(old.Before, other) {
+				// Somebody has given that one another name, or the folder that it was in, and has put a new one in its place. Both are wanted, and its parts
+				// are the same under any name. It can also be all that is here of a file with that other name.
 				continue
 			}
 			for i := int64(0); wanted == nil && i*blockSize < was.Size; i++ {
@@ -1246,7 +1251,7 @@ func (s *stock) fetch(ctx context.Context, f Stocked, look *looker) error {
 				s.one(f, func(k *Stock) { k.FilesHere++ })
 			case noAnswer(err) || ctx.Err() != nil || errors.Is(err, errDisk) || errors.Is(err, errRoom):
 				if came {
-					s.came(p)
+					s.came(p, look.tags)
 				}
 				return err
 			default:
@@ -1256,7 +1261,7 @@ func (s *stock) fetch(ctx context.Context, f Stocked, look *looker) error {
 		}
 		if came {
 			// From now on the new ones open without a connection, and not the ones before.
-			s.came(p)
+			s.came(p, look.tags)
 		}
 		return nil
 	})

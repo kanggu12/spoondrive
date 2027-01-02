@@ -4,6 +4,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
+## [Unreleased]
+
+### Fixed
+
+- If somebody else renames a folder in a kept folder and begins a new one with the same file names in its place, the files in both open
+  without a connection. Before, those in the renamed one could be missing for up to an hour although the folder said `here`.
+
 ## [0.18.0] - 2027-01-02
 
 ### Added
