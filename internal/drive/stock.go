@@ -1094,6 +1094,10 @@ func (s *stock) settles(p string, old ledger, found bool, all []Entry, wanted ma
 		switch {
 		case !there || was.Folder:
 		case s.lacks(at, e, nil) == 0:
+			if slices.ContainsFunc(all, func(o Entry) bool { return o.Name != e.Name && o.ETag != "" && o.ETag == was.ETag }) {
+				// Somebody has given that one another name and has put a new one in its place. Both are wanted, and its parts are the same under any name.
+				continue
+			}
 			for i := int64(0); wanted == nil && i*blockSize < was.Size; i++ {
 				s.copies.Drop(s.name(s.d.blocks.key(at, was, i)))
 			}
