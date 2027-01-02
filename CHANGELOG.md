@@ -4,13 +4,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 versions follow [semantic versioning](https://semver.org/): a release that adds something raises the minor number, one that only
 fixes raises the patch number. Each release's section here is its release notes.
 
-## [Unreleased]
+## [0.18.2] - 2027-01-03
 
 ### Fixed
 
 - If one program takes the drive down and another wants it at the same moment, as with `spoondrive up`, `on` or `write on`, the drive is up
   after that. Before, the second command said that it is up, and some seconds later it was down. This could happen for as long as the drive
   still sent what was changed last, which takes up to 5 seconds, and longer on a very busy computer.
+- While somebody takes the drive down, `spoondrive status` says that it is stopping, and programs get `ending`. Before, it looked as if
+  the drive was up.
 - On a very busy computer, `spoondrive up` waits 30 seconds for the drive and not 15. Before, it could say that the drive does not answer
   just before it was up.
 - On Linux with systemd, the drive also comes up again if the page of its last sign-in is still open when it goes down. Before,
@@ -20,10 +22,6 @@ fixes raises the patch number. Each release's section here is its release notes.
   than 2 minutes to take the letter back, and `spoondrive down` waited for that and gave up.
 - On Windows, `spoondrive down` works right after a file was saved. Before, it mostly said that programs still use the folder, because
   Windows says only a moment later that the file is closed.
-
-### Added
-
-- `spoondrive status` says that the drive is stopping while somebody takes it down. For programs that is `ending`.
 
 ## [0.18.1] - 2027-01-02
 
@@ -776,6 +774,7 @@ The first version: SharePoint as a folder on Linux, for reading, signed in throu
 - A container image for x64 and arm64, a Compose file, and a Helm chart that shows the libraries to the pods of a cluster.
 - Packages for Debian, Fedora, openSUSE, Alpine and Arch, an install script, a manual page, and completions for bash, zsh and fish.
 
+[0.18.2]: https://github.com/kanggu12/spoondrive/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/kanggu12/spoondrive/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/kanggu12/spoondrive/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/kanggu12/spoondrive/compare/v0.16.0...v0.17.0
